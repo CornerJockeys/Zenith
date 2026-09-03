@@ -1,0 +1,10 @@
+[meta]
+name = "MLE TM"
+author = "Corners"
+category = "Race"
+version = "0.1.2"
+
+[script]
+dependencies = [ "MLFeedRaceData", "MLHook" ]
+optional_dependencies = [ "ghosts-pp", "ChampionMedals", "WarriorMedals" ]
+

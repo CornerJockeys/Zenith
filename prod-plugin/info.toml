@@ -1,0 +1,9 @@
+[meta]
+name = "MLE TM PROD"
+author = "Corners"
+category = "Race"
+version = "0.1.8"
+
+[script]
+#__DEFINES__
+optional_dependencies = [ "MLFeedRaceData", "MLHook", "NadeoServices" ]

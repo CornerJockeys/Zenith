@@ -1,0 +1,54 @@
+{
+  "name": "mle-tm-scrim-bot",
+  "version": "1.0.0",
+  "description": "Discord bot for managing MLE Trackmania scrim queues",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "npm run build && node --watch dist/index.js",
+    "dev:tsx": "tsx watch src/index.ts",
+    "dev:clean": "rm -rf dist && npm run dev",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "deploy-commands": "npm run build && node dist/scripts/deploy-commands.js",
+    "validate:integration": "tsx src/scripts/validate-integration.ts",
+    "test": "vitest --config vitest.config.ts",
+    "test:ci": "vitest run --config vitest.config.ts",
+    "test:integration": "vitest --config vitest.integration.config.ts",
+    "test:integration:ci": "vitest run --config vitest.integration.config.ts",
+    "lint": "eslint src --ext .ts",
+    "format": "prettier --write \"src/**/*.ts\"",
+    "db:migrate": "node dist/db/migrate.js",
+    "db:local": "node scripts/local-db.mjs"
+  },
+  "keywords": [
+    "discord",
+    "bot",
+    "trackmania",
+    "queue",
+    "matchmaking"
+  ],
+  "author": "",
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "discord.js": "^14.14.1",
+    "dotenv": "^16.4.1",
+    "pg": "^8.11.3",
+    "sharp": "^0.35.4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@electric-sql/pglite-socket": "^0.2.11",
+    "@types/node": "^20.11.16",
+    "@types/pg": "^8.11.0",
+    "@typescript-eslint/eslint-plugin": "^6.21.0",
+    "@typescript-eslint/parser": "^6.21.0",
+    "eslint": "^8.56.0",
+    "prettier": "^3.2.5",
+    "tsx": "^4.7.1",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
