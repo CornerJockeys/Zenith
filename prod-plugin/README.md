@@ -63,25 +63,25 @@ PROD uses Trackmania's local `OverlayHideChat` UI state. It captures the origina
 
 ## Theme / asset overrides
 
-PROD creates a user-editable plugin-storage `Overlay/` directory.
+PROD creates a user-editable plugin-storage `Overlay/` directory. MLE presentation assets are namespaced under `MLE/` so sibling league configurations can be added later.
 
-- `Overlay/theme.json` supports validated team-color overrides.
-- `Overlay/teams/<Team>.png` overrides a bundled franchise logo.
+- `Overlay/themes/MLE/theme.json` supports validated MLE team-color overrides.
+- `Overlay/teams/MLE/<Team>.png` overrides a bundled MLE franchise logo.
+- `Overlay/branding/MLE/MLETM.png` overrides the bundled MLE league logo.
 - Missing/invalid overrides fall back to official bundled defaults.
 - The test panel exposes `Open Overlay folder` and `Reload theme/assets` controls.
 
-Bundled official logo paths are:
+Bundled official MLE logo paths are:
 
-- `assets/teams/Dodgers.png`
-- `assets/teams/Flames.png`
-- `assets/teams/Hive.png`
-- `assets/teams/Hurricanes.png`
-- `assets/teams/Jets.png`
-- `assets/teams/Sabres.png`
-- `assets/teams/Spectre.png`
-- `assets/teams/Wizards.png`
-
-The PNG files themselves still need to be committed to those paths; the loader and fallback contract are already implemented.
+- `assets/branding/MLE/MLETM.png`
+- `assets/teams/MLE/Dodgers.png`
+- `assets/teams/MLE/Flames.png`
+- `assets/teams/MLE/Hive.png`
+- `assets/teams/MLE/Hurricanes.png`
+- `assets/teams/MLE/Jets.png`
+- `assets/teams/MLE/Sabres.png`
+- `assets/teams/MLE/Spectre.png`
+- `assets/teams/MLE/Wizards.png`
 
 ## Live MLFeed mode
 
@@ -102,7 +102,7 @@ Until the MLE API resolves franchise sides automatically, `Team A = Trackmania B
 
 - `src/Main.as` — lifecycle, interface render, operator menu and hotkeys.
 - `src/Core/ProdState.as` — shared runtime initialization.
-- `src/Core/TeamTheme.as` — official franchise/division palette and logo paths.
+- `src/Core/TeamTheme.as` — current MLE franchise/division palette and namespaced logo paths.
 - `src/Core/OverlayTheme.as` — external theme/logo override loader.
 - `src/Core/LayoutState.as` — persistent Setup/Live widget layout.
 - `src/Core/MatchState.as` — current/manual match presentation state.

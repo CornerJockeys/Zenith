@@ -142,9 +142,10 @@ namespace ProdTestControls {
             UI::SameLine();
             if (UI::Button("Reload theme/assets safely")) AssetReloadGuard::Request();
             UI::Text("Folder: " + OverlayTheme::StorageRoot());
-            UI::Text("Team logos: Overlay/teams/<Team>.png");
-            UI::Text("MLE logo: Overlay/branding/MLETM.png");
-            UI::Text("Theme: " + OverlayTheme::Status);
+            UI::Text("Team logos: Overlay/teams/MLE/<Team>.png");
+            UI::Text("MLE logo: Overlay/branding/MLE/MLETM.png");
+            UI::Text("Theme: Overlay/themes/MLE/theme.json");
+            UI::Text("Theme status: " + OverlayTheme::Status);
             UI::Text("Branding: " + BrandingLogo::Source);
 
             UI::Separator();

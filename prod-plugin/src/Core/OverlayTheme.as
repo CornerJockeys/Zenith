@@ -14,16 +14,20 @@ class TeamLogoAsset {
 
 namespace OverlayTheme {
     const string StorageRootName = "Overlay";
-    const string TeamFolderName = "Overlay/teams";
-    const string ThemeFileName = "Overlay/theme.json";
-    const string ReadmeFileName = "Overlay/README.txt";
+    const string LeagueFolderName = "Overlay/MLE";
+    const string TeamFolderName = "Overlay/teams/MLE";
+    const string ThemeFolderName = "Overlay/themes/MLE";
+    const string ThemeFileName = "Overlay/themes/MLE/theme.json";
+    const string ReadmeFileName = "Overlay/MLE/README.txt";
 
     dictionary Logos;
     string Status = "Not initialized";
     bool LastReloadOk = false;
 
     string StorageRoot() { return IO::FromStorageFolder(StorageRootName); }
+    string LeagueFolder() { return IO::FromStorageFolder(LeagueFolderName); }
     string TeamFolder() { return IO::FromStorageFolder(TeamFolderName); }
+    string ThemeFolder() { return IO::FromStorageFolder(ThemeFolderName); }
     string ThemeFile() { return IO::FromStorageFolder(ThemeFileName); }
     string ReadmeFile() { return IO::FromStorageFolder(ReadmeFileName); }
 
@@ -95,15 +99,17 @@ namespace OverlayTheme {
     string DefaultReadme() {
         return "MLE TM PROD - Overlay Overrides\n"
             + "================================\n\n"
-            + "This folder is intentionally user-editable for authorized production workflows.\n\n"
-            + "teams/\n"
+            + "MLE presentation overrides are namespaced so other leagues can use sibling folders later.\n\n"
+            + "teams/MLE/\n"
             + "  Drop a PNG named exactly Dodgers.png, Hive.png, Hurricanes.png, Jets.png,\n"
             + "  Flames.png, Sabres.png, Spectre.png, or Wizards.png to override that team's\n"
-            + "  bundled logo. Transparent PNGs are recommended.\n\n"
-            + "theme.json\n"
-            + "  Optional team-color overrides. Invalid/missing values fall back to bundled\n"
+            + "  bundled MLE logo. Transparent PNGs are recommended.\n\n"
+            + "branding/MLE/MLETM.png\n"
+            + "  Optional MLE league-logo override.\n\n"
+            + "themes/MLE/theme.json\n"
+            + "  Optional MLE team-color overrides. Invalid/missing values fall back to bundled\n"
             + "  MLE defaults. Reload from the PROD control panel after editing.\n\n"
-            + "The plugin is designed to fail safe: removing this folder restores bundled assets.\n";
+            + "The plugin is designed to fail safe: removing these overrides restores bundled assets.\n";
     }
 
     void WriteTextFileIfMissing(const string &in path, const string &in contents) {
@@ -118,15 +124,20 @@ namespace OverlayTheme {
         string root = StorageRoot();
         if (!IO::FolderExists(root)) IO::CreateFolder(root, true);
 
+        string league = LeagueFolder();
+        if (!IO::FolderExists(league)) IO::CreateFolder(league, true);
+
         string teams = TeamFolder();
         if (!IO::FolderExists(teams)) IO::CreateFolder(teams, true);
+
+        string themes = ThemeFolder();
+        if (!IO::FolderExists(themes)) IO::CreateFolder(themes, true);
 
         WriteTextFileIfMissing(ThemeFile(), DefaultThemeJson());
         WriteTextFileIfMissing(ReadmeFile(), DefaultReadme());
     }
 
     void ResetThemeColorsToBundled() {
-        // Rebuild the palette rather than trying to remember prior overrides.
         TeamThemes::Initialize();
         MatchState::SyncFromSettings();
     }
@@ -205,7 +216,7 @@ namespace OverlayTheme {
 
         @asset = TeamLogoAsset(key);
         auto team = TeamThemes::Get(key);
-        string overridePath = IO::FromStorageFolder("Overlay/teams/" + team.overrideLogoFile);
+        string overridePath = IO::FromStorageFolder(TeamFolderName + "/" + team.overrideLogoFile);
 
         if (S_EnableLocalThemeOverrides && IO::FileExists(overridePath)) {
             @asset.texture = TryLoadTexture(overridePath, key);
@@ -215,8 +226,6 @@ namespace OverlayTheme {
             }
         }
 
-        // Packaged plugin assets live in Openplanet's virtual plugin filesystem, so do
-        // not test them with IO::FileExists. Attempt the load directly and fail safe.
         if (asset.texture is null && team.bundledLogoPath.Length > 0) {
             @asset.texture = TryLoadTexture(team.bundledLogoPath, key);
             if (asset.texture !is null) asset.sourcePath = team.bundledLogoPath;

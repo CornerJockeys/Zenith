@@ -4,7 +4,7 @@ namespace BrandingLogo {
     string Source = "Not loaded";
 
     void EnsureExternalFolder() {
-        string folder = IO::FromStorageFolder("Overlay/branding");
+        string folder = IO::FromStorageFolder("Overlay/branding/MLE");
         if (!IO::FolderExists(folder)) IO::CreateFolder(folder, true);
     }
 
@@ -13,11 +13,11 @@ namespace BrandingLogo {
         @LogoTexture = null;
         Source = "Fallback text";
 
-        string overridePath = IO::FromStorageFolder("Overlay/branding/MLETM.png");
+        string overridePath = IO::FromStorageFolder("Overlay/branding/MLE/MLETM.png");
         if (S_EnableLocalThemeOverrides && IO::FileExists(overridePath)) {
             try {
                 @LogoTexture = UI::LoadTexture(overridePath);
-                Source = "External Overlay/branding/MLETM.png";
+                Source = "External Overlay/branding/MLE/MLETM.png";
                 return;
             } catch {
                 warn("MLE TM PROD branding override failed: " + getExceptionInfo());
@@ -25,10 +25,9 @@ namespace BrandingLogo {
         }
 
         try {
-            @LogoTexture = UI::LoadTexture("assets/branding/MLETM.png");
-            Source = "Bundled assets/branding/MLETM.png";
+            @LogoTexture = UI::LoadTexture("assets/branding/MLE/MLETM.png");
+            Source = "Bundled assets/branding/MLE/MLETM.png";
         } catch {
-            // Branding remains usable before the binary asset is added to the repo.
             @LogoTexture = null;
         }
     }

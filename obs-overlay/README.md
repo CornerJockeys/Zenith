@@ -54,9 +54,9 @@ The production renderer intentionally assumes a 1080p broadcast canvas. OBS can 
 
 ## Assets
 
-The prototype temporarily points at the existing low-resolution logos in `../prod-plugin/assets/teams/` so the layout can be tested immediately.
+The prototype temporarily points at the bundled MLE logos in `../prod-plugin/assets/teams/MLE/` so the layout can be tested immediately.
 
-Before production use, place the new high-resolution team logos and team-name/wordmark PNGs under `obs-overlay/assets/` and update the paths in `js/state.js`.
+Before production use, place new high-resolution league-specific team logos and team-name/wordmark PNGs under league namespaces in `obs-overlay/assets/` and update the paths in `js/state.js`.
 
 Wordmarks are optional. When a team's `wordmark` path is blank or fails to load, the overlay falls back to clean HTML text with **no shadow effect**.
 
@@ -65,16 +65,18 @@ Suggested structure:
 ```text
 obs-overlay/assets/
 ├── teams/
-│   ├── Dodgers.png
-│   ├── Flames.png
-│   └── ...
+│   └── MLE/
+│       ├── Dodgers.png
+│       ├── Flames.png
+│       └── ...
 └── wordmarks/
-    ├── Dodgers.png
-    ├── Flames.png
-    └── ...
+    └── MLE/
+        ├── Dodgers.png
+        ├── Flames.png
+        └── ...
 ```
 
-Use transparent PNGs with enough source resolution for a 1920x1080 broadcast.
+Additional leagues can use sibling folders alongside `MLE/`. Use transparent PNGs with enough source resolution for a 1920x1080 broadcast.
 
 ## Color modes
 

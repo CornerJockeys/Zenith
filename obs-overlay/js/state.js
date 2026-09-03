@@ -1,12 +1,12 @@
 window.MLETM_TEAMS = Object.freeze({
-  DODGERS:    { name: 'DODGERS',    tag: 'DOD',  primary: '#041e42', secondary: '#e7e9ea', accent: '#666666', logo: '../prod-plugin/assets/teams/Dodgers.png',    wordmark: '' },
-  HIVE:       { name: 'HIVE',       tag: 'HIVE', primary: '#ffa000', secondary: '#111111', accent: '#ff5959', logo: '../prod-plugin/assets/teams/Hive.png',       wordmark: '' },
-  HURRICANES: { name: 'HURRICANES', tag: 'HUR',  primary: '#005030', secondary: '#f47321', accent: '#006600', logo: '../prod-plugin/assets/teams/Hurricanes.png', wordmark: '' },
-  JETS:       { name: 'JETS',       tag: 'JETS', primary: '#0a2b58', secondary: '#c7102e', accent: '#ff002a', logo: '../prod-plugin/assets/teams/Jets.png',       wordmark: '' },
-  FLAMES:     { name: 'FLAMES',     tag: 'FLUM', primary: '#c92a06', secondary: '#f6c432', accent: '#b22c00', logo: '../prod-plugin/assets/teams/Flames.png',     wordmark: '' },
-  SABRES:     { name: 'SABRES',     tag: 'SAB',  primary: '#f36a22', secondary: '#111111', accent: '#ff8259', logo: '../prod-plugin/assets/teams/Sabres.png',     wordmark: '' },
-  SPECTRE:    { name: 'SPECTRE',    tag: 'SPE',  primary: '#58427c', secondary: '#4dcf74', accent: '#00ff66', logo: '../prod-plugin/assets/teams/Spectre.png',    wordmark: '' },
-  WIZARDS:    { name: 'WIZARDS',    tag: 'WIZ',  primary: '#0066b2', secondary: '#fdb927', accent: '#0061ff', logo: '../prod-plugin/assets/teams/Wizards.png',    wordmark: '' },
+  DODGERS:    { name: 'DODGERS',    tag: 'DOD',  primary: '#041e42', secondary: '#e7e9ea', accent: '#666666', logo: '../prod-plugin/assets/teams/MLE/Dodgers.png',    wordmark: '' },
+  HIVE:       { name: 'HIVE',       tag: 'HIVE', primary: '#ffa000', secondary: '#111111', accent: '#ff5959', logo: '../prod-plugin/assets/teams/MLE/Hive.png',       wordmark: '' },
+  HURRICANES: { name: 'HURRICANES', tag: 'HUR',  primary: '#005030', secondary: '#f47321', accent: '#006600', logo: '../prod-plugin/assets/teams/MLE/Hurricanes.png', wordmark: '' },
+  JETS:       { name: 'JETS',       tag: 'JETS', primary: '#0a2b58', secondary: '#c7102e', accent: '#ff002a', logo: '../prod-plugin/assets/teams/MLE/Jets.png',       wordmark: '' },
+  FLAMES:     { name: 'FLAMES',     tag: 'FLUM', primary: '#c92a06', secondary: '#f6c432', accent: '#b22c00', logo: '../prod-plugin/assets/teams/MLE/Flames.png',     wordmark: '' },
+  SABRES:     { name: 'SABRES',     tag: 'SAB',  primary: '#f36a22', secondary: '#111111', accent: '#ff8259', logo: '../prod-plugin/assets/teams/MLE/Sabres.png',     wordmark: '' },
+  SPECTRE:    { name: 'SPECTRE',    tag: 'SPE',  primary: '#58427c', secondary: '#4dcf74', accent: '#00ff66', logo: '../prod-plugin/assets/teams/MLE/Spectre.png',    wordmark: '' },
+  WIZARDS:    { name: 'WIZARDS',    tag: 'WIZ',  primary: '#0066b2', secondary: '#fdb927', accent: '#0061ff', logo: '../prod-plugin/assets/teams/MLE/Wizards.png',    wordmark: '' },
 });
 
 window.MLETM_DIVISIONS = Object.freeze({
@@ -16,7 +16,7 @@ window.MLETM_DIVISIONS = Object.freeze({
 });
 
 window.MLETM_DEMO_STATE = {
-  colorMode: 'team', // team | redBlue
+  colorMode: 'team',
   visibility: { banner: true, ranking: true, records: true },
   layout: {
     banner: { x: 360, y: 28 },

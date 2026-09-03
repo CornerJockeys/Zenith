@@ -8,19 +8,24 @@ Expected runtime structure:
 
 ```text
 Overlay/
-├── theme.json
-├── README.txt
+├── MLE/
+│   └── README.txt
+├── themes/
+│   └── MLE/
+│       └── theme.json
 ├── teams/
-│   ├── Dodgers.png
-│   ├── Flames.png
-│   ├── Hive.png
-│   ├── Hurricanes.png
-│   ├── Jets.png
-│   ├── Sabres.png
-│   ├── Spectre.png
-│   └── Wizards.png
+│   └── MLE/
+│       ├── Dodgers.png
+│       ├── Flames.png
+│       ├── Hive.png
+│       ├── Hurricanes.png
+│       ├── Jets.png
+│       ├── Sabres.png
+│       ├── Spectre.png
+│       └── Wizards.png
 └── branding/
-    └── MLETM.png
+    └── MLE/
+        └── MLETM.png
 ```
 
-Missing or invalid override assets fall back to bundled PROD assets. Use the plugin's safe reload control after editing files.
+MLE assets are intentionally namespaced under `MLE/` so other league implementations can use sibling folders later. Missing or invalid override assets fall back to bundled PROD assets. Use the plugin's safe reload control after editing files.

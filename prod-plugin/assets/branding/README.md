@@ -1,3 +1,7 @@
-Place the bundled official MLE TM logo here as `MLETM.png`.
+# League Branding Assets
 
-PROD will use this as the offline fallback. Authorized production staff can override it at runtime with `Overlay/branding/MLETM.png` without rebuilding the plugin.
+Branding assets are namespaced by league so multiple league implementations can coexist under the same parent folder.
+
+- `MLE/` — MLE-specific league branding.
+
+Add future leagues as sibling folders rather than placing league-specific files directly in `branding/`.

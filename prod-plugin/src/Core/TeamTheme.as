@@ -81,14 +81,14 @@ namespace TeamThemes {
 
         // Official MLE TM franchise palette and club tags. Club tags mirror the same
         // authoritative mapping consumed by the OPS plugin/backend.
-        Add(TeamTheme("DODGERS",    "DOD",  0x041e42, 0xe7e9ea, 0xbfbfbf, 0x000666, 0x000666, 0x666666, "assets/teams/Dodgers.png",    "Dodgers.png"));
-        Add(TeamTheme("HIVE",       "HIVE", 0xffa000, 0x111111, 0x3f3f3f, 0xff9f00, 0x262626, 0xff5959, "assets/teams/Hive.png",       "Hive.png"));
-        Add(TeamTheme("HURRICANES", "HUR",  0x005030, 0xf47321, 0xff6532, 0x006628, 0xbfbfbf, 0x006600, "assets/teams/Hurricanes.png", "Hurricanes.png"));
-        Add(TeamTheme("JETS",       "JETS", 0x0a2b58, 0xc7102e, 0xff002a, 0x002766, 0xffffff, 0xff002a, "assets/teams/Jets.png",       "Jets.png"));
-        Add(TeamTheme("FLAMES",     "FLUM", 0xc92a06, 0xf6c432, 0xffb232, 0xb22c00, 0xbfbfbf, 0xb22c00, "assets/teams/Flames.png",     "Flames.png"));
-        Add(TeamTheme("SABRES",     "SAB",  0xf36a22, 0x111111, 0x3f3f3f, 0xff6532, 0xff3f00, 0xff8259, "assets/teams/Sabres.png",     "Sabres.png"));
-        Add(TeamTheme("SPECTRE",    "SPE",  0x58427c, 0x4dcf74, 0x00ff66, 0xd632ff, 0xffffff, 0x00ff66, "assets/teams/Spectre.png",    "Spectre.png"));
-        Add(TeamTheme("WIZARDS",    "WIZ",  0x0066b2, 0xfdb927, 0xff9f00, 0x0044b2, 0x666666, 0x0061ff, "assets/teams/Wizards.png",    "Wizards.png"));
+        Add(TeamTheme("DODGERS",    "DOD",  0x041e42, 0xe7e9ea, 0xbfbfbf, 0x000666, 0x000666, 0x666666, "assets/teams/MLE/Dodgers.png",    "Dodgers.png"));
+        Add(TeamTheme("HIVE",       "HIVE", 0xffa000, 0x111111, 0x3f3f3f, 0xff9f00, 0x262626, 0xff5959, "assets/teams/MLE/Hive.png",       "Hive.png"));
+        Add(TeamTheme("HURRICANES", "HUR",  0x005030, 0xf47321, 0xff6532, 0x006628, 0xbfbfbf, 0x006600, "assets/teams/MLE/Hurricanes.png", "Hurricanes.png"));
+        Add(TeamTheme("JETS",       "JETS", 0x0a2b58, 0xc7102e, 0xff002a, 0x002766, 0xffffff, 0xff002a, "assets/teams/MLE/Jets.png",       "Jets.png"));
+        Add(TeamTheme("FLAMES",     "FLUM", 0xc92a06, 0xf6c432, 0xffb232, 0xb22c00, 0xbfbfbf, 0xb22c00, "assets/teams/MLE/Flames.png",     "Flames.png"));
+        Add(TeamTheme("SABRES",     "SAB",  0xf36a22, 0x111111, 0x3f3f3f, 0xff6532, 0xff3f00, 0xff8259, "assets/teams/MLE/Sabres.png",     "Sabres.png"));
+        Add(TeamTheme("SPECTRE",    "SPE",  0x58427c, 0x4dcf74, 0x00ff66, 0xd632ff, 0xffffff, 0x00ff66, "assets/teams/MLE/Spectre.png",    "Spectre.png"));
+        Add(TeamTheme("WIZARDS",    "WIZ",  0x0066b2, 0xfdb927, 0xff9f00, 0x0044b2, 0x666666, 0x0061ff, "assets/teams/MLE/Wizards.png",    "Wizards.png"));
 
         trace("MLE TM PROD team theme directory initialized: " + Teams.GetKeys().Length + " teams.");
     }
