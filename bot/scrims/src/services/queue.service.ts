@@ -1,4 +1,4 @@
-import { QueueEntry, QueueState, League, Player, Scrim, Map } from '../types.js';
+import type { QueueEntry, QueueState, League, ScrimLeague, Player, Scrim, Map } from '../types.js';
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
 import { playerService } from './player.service.js';
@@ -7,10 +7,11 @@ import { banService } from './ban.service.js';
 import { mapService } from './map.service.js';
 import { scrimService } from './scrim.service.js';
 import { casualScrimService } from './casual-scrim.service.js';
+import { leagueConfigService } from './league-config.service.js';
 import { EventEmitter } from 'events';
 
 export type QueueMode = 'DIVISIONAL' | 'CASUAL';
-type QueueKey = League | 'Casual';
+export type QueueKey = ScrimLeague;
 
 export interface QueuePopEvent {
   scrim: Scrim;
@@ -28,7 +29,8 @@ export interface QueueScrimCancelResult {
 
 /**
  * In-memory queue management service.
- * Divisional queues remain league-scoped; Casual is one mixed-division queue.
+ * Divisional queues are derived from league configuration. A configured Casual
+ * queue remains one mixed-division queue.
  */
 export class QueueService extends EventEmitter {
   private queues: QueueState = {};
@@ -39,11 +41,23 @@ export class QueueService extends EventEmitter {
   }
 
   private initializeQueues(): void {
-    const queueKeys: QueueKey[] = ['Academy', 'Champion', 'Master', 'Casual'];
+    const queueKeys = leagueConfigService.getQueueKeys();
     for (const queueKey of queueKeys) {
       this.queues[queueKey] = [];
     }
-    logger.info('Queue service initialized', { queueKeys });
+    logger.info('Queue service initialized', {
+      queueKeys,
+      queueSize: leagueConfigService.getQueueSize(),
+      mapsPerScrim: leagueConfigService.getMapsPerScrim(),
+    });
+  }
+
+  getQueueKeys(): QueueKey[] {
+    return leagueConfigService.getQueueKeys();
+  }
+
+  getQueueSize(): number {
+    return leagueConfigService.getQueueSize();
   }
 
   async joinQueue(
@@ -56,6 +70,13 @@ export class QueueService extends EventEmitter {
     position?: number;
   }> {
     try {
+      if (mode === 'CASUAL' && !leagueConfigService.isCasualEnabled()) {
+        return {
+          success: false,
+          message: 'The Casual queue is not enabled for this league.',
+        };
+      }
+
       const resolution = await playerResolverService.resolvePlayer(discordId, _username);
       const player = resolution?.player;
 
@@ -63,7 +84,7 @@ export class QueueService extends EventEmitter {
         return {
           success: false,
           message:
-            'I could not resolve your Trackmania league profile. Make sure your Discord ID is linked in MLE or Sprocket.',
+            'I could not resolve your Trackmania league profile. Make sure your Discord account is linked to the configured league identity source.',
         };
       }
 
@@ -93,8 +114,20 @@ export class QueueService extends EventEmitter {
         }
       }
 
-      const queueKey: QueueKey = mode === 'CASUAL' ? 'Casual' : player.league;
+      if (!leagueConfigService.isConfiguredLeague(player.league)) {
+        return {
+          success: false,
+          message: `Your league (${player.league}) does not have a configured divisional queue.`,
+        };
+      }
+
+      const queueKey: QueueKey =
+        mode === 'CASUAL' ? leagueConfigService.getCasualQueueKey() : player.league;
       const queue = this.queues[queueKey];
+      if (!queue) {
+        throw new Error(`Queue ${queueKey} was not initialized from league configuration`);
+      }
+
       const entry: QueueEntry = {
         playerId: player.id,
         discordId: player.discord_id,
@@ -110,13 +143,14 @@ export class QueueService extends EventEmitter {
         queueSize: queue.length,
       });
 
-      if (queue.length >= 4) {
+      const queueSize = this.getQueueSize();
+      if (queue.length >= queueSize) {
         await this.popQueue(queueKey);
       }
 
       return {
         success: true,
-        message: `You joined the ${queueKey} queue! (${queue.length}/4)`,
+        message: `You joined the ${queueKey} queue! (${queue.length}/${queueSize})`,
         position: queue.length,
       };
     } catch (error) {
@@ -156,6 +190,18 @@ export class QueueService extends EventEmitter {
         message: 'An error occurred while leaving the queue.',
       };
     }
+  }
+
+  private queueKeyForScrim(scrim: Scrim): QueueKey {
+    if (scrim.match_type === 'CASUAL') {
+      return leagueConfigService.getCasualQueueKey();
+    }
+
+    if (!leagueConfigService.isConfiguredLeague(scrim.league)) {
+      throw new Error(`Scrim ${scrim.scrim_uid} has unconfigured league ${scrim.league}`);
+    }
+
+    return scrim.league;
   }
 
   async cancelQueueScrim(scrimId: number): Promise<QueueScrimCancelResult> {
@@ -209,7 +255,7 @@ export class QueueService extends EventEmitter {
           : scrimPlayers.map((scrimPlayer) => scrimPlayer.player_id);
 
       await scrimService.cancelScrim(scrimId);
-      const queueKey: QueueKey = scrim.match_type === 'CASUAL' ? 'Casual' : (scrim.league as League);
+      const queueKey = this.queueKeyForScrim(scrim);
       const restoredPlayers = await this.restorePlayersToQueue(playerIdsToRestore, queueKey);
 
       logger.info('Admin cancelled queue scrim', {
@@ -238,13 +284,10 @@ export class QueueService extends EventEmitter {
     }
   }
 
-  getQueueStatus(): Record<QueueKey, number> {
-    return {
-      Academy: this.queues.Academy?.length || 0,
-      Champion: this.queues.Champion?.length || 0,
-      Master: this.queues.Master?.length || 0,
-      Casual: this.queues.Casual?.length || 0,
-    };
+  getQueueStatus(): Record<string, number> {
+    return Object.fromEntries(
+      this.getQueueKeys().map((queueKey) => [queueKey, this.queues[queueKey]?.length || 0]),
+    );
   }
 
   getLeagueQueue(queueKey: QueueKey): QueueEntry[] {
@@ -260,10 +303,13 @@ export class QueueService extends EventEmitter {
     for (const [queueKey, entries] of Object.entries(this.queues)) {
       const index = entries.findIndex((entry) => entry.discordId === discordId);
       if (index !== -1) {
+        const typedQueueKey = queueKey as QueueKey;
         return {
           inQueue: true,
-          queue: queueKey as QueueKey,
-          ...(queueKey === 'Casual' ? {} : { league: queueKey as League }),
+          queue: typedQueueKey,
+          ...(leagueConfigService.isCasualQueue(queueKey)
+            ? {}
+            : { league: typedQueueKey as League }),
           position: index + 1,
         };
       }
@@ -273,23 +319,27 @@ export class QueueService extends EventEmitter {
 
   private async popQueue(queueKey: QueueKey): Promise<void> {
     const queue = this.queues[queueKey];
-    if (queue.length < 4) {
-      logger.warn('Attempted to pop queue with less than 4 players', {
+    const queueSize = this.getQueueSize();
+    if (!queue || queue.length < queueSize) {
+      logger.warn('Attempted to pop queue without enough players', {
         queueKey,
-        queueSize: queue.length,
+        queueSize: queue?.length || 0,
+        requiredPlayers: queueSize,
       });
       return;
     }
 
-    const queuedPlayers = queue.splice(0, 4);
+    const queuedPlayers = queue.splice(0, queueSize);
     try {
       const playerIds = queuedPlayers.map((player) => player.playerId);
       const players = await playerService.getByIds(playerIds);
-      const maps = await mapService.selectMapsForScrim(playerIds, 3);
-      const scrim =
-        queueKey === 'Casual'
-          ? await casualScrimService.create(playerIds, maps)
-          : await scrimService.createScrim(queueKey, playerIds, maps);
+      const maps = await mapService.selectMapsForScrim(
+        playerIds,
+        leagueConfigService.getMapsPerScrim(),
+      );
+      const scrim = leagueConfigService.isCasualQueue(queueKey)
+        ? await casualScrimService.create(playerIds, maps)
+        : await scrimService.createScrim(queueKey as League, playerIds, maps);
 
       logger.info('Queue popped', {
         queueKey,
@@ -309,8 +359,8 @@ export class QueueService extends EventEmitter {
 
       this.startCheckInTimeout(scrim.id);
     } catch (error) {
-      // Put the exact four players back at the front in their original order.
-      this.queues[queueKey] = [...queuedPlayers, ...this.queues[queueKey]];
+      // Put the exact popped players back at the front in their original order.
+      this.queues[queueKey] = [...queuedPlayers, ...(this.queues[queueKey] || [])];
       logger.error('Error popping queue; players restored', { queueKey, error });
     }
   }
@@ -344,7 +394,7 @@ export class QueueService extends EventEmitter {
           .filter((scrimPlayer) => scrimPlayer.checked_in)
           .map((scrimPlayer) => scrimPlayer.player_id);
 
-        const queueKey: QueueKey = scrim.match_type === 'CASUAL' ? 'Casual' : (scrim.league as League);
+        const queueKey = this.queueKeyForScrim(scrim);
         if (checkedInPlayers.length > 0) {
           await this.restorePlayersToQueue(checkedInPlayers, queueKey);
         }
@@ -362,6 +412,10 @@ export class QueueService extends EventEmitter {
 
   private async returnPlayerToQueue(player: Player, queueKey: QueueKey): Promise<void> {
     const queue = this.queues[queueKey];
+    if (!queue) {
+      throw new Error(`Queue ${queueKey} is not configured`);
+    }
+
     const entry: QueueEntry = {
       playerId: player.id,
       discordId: player.discord_id,
@@ -392,7 +446,7 @@ export class QueueService extends EventEmitter {
   }
 
   clearLeagueQueue(queueKey: QueueKey): number {
-    const queue = this.queues[queueKey];
+    const queue = this.queues[queueKey] || [];
     const count = queue.length;
     this.queues[queueKey] = [];
     logger.info('Queue cleared', { queueKey, removedPlayers: count });
@@ -401,8 +455,8 @@ export class QueueService extends EventEmitter {
 
   clearAllQueues(): number {
     let totalCleared = 0;
-    for (const queueKey of Object.keys(this.queues)) {
-      totalCleared += this.clearLeagueQueue(queueKey as QueueKey);
+    for (const queueKey of this.getQueueKeys()) {
+      totalCleared += this.clearLeagueQueue(queueKey);
     }
     return totalCleared;
   }
