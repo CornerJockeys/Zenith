@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS players (
   id SERIAL PRIMARY KEY,
   discord_id VARCHAR(20) UNIQUE NOT NULL,
   discord_username VARCHAR(255) NOT NULL,
-  league VARCHAR(50) NOT NULL CHECK (league IN ('Academy', 'Champion', 'Master')),
+  league VARCHAR(50) NOT NULL,
   sprocket_player_id INTEGER UNIQUE,
   member_id INTEGER,
   platform_account_ids VARCHAR[] DEFAULT ARRAY[]::VARCHAR[],
@@ -66,7 +66,7 @@ CREATE INDEX idx_map_play_history_played_at ON map_play_history(played_at);
 CREATE TABLE IF NOT EXISTS scrims (
   id SERIAL PRIMARY KEY,
   scrim_uid VARCHAR(36) UNIQUE NOT NULL,
-  league VARCHAR(50) NOT NULL CHECK (league IN ('Academy', 'Champion', 'Master')),
+  league VARCHAR(50) NOT NULL,
   status VARCHAR(20) NOT NULL CHECK (status IN ('checking_in', 'active', 'completed', 'cancelled')),
   sprocket_match_parent_id INTEGER UNIQUE,
   sprocket_match_id INTEGER UNIQUE,
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS scrim_results (
   id SERIAL PRIMARY KEY,
   scrim_id INTEGER REFERENCES scrims(id) ON DELETE CASCADE,
   player_id INTEGER REFERENCES players(id) ON DELETE CASCADE,
-  final_position INTEGER NOT NULL CHECK (final_position BETWEEN 1 AND 4),
+  final_position INTEGER NOT NULL CHECK (final_position >= 1),
   total_time INTEGER, -- milliseconds
   replay_file_url VARCHAR(512),
   submitted_at TIMESTAMP DEFAULT NOW()
