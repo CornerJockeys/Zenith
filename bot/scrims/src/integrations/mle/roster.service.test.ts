@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   mockGetSkillGroupIdForLeague: vi.fn(),
 }));
 
-vi.mock('../db/index.js', () => ({
+vi.mock('../../db/index.js', () => ({
   db: {
     query: mocks.mockQuery,
     getClient: mocks.mockGetClient,
@@ -21,7 +21,7 @@ vi.mock('./sprocket.service.js', () => ({
   },
 }));
 
-vi.mock('../utils/logger.js', () => ({
+vi.mock('../../utils/logger.js', () => ({
   logger: {
     info: vi.fn(),
     warn: vi.fn(),

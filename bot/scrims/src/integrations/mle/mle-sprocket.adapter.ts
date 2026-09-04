@@ -1,10 +1,10 @@
 import type { League } from '../../types.js';
 import { tableName } from '../../db/index.js';
-import { fixtureService } from '../../services/fixture.service.js';
+import { fixtureService } from './fixture.service.js';
 import {
   sprocketService,
   type SprocketTrackmaniaProfile,
-} from '../../services/sprocket.service.js';
+} from './sprocket.service.js';
 import type {
   LeagueIntegrationAdapter,
   LeagueIntegrationDbClient,

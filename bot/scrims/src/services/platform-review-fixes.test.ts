@@ -12,7 +12,7 @@ vi.mock('../db/index.js', () => ({
   tableName: (table: string) => `trackmania.${table}`,
 }));
 
-vi.mock('./sprocket.service.js', () => ({
+vi.mock('../integrations/mle/sprocket.service.js', () => ({
   sprocketService: {
     getSkillGroupIdForLeague: mocks.mockGetSkillGroupIdForLeague,
   },
@@ -27,9 +27,9 @@ vi.mock('../utils/logger.js', () => ({
   },
 }));
 
-import { FixtureService } from './fixture.service.js';
-import { IdentityBackfillService } from './identity-backfill.service.js';
-import { MatchAuditService } from './match-audit.service.js';
+import { FixtureService } from '../integrations/mle/fixture.service.js';
+import { IdentityBackfillService } from '../integrations/mle/identity-backfill.service.js';
+import { MatchAuditService } from '../integrations/mle/match-audit.service.js';
 
 describe('FixtureService', () => {
   beforeEach(() => {

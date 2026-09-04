@@ -123,6 +123,19 @@ jobs:
             exit 1
           fi
 
+      - name: Reject Sprocket SQL in generic service implementations
+        run: |
+          if grep -R -n -E \
+            '(FROM|JOIN|INSERT INTO|UPDATE|DELETE FROM)[[:space:]]+sprocket\.' \
+            bot/scrims/src/services \
+            --include='*.ts' \
+            --exclude='*.test.ts'; then
+            echo "MLE Sprocket SQL leaked into the generic services namespace."
+            echo "Provider SQL belongs under bot/scrims/src/integrations/mle/."
+            echo "Deprecated service re-export shims are allowed, but they must contain no provider implementation."
+            exit 1
+          fi
+
       - name: Check backend API JavaScript syntax
         run: |
           node --check backend/api/src/index.js
