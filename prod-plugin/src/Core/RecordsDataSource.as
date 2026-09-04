@@ -27,7 +27,7 @@ namespace RecordsDataSource {
             uint authStarted = Time::Now;
             while (!NadeoServices::IsAuthenticated("NadeoLiveServices")) {
                 if (Time::Now - authStarted >= NadeoAuthTimeoutMs) {
-                    warn("MLE TM PROD Nadeo WR auth timed out.");
+                    warn("TM League PROD Nadeo WR auth timed out.");
                     return 0;
                 }
                 sleep(100);
@@ -43,7 +43,7 @@ namespace RecordsDataSource {
             while (!req.Finished()) yield();
 
             if (req.ResponseCode() != 200) {
-                warn("MLE TM PROD world WR lookup failed: HTTP " + tostring(req.ResponseCode()));
+                warn("TM League PROD world WR lookup failed: HTTP " + tostring(req.ResponseCode()));
                 return 0;
             }
 
@@ -56,7 +56,7 @@ namespace RecordsDataSource {
 
             return uint(tops[0]["top"][0]["score"]);
         } catch {
-            warn("MLE TM PROD world WR lookup threw: " + getExceptionInfo());
+            warn("TM League PROD world WR lookup threw: " + getExceptionInfo());
             return 0;
         }
     }
@@ -81,11 +81,11 @@ namespace RecordsDataSource {
         if (currentMapUid == mapUid && currentDivision == division && S_UseLiveRecords) {
             string sourceStatus;
             if (worldTime > 0 && divisionTime > 0) {
-                sourceStatus = "Live: Nadeo world WR + MLE " + division + " WR";
+                sourceStatus = "Live: Nadeo world WR + league " + division + " WR";
             } else if (worldTime > 0) {
-                sourceStatus = "Partial: Nadeo world WR; MLE " + division + " WR unavailable";
+                sourceStatus = "Partial: Nadeo world WR; league " + division + " WR unavailable";
             } else if (divisionTime > 0) {
-                sourceStatus = "Partial: MLE " + division + " WR; Nadeo world WR unavailable";
+                sourceStatus = "Partial: league " + division + " WR; Nadeo world WR unavailable";
             } else {
                 sourceStatus = "Live record sources unavailable";
             }

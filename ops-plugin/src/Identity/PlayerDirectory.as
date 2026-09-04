@@ -14,12 +14,12 @@ namespace PlayerDirectory {
         auto snapshot = Json::Parse(file.ReadToEnd());
 
         if (snapshot.GetType() != Json::Type::Object) {
-            error("MLE TM: players.json root is not a JSON object.");
+            error("TM League: players.json root is not a JSON object.");
             return false;
         }
 
         if (!snapshot.HasKey("schemaVersion") || !snapshot.HasKey("players")) {
-            error("MLE TM: players.json is missing schemaVersion or players.");
+            error("TM League: players.json is missing schemaVersion or players.");
             return false;
         }
 
@@ -30,7 +30,7 @@ namespace PlayerDirectory {
 
         auto playersJson = snapshot["players"];
         if (playersJson.GetType() != Json::Type::Object) {
-            error("MLE TM: players.json players value is not a JSON object.");
+            error("TM League: players.json players value is not a JSON object.");
             return false;
         }
 
@@ -42,7 +42,7 @@ namespace PlayerDirectory {
             auto playerJson = playersJson[accountId];
 
             if (playerJson.GetType() != Json::Type::Object) {
-                warn("MLE TM: skipping malformed player record for Account ID " + accountId);
+                warn("TM League: skipping malformed player record for Account ID " + accountId);
                 continue;
             }
 
@@ -68,7 +68,7 @@ namespace PlayerDirectory {
         }
 
         trace(
-            "MLE TM player snapshot loaded: "
+            "TM League player snapshot loaded: "
             + loaded
             + " player(s), "
             + Teams.Length

@@ -1,17 +1,17 @@
-# MLE TM Community Eligibility Card
+# TM League Community Eligibility Card
 
-Shared specification and assets for the MLE TM Community eligibility-card system.
+Shared specification and assets for the TM League Community eligibility-card system.
 
-This directory is intentionally outside `com-plugin/` and `bot/` so Openplanet and Discord consumers can use the same data contract and visual definitions.
+This directory is intentionally outside `com-plugin/` and `bot/` so Openplanet and Discord consumers can use the same data contract and visual definitions. League-specific labels, frames, logos, and eligibility rules should be supplied by configuration/data rather than by the shared renderer identity.
 
 ## Current scope
 
-The current card is an **eligibility card** used for player lookup/status display, especially the Discord `!player <name>` command. It is not yet the long-term collectible/career player-card system described in the S3 backlog.
+The current card is an **eligibility card** used for player lookup/status display, especially the Discord `/player` command. It is not yet the long-term collectible/career player-card system described in the current MLE Season 3 backlog.
 
 ## Consumers
 
 - `com-plugin/` — future in-game Community eligibility/profile views
-- `bot/scrims/` — Discord `!player <name>` eligibility-card generation and scrim-point integration
+- `bot/scrims/` — Discord `/player` eligibility-card generation and scrim-point integration
 
 ## Ownership
 
@@ -21,7 +21,7 @@ The current card is an **eligibility card** used for player lookup/status displa
 
 ## Scrim points
 
-`null`, missing, or zero scrim points normalize to `0`. Cards always display the value as `X/30`, and values above 30 remain uncapped.
+The current MLE rules normalize `null`, missing, or zero scrim points to `0`. Cards display the configured threshold format, currently `X/30`, and values above the threshold remain uncapped.
 
 ## Visual direction
 

@@ -3,13 +3,37 @@ name: Check Generic Internals
 on:
   push:
     paths:
+      - "README.md"
       - "obs-overlay/**"
+      - "ops-plugin/**"
       - "prod-plugin/src/**"
+      - "prod-plugin/info.toml"
+      - "prod-plugin/README.md"
+      - "prod-plugin/RECORDER.md"
+      - "prod-plugin/overlay-template/**"
+      - "bot/ops/README.md"
+      - "bot/scrims/src/**"
+      - "bot/scrims/README.md"
+      - "bot/scrims/docs/player-card-integration.md"
+      - "com-plugin/README.md"
+      - "shared/community-card/README.md"
       - ".github/workflows/check-generic-internals.yml"
   pull_request:
     paths:
+      - "README.md"
       - "obs-overlay/**"
+      - "ops-plugin/**"
       - "prod-plugin/src/**"
+      - "prod-plugin/info.toml"
+      - "prod-plugin/README.md"
+      - "prod-plugin/RECORDER.md"
+      - "prod-plugin/overlay-template/**"
+      - "bot/ops/README.md"
+      - "bot/scrims/src/**"
+      - "bot/scrims/README.md"
+      - "bot/scrims/docs/player-card-integration.md"
+      - "com-plugin/README.md"
+      - "shared/community-card/README.md"
       - ".github/workflows/check-generic-internals.yml"
 
 jobs:
@@ -22,7 +46,8 @@ jobs:
 
       - name: Reject retired OBS MLETM protocol symbols
         run: |
-          if grep -R -n -E 'MLETM_|mletm-(action|state-changed)' obs-overlay/js; then
+          if grep -R -n -E 'MLETM_|mletm-(action|state-changed)' obs-overlay/js \
+            --exclude='league-config.generated.js'; then
             echo "Retired MLETM-specific OBS protocol symbol found."
             exit 1
           fi
@@ -31,5 +56,41 @@ jobs:
         run: |
           if grep -R -n -E 'S_ShowMleLogo|S_HotkeyMleLogo|ToggleMleLogo|MleGradient(Start|End)' prod-plugin/src; then
             echo "Retired MLE-specific PROD internal symbol found."
+            exit 1
+          fi
+
+      - name: Reject retired OPS map model
+        run: |
+          if grep -R -n -E 'MLEMapInfo' ops-plugin/src; then
+            echo "Retired MLE-specific OPS map model found."
+            exit 1
+          fi
+
+      - name: Reject MLE TM as reusable product identity
+        run: |
+          paths=(
+            README.md
+            ops-plugin/info.toml
+            ops-plugin/src
+            prod-plugin/info.toml
+            prod-plugin/src
+            prod-plugin/README.md
+            prod-plugin/RECORDER.md
+            prod-plugin/overlay-template/README.md
+            obs-overlay
+            bot/ops/README.md
+            bot/scrims/src
+            bot/scrims/README.md
+            bot/scrims/docs/player-card-integration.md
+            com-plugin/README.md
+            shared/community-card/README.md
+          )
+          if grep -R -n -F \
+            --exclude='league-config.generated.js' \
+            --exclude-dir='generated' \
+            --exclude='ProdRecorder.as' \
+            'MLE TM' "${paths[@]}"; then
+            echo "Reusable product identity still contains the retired 'MLE TM' brand."
+            echo "Keep MLE references only where they describe MLE-specific data, rules, integrations, config, assets, or persisted compatibility metadata."
             exit 1
           fi

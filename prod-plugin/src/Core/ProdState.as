@@ -34,6 +34,6 @@ namespace ProdState {
         BrandingLogo::Initialize();
 
         IsInitialized = true;
-        trace("MLE TM PROD state initialized for league config " + LeagueConfig::Id + ".");
+        trace("TM League PROD state initialized for league config " + LeagueConfig::Id + ".");
     }
 }

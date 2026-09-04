@@ -5,7 +5,7 @@ namespace RuntimeState {
     array<string> TeamOptions;
 
     PlayerInfo@ LocalPlayer = null;
-    MLEMapInfo@ CurrentMap = null;
+    LeagueMapInfo@ CurrentMap = null;
     MapLeaderboard@ CurrentLeaderboard = null;
     LeaderboardRecord@ LocalRecord = null;
     uint LocalRank = 0;
@@ -27,7 +27,7 @@ namespace RuntimeState {
         }
 
         if (ApiClient::GetTeams(TeamOptions)) {
-            trace("MLE TM team filter source: backend API");
+            trace("TM League team filter source: backend API");
             return;
         }
 
@@ -35,7 +35,7 @@ namespace RuntimeState {
             TeamOptions.InsertLast(PlayerDirectory::Teams[i]);
         }
 
-        trace("MLE TM team filter source: local snapshot fallback");
+        trace("TM League team filter source: local snapshot fallback");
     }
 
     bool SetDefaultViewedDivisionFromPlayer() {
@@ -43,7 +43,7 @@ namespace RuntimeState {
 
         string playerDivision = LocalPlayer.division.ToUpper();
         if (playerDivision != "AL" && playerDivision != "CL" && playerDivision != "ML") {
-            warn("MLE TM: cannot set default leaderboard division from unsupported player division: " + playerDivision);
+            warn("TM League: cannot set default leaderboard division from unsupported player division: " + playerDivision);
             return false;
         }
 
@@ -54,7 +54,7 @@ namespace RuntimeState {
         @LocalRecord = null;
         LocalRank = 0;
 
-        trace("MLE TM default leaderboard division: " + ViewedDivision);
+        trace("TM League default leaderboard division: " + ViewedDivision);
         return true;
     }
 
@@ -90,17 +90,17 @@ namespace RuntimeState {
             if (LocalPlayer is null) {
                 @LocalPlayer = PlayerDirectory::Get(AccountId);
                 if (LocalPlayer !is null) {
-                    trace("MLE TM player identity source: local snapshot fallback");
+                    trace("TM League player identity source: local snapshot fallback");
                 }
             } else {
-                trace("MLE TM player identity source: backend API");
+                trace("TM League player identity source: backend API");
             }
 
-            trace("MLE TM local TM Account ID: " + AccountId);
+            trace("TM League local TM Account ID: " + AccountId);
             if (LocalPlayer is null) {
-                warn("MLE TM: local player is not present in the backend or local MLE player directory.");
+                warn("TM League: local player is not present in the backend or local player directory.");
             } else {
-                trace("MLE player identified: " + LocalPlayer.mleName);
+                trace("League player identified: " + LocalPlayer.mleName);
                 trace("Team: " + LocalPlayer.team);
                 trace("League: " + LocalPlayer.league);
                 trace("Division: " + LocalPlayer.division);
@@ -117,17 +117,17 @@ namespace RuntimeState {
             if (CurrentMap is null) {
                 @CurrentMap = MapDirectory::Get(MapUid);
                 if (CurrentMap !is null) {
-                    trace("MLE TM map metadata source: local snapshot fallback");
+                    trace("TM League map metadata source: local snapshot fallback");
                 }
             } else {
-                trace("MLE TM map metadata source: backend API");
+                trace("TM League map metadata source: backend API");
             }
 
-            trace("MLE TM current Map UID: " + MapUid);
+            trace("TM League current Map UID: " + MapUid);
             if (CurrentMap is null) {
-                warn("MLE TM: current map is not present in the backend or local MLE map directory.");
+                warn("TM League: current map is not present in the backend or local map directory.");
             } else {
-                trace("MLE map identified: " + CurrentMap.name);
+                trace("League map identified: " + CurrentMap.name);
                 trace("Map ID: " + CurrentMap.mapId);
                 trace("Division group(s): " + string::Join(CurrentMap.groups, ", "));
             }
@@ -169,7 +169,7 @@ namespace RuntimeState {
         @LocalRecord = null;
         LocalRank = 0;
 
-        trace("MLE TM requested leaderboard division: " + ViewedDivision);
+        trace("TM League requested leaderboard division: " + ViewedDivision);
     }
 
     void CycleViewedDivision(int direction) {
@@ -211,10 +211,10 @@ namespace RuntimeState {
             }
 
             if (resolvedLeaderboard !is null) {
-                trace("MLE TM " + division + " leaderboard source: local snapshot fallback");
+                trace("TM League " + division + " leaderboard source: local snapshot fallback");
             }
         } else {
-            trace("MLE TM " + division + " leaderboard source: backend API");
+            trace("TM League " + division + " leaderboard source: backend API");
         }
 
         if (resolvedLeaderboard is null) {
@@ -303,7 +303,7 @@ namespace RuntimeState {
 
         if (resolvedLeaderboard is null) {
             @resolvedLeaderboard = MapLeaderboard(targetDivision);
-            warn("MLE TM: no " + targetDivision + " leaderboard records are available for " + CurrentMap.name);
+            warn("TM League: no " + targetDivision + " leaderboard records are available for " + CurrentMap.name);
         }
 
         @CurrentLeaderboard = resolvedLeaderboard;
@@ -311,7 +311,7 @@ namespace RuntimeState {
         RefreshLocalLeaderboardPosition();
 
         trace(
-            "MLE leaderboard ready: "
+            "TM League leaderboard ready: "
             + CurrentMap.name
             + " ["
             + CurrentLeaderboard.division
@@ -401,7 +401,7 @@ namespace RuntimeState {
         // excludes it must never receive their provisional result.
         if (!ViewedLeaderboardIncludesLocalDivision()) {
             trace(
-                "MLE TM provisional PB skipped while viewing "
+                "TM League provisional PB skipped while viewing "
                 + ViewedDivision
                 + "; local player division is "
                 + LocalPlayer.division
@@ -465,7 +465,7 @@ namespace RuntimeState {
 
         string previousText = previousTime > 0 ? FormatRaceTime(previousTime) : "unranked";
         trace(
-            "MLE TM provisional PB applied: "
+            "TM League provisional PB applied: "
             + LocalPlayer.mleName
             + " "
             + previousText

@@ -1,6 +1,8 @@
-# MLE TM PROD Plugin
+# TM League PROD Plugin
 
-Playoff-focused production plugin for MLE Trackmania.
+Production-focused Trackmania league plugin for broadcast presentation, operator controls, recorder workflows, and access-gated advanced statistics.
+
+The current configured league is MLE, but PROD's product identity and runtime structure are intended to remain league-agnostic.
 
 ## Current focus
 
@@ -10,7 +12,7 @@ Playoff-focused production plugin for MLE Trackmania.
 
 ## League configuration
 
-MLE presentation configuration is authored once under `config/leagues/MLE/` at the repository root.
+The current MLE presentation configuration is authored once under `config/leagues/MLE/` at the repository root.
 
 PROD cannot read repository-level files after it is packaged as an Openplanet plugin, so synchronized copies are committed under:
 
@@ -34,7 +36,7 @@ At runtime:
 
 - `LeagueConfig.as` loads league identity, division metadata, branding, and presentation defaults from packaged JSON.
 - `TeamTheme.as` materializes team colors, club tags, and logo paths from `teams.json`.
-- Operator team/division cycling is driven by loaded configuration instead of hardcoded MLE lists.
+- Operator team/division cycling is driven by loaded configuration instead of hardcoded league lists.
 - The external overlay override template is generated from the loaded league configuration.
 
 ## Developer / simulation testing
@@ -45,7 +47,7 @@ The presentation shell is intentionally usable without an online room.
 - If live telemetry is unavailable, PROD stays in simulation mode instead of failing to load.
 - The actual broadcast HUD renders through `RenderInterface()`.
 - Operator/test controls render separately through the Openplanet overlay.
-- `Plugins > MLE TM PROD - Test Controls` provides an explicit way to confirm the plugin loaded from the main menu or local play.
+- `Plugins > TM League PROD - Test Controls` provides an explicit way to confirm the plugin loaded from the main menu or local play.
 - Turning on live MLFeed while no supported playground is active falls back to simulation safely.
 
 This separation is deliberate so graphics/layout/theme work can be tested in Developer mode without requiring an online match room.
@@ -53,13 +55,13 @@ This separation is deliberate so graphics/layout/theme work can be tested in Dev
 ## Match banner
 
 - Movable/resizable top match banner.
-- Team primary/secondary franchise colors sourced from league configuration.
+- Team primary/secondary colors sourced from league configuration.
 - Team map score.
 - Five round-win indicators per team.
 - Division / match / map metadata rail.
 - Transparent team-logo loader with local override support and bundled fallback paths.
 
-The default MLE simulation matchup is defined in `config/leagues/MLE/league.json`; map/score/time simulation values remain developer fixtures.
+The current MLE simulation matchup is defined in `config/leagues/MLE/league.json`; map/score/time simulation values remain developer fixtures.
 
 ## Live ranking
 
@@ -93,11 +95,13 @@ PROD uses Trackmania's local `OverlayHideChat` UI state. It captures the origina
 
 ## Theme / asset overrides
 
-PROD creates a user-editable plugin-storage `Overlay/` directory. MLE presentation assets are namespaced under `MLE/` so sibling league configurations can be added later.
+PROD creates a user-editable plugin-storage `Overlay/` directory. League presentation assets are namespaced by league ID so sibling league configurations can coexist.
 
-- `Overlay/themes/MLE/theme.json` supports validated MLE team-color overrides.
-- `Overlay/teams/MLE/<Team>.png` overrides a bundled MLE franchise logo.
-- `Overlay/branding/MLE/MLETM.png` overrides the bundled MLE league logo.
+The current MLE implementation uses:
+
+- `Overlay/themes/MLE/theme.json` for validated team-color overrides.
+- `Overlay/teams/MLE/<Team>.png` for franchise/team logo overrides.
+- `Overlay/branding/MLE/MLETM.png` for the MLE league logo override.
 - Missing/invalid overrides fall back to the packaged league configuration and bundled assets.
 - The test panel exposes `Open Overlay folder` and `Reload theme/assets` controls.
 
@@ -124,11 +128,11 @@ When the optional dependencies are installed and a supported playground is activ
 - Respawn presence from `NbRespawnsRequested`.
 - Same-checkpoint time gaps when available.
 
-Until the MLE API resolves franchise sides automatically, `Team A = Trackmania Blue` manually maps Team A to Trackmania Blue or Red. Map-series score, match metadata, and WR values still include manual/simulation state where live sources are not yet wired.
+Until the active league adapter resolves franchise/team sides automatically, `Team A = Trackmania Blue` manually maps Team A to Trackmania Blue or Red. Map-series score, match metadata, and WR values still include manual/simulation state where live sources are not yet wired.
 
 ## Structure
 
-- `data/leagues/MLE/` — generated packaged copy of canonical MLE league configuration.
+- `data/leagues/MLE/` — generated packaged copy of the current canonical MLE league configuration.
 - `src/Main.as` — lifecycle, interface render, operator menu and hotkeys.
 - `src/Core/LeagueConfig.as` — packaged league-config loader and division/branding helpers.
 - `src/Core/ProdState.as` — shared runtime initialization and league-default validation.

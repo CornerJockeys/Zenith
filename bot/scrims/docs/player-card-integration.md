@@ -1,10 +1,10 @@
 # Eligibility Card Integration
 
-The scrim bot is the Discord-side consumer of the shared MLE TM Community eligibility-card system.
+The scrim bot is the Discord-side consumer of the shared TM League Community eligibility-card system.
 
 ## Command target
 
-The primary Discord interface is `/player name:<MLE name>` with API-backed autocomplete.
+The primary Discord interface is `/player name:<MLE name>` with API-backed autocomplete for the current MLE implementation.
 
 The command resolves the requested player, fetches/assembles the normalized Community eligibility profile, renders the eligibility card, and sends it to Discord. Until PNG output is wired, `/player` returns a temporary embed from the same normalized card data.
 
@@ -22,13 +22,13 @@ Autocomplete search:
 
 - `GET /v1/players/search?q=<partial name>&limit=25`
 
-Search considers both MLE and Trackmania names, while the slash-command option stores the canonical MLE name as its value.
+Search currently considers both MLE and Trackmania names, while the slash-command option stores the canonical MLE name as its value. That naming is part of the current league data contract, not the shared renderer identity.
 
 ## Scrim-point ownership
 
 The scrim bot owns scrim-point updates because scrim points are earned through the scrim system. The eligibility-card renderer does not calculate scrim points.
 
-Current intended rule:
+Current MLE rule:
 
 - a valid completed scrim awards **5 scrim points per participating player**
 - eligibility threshold is **30 points**
@@ -39,7 +39,7 @@ Current intended rule:
 
 Before rendering, missing/null scrim points normalize to `0`.
 
-The display is always `<scrimPoints>/30`. Do not cap values at 30; `35` renders as `35/30`.
+The current MLE display is `<scrimPoints>/30`. Do not cap values at 30; `35` renders as `35/30`.
 
 ## Shared contract
 

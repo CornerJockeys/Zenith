@@ -45,12 +45,12 @@ namespace ProdApiClient {
 
     Net::HttpRequest@ Get(const string &in path) {
         if (!path.StartsWith("/")) {
-            throw("MLE TM PROD API request path must start with '/'.");
+            throw("TM League PROD API request path must start with '/'.");
         }
 
         string baseUrl = NormalizeBaseUrl();
         if (baseUrl.Length == 0) {
-            throw("MLE TM PROD API base URL is not configured.");
+            throw("TM League PROD API base URL is not configured.");
         }
 
         auto req = Net::HttpRequest();
@@ -68,7 +68,7 @@ namespace ProdApiClient {
             while (!req.Finished()) yield();
 
             if (req.ResponseCode() != 200) {
-                warn("MLE TM PROD division WR lookup failed: HTTP " + tostring(req.ResponseCode()));
+                warn("TM League PROD division WR lookup failed: HTTP " + tostring(req.ResponseCode()));
                 return null;
             }
 
@@ -76,7 +76,7 @@ namespace ProdApiClient {
             if (root.GetType() != Json::Type::Object
                 || !root.HasKey("records")
                 || root["records"].GetType() != Json::Type::Array) {
-                warn("MLE TM PROD division WR lookup returned invalid JSON.");
+                warn("TM League PROD division WR lookup returned invalid JSON.");
                 return null;
             }
 
@@ -104,7 +104,7 @@ namespace ProdApiClient {
             if (bestTime == 0) return null;
             return ProdDivisionRecord(bestTime, bestAccountId, bestName, bestTeam);
         } catch {
-            warn("MLE TM PROD division WR lookup threw: " + getExceptionInfo());
+            warn("TM League PROD division WR lookup threw: " + getExceptionInfo());
             return null;
         }
     }
@@ -120,7 +120,7 @@ namespace ProdApiClient {
             while (!req.Finished()) yield();
 
             if (req.ResponseCode() != 200) {
-                warn("MLE TM PROD access lookup failed: HTTP " + tostring(req.ResponseCode()));
+                warn("TM League PROD access lookup failed: HTTP " + tostring(req.ResponseCode()));
                 return result;
             }
 
@@ -134,7 +134,7 @@ namespace ProdApiClient {
             result.authMode = root.HasKey("authMode") ? string(root["authMode"]) : "";
             return result;
         } catch {
-            warn("MLE TM PROD access lookup threw: " + getExceptionInfo());
+            warn("TM League PROD access lookup threw: " + getExceptionInfo());
             return result;
         }
     }

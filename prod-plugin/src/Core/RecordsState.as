@@ -51,6 +51,6 @@ namespace RecordsState {
 
     void Initialize() {
         SyncFromSettings();
-        trace("MLE TM PROD records state initialized.");
+        trace("TM League PROD records state initialized.");
     }
 }

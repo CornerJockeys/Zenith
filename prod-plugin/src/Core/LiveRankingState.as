@@ -288,6 +288,6 @@ namespace LiveRankingState {
 
     void Initialize() {
         Reset();
-        trace("MLE TM PROD live ranking state initialized.");
+        trace("TM League PROD live ranking state initialized.");
     }
 }

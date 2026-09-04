@@ -1,4 +1,4 @@
-[Setting category="MLE TM" name="API Base URL" description="Base URL for the MLE TM backend API. Clear this value to use local snapshot data only."]
+[Setting category="TM League Ops" name="API Base URL" description="Base URL for the TM League backend API. Clear this value to use local snapshot data only."]
 string S_ApiBaseUrl = "https://mle-tm-temp-api.mschifanoiii.workers.dev";
 
 namespace ApiClient {
@@ -21,12 +21,12 @@ namespace ApiClient {
 
     Net::HttpRequest@ Get(const string &in path) {
         if (!path.StartsWith("/")) {
-            throw("MLE TM API request path must start with '/'.");
+            throw("TM League API request path must start with '/'.");
         }
 
         string baseUrl = NormalizeBaseUrl();
         if (baseUrl.Length == 0) {
-            throw("MLE TM API base URL is not configured.");
+            throw("TM League API base URL is not configured.");
         }
 
         auto req = Net::HttpRequest();
@@ -41,7 +41,7 @@ namespace ApiClient {
 
         try {
             auto req = Get("/players/" + accountId);
-            trace("MLE TM API player lookup: " + req.Url);
+            trace("TM League API player lookup: " + req.Url);
 
             while (!req.Finished()) {
                 yield();
@@ -52,7 +52,7 @@ namespace ApiClient {
 
             if (statusCode != 200) {
                 warn(
-                    "MLE TM API player lookup failed: HTTP "
+                    "TM League API player lookup failed: HTTP "
                     + Text::Format("%d", statusCode)
                     + " - "
                     + response
@@ -62,7 +62,7 @@ namespace ApiClient {
 
             auto playerJson = Json::Parse(response);
             if (playerJson.GetType() != Json::Type::Object) {
-                warn("MLE TM API player lookup returned invalid JSON.");
+                warn("TM League API player lookup returned invalid JSON.");
                 return null;
             }
 
@@ -79,10 +79,10 @@ namespace ApiClient {
                 playerJson["rostered"]
             );
 
-            trace("MLE TM API player lookup passed: " + player.mleName);
+            trace("TM League API player lookup passed: " + player.mleName);
             return player;
         } catch {
-            error("MLE TM API player lookup threw an exception.");
+            error("TM League API player lookup threw an exception.");
             return null;
         }
     }
@@ -95,7 +95,7 @@ namespace ApiClient {
 
         try {
             auto req = Get("/teams");
-            trace("MLE TM API team list lookup: " + req.Url);
+            trace("TM League API team list lookup: " + req.Url);
 
             while (!req.Finished()) {
                 yield();
@@ -106,7 +106,7 @@ namespace ApiClient {
 
             if (statusCode != 200) {
                 warn(
-                    "MLE TM API team list lookup failed: HTTP "
+                    "TM League API team list lookup failed: HTTP "
                     + Text::Format("%d", statusCode)
                     + " - "
                     + response
@@ -118,7 +118,7 @@ namespace ApiClient {
             if (teamsJson.GetType() != Json::Type::Object
                 || !teamsJson.HasKey("teams")
                 || teamsJson["teams"].GetType() != Json::Type::Array) {
-                warn("MLE TM API team list lookup returned invalid JSON.");
+                warn("TM League API team list lookup returned invalid JSON.");
                 return false;
             }
 
@@ -128,23 +128,23 @@ namespace ApiClient {
             }
 
             trace(
-                "MLE TM API team list lookup passed: "
+                "TM League API team list lookup passed: "
                 + Text::Format("%d", teams.Length)
                 + " team(s)"
             );
             return teams.Length > 0;
         } catch {
-            error("MLE TM API team list lookup threw an exception.");
+            error("TM League API team list lookup threw an exception.");
             return false;
         }
     }
 
-    MLEMapInfo@ GetMap(const string &in mapUid) {
+    LeagueMapInfo@ GetMap(const string &in mapUid) {
         if (!IsConfigured()) return null;
 
         try {
             auto req = Get("/maps/" + mapUid);
-            trace("MLE TM API map lookup: " + req.Url);
+            trace("TM League API map lookup: " + req.Url);
 
             while (!req.Finished()) {
                 yield();
@@ -155,7 +155,7 @@ namespace ApiClient {
 
             if (statusCode != 200) {
                 warn(
-                    "MLE TM API map lookup failed: HTTP "
+                    "TM League API map lookup failed: HTTP "
                     + Text::Format("%d", statusCode)
                     + " - "
                     + response
@@ -165,7 +165,7 @@ namespace ApiClient {
 
             auto mapJson = Json::Parse(response);
             if (mapJson.GetType() != Json::Type::Object) {
-                warn("MLE TM API map lookup returned invalid JSON.");
+                warn("TM League API map lookup returned invalid JSON.");
                 return null;
             }
 
@@ -177,17 +177,17 @@ namespace ApiClient {
                 }
             }
 
-            auto mapInfo = MLEMapInfo(
+            auto mapInfo = LeagueMapInfo(
                 mapJson["mapId"],
                 mapJson["mapUid"],
                 mapJson["name"],
                 groups
             );
 
-            trace("MLE TM API map lookup passed: " + mapInfo.name);
+            trace("TM League API map lookup passed: " + mapInfo.name);
             return mapInfo;
         } catch {
-            error("MLE TM API map lookup threw an exception.");
+            error("TM League API map lookup threw an exception.");
             return null;
         }
     }
@@ -197,7 +197,7 @@ namespace ApiClient {
 
         try {
             auto req = Get("/maps/" + mapUid + "/leaderboards/" + division);
-            trace("MLE TM API leaderboard lookup: " + req.Url);
+            trace("TM League API leaderboard lookup: " + req.Url);
 
             while (!req.Finished()) {
                 yield();
@@ -208,7 +208,7 @@ namespace ApiClient {
 
             if (statusCode != 200) {
                 warn(
-                    "MLE TM API leaderboard lookup failed: HTTP "
+                    "TM League API leaderboard lookup failed: HTTP "
                     + Text::Format("%d", statusCode)
                     + " - "
                     + response
@@ -220,7 +220,7 @@ namespace ApiClient {
             if (leaderboardJson.GetType() != Json::Type::Object
                 || !leaderboardJson.HasKey("records")
                 || leaderboardJson["records"].GetType() != Json::Type::Array) {
-                warn("MLE TM API leaderboard lookup returned invalid JSON.");
+                warn("TM League API leaderboard lookup returned invalid JSON.");
                 return null;
             }
 
@@ -256,7 +256,7 @@ namespace ApiClient {
             }
 
             trace(
-                "MLE TM API leaderboard lookup passed: "
+                "TM League API leaderboard lookup passed: "
                 + division
                 + " - "
                 + Text::Format("%d", leaderboard.records.Length)
@@ -264,7 +264,7 @@ namespace ApiClient {
             );
             return leaderboard;
         } catch {
-            error("MLE TM API leaderboard lookup threw an exception.");
+            error("TM League API leaderboard lookup threw an exception.");
             return null;
         }
     }
@@ -273,7 +273,7 @@ namespace ApiClient {
         if (HealthCheckRunning) return;
 
         if (!IsConfigured()) {
-            trace("MLE TM API not configured; local snapshots active.");
+            trace("TM League API not configured; local snapshots active.");
             return;
         }
 
@@ -284,7 +284,7 @@ namespace ApiClient {
 
         try {
             auto req = Get("/health");
-            trace("MLE TM API health check: " + req.Url);
+            trace("TM League API health check: " + req.Url);
 
             while (!req.Finished()) {
                 yield();
@@ -296,21 +296,21 @@ namespace ApiClient {
 
             if (LastHealthCheckOk) {
                 trace(
-                    "MLE TM API health check passed: HTTP "
+                    "TM League API health check passed: HTTP "
                     + Text::Format("%d", LastHealthStatusCode)
                     + " - "
                     + LastHealthResponse
                 );
             } else {
                 warn(
-                    "MLE TM API health check failed: HTTP "
+                    "TM League API health check failed: HTTP "
                     + Text::Format("%d", LastHealthStatusCode)
                     + " - "
                     + LastHealthResponse
                 );
             }
         } catch {
-            error("MLE TM API health check threw an exception.");
+            error("TM League API health check threw an exception.");
         }
 
         HealthCheckRunning = false;

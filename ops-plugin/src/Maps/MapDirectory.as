@@ -12,12 +12,12 @@ namespace MapDirectory {
         auto snapshot = Json::Parse(file.ReadToEnd());
 
         if (snapshot.GetType() != Json::Type::Object) {
-            error("MLE TM: maps.json root is not a JSON object.");
+            error("TM League: maps.json root is not a JSON object.");
             return false;
         }
 
         if (!snapshot.HasKey("schemaVersion") || !snapshot.HasKey("maps")) {
-            error("MLE TM: maps.json is missing schemaVersion or maps.");
+            error("TM League: maps.json is missing schemaVersion or maps.");
             return false;
         }
 
@@ -28,7 +28,7 @@ namespace MapDirectory {
 
         auto mapsJson = snapshot["maps"];
         if (mapsJson.GetType() != Json::Type::Object) {
-            error("MLE TM: maps.json maps value is not a JSON object.");
+            error("TM League: maps.json maps value is not a JSON object.");
             return false;
         }
 
@@ -40,7 +40,7 @@ namespace MapDirectory {
             auto mapJson = mapsJson[mapUid];
 
             if (mapJson.GetType() != Json::Type::Object) {
-                warn("MLE TM: skipping malformed map record for Map UID " + mapUid);
+                warn("TM League: skipping malformed map record for Map UID " + mapUid);
                 continue;
             }
 
@@ -52,7 +52,7 @@ namespace MapDirectory {
                 }
             }
 
-            auto mapInfo = MLEMapInfo(
+            auto mapInfo = LeagueMapInfo(
                 mapJson["mapId"],
                 mapUid,
                 mapJson["name"],
@@ -89,12 +89,12 @@ namespace MapDirectory {
             loaded++;
         }
 
-        trace("MLE TM map snapshot loaded: " + loaded + " map(s), schema v" + SchemaVersion);
+        trace("TM League map snapshot loaded: " + loaded + " map(s), schema v" + SchemaVersion);
         return true;
     }
 
-    MLEMapInfo@ Get(const string &in mapUid) {
+    LeagueMapInfo@ Get(const string &in mapUid) {
         if (!Maps.Exists(mapUid)) return null;
-        return cast<MLEMapInfo>(Maps[mapUid]);
+        return cast<LeagueMapInfo>(Maps[mapUid]);
     }
 }

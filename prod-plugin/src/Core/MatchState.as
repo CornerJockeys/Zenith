@@ -57,6 +57,6 @@ namespace MatchState {
 
     void Initialize() {
         SyncFromSettings();
-        trace("MLE TM PROD manual match state initialized.");
+        trace("TM League PROD manual match state initialized.");
     }
 }

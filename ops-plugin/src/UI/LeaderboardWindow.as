@@ -3,7 +3,7 @@ bool g_ShowFullMLELeaderboard = false;
 string g_SelectedTeam = "";
 
 void RenderMenu() {
-    if (UI::MenuItem("MLE TM Leaderboard", "", g_ShowMLELeaderboard)) {
+    if (UI::MenuItem("TM League Leaderboard", "", g_ShowMLELeaderboard)) {
         g_ShowMLELeaderboard = !g_ShowMLELeaderboard;
     }
 }
@@ -44,7 +44,7 @@ void Render() {
     // Do not set NoMove here. Openplanet already controls when the overlay can
     // receive mouse input, and keeping the window movable lets the player place it
     // wherever they want when the overlay is open.
-    UI::Begin("MLE TM Leaderboard", flags);
+    UI::Begin("TM League Leaderboard", flags);
 
     UI::Text(mapInfo.name);
 
@@ -646,7 +646,7 @@ void RenderPBTransitionRow(LeaderboardRecord@ record, bool showTotal) {
         RenderPBTransitionPlayerIdentity(record, PBMonitor::PBTransitionOldWasProvisional);
         UI::Text(
             PBMonitor::PBTransitionOldRank == 0
-                ? "First MLE Time"
+                ? "First League Time"
                 : "PB Improvement"
         );
         RenderPBTransitionPlayerIdentity(record, true);

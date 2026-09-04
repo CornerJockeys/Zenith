@@ -1,11 +1,11 @@
-class MLEMapInfo {
+class LeagueMapInfo {
     string mapId;
     string mapUid;
     string name;
     array<string> groups;
     array<MapLeaderboard@> leaderboards;
 
-    MLEMapInfo(
+    LeagueMapInfo(
         const string &in mapId,
         const string &in mapUid,
         const string &in name,

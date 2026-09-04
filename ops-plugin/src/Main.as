@@ -1,16 +1,16 @@
 void Main() {
-    trace("MLE TM plugin loaded.");
+    trace("TM League plugin loaded.");
 
     MedalTarget::Initialize();
     GhostPlusPlus::Initialize();
 
     if (!PlayerDirectory::Initialize()) {
-        error("MLE TM: player directory failed to initialize.");
+        error("TM League: player directory failed to initialize.");
         return;
     }
 
     if (!MapDirectory::Initialize()) {
-        error("MLE TM: map directory failed to initialize.");
+        error("TM League: map directory failed to initialize.");
         return;
     }
 

@@ -26,7 +26,7 @@ export class EloService {
 
   /**
    * Retained only as a formula regression helper for older unit tests/tools.
-   * It is not used to persist MLE TM Elo.
+   * It is not used to persist league Elo.
    */
   calculateNewRating(currentRating: number, opponentRating: number, result: number): number {
     const K = 32;

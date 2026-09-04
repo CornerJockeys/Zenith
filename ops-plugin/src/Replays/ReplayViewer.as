@@ -12,7 +12,7 @@ namespace ReplayViewer {
     string LoadedMapUid = "";
 
     void Notify(const string &in message) {
-        UI::ShowNotification("MLE TM", message);
+        UI::ShowNotification("TM League", message);
     }
 
     void Request(LeaderboardRecord@ record) {
@@ -87,7 +87,7 @@ namespace ReplayViewer {
             || currentPlayground.Players.Length == 0
             || playgroundScript.UIManager is null
             || playgroundScript.UIManager.UIAll is null) {
-            warn("MLE TM replay viewer: unable to restore the local player.");
+            warn("TM League replay viewer: unable to restore the local player.");
             Notify("Could not exit replay cleanly in this session.");
             Exiting = false;
             return;
@@ -95,7 +95,7 @@ namespace ReplayViewer {
 
         auto localPlayer = cast<CSmPlayer>(currentPlayground.Players[0]);
         if (localPlayer is null || localPlayer.ScriptAPI is null) {
-            warn("MLE TM replay viewer: local player was unavailable during replay exit.");
+            warn("TM League replay viewer: local player was unavailable during replay exit.");
             Notify("Could not restore the local player.");
             Exiting = false;
             return;
@@ -146,7 +146,7 @@ namespace ReplayViewer {
         ViewingPlayerName = "";
         Exiting = false;
 
-        trace("MLE TM replay viewer: returned to driving.");
+        trace("TM League replay viewer: returned to driving.");
         Notify("Returned to driving.");
     }
 
@@ -164,7 +164,7 @@ namespace ReplayViewer {
             || playgroundScript.GhostMgr is null
             || playgroundScript.UIManager is null
             || playgroundScript.UIManager.UIAll is null) {
-            warn("MLE TM replay loader: playground ghost services are unavailable.");
+            warn("TM League replay loader: playground ghost services are unavailable.");
             Notify("Replay viewing is not available in this session.");
             Loading = false;
             return;
@@ -179,7 +179,7 @@ namespace ReplayViewer {
         }
 
         if (task.HasFailed || !task.HasSucceeded || task.Ghost is null) {
-            warn("MLE TM replay loader: replay download failed for " + playerName + ".");
+            warn("TM League replay loader: replay download failed for " + playerName + ".");
             dataFileMgr.TaskResult_Release(task.Id);
             Notify("Replay download failed for " + playerName + ".");
             Loading = false;
@@ -213,7 +213,7 @@ namespace ReplayViewer {
         Viewing = true;
         ViewingPlayerName = playerName;
 
-        trace("MLE TM replay viewer: spectating replay for " + playerName + ".");
+        trace("TM League replay viewer: spectating replay for " + playerName + ".");
         Notify("Viewing replay for " + playerName + ".");
         Loading = false;
     }

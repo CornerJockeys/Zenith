@@ -11,11 +11,11 @@ import { logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
   .setName('player')
-  .setDescription('View an MLE Trackmania player eligibility card')
+  .setDescription('View a Trackmania league player eligibility card')
   .addStringOption((option) =>
     option
       .setName('name')
-      .setDescription('MLE player name')
+      .setDescription('League player name')
       .setRequired(true)
       .setAutocomplete(true),
   );
@@ -47,7 +47,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   try {
     const card = await getEligibilityCardDataByMleName(mleName);
     if (!card) {
-      await interaction.editReply(`No MLE Trackmania player was found for **${mleName}**.`);
+      await interaction.editReply(`No Trackmania league player was found for **${mleName}**.`);
       return;
     }
 

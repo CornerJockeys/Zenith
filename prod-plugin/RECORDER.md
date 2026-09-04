@@ -34,7 +34,7 @@ Each player-round attempts to retain:
 
 Team assignment is frozen at round open. If MLFeed later reports a different valid team for that player, the original team is retained and `capture.teamChangedDuringRound` is flagged.
 
-League concepts such as TMID, MLE name, franchise, division, match number, or playoff round are intentionally not recorder responsibilities. Those are joined downstream.
+League concepts such as TMID, MLE name, franchise, division, match number, or playoff round are intentionally not recorder responsibilities. Those are joined downstream by the active league adapter/data layer.
 
 ## Player result data
 
@@ -50,7 +50,7 @@ Each player-round retains factual race data including:
 - theoretical race time
 - latency estimate
 
-The recorder does **not** infer crashes or mistakes. For the playoff build, respawns are the only verified mistake-like event.
+The recorder does **not** infer crashes or mistakes. For the current playoff build, respawns are the only verified mistake-like event.
 
 ## Speed / position telemetry
 
@@ -60,7 +60,7 @@ When enabled, PROD samples each participating player's `CSmScriptPlayer` at the 
 [raceTimeMs, speedKph, x, y, z]
 ```
 
-Telemetry is accumulated in memory and flushed to disk only on the gameplay persistence events above. It is **archive-only** for the playoff Google Sheets workflow; the Sheet ingestion payload should omit the high-frequency `telemetry.samples` array.
+Telemetry is accumulated in memory and flushed to disk only on the gameplay persistence events above. It is **archive-only** for the current Google Sheets workflow; the Sheet ingestion payload should omit the high-frequency `telemetry.samples` array.
 
 A telemetry failure must never invalidate otherwise valid checkpoint/result/respawn data.
 
@@ -78,7 +78,7 @@ Current files:
 - `finalized-rounds/<roundKey>.json` — canonical finalized round copies
 - `matches/<session>.json` — match/session archive grouped by map and round
 
-The plugin menu includes **MLE TM PROD - Open Recorder Folder**.
+The plugin menu includes **TM League PROD - Open Recorder Folder**.
 
 ## Round identity
 
@@ -96,7 +96,7 @@ Unusual rounds are retained instead of silently dropped. Each round reports:
 
 - participating players
 - captured players
-- expected league players (default 6)
+- expected league players (current default 6)
 - players with account IDs
 - players with telemetry available
 - whether a round result was observed

@@ -24,7 +24,7 @@ namespace GhostToggle {
     string TrackedMapUid = "";
 
     void Notify(const string &in message) {
-        UI::ShowNotification("MLE TM", message);
+        UI::ShowNotification("TM League", message);
     }
 
     int FindActiveIndex(const string &in accountId) {
@@ -83,7 +83,7 @@ namespace GhostToggle {
         TrackedMapUid = currentMapUid;
 
         if (TrackedMapUid.Length > 0) {
-            trace("MLE TM ghost toggle state reset for map: " + TrackedMapUid);
+            trace("TM League ghost toggle state reset for map: " + TrackedMapUid);
         }
     }
 
@@ -142,7 +142,7 @@ namespace GhostToggle {
 
         LoadingAccountIds.InsertLast(record.accountId);
 
-        trace("MLE TM ghost loading: " + record.mleName);
+        trace("TM League ghost loading: " + record.mleName);
         startnew(
             LoadGhost,
             array<string> = {
@@ -186,7 +186,7 @@ namespace GhostToggle {
         if (task.HasFailed || !task.HasSucceeded || task.Ghost is null) {
             dataFileMgr.TaskResult_Release(task.Id);
             RemoveLoadingMarker(accountId);
-            warn("MLE TM ghost download failed for " + playerName + ".");
+            warn("TM League ghost download failed for " + playerName + ".");
             Notify("Ghost download failed for " + playerName + ".");
             return;
         }
@@ -225,7 +225,7 @@ namespace GhostToggle {
         ));
 
         trace(
-            "MLE TM ghost active: "
+            "TM League ghost active: "
             + playerName
             + " | active ghosts: "
             + Text::Format("%d", ActiveGhosts.Length)
@@ -261,7 +261,7 @@ namespace GhostToggle {
         ActiveGhosts.RemoveAt(uint(activeIndex));
 
         trace(
-            "MLE TM ghost removed: "
+            "TM League ghost removed: "
             + playerName
             + " | active ghosts: "
             + Text::Format("%d", ActiveGhosts.Length)

@@ -9,12 +9,12 @@ namespace GhostPlusPlus {
         // compile-time dependency check. We do not change replay behavior yet.
         bool spectatingGhost = Ghosts_PP::IsSpectatingGhost();
         trace(
-            "MLE TM Ghosts++ integration ready. Spectating ghost: "
+            "TM League Ghosts++ integration ready. Spectating ghost: "
             + (spectatingGhost ? "yes" : "no")
         );
 #else
         Available = false;
-        trace("MLE TM Ghosts++ integration unavailable; built-in replay controls remain active.");
+        trace("TM League Ghosts++ integration unavailable; built-in replay controls remain active.");
 #endif
     }
 
