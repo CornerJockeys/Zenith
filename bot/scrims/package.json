@@ -10,7 +10,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "deploy-commands": "npm run build && node dist/scripts/deploy-commands.js",
-    "validate:integration": "tsx src/scripts/validate-integration.ts",
+    "validate:integration": "tsx src/integrations/mle/validate-integration.ts",
     "test": "vitest --config vitest.config.ts",
     "test:ci": "vitest run --config vitest.config.ts",
     "test:integration": "vitest --config vitest.integration.config.ts",

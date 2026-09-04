@@ -21,8 +21,8 @@ function statusLabel(ok: boolean): string {
 
 async function getExistingBotTables(requiredTables: string[]) {
   const [{ db }, { config }] = await Promise.all([
-    import('../db/index.js'),
-    import('../config.js'),
+    import('../../db/index.js'),
+    import('../../config.js'),
   ]);
   const result = await db.query<TableRow>(
     `
@@ -44,8 +44,8 @@ async function main() {
     process.env.APPSCRIPT_BASE_URL = 'http://localhost';
   }
 
-  const { sprocketService } = await import('../services/sprocket.service.js');
-  const { config } = await import('../config.js');
+  const { sprocketService } = await import('./sprocket.service.js');
+  const { config } = await import('../../config.js');
 
   const requiredBotTables = [
     'players',
@@ -154,6 +154,6 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    const { db } = await import('../db/index.js');
+    const { db } = await import('../../db/index.js');
     await db.close();
   });
