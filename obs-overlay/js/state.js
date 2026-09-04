@@ -43,6 +43,12 @@
   const preferredDivision = config.league.presentation?.demoDivision;
   const division = divisionColors[preferredDivision] ? preferredDivision : (divisionKeys[0] || '');
 
+  const configuredDemoMaps = config.league.presentation?.demoMaps;
+  const demoMaps = Array.isArray(configuredDemoMaps) && configuredDemoMaps.length > 0
+    ? configuredDemoMaps.map((mapName) => String(mapName)).filter(Boolean)
+    : ['MAP'];
+  window.TM_LEAGUE_DEMO_MAPS = Object.freeze(demoMaps);
+
   window.TM_LEAGUE_DEMO_STATE = {
     colorMode: 'team',
     visibility: { banner: true, ranking: true, records: true },
@@ -52,8 +58,8 @@
       ranking: { x: 34, y: 296 },
     },
     division,
-    matchLabel: 'M7',
-    mapName: 'BATTERY',
+    matchLabel: 'M1',
+    mapName: demoMaps[0],
     round: 3,
     teamA: { key: teamA, mapScore: 1, roundWins: 2 },
     teamB: { key: teamB, mapScore: 0, roundWins: 1 },

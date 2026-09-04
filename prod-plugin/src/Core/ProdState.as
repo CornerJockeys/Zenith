@@ -6,6 +6,10 @@ namespace ProdState {
             S_TestDivision = LeagueConfig::DefaultDivisionName();
         }
 
+        if (S_TestMapName.Length == 0 || !LeagueConfig::HasDemoMap(S_TestMapName)) {
+            S_TestMapName = LeagueConfig::DefaultMapName();
+        }
+
         string teamA = S_TestTeamAName.ToUpper();
         if (!TeamThemes::Teams.Exists(teamA)) teamA = LeagueConfig::DemoTeamA;
         if (!TeamThemes::Teams.Exists(teamA) && TeamThemes::TeamOrder.Length > 0) teamA = TeamThemes::TeamOrder[0];

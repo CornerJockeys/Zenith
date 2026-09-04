@@ -1,21 +1,4 @@
 namespace ProdTestControls {
-    array<string> DemoMaps = {"BATTERY", "MELODRAMA", "NIRVANA", "SKRRRT", "WHATEVER"};
-
-    int FindValueIndex(const array<string>@ values, const string &in value) {
-        string key = value.ToUpper();
-        for (uint i = 0; i < values.Length; i++) {
-            if (values[i] == key) return int(i);
-        }
-        return -1;
-    }
-
-    string NextValue(const array<string>@ values, const string &in value) {
-        if (values.Length == 0) return value;
-        int index = FindValueIndex(values, value);
-        uint next = index < 0 ? 0 : (uint(index + 1) % values.Length);
-        return values[next];
-    }
-
     void ResetDemo() {
         S_ShowProdOverlay = true;
         S_ShowMatchBanner = true;
@@ -34,8 +17,8 @@ namespace ProdTestControls {
         ChatVisibility::SetHidden(false);
 
         S_TestDivision = LeagueConfig::DefaultDivisionName();
-        S_TestMatchLabel = "M7";
-        S_TestMapName = "BATTERY";
+        S_TestMatchLabel = "M1";
+        S_TestMapName = LeagueConfig::DefaultMapName();
         S_TestTeamAName = LeagueConfig::DemoTeamA;
         S_TestTeamBName = LeagueConfig::DemoTeamB;
         ProdState::ApplyLeagueDefaults();
@@ -62,7 +45,7 @@ namespace ProdTestControls {
     }
 
     void NextMap() {
-        S_TestMapName = NextValue(DemoMaps, S_TestMapName);
+        S_TestMapName = LeagueConfig::NextDemoMap(S_TestMapName);
     }
 
     void NextTeamA() {

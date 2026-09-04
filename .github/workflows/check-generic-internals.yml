@@ -5,6 +5,7 @@ on:
     paths:
       - "README.md"
       - "backend/api/src/**"
+      - "scripts/**"
       - "obs-overlay/**"
       - "ops-plugin/**"
       - "prod-plugin/src/**"
@@ -14,6 +15,7 @@ on:
       - "prod-plugin/overlay-template/**"
       - "bot/ops/README.md"
       - "bot/scrims/src/**"
+      - "bot/scrims/scripts/**"
       - "bot/scrims/.env.example"
       - "bot/scrims/README.md"
       - "bot/scrims/docs/**"
@@ -24,6 +26,7 @@ on:
     paths:
       - "README.md"
       - "backend/api/src/**"
+      - "scripts/**"
       - "obs-overlay/**"
       - "ops-plugin/**"
       - "prod-plugin/src/**"
@@ -33,6 +36,7 @@ on:
       - "prod-plugin/overlay-template/**"
       - "bot/ops/README.md"
       - "bot/scrims/src/**"
+      - "bot/scrims/scripts/**"
       - "bot/scrims/.env.example"
       - "bot/scrims/README.md"
       - "bot/scrims/docs/**"
@@ -67,6 +71,57 @@ jobs:
         run: |
           if grep -R -n -E 'MLEMapInfo' ops-plugin/src; then
             echo "Retired MLE-specific OPS map model found."
+            exit 1
+          fi
+
+      - name: Reject retired generic-path MLE compatibility files
+        run: |
+          retired_files=(
+            bot/scrims/src/services/mletm.service.ts
+            bot/scrims/src/services/mletm-archive.service.ts
+            backend/api/src/sheet.js
+          )
+          for file in "${retired_files[@]}"; do
+            if [ -e "$file" ]; then
+              echo "Retired MLE-specific compatibility file still exists in active generic source: $file"
+              exit 1
+            fi
+          done
+
+      - name: Reject hardcoded MLE active league and demo presentation fixtures
+        run: |
+          prod_files=(
+            prod-plugin/src/Core/LeagueConfig.as
+            prod-plugin/src/Core/MatchState.as
+            prod-plugin/src/Core/ProdHotkeys.as
+            prod-plugin/src/Core/ProdState.as
+            prod-plugin/src/Core/RecordsState.as
+            prod-plugin/src/UI/Settings.as
+            prod-plugin/src/UI/TestControls.as
+          )
+          obs_files=(
+            obs-overlay/js/state.js
+            obs-overlay/js/overlay.js
+            obs-overlay/index.html
+            obs-overlay/control.html
+          )
+
+          if grep -n -E 'ActiveLeagueId[[:space:]]*=[[:space:]]*"MLE"' "${prod_files[@]}"; then
+            echo "PROD still selects MLE directly in reusable source."
+            echo "Active league selection must come from generated data/active-league.json."
+            exit 1
+          fi
+
+          if grep -n -E 'BATTERY|MELODRAMA|NIRVANA|SKRRRT|WHATEVER|CHAMPION LEAGUE|FLAMES|HURRICANES' \
+            "${prod_files[@]}" "${obs_files[@]}"; then
+            echo "Reusable PROD/OBS presentation code still contains MLE demo fixtures."
+            echo "Demo teams, divisions, and maps belong in league configuration."
+            exit 1
+          fi
+
+          if grep -n -E 'ACADEMY|CHAMPION|MASTER' prod-plugin/src/Core/RecordsState.as; then
+            echo "PROD record labels still hardcode MLE division aliases."
+            echo "Resolve division labels through LeagueConfig."
             exit 1
           fi
 
@@ -134,7 +189,6 @@ jobs:
             --exclude='*.test.ts'; then
             echo "MLE Sprocket SQL leaked into the generic services namespace."
             echo "Provider SQL belongs under bot/scrims/src/integrations/mle/."
-            echo "Deprecated service re-export shims are allowed, but they must contain no provider implementation."
             exit 1
           fi
 

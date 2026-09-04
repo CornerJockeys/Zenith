@@ -13,7 +13,14 @@
     "defaultRankingRows": 6,
     "demoDivision": "CL",
     "demoTeamA": "FLAMES",
-    "demoTeamB": "HURRICANES"
+    "demoTeamB": "HURRICANES",
+    "demoMaps": [
+      "BATTERY",
+      "MELODRAMA",
+      "NIRVANA",
+      "SKRRRT",
+      "WHATEVER"
+    ]
   },
   "scrims": {
     "queueDivisionOrder": [
@@ -28,6 +35,10 @@
       "key": "Casual",
       "label": "Casual"
     }
+  },
+  "integration": {
+    "provider": "mle-sprocket",
+    "mode": "optional"
   },
   "leaderboards": {
     "viewOrder": [

@@ -1,10 +1,10 @@
 namespace MatchState {
-    string Division = "CHAMPION LEAGUE";
-    string MatchLabel = "M7";
-    string MapName = "BATTERY";
+    string Division = "";
+    string MatchLabel = "M1";
+    string MapName = "MAP";
 
-    string TeamAName = "FLAMES";
-    string TeamBName = "HURRICANES";
+    string TeamAName = "";
+    string TeamBName = "";
 
     int TeamAMapScore = 1;
     int TeamBMapScore = 0;

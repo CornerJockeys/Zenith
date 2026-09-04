@@ -1,16 +1,14 @@
 namespace RecordsState {
     string OverallLabel = "OVERALL WR";
     string OverallTime = "0:41.686";
-    string DivisionLabel = "CL WR";
+    string DivisionLabel = "DIV WR";
     string DivisionTime = "0:43.247";
     string Status = "Simulation records";
     bool LiveDataActive = false;
 
     string DivisionCode(const string &in divisionName) {
-        string division = divisionName.ToUpper();
-        if (division == "ACADEMY" || division == "ACADEMY LEAGUE" || division == "AL") return "AL";
-        if (division == "MASTER" || division == "MASTER LEAGUE" || division == "ML") return "ML";
-        return "CL";
+        string key = LeagueConfig::DivisionKey(divisionName);
+        return key.Length > 0 ? key : "DIV";
     }
 
     string FormatMs(uint timeMs) {

@@ -4,11 +4,13 @@ on:
   push:
     paths:
       - "config/leagues/**"
+      - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
       - "obs-overlay/js/**"
       - "bot/scrims/src/generated/league-config.generated.ts"
       - "bot/scrims/src/generated/scrim-rules.generated.ts"
+      - "bot/scrims/src/generated/league-integration.generated.ts"
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
@@ -16,11 +18,13 @@ on:
   pull_request:
     paths:
       - "config/leagues/**"
+      - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
       - "obs-overlay/js/**"
       - "bot/scrims/src/generated/league-config.generated.ts"
       - "bot/scrims/src/generated/scrim-rules.generated.ts"
+      - "bot/scrims/src/generated/league-integration.generated.ts"
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
@@ -39,8 +43,21 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Resolve packaged active league
+        id: active
+        run: |
+          league_id=$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync('prod-plugin/data/active-league.json','utf8')); if(!data.leagueId) process.exit(1); process.stdout.write(String(data.leagueId));")
+          echo "league_id=$league_id" >> "$GITHUB_OUTPUT"
+
       - name: Verify generated league config outputs
-        run: node scripts/sync-league-config.mjs --league MLE --check
+        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --check
+
+      - name: Require explicit league target
+        run: |
+          if node scripts/sync-league-config.mjs --check >/dev/null 2>&1; then
+            echo "League config sync unexpectedly succeeded without --league <id>."
+            exit 1
+          fi
 
       - name: Check OBS JavaScript syntax
         run: |

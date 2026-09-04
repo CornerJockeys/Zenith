@@ -1,17 +1,6 @@
 namespace ProdHotkeys {
-    array<string> HotkeyMaps = {"BATTERY", "MELODRAMA", "NIRVANA", "SKRRRT", "WHATEVER"};
-
     void NotifyState(const string &in message) {
         UI::ShowNotification(LeagueConfig::BrandingFallbackText + " PROD", message, vec4(0.10f, 0.65f, 0.45f, 0.35f), 2500);
-    }
-
-    string NextInList(const array<string>@ values, const string &in current) {
-        if (values.Length == 0) return current;
-        string key = current.ToUpper();
-        for (uint i = 0; i < values.Length; i++) {
-            if (values[i] == key) return values[(i + 1) % values.Length];
-        }
-        return values[0];
     }
 
     void ToggleMaster() {
@@ -60,7 +49,7 @@ namespace ProdHotkeys {
     }
 
     void NextMap() {
-        S_TestMapName = NextInList(HotkeyMaps, S_TestMapName);
+        S_TestMapName = LeagueConfig::NextDemoMap(S_TestMapName);
         NotifyState("Map: " + S_TestMapName);
     }
 

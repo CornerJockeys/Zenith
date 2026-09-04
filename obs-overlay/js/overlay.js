@@ -313,7 +313,7 @@
       }
       case 'ROUND_DELTA_NUMBER': state.round = clamp(state.round + Number(payload.delta || 0), 1, 99); break;
       case 'NEXT_MAP': {
-        const maps = ['BATTERY', 'MELODRAMA', 'NIRVANA', 'SKRRRT', 'WHATEVER'];
+        const maps = window.TM_LEAGUE_DEMO_MAPS || ['MAP'];
         state.mapName = maps[(maps.indexOf(state.mapName) + 1) % maps.length];
         break;
       }

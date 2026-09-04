@@ -119,19 +119,19 @@ bool S_UseLiveRaceData = false;
 bool S_LiveTeamAIsBlue = false;
 
 [Setting category="PROD Phase 1 Test Data" name="Division"]
-string S_TestDivision = "CHAMPION LEAGUE";
+string S_TestDivision = "";
 
 [Setting category="PROD Phase 1 Test Data" name="Match label"]
-string S_TestMatchLabel = "M7";
+string S_TestMatchLabel = "M1";
 
 [Setting category="PROD Phase 1 Test Data" name="Map name"]
-string S_TestMapName = "BATTERY";
+string S_TestMapName = "";
 
 [Setting category="PROD Phase 1 Test Data" name="Team A"]
-string S_TestTeamAName = "FLAMES";
+string S_TestTeamAName = "";
 
 [Setting category="PROD Phase 1 Test Data" name="Team B"]
-string S_TestTeamBName = "HURRICANES";
+string S_TestTeamBName = "";
 
 [Setting category="PROD Phase 1 Test Data" name="Team A map score"]
 int S_TestTeamAMapScore = 1;

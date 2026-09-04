@@ -17,7 +17,14 @@ export const TM_LEAGUE_CONFIG = {
       "defaultRankingRows": 6,
       "demoDivision": "CL",
       "demoTeamA": "FLAMES",
-      "demoTeamB": "HURRICANES"
+      "demoTeamB": "HURRICANES",
+      "demoMaps": [
+        "BATTERY",
+        "MELODRAMA",
+        "NIRVANA",
+        "SKRRRT",
+        "WHATEVER"
+      ]
     }
   },
   "teams": {

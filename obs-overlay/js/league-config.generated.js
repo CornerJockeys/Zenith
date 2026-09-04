@@ -17,7 +17,14 @@ window.TM_LEAGUE_CONFIG = Object.freeze({
       "defaultRankingRows": 6,
       "demoDivision": "CL",
       "demoTeamA": "FLAMES",
-      "demoTeamB": "HURRICANES"
+      "demoTeamB": "HURRICANES",
+      "demoMaps": [
+        "BATTERY",
+        "MELODRAMA",
+        "NIRVANA",
+        "SKRRRT",
+        "WHATEVER"
+      ]
     }
   },
   "teams": {

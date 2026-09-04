@@ -8,17 +8,18 @@ class LeagueDivisionConfig {
 }
 
 namespace LeagueConfig {
-    const string ActiveLeagueId = "MLE";
+    string ActiveLeagueId = "";
 
     bool Loaded = false;
     string Status = "Not initialized";
-    string Id = ActiveLeagueId;
+    string Id = "";
     string Name = "League";
-    string AssetNamespace = ActiveLeagueId;
+    string AssetNamespace = "";
     int DefaultRankingRows = 6;
     string DemoDivisionKey = "";
     string DemoTeamA = "";
     string DemoTeamB = "";
+    array<string> DemoMaps;
 
     string BrandingLogoFile = "";
     string BrandingFallbackText = "League";
@@ -93,19 +94,35 @@ namespace LeagueConfig {
         return TryParseColor(raw, parsed) ? parsed : fallback;
     }
 
-    Json::Value@ ReadObject(const string &in fileName) {
+    Json::Value@ ReadObjectAt(const string &in path, const string &in label) {
         try {
-            IO::FileSource file(DataPath(fileName));
+            IO::FileSource file(path);
             auto root = Json::Parse(file.ReadToEnd());
             if (root.GetType() != Json::Type::Object) {
-                error("PROD league config " + fileName + " root is not an object.");
+                error("PROD " + label + " root is not an object.");
                 return null;
             }
             return root;
         } catch {
-            error("PROD failed to load league config " + DataPath(fileName) + ": " + getExceptionInfo());
+            error("PROD failed to load " + label + " " + path + ": " + getExceptionInfo());
             return null;
         }
+    }
+
+    Json::Value@ ReadObject(const string &in fileName) {
+        return ReadObjectAt(DataPath(fileName), "league config " + fileName);
+    }
+
+    bool LoadActiveLeague() {
+        auto root = ReadObjectAt("data/active-league.json", "active league selection");
+        if (root is null || !root.HasKey("leagueId")) return false;
+
+        ActiveLeagueId = string(root["leagueId"]);
+        if (ActiveLeagueId.Length == 0) return false;
+
+        Id = ActiveLeagueId;
+        AssetNamespace = ActiveLeagueId;
+        return true;
     }
 
     bool LoadLeague() {
@@ -120,6 +137,7 @@ namespace LeagueConfig {
 
         if (root.HasKey("name")) Name = string(root["name"]);
         AssetNamespace = string(root["assetNamespace"]);
+        DemoMaps.RemoveRange(0, DemoMaps.Length);
 
         if (root.HasKey("presentation") && root["presentation"].GetType() == Json::Type::Object) {
             auto presentation = root["presentation"];
@@ -127,6 +145,13 @@ namespace LeagueConfig {
             if (presentation.HasKey("demoDivision")) DemoDivisionKey = string(presentation["demoDivision"]).ToUpper();
             if (presentation.HasKey("demoTeamA")) DemoTeamA = string(presentation["demoTeamA"]).ToUpper();
             if (presentation.HasKey("demoTeamB")) DemoTeamB = string(presentation["demoTeamB"]).ToUpper();
+            if (presentation.HasKey("demoMaps") && presentation["demoMaps"].GetType() == Json::Type::Array) {
+                auto maps = presentation["demoMaps"];
+                for (uint i = 0; i < maps.Length; i++) {
+                    string mapName = string(maps[i]).ToUpper();
+                    if (mapName.Length > 0) DemoMaps.InsertLast(mapName);
+                }
+            }
         }
         return true;
     }
@@ -205,11 +230,15 @@ namespace LeagueConfig {
     bool Initialize() {
         Loaded = false;
         Status = "Loading";
+        ActiveLeagueId = "";
+        Id = "";
+        AssetNamespace = "";
 
-        bool leagueOk = LoadLeague();
-        bool divisionsOk = LoadDivisions();
-        bool brandingOk = LoadBranding();
-        Loaded = leagueOk && divisionsOk && brandingOk;
+        bool activeOk = LoadActiveLeague();
+        bool leagueOk = activeOk && LoadLeague();
+        bool divisionsOk = leagueOk && LoadDivisions();
+        bool brandingOk = leagueOk && LoadBranding();
+        Loaded = activeOk && leagueOk && divisionsOk && brandingOk;
         Status = Loaded ? "Loaded " + Id : "League config load failed";
 
         if (Loaded) trace("PROD league config loaded: " + Name + " (" + Id + ")");
@@ -262,7 +291,32 @@ namespace LeagueConfig {
     string DefaultDivisionName() {
         auto division = GetDivision(DemoDivisionKey);
         if (division !is null) return division.name.ToUpper();
-        if (DivisionOrder.Length > 0) return NextDivisionName("");
+
+        if (DivisionOrder.Length > 0) {
+            LeagueDivisionConfig@ first = null;
+            if (Divisions.Get(DivisionOrder[0], @first) && first !is null) return first.name.ToUpper();
+        }
         return "";
+    }
+
+    bool HasDemoMap(const string &in value) {
+        string key = value.ToUpper();
+        for (uint i = 0; i < DemoMaps.Length; i++) {
+            if (DemoMaps[i] == key) return true;
+        }
+        return false;
+    }
+
+    string DefaultMapName() {
+        return DemoMaps.Length > 0 ? DemoMaps[0] : "MAP";
+    }
+
+    string NextDemoMap(const string &in current) {
+        if (DemoMaps.Length == 0) return current;
+        string key = current.ToUpper();
+        for (uint i = 0; i < DemoMaps.Length; i++) {
+            if (DemoMaps[i] == key) return DemoMaps[(i + 1) % DemoMaps.Length];
+        }
+        return DemoMaps[0];
     }
 }

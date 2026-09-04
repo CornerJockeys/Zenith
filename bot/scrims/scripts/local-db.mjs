@@ -38,7 +38,9 @@ async function bootstrapIfEmpty(db, isFreshDatabase) {
   console.log('[local-db] Fresh data directory detected, applying schema + migrations...');
   await db.exec(readSql('schema.sql'));
 
-  console.log('[local-db] Applying local Sprocket stub schema (empty tables; drives the MLETM fallback)...');
+  console.log(
+    '[local-db] Applying local MLE/Sprocket stub schema (empty tables; exercises the current MLE adapter)...',
+  );
   await db.exec(readFileSync(path.join(projectRoot, 'scripts', 'local-sprocket-stub.sql'), 'utf8'));
 
   const migrationsDir = path.join(dbDir, 'migrations');

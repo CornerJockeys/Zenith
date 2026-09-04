@@ -1,4 +1,5 @@
 import { config as dotenvConfig } from 'dotenv';
+import { TM_LEAGUE_INTEGRATION } from './generated/league-integration.generated.js';
 
 dotenvConfig();
 
@@ -104,8 +105,8 @@ function getEnvBoolean(key: string, defaultValue = false): boolean {
   throw new Error(`Environment variable ${key} must be true or false`);
 }
 
-function getLeagueIntegrationMode(): LeagueIntegrationMode {
-  const value = (process.env.LEAGUE_INTEGRATION_MODE ?? 'optional').trim().toLowerCase();
+function getLeagueIntegrationMode(defaultValue: LeagueIntegrationMode): LeagueIntegrationMode {
+  const value = (process.env.LEAGUE_INTEGRATION_MODE ?? defaultValue).trim().toLowerCase();
 
   if (value === 'required' || value === 'optional' || value === 'disabled') {
     return value;
@@ -113,7 +114,7 @@ function getLeagueIntegrationMode(): LeagueIntegrationMode {
   throw new Error('LEAGUE_INTEGRATION_MODE must be required, optional, or disabled');
 }
 
-const leagueIntegrationMode = getLeagueIntegrationMode();
+const leagueIntegrationMode = getLeagueIntegrationMode(TM_LEAGUE_INTEGRATION.mode);
 
 export const config: Config = {
   discord: {
@@ -159,8 +160,9 @@ export const config: Config = {
     writeToken: (process.env.TM_LEAGUE_API_WRITE_TOKEN ?? process.env.MLETM_API_WRITE_TOKEN ?? '').trim(),
   },
   leagueIntegration: {
-    // MLE currently uses Sprocket/MLEDB. Other leagues can select another adapter later.
-    provider: getEnvVar('LEAGUE_INTEGRATION_PROVIDER', 'mle-sprocket').trim().toLowerCase(),
+    provider: getEnvVar('LEAGUE_INTEGRATION_PROVIDER', TM_LEAGUE_INTEGRATION.provider)
+      .trim()
+      .toLowerCase(),
     mode: leagueIntegrationMode,
   },
   appScript: {
