@@ -8,6 +8,7 @@ import { UrlGenerator } from '../utils/urlGenerator.js';
 import { fixtureService } from './fixture.service.js';
 import { playerService } from './player.service.js';
 import { mletmArchiveService } from './mletm-archive.service.js';
+import { leagueConfigService } from './league-config.service.js';
 
 export interface AdminScrimDetail {
   scrim: Scrim;
@@ -50,8 +51,9 @@ export class ScrimService {
     playerIds: number[],
     maps: Map[]
   ): Promise<Scrim> {
-    if (playerIds.length !== 4) {
-      throw new Error('Scrim must have exactly 4 players');
+    const requiredPlayers = leagueConfigService.getQueueSize();
+    if (playerIds.length !== requiredPlayers) {
+      throw new Error(`Scrim must have exactly ${requiredPlayers} players`);
     }
 
     const client = await db.getClient();
@@ -150,8 +152,9 @@ export class ScrimService {
     players: Player[],
     options: CreateScheduledMatchOptions = {}
   ): Promise<Scrim> {
-    if (players.length !== 4) {
-      throw new Error('Match must have exactly 4 players');
+    const requiredPlayers = leagueConfigService.getQueueSize();
+    if (players.length !== requiredPlayers) {
+      throw new Error(`Match must have exactly ${requiredPlayers} players`);
     }
 
     const client = await db.getClient();
