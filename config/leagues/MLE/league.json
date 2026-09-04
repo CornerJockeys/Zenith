@@ -14,5 +14,19 @@
     "demoDivision": "CL",
     "demoTeamA": "FLAMES",
     "demoTeamB": "HURRICANES"
+  },
+  "scrims": {
+    "queueDivisionOrder": [
+      "AL",
+      "CL",
+      "ML"
+    ],
+    "queueSize": 4,
+    "mapsPerScrim": 3,
+    "casualQueue": {
+      "enabled": true,
+      "key": "Casual",
+      "label": "Casual"
+    }
   }
 }
