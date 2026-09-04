@@ -11,7 +11,7 @@ Current files:
 - `divisions.json` — division names, aliases, ordering, and presentation colors.
 - `branding.json` — league logo and shared brand presentation colors.
 
-PROD and the OBS overlay consume this configuration through generated runtime artifacts. After editing any file in this directory, run from the repository root:
+PROD, the OBS overlay, and the scrim-bot eligibility card consume this configuration through generated runtime artifacts. After editing any file in this directory, run from the repository root:
 
 ```bash
 node scripts/sync-league-config.mjs --league MLE
@@ -21,8 +21,12 @@ That command updates:
 
 - `prod-plugin/data/leagues/MLE/*.json`
 - `obs-overlay/js/league-config.generated.js`
+- `bot/scrims/src/generated/league-config.generated.ts`
+- `shared/community-card/assets/teams/MLE/<team>/logo.png`
 
-Do not edit those generated copies directly. Use this directory as the source of truth.
+The community-card logo copies are generated from `prod-plugin/assets/teams/MLE/` using each team's configured `logoFile` value. Card rendering therefore stays local and does not fetch branding from another repository at runtime.
+
+Do not edit generated copies directly. Use this directory for presentation values and the namespaced PROD assets for the source team-logo files.
 
 To verify synchronization without changing files:
 
@@ -30,4 +34,4 @@ To verify synchronization without changing files:
 node scripts/sync-league-config.mjs --league MLE --check
 ```
 
-Other consumers, including the eligibility-card path, can migrate to the same canonical configuration independently without moving externally sourced MLE data into this directory.
+Externally sourced MLE data remains outside this directory even when a consumer also uses this static presentation configuration.

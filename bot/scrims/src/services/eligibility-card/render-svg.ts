@@ -1,6 +1,11 @@
 import { formatScrimPoints } from './normalize.js';
 import { resolveEligibilityCardAssets } from './assets.js';
 import { loadTeamLogoDataUri } from './image-source.js';
+import {
+  ELIGIBILITY_CARD_BRAND_TEXT,
+  ELIGIBILITY_CARD_FOOTER_TEXT,
+  getEligibilityCardDivisionColor,
+} from './league-presentation.js';
 import { getEligibilityCardTeamTheme } from './team-themes.js';
 import type { EligibilityCardData } from './types.js';
 
@@ -15,8 +20,9 @@ function escapeXml(value: string): string {
 
 export async function renderEligibilityCardSvg(data: EligibilityCardData): Promise<string> {
   const theme = getEligibilityCardTeamTheme(data.teamFrameKey);
+  const divisionColor = getEligibilityCardDivisionColor(data.division);
   const assets = resolveEligibilityCardAssets(data);
-  const teamLogo = await loadTeamLogoDataUri(data, assets.teamLogo);
+  const teamLogo = await loadTeamLogoDataUri(assets.teamLogo);
 
   const staffStamp = data.franchiseStaff
     ? `<g transform="translate(560 90)">
@@ -75,15 +81,15 @@ export async function renderEligibilityCardSvg(data: EligibilityCardData): Promi
   <path d="M40 575 L1040 300" stroke="${theme.secondary}" stroke-width="9" stroke-opacity="0.08"/>
   <rect x="55" y="55" width="970" height="1240" rx="30" fill="url(#teamSheen)"/>
 
-  <text x="95" y="115" font-size="36" font-weight="900" fill="#ffffff">MLETM</text>
+  <text x="95" y="115" font-size="36" font-weight="900" fill="#ffffff">${escapeXml(ELIGIBILITY_CARD_BRAND_TEXT)}</text>
   <text x="95" y="154" font-size="24" font-weight="800" fill="${theme.secondary}">COMMUNITY</text>
 
   ${staffStamp}
 
   <g transform="translate(715 90)">
-    <circle cx="67.5" cy="67.5" r="61" fill="#0b1220" stroke="#0085fa" stroke-width="5"/>
+    <circle cx="67.5" cy="67.5" r="61" fill="#0b1220" stroke="${divisionColor}" stroke-width="5"/>
     <text x="67.5" y="76" text-anchor="middle" font-size="38" font-weight="900" fill="#ffffff">${escapeXml(data.division)}</text>
-    <text x="67.5" y="108" text-anchor="middle" font-size="16" font-weight="700" fill="#9dcfff">DIVISION</text>
+    <text x="67.5" y="108" text-anchor="middle" font-size="16" font-weight="700" fill="${divisionColor}">DIVISION</text>
   </g>
 
   <g transform="translate(870 90)">
@@ -113,6 +119,6 @@ export async function renderEligibilityCardSvg(data: EligibilityCardData): Promi
   <text x="785" y="1082" text-anchor="middle" font-size="23" font-weight="800" fill="#9aa8bd">SCRIM PTS</text>
   <text x="785" y="1150" text-anchor="middle" font-size="54" font-weight="900" fill="#ffffff">${escapeXml(formatScrimPoints(data))}</text>
 
-  <text x="540" y="1305" text-anchor="middle" font-size="22" font-weight="700" fill="${theme.secondary}">MLE TM ELIGIBILITY CARD</text>
+  <text x="540" y="1305" text-anchor="middle" font-size="22" font-weight="700" fill="${theme.secondary}">${escapeXml(ELIGIBILITY_CARD_FOOTER_TEXT)}</text>
 </svg>`;
 }
