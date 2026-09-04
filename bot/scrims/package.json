@@ -1,5 +1,5 @@
 {
-  "name": "mle-tm-scrim-bot",
+  "name": "tm-league-scrim-bot",
   "version": "1.0.0",
   "description": "Discord bot for managing Trackmania league scrim queues",
   "main": "dist/index.js",
