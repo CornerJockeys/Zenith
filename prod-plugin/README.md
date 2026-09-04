@@ -8,6 +8,35 @@ Playoff-focused production plugin for MLE Trackmania.
 2. PROD whitelist gating for advanced statistics.
 3. Production-safe customization without modifying match logic.
 
+## League configuration
+
+MLE presentation configuration is authored once under `config/leagues/MLE/` at the repository root.
+
+PROD cannot read repository-level files after it is packaged as an Openplanet plugin, so synchronized copies are committed under:
+
+```text
+prod-plugin/data/leagues/MLE/
+├── league.json
+├── teams.json
+├── divisions.json
+└── branding.json
+```
+
+After editing the canonical MLE configuration, run from the repository root:
+
+```bash
+node scripts/sync-league-config.mjs --league MLE
+```
+
+Do not edit `prod-plugin/data/leagues/MLE/` directly. CI checks that these packaged copies stay synchronized with `config/leagues/MLE/`.
+
+At runtime:
+
+- `LeagueConfig.as` loads league identity, division metadata, branding, and presentation defaults from packaged JSON.
+- `TeamTheme.as` materializes team colors, club tags, and logo paths from `teams.json`.
+- Operator team/division cycling is driven by loaded configuration instead of hardcoded MLE lists.
+- The external overlay override template is generated from the loaded league configuration.
+
 ## Developer / simulation testing
 
 The presentation shell is intentionally usable without an online room.
@@ -24,18 +53,19 @@ This separation is deliberate so graphics/layout/theme work can be tested in Dev
 ## Match banner
 
 - Movable/resizable top match banner.
-- Team primary/secondary franchise colors.
+- Team primary/secondary franchise colors sourced from league configuration.
 - Team map score.
 - Five round-win indicators per team.
 - Division / match / map metadata rail.
 - Transparent team-logo loader with local override support and bundled fallback paths.
 
-Default simulation matchup is Flames vs Hurricanes, Champion League, M7, Battery.
+The default MLE simulation matchup is defined in `config/leagues/MLE/league.json`; map/score/time simulation values remain developer fixtures.
 
 ## Live ranking
 
 - Persistent identity-based player rows.
-- Adjustable visible ranking count: `Auto` or fixed 1-16 positions; default is 6.
+- Adjustable visible ranking count: `Auto` or fixed 1-16 positions.
+- Default ranking rows come from league configuration.
 - MLFeed buffers up to 16 eligible racers so top-N cutoff changes can animate cleanly.
 - Team-color racing accents.
 - Respawn indicator.
@@ -46,7 +76,7 @@ Default simulation matchup is Flames vs Hurricanes, Champion League, M7, Battery
 ## Records
 
 - Overall WR widget.
-- Division WR widget with AL / CL / ML presentation.
+- Division WR widget whose division colors/aliases come from league configuration.
 - Manual/simulation values currently; backend record source is still to be wired.
 
 ## Layout / operator controls
@@ -68,20 +98,18 @@ PROD creates a user-editable plugin-storage `Overlay/` directory. MLE presentati
 - `Overlay/themes/MLE/theme.json` supports validated MLE team-color overrides.
 - `Overlay/teams/MLE/<Team>.png` overrides a bundled MLE franchise logo.
 - `Overlay/branding/MLE/MLETM.png` overrides the bundled MLE league logo.
-- Missing/invalid overrides fall back to official bundled defaults.
+- Missing/invalid overrides fall back to the packaged league configuration and bundled assets.
 - The test panel exposes `Open Overlay folder` and `Reload theme/assets` controls.
 
-Bundled official MLE logo paths are:
+Bundled MLE assets remain under:
 
-- `assets/branding/MLE/MLETM.png`
-- `assets/teams/MLE/Dodgers.png`
-- `assets/teams/MLE/Flames.png`
-- `assets/teams/MLE/Hive.png`
-- `assets/teams/MLE/Hurricanes.png`
-- `assets/teams/MLE/Jets.png`
-- `assets/teams/MLE/Sabres.png`
-- `assets/teams/MLE/Spectre.png`
-- `assets/teams/MLE/Wizards.png`
+```text
+assets/
+├── branding/MLE/
+└── teams/MLE/
+```
+
+Their filenames are referenced by the canonical league configuration rather than repeated as a source-code table.
 
 ## Live MLFeed mode
 
@@ -96,14 +124,16 @@ When the optional dependencies are installed and a supported playground is activ
 - Respawn presence from `NbRespawnsRequested`.
 - Same-checkpoint time gaps when available.
 
-Until the MLE API resolves franchise sides automatically, `Team A = Trackmania Blue` manually maps Team A to Trackmania Blue or Red. Map-series score, franchise names, division/match metadata and WR values remain MLE/manual state for now.
+Until the MLE API resolves franchise sides automatically, `Team A = Trackmania Blue` manually maps Team A to Trackmania Blue or Red. Map-series score, match metadata, and WR values still include manual/simulation state where live sources are not yet wired.
 
 ## Structure
 
+- `data/leagues/MLE/` — generated packaged copy of canonical MLE league configuration.
 - `src/Main.as` — lifecycle, interface render, operator menu and hotkeys.
-- `src/Core/ProdState.as` — shared runtime initialization.
-- `src/Core/TeamTheme.as` — current MLE franchise/division palette and namespaced logo paths.
-- `src/Core/OverlayTheme.as` — external theme/logo override loader.
+- `src/Core/LeagueConfig.as` — packaged league-config loader and division/branding helpers.
+- `src/Core/ProdState.as` — shared runtime initialization and league-default validation.
+- `src/Core/TeamTheme.as` — team-theme materialization from league configuration.
+- `src/Core/OverlayTheme.as` — external theme/logo override loader and generated default override template.
 - `src/Core/LayoutState.as` — persistent Setup/Live widget layout.
 - `src/Core/MatchState.as` — current/manual match presentation state.
 - `src/Core/LiveRankingState.as` — identity-preserving ranking and animation state.

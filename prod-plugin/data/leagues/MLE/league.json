@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "MLE",
+  "name": "Minor League Esports",
+  "game": "Trackmania",
+  "assetNamespace": "MLE",
+  "files": {
+    "teams": "teams.json",
+    "divisions": "divisions.json",
+    "branding": "branding.json"
+  },
+  "presentation": {
+    "defaultRankingRows": 6,
+    "demoDivision": "CL",
+    "demoTeamA": "FLAMES",
+    "demoTeamB": "HURRICANES"
+  }
+}

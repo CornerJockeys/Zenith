@@ -4,6 +4,24 @@ This package is the broadcast-rendering prototype for MLE TM PROD.
 
 The Openplanet PROD plugin remains responsible for Trackmania-facing data, recorder behavior, and eventual bridge/control messages. This package is responsible only for presentation.
 
+## League configuration
+
+The overlay no longer maintains its own MLE franchise/division palette. Canonical presentation data lives under:
+
+```text
+config/leagues/MLE/
+```
+
+After editing that configuration, run from the repository root:
+
+```bash
+node scripts/sync-league-config.mjs --league MLE
+```
+
+The sync script regenerates `js/league-config.generated.js`. This generated JavaScript payload is used instead of a runtime JSON fetch so `index.html` and `control.html` continue to work when opened as local files and when used as local OBS browser sources.
+
+Do not edit `js/league-config.generated.js` by hand. CI checks it for drift against the canonical league JSON.
+
 ## First milestone
 
 - Fixed 1920x1080 broadcast canvas
@@ -11,7 +29,7 @@ The Openplanet PROD plugin remains responsible for Trackmania-facing data, recor
 - Team panels connect flush into the rectangular map-score core
 - Round-win pips sit below the main colored banner instead of inside it
 - Compact WR panel stacked above the live ranking on the left side
-- Live ranking using MLE franchise colors and racing stripes after the timing column
+- Live ranking using league-configured franchise colors and racing stripes after the timing column
 - Cyan camera/spectated outline with a camera icon instead of `CAM`
 - Team-color vs Red/Blue display mode
 - Freeform match labels for regular season and playoff rounds (`M7`, `Quarterfinal`, `Semifinal`, `Grand Final`, etc.)
@@ -23,7 +41,8 @@ The Openplanet PROD plugin remains responsible for Trackmania-facing data, recor
 
 - `index.html` — transparent OBS browser-source renderer
 - `control.html` — local operator/development preview
-- `js/state.js` — simulated state + franchise palette
+- `js/league-config.generated.js` — generated browser-safe copy of the canonical league configuration
+- `js/state.js` — adapts league configuration into the simulated overlay state
 - `js/overlay.js` — renderer and action dispatcher
 - `js/control.js` — preview control surface
 - `css/overlay.css` — 1920x1080 broadcast layout
@@ -54,11 +73,9 @@ The production renderer intentionally assumes a 1080p broadcast canvas. OBS can 
 
 ## Assets
 
-The prototype temporarily points at the bundled MLE logos in `../prod-plugin/assets/teams/MLE/` so the layout can be tested immediately.
+The current MLE configuration references bundled logos in `../prod-plugin/assets/teams/MLE/`. Team logo filenames and the asset namespace are supplied by canonical league configuration instead of a hardcoded OBS table.
 
-Before production use, place new high-resolution league-specific team logos and team-name/wordmark PNGs under league namespaces in `obs-overlay/assets/` and update the paths in `js/state.js`.
-
-Wordmarks are optional. When a team's `wordmark` path is blank or fails to load, the overlay falls back to clean HTML text with **no shadow effect**.
+Before production use, higher-resolution league-specific team logos and team-name/wordmark PNGs can live under league namespaces in `obs-overlay/assets/`. Wordmark support remains an optional presentation layer and is not yet part of canonical league configuration.
 
 Suggested structure:
 
@@ -80,9 +97,9 @@ Additional leagues can use sibling folders alongside `MLE/`. Use transparent PNG
 
 ## Color modes
 
-`team` uses the official MLE TM franchise palette.
+`team` uses the team palette supplied by the active league configuration.
 
-`redBlue` maps the current Team A to broadcast blue and Team B to broadcast red, including the live-ranking rows. The demo controls also remap simulated ranking players when a team selection changes so the color-mode preview remains accurate for every franchise pairing.
+`redBlue` maps the current Team A to broadcast blue and Team B to broadcast red, including the live-ranking rows. The demo controls also remap simulated ranking players when a team selection changes so the color-mode preview remains accurate for every configured pairing.
 
 This is deliberately a presentation setting; it does not redefine Trackmania's factual `TeamNum` values in the recorder.
 

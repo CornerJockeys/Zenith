@@ -1,9 +1,8 @@
 namespace ProdHotkeys {
     array<string> HotkeyMaps = {"BATTERY", "MELODRAMA", "NIRVANA", "SKRRRT", "WHATEVER"};
-    array<string> HotkeyTeams = {"DODGERS", "HIVE", "HURRICANES", "JETS", "FLAMES", "SABRES", "SPECTRE", "WIZARDS"};
 
     void NotifyState(const string &in message) {
-        UI::ShowNotification("MLE TM PROD", message, vec4(0.10f, 0.65f, 0.45f, 0.35f), 2500);
+        UI::ShowNotification(LeagueConfig::BrandingFallbackText + " PROD", message, vec4(0.10f, 0.65f, 0.45f, 0.35f), 2500);
     }
 
     string NextInList(const array<string>@ values, const string &in current) {
@@ -56,10 +55,7 @@ namespace ProdHotkeys {
     }
 
     void CycleDivision() {
-        string division = S_TestDivision.ToUpper();
-        if (division == "ACADEMY LEAGUE" || division == "ACADEMY" || division == "AL") S_TestDivision = "CHAMPION LEAGUE";
-        else if (division == "CHAMPION LEAGUE" || division == "CHAMPION" || division == "CL") S_TestDivision = "MASTER LEAGUE";
-        else S_TestDivision = "ACADEMY LEAGUE";
+        S_TestDivision = LeagueConfig::NextDivisionName(S_TestDivision);
         NotifyState("Division: " + S_TestDivision);
     }
 
@@ -69,16 +65,16 @@ namespace ProdHotkeys {
     }
 
     void NextTeamA() {
-        string next = NextInList(HotkeyTeams, S_TestTeamAName);
-        if (next == S_TestTeamBName) next = NextInList(HotkeyTeams, next);
+        string next = TeamThemes::NextTeamName(S_TestTeamAName);
+        if (next == S_TestTeamBName) next = TeamThemes::NextTeamName(next);
         S_TestTeamAName = next;
         LiveRankingState::SyncTeams();
         NotifyState("Team A: " + S_TestTeamAName);
     }
 
     void NextTeamB() {
-        string next = NextInList(HotkeyTeams, S_TestTeamBName);
-        if (next == S_TestTeamAName) next = NextInList(HotkeyTeams, next);
+        string next = TeamThemes::NextTeamName(S_TestTeamBName);
+        if (next == S_TestTeamAName) next = TeamThemes::NextTeamName(next);
         S_TestTeamBName = next;
         LiveRankingState::SyncTeams();
         NotifyState("Team B: " + S_TestTeamBName);

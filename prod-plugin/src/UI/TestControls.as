@@ -1,6 +1,5 @@
 namespace ProdTestControls {
     array<string> DemoMaps = {"BATTERY", "MELODRAMA", "NIRVANA", "SKRRRT", "WHATEVER"};
-    array<string> DemoTeams = {"DODGERS", "HIVE", "HURRICANES", "JETS", "FLAMES", "SABRES", "SPECTRE", "WIZARDS"};
 
     int FindValueIndex(const array<string>@ values, const string &in value) {
         string key = value.ToUpper();
@@ -26,7 +25,7 @@ namespace ProdTestControls {
         S_BannerPreset = 0;
         S_LockBannerAspect = true;
         S_NonBannerOpacity = 0.88f;
-        S_RankingRowCount = 6;
+        S_RankingRowCount = LeagueConfig::DefaultRankingRows;
         S_LayoutSetupMode = false;
         S_UseLiveRaceData = false;
         S_UseLiveRecords = false;
@@ -34,11 +33,12 @@ namespace ProdTestControls {
 
         ChatVisibility::SetHidden(false);
 
-        S_TestDivision = "CHAMPION LEAGUE";
+        S_TestDivision = LeagueConfig::DefaultDivisionName();
         S_TestMatchLabel = "M7";
         S_TestMapName = "BATTERY";
-        S_TestTeamAName = "FLAMES";
-        S_TestTeamBName = "HURRICANES";
+        S_TestTeamAName = LeagueConfig::DemoTeamA;
+        S_TestTeamBName = LeagueConfig::DemoTeamB;
+        ProdState::ApplyLeagueDefaults();
         S_TestTeamAMapScore = 1;
         S_TestTeamBMapScore = 0;
         S_TestTeamARoundWins = 2;
@@ -57,14 +57,7 @@ namespace ProdTestControls {
     }
 
     void CycleDivision() {
-        string division = S_TestDivision.ToUpper();
-        if (division == "CHAMPION LEAGUE" || division == "CHAMPION" || division == "CL") {
-            S_TestDivision = "MASTER LEAGUE";
-        } else if (division == "MASTER LEAGUE" || division == "MASTER" || division == "ML") {
-            S_TestDivision = "ACADEMY LEAGUE";
-        } else {
-            S_TestDivision = "CHAMPION LEAGUE";
-        }
+        S_TestDivision = LeagueConfig::NextDivisionName(S_TestDivision);
         RecordsDataSource::ForceRefresh();
     }
 
@@ -73,15 +66,15 @@ namespace ProdTestControls {
     }
 
     void NextTeamA() {
-        string next = NextValue(DemoTeams, S_TestTeamAName);
-        if (next == S_TestTeamBName && DemoTeams.Length > 1) next = NextValue(DemoTeams, next);
+        string next = TeamThemes::NextTeamName(S_TestTeamAName);
+        if (next == S_TestTeamBName && TeamThemes::TeamOrder.Length > 1) next = TeamThemes::NextTeamName(next);
         S_TestTeamAName = next;
         LiveRankingState::SyncTeams();
     }
 
     void NextTeamB() {
-        string next = NextValue(DemoTeams, S_TestTeamBName);
-        if (next == S_TestTeamAName && DemoTeams.Length > 1) next = NextValue(DemoTeams, next);
+        string next = TeamThemes::NextTeamName(S_TestTeamBName);
+        if (next == S_TestTeamAName && TeamThemes::TeamOrder.Length > 1) next = TeamThemes::NextTeamName(next);
         S_TestTeamBName = next;
         LiveRankingState::SyncTeams();
     }
@@ -92,14 +85,14 @@ namespace ProdTestControls {
         UI::SetNextWindowSize(500, 960, UI::Cond::FirstUseEver);
         int flags = UI::WindowFlags::NoCollapse | UI::WindowFlags::NoDocking;
 
-        bool visible = UI::Begin("MLE TM PROD - Test Controls", flags);
+        bool visible = UI::Begin(LeagueConfig::BrandingFallbackText + " PROD - Test Controls", flags);
         if (visible) {
             UI::Text("Broadcast widgets");
             S_ShowProdOverlay = UI::Checkbox("Master overlay", S_ShowProdOverlay);
             S_ShowMatchBanner = UI::Checkbox("Match banner", S_ShowMatchBanner);
             S_ShowLiveRanking = UI::Checkbox("Live ranking", S_ShowLiveRanking);
             S_ShowRecordsPanel = UI::Checkbox("WR panel", S_ShowRecordsPanel);
-            S_ShowMleLogo = UI::Checkbox("MLE TM logo", S_ShowMleLogo);
+            S_ShowMleLogo = UI::Checkbox(LeagueConfig::BrandingFallbackText + " logo", S_ShowMleLogo);
 
             UI::Separator();
             UI::Text("Banner presentation");
@@ -142,9 +135,9 @@ namespace ProdTestControls {
             UI::SameLine();
             if (UI::Button("Reload theme/assets safely")) AssetReloadGuard::Request();
             UI::Text("Folder: " + OverlayTheme::StorageRoot());
-            UI::Text("Team logos: Overlay/teams/MLE/<Team>.png");
-            UI::Text("MLE logo: Overlay/branding/MLE/MLETM.png");
-            UI::Text("Theme: Overlay/themes/MLE/theme.json");
+            UI::Text("Team logos: " + LeagueConfig::OverlayTeamFolderName() + "/<Team>.png");
+            UI::Text("League logo: " + LeagueConfig::OverlayBrandingFolderName() + "/" + LeagueConfig::BrandingLogoFile);
+            UI::Text("Theme: " + LeagueConfig::OverlayThemeFileName());
             UI::Text("Theme status: " + OverlayTheme::Status);
             UI::Text("Branding: " + BrandingLogo::Source);
 

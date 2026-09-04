@@ -1,8 +1,27 @@
 namespace ProdState {
     bool IsInitialized = false;
 
+    void ApplyLeagueDefaults() {
+        if (S_TestDivision.Length == 0 || LeagueConfig::GetDivision(S_TestDivision) is null) {
+            S_TestDivision = LeagueConfig::DefaultDivisionName();
+        }
+
+        string teamA = S_TestTeamAName.ToUpper();
+        if (!TeamThemes::Teams.Exists(teamA)) teamA = LeagueConfig::DemoTeamA;
+        if (!TeamThemes::Teams.Exists(teamA) && TeamThemes::TeamOrder.Length > 0) teamA = TeamThemes::TeamOrder[0];
+        S_TestTeamAName = teamA;
+
+        string teamB = S_TestTeamBName.ToUpper();
+        if (!TeamThemes::Teams.Exists(teamB)) teamB = LeagueConfig::DemoTeamB;
+        if (!TeamThemes::Teams.Exists(teamB)) teamB = TeamThemes::NextTeamName(S_TestTeamAName);
+        if (teamB == S_TestTeamAName && TeamThemes::TeamOrder.Length > 1) teamB = TeamThemes::NextTeamName(teamB);
+        S_TestTeamBName = teamB;
+    }
+
     void Initialize() {
+        LeagueConfig::Initialize();
         TeamThemes::Initialize();
+        ApplyLeagueDefaults();
         MatchState::Initialize();
         OverlayTheme::Initialize();
         RecordsState::Initialize();
@@ -15,6 +34,6 @@ namespace ProdState {
         BrandingLogo::Initialize();
 
         IsInitialized = true;
-        trace("MLE TM PROD state initialized.");
+        trace("MLE TM PROD state initialized for league config " + LeagueConfig::Id + ".");
     }
 }

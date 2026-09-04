@@ -10,6 +10,9 @@
     "branding": "branding.json"
   },
   "presentation": {
-    "defaultRankingRows": 6
+    "defaultRankingRows": 6,
+    "demoDivision": "CL",
+    "demoTeamA": "FLAMES",
+    "demoTeamB": "HURRICANES"
   }
 }

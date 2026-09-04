@@ -2,6 +2,11 @@
   "schemaVersion": 1,
   "leagueId": "MLE",
   "fallbackColor": "#1fbf5c",
+  "order": [
+    "AL",
+    "CL",
+    "ML"
+  ],
   "divisions": {
     "AL": {
       "name": "Academy League",

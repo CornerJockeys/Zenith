@@ -1,0 +1,41 @@
+name: Check League Config Sync
+
+on:
+  push:
+    paths:
+      - "config/leagues/**"
+      - "prod-plugin/data/leagues/**"
+      - "obs-overlay/js/league-config.generated.js"
+      - "obs-overlay/js/state.js"
+      - "scripts/sync-league-config.mjs"
+      - ".github/workflows/check-league-config.yml"
+  pull_request:
+    paths:
+      - "config/leagues/**"
+      - "prod-plugin/data/leagues/**"
+      - "obs-overlay/js/league-config.generated.js"
+      - "obs-overlay/js/state.js"
+      - "scripts/sync-league-config.mjs"
+      - ".github/workflows/check-league-config.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Verify generated league config outputs
+        run: node scripts/sync-league-config.mjs --league MLE --check
+
+      - name: Check OBS config JavaScript syntax
+        run: node --check obs-overlay/js/league-config.generated.js
+
+      - name: Check OBS state JavaScript syntax
+        run: node --check obs-overlay/js/state.js

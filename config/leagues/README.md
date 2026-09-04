@@ -13,8 +13,43 @@ config/leagues/
     └── branding.json
 ```
 
-These files are intended for stable league identity, presentation, branding, team themes, division presentation, and league-specific defaults.
+These files are the hand-edited source of truth for stable league identity, presentation, branding, team themes, division presentation, and league-specific defaults.
 
 Generated or externally synchronized data does **not** belong here. Rosters, player identities, map snapshots, Trackmania club IDs/tag formatting, records, and similar imported data should remain in their existing generated data layer and keep their source metadata.
 
-Application code should eventually consume this configuration through a shared league-config loader rather than embedding individual league names, colors, logos, divisions, or defaults directly in source.
+## Consumer synchronization
+
+Some runtimes cannot read the repository-level configuration directly:
+
+- Openplanet plugins must package their runtime data inside the plugin.
+- The OBS overlay is intentionally usable as local files without requiring a web server or runtime JSON fetch.
+
+After changing a league configuration, run:
+
+```bash
+node scripts/sync-league-config.mjs --league MLE
+```
+
+For MLE this produces:
+
+```text
+config/leagues/MLE/*.json
+        │
+        ├──> prod-plugin/data/leagues/MLE/*.json
+        │      packaged for offline Openplanet use
+        │
+        └──> obs-overlay/js/league-config.generated.js
+               local-file-safe OBS payload
+```
+
+The generated consumer files should **not** be edited by hand.
+
+To verify that committed outputs match the canonical configuration, run:
+
+```bash
+node scripts/sync-league-config.mjs --league MLE --check
+```
+
+CI runs the same drift check when league configuration or generated outputs change.
+
+Application code should consume these synchronized artifacts through its league-config adapter rather than embedding individual league names, colors, logos, divisions, or defaults directly in source.

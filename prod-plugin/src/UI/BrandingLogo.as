@@ -4,7 +4,7 @@ namespace BrandingLogo {
     string Source = "Not loaded";
 
     void EnsureExternalFolder() {
-        string folder = IO::FromStorageFolder("Overlay/branding/MLE");
+        string folder = IO::FromStorageFolder(LeagueConfig::OverlayBrandingFolderName());
         if (!IO::FolderExists(folder)) IO::CreateFolder(folder, true);
     }
 
@@ -13,22 +13,26 @@ namespace BrandingLogo {
         @LogoTexture = null;
         Source = "Fallback text";
 
-        string overridePath = IO::FromStorageFolder("Overlay/branding/MLE/MLETM.png");
-        if (S_EnableLocalThemeOverrides && IO::FileExists(overridePath)) {
-            try {
-                @LogoTexture = UI::LoadTexture(overridePath);
-                Source = "External Overlay/branding/MLE/MLETM.png";
-                return;
-            } catch {
-                warn("MLE TM PROD branding override failed: " + getExceptionInfo());
+        if (LeagueConfig::BrandingLogoFile.Length > 0) {
+            string overrideRelative = LeagueConfig::OverlayBrandingFolderName() + "/" + LeagueConfig::BrandingLogoFile;
+            string overridePath = IO::FromStorageFolder(overrideRelative);
+            if (S_EnableLocalThemeOverrides && IO::FileExists(overridePath)) {
+                try {
+                    @LogoTexture = UI::LoadTexture(overridePath);
+                    Source = "External " + overrideRelative;
+                    return;
+                } catch {
+                    warn("PROD branding override failed: " + getExceptionInfo());
+                }
             }
-        }
 
-        try {
-            @LogoTexture = UI::LoadTexture("assets/branding/MLE/MLETM.png");
-            Source = "Bundled assets/branding/MLE/MLETM.png";
-        } catch {
-            @LogoTexture = null;
+            string bundledPath = LeagueConfig::BrandingAssetRoot() + "/" + LeagueConfig::BrandingLogoFile;
+            try {
+                @LogoTexture = UI::LoadTexture(bundledPath);
+                Source = "Bundled " + bundledPath;
+            } catch {
+                @LogoTexture = null;
+            }
         }
     }
 
@@ -46,7 +50,7 @@ namespace BrandingLogo {
         UI::PushStyleVar(UI::StyleVar::WindowPadding, vec2(0, 0));
         UI::PushStyleVar(UI::StyleVar::WindowRounding, 0.0f);
 
-        bool visible = UI::Begin("##MLETMProdBrandingLogo", LayoutState::BroadcastWindowFlags());
+        bool visible = UI::Begin("##ProdBrandingLogo", LayoutState::BroadcastWindowFlags());
         if (visible) {
             LayoutState::CaptureLogo();
             vec2 size = UI::GetWindowSize();
@@ -58,9 +62,9 @@ namespace BrandingLogo {
                 vec2 pos = UI::GetWindowPos();
                 drawList.AddRectFilled(vec4(pos, size), vec4(0.035f, 0.045f, 0.055f, S_NonBannerOpacity), 5.0f);
                 UI::SetCursorPos(vec2(12, size.y * 0.40f));
-                UI::PushStyleColor(UI::Col::Text, TeamThemes::MleGradientStart());
+                UI::PushStyleColor(UI::Col::Text, LeagueConfig::BrandingGradientStart);
                 if (FallbackFont !is null) UI::PushFont(FallbackFont);
-                UI::Text("MLE TM");
+                UI::Text(LeagueConfig::BrandingFallbackText);
                 if (FallbackFont !is null) UI::PopFont();
                 UI::PopStyleColor();
             }
