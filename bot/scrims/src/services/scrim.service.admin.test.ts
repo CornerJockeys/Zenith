@@ -16,6 +16,7 @@ vi.mock('../config.js', () => ({
   config: {
     database: { schema: 'trackmania' },
     queue: { checkInTimeout: 300 },
+    leagueIntegration: { provider: 'mle-sprocket', mode: 'optional' },
   },
 }));
 
@@ -27,9 +28,11 @@ vi.mock('../db/index.js', () => ({
   tableName: (table: string) => `trackmania.${table}`,
 }));
 
-vi.mock('./sprocket.service.js', () => ({
-  sprocketService: {
-    createMatchParentAndMatch: vi.fn(),
+vi.mock('./league-integration.service.js', () => ({
+  leagueIntegrationService: {
+    providerId: 'mle-sprocket',
+    createQueueMatchLink: vi.fn(),
+    createScheduledMatchLink: vi.fn(),
   },
 }));
 

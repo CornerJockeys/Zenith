@@ -2,7 +2,7 @@ import { config as dotenvConfig } from 'dotenv';
 
 dotenvConfig();
 
-type SprocketIntegrationMode = 'required' | 'optional' | 'disabled';
+export type LeagueIntegrationMode = 'required' | 'optional' | 'disabled';
 
 interface Config {
   discord: {
@@ -37,8 +37,13 @@ interface Config {
     timeoutMs: number;
     writeToken: string;
   };
+  leagueIntegration: {
+    provider: string;
+    mode: LeagueIntegrationMode;
+  };
+  /** Legacy compatibility view. New code should use leagueIntegration. */
   sprocket: {
-    integrationMode: SprocketIntegrationMode;
+    integrationMode: LeagueIntegrationMode;
   };
   appScript: {
     baseUrl: string;
@@ -103,13 +108,20 @@ function getEnvBoolean(key: string, defaultValue = false): boolean {
   throw new Error(`Environment variable ${key} must be true or false`);
 }
 
-function getSprocketIntegrationMode(): SprocketIntegrationMode {
-  const value = getEnvVar('SPROCKET_INTEGRATION_MODE', 'optional').trim().toLowerCase();
+function getLeagueIntegrationMode(): LeagueIntegrationMode {
+  const value = (
+    process.env.LEAGUE_INTEGRATION_MODE ??
+    process.env.SPROCKET_INTEGRATION_MODE ??
+    'optional'
+  ).trim().toLowerCase();
+
   if (value === 'required' || value === 'optional' || value === 'disabled') {
     return value;
   }
-  throw new Error('SPROCKET_INTEGRATION_MODE must be required, optional, or disabled');
+  throw new Error('LEAGUE_INTEGRATION_MODE must be required, optional, or disabled');
 }
+
+const leagueIntegrationMode = getLeagueIntegrationMode();
 
 export const config: Config = {
   discord: {
@@ -154,8 +166,14 @@ export const config: Config = {
     timeoutMs: getEnvNumberWithLegacy('TM_LEAGUE_API_TIMEOUT_MS', 'MLETM_API_TIMEOUT_MS', 5000),
     writeToken: (process.env.TM_LEAGUE_API_WRITE_TOKEN ?? process.env.MLETM_API_WRITE_TOKEN ?? '').trim(),
   },
+  leagueIntegration: {
+    // MLE currently uses Sprocket/MLEDB. Other leagues can select another adapter later.
+    provider: getEnvVar('LEAGUE_INTEGRATION_PROVIDER', 'mle-sprocket').trim().toLowerCase(),
+    mode: leagueIntegrationMode,
+  },
   sprocket: {
-    integrationMode: getSprocketIntegrationMode(),
+    // Compatibility for older scripts/tests while they migrate to leagueIntegration.
+    integrationMode: leagueIntegrationMode,
   },
   appScript: {
     baseUrl: getEnvVar('APPSCRIPT_BASE_URL'),

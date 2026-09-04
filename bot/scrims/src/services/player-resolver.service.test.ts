@@ -9,7 +9,7 @@ vi.mock('./player.service.js');
 vi.mock('../utils/logger.js');
 
 describe('PlayerResolverService', () => {
-  const sprocketPlayer: Player = {
+  const integratedPlayer: Player = {
     id: 1,
     discord_id: '244688236167823361',
     discord_username: 'Ant',
@@ -19,7 +19,7 @@ describe('PlayerResolverService', () => {
   };
 
   const leagueApiPlayer: Player = {
-    ...sprocketPlayer,
+    ...integratedPlayer,
     id: 2,
     platform_account_ids: ['d7da5be8-5117-442a-a4fa-bd00f4dc4be9'],
   };
@@ -27,6 +27,7 @@ describe('PlayerResolverService', () => {
   const leagueApiProfile = {
     accountId: 'd7da5be8-5117-442a-a4fa-bd00f4dc4be9',
     tmid: 'T0001',
+    leagueName: 'Ant',
     mleName: 'Ant',
     tmName: 'AntHill12',
     discordId: '244688236167823361',
@@ -47,21 +48,21 @@ describe('PlayerResolverService', () => {
     vi.mocked(leagueApiService.deriveLeague).mockReturnValue('Academy');
   });
 
-  it('uses Sprocket first when Discord ID resolves there', async () => {
-    vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(sprocketPlayer);
+  it('uses the configured league integration first when Discord ID resolves there', async () => {
+    vi.mocked(playerService.syncPlayerFromLeagueIntegration).mockResolvedValue(integratedPlayer);
 
     const result = await resolver.resolvePlayer('244688236167823361', 'Ant');
 
-    expect(result).toEqual({ player: sprocketPlayer, source: 'sprocket' });
-    expect(playerService.syncPlayerFromSprocket).toHaveBeenCalledWith(
+    expect(result).toEqual({ player: integratedPlayer, source: 'league-integration' });
+    expect(playerService.syncPlayerFromLeagueIntegration).toHaveBeenCalledWith(
       '244688236167823361',
       'Ant',
     );
     expect(leagueApiService.getPlayerByDiscordId).not.toHaveBeenCalled();
   });
 
-  it('falls back to the league API using the same Discord ID when Sprocket has no usable player', async () => {
-    vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
+  it('falls back to the league API using the same Discord ID when the integration has no usable player', async () => {
+    vi.mocked(playerService.syncPlayerFromLeagueIntegration).mockResolvedValue(null);
     vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(leagueApiProfile);
     vi.mocked(playerService.syncPlayerFromLeagueApi).mockResolvedValue(leagueApiPlayer);
 
@@ -77,8 +78,10 @@ describe('PlayerResolverService', () => {
     );
   });
 
-  it('falls back to the league API when the Sprocket lookup errors', async () => {
-    vi.mocked(playerService.syncPlayerFromSprocket).mockRejectedValue(new Error('Sprocket unavailable'));
+  it('falls back to the league API when the integration lookup errors', async () => {
+    vi.mocked(playerService.syncPlayerFromLeagueIntegration).mockRejectedValue(
+      new Error('integration unavailable'),
+    );
     vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(leagueApiProfile);
     vi.mocked(playerService.syncPlayerFromLeagueApi).mockResolvedValue(leagueApiPlayer);
 
@@ -89,13 +92,13 @@ describe('PlayerResolverService', () => {
   });
 
   it('trims Discord ID before either identity source sees it', async () => {
-    vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
+    vi.mocked(playerService.syncPlayerFromLeagueIntegration).mockResolvedValue(null);
     vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(leagueApiProfile);
     vi.mocked(playerService.syncPlayerFromLeagueApi).mockResolvedValue(leagueApiPlayer);
 
     await resolver.resolvePlayer('  244688236167823361  ', 'Ant');
 
-    expect(playerService.syncPlayerFromSprocket).toHaveBeenCalledWith(
+    expect(playerService.syncPlayerFromLeagueIntegration).toHaveBeenCalledWith(
       '244688236167823361',
       'Ant',
     );
@@ -106,12 +109,12 @@ describe('PlayerResolverService', () => {
     const result = await resolver.resolvePlayer('   ', 'Ant');
 
     expect(result).toBeNull();
-    expect(playerService.syncPlayerFromSprocket).not.toHaveBeenCalled();
+    expect(playerService.syncPlayerFromLeagueIntegration).not.toHaveBeenCalled();
     expect(leagueApiService.getPlayerByDiscordId).not.toHaveBeenCalled();
   });
 
   it('returns null when neither source resolves the Discord ID', async () => {
-    vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
+    vi.mocked(playerService.syncPlayerFromLeagueIntegration).mockResolvedValue(null);
     vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(null);
 
     const result = await resolver.resolvePlayer('999999999999999999', 'Unknown');

@@ -3,7 +3,7 @@ import { logger } from '../utils/logger.js';
 import { leagueApiService } from './league-api.service.js';
 import { playerService } from './player.service.js';
 
-export type PlayerResolutionSource = 'sprocket' | 'league-api';
+export type PlayerResolutionSource = 'league-integration' | 'league-api';
 
 export interface PlayerResolution {
   player: Player;
@@ -28,22 +28,23 @@ export class PlayerResolverService {
       return null;
     }
 
-    // Preferred path: preserve the bot's existing Sprocket/MLEDB integration.
-    // If no usable Trackmania identity is available there, fall back to the league API.
+    // Preferred path: use the configured league integration adapter. The current
+    // MLE implementation is backed by Sprocket/MLEDB, but core resolution does not
+    // depend on that provider identity.
     try {
-      const sprocketPlayer = await playerService.syncPlayerFromSprocket(
+      const integratedPlayer = await playerService.syncPlayerFromLeagueIntegration(
         normalizedDiscordId,
         displayName,
       );
 
-      if (sprocketPlayer) {
+      if (integratedPlayer) {
         return {
-          player: sprocketPlayer,
-          source: 'sprocket',
+          player: integratedPlayer,
+          source: 'league-integration',
         };
       }
     } catch (error) {
-      logger.warn('Sprocket player resolution failed; trying league API fallback', {
+      logger.warn('League integration player resolution failed; trying league API fallback', {
         discordId: normalizedDiscordId,
         error,
       });
@@ -60,9 +61,7 @@ export class PlayerResolverService {
       return null;
     }
 
-    if (!profile) {
-      return null;
-    }
+    if (!profile) return null;
 
     const league = leagueApiService.deriveLeague(profile.league, profile.division);
     if (!league) {
@@ -81,9 +80,7 @@ export class PlayerResolverService {
       league,
     );
 
-    if (!player) {
-      return null;
-    }
+    if (!player) return null;
 
     logger.info('Player resolved through league API fallback', {
       discordId: normalizedDiscordId,

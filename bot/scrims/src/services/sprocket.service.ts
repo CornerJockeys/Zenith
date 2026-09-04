@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
 import type { League } from '../types.js';
+import type { LeagueIntegrationDbClient } from '../integrations/league-integration.types.js';
 import { logger } from '../utils/logger.js';
 import { leagueConfigService } from './league-config.service.js';
 
@@ -189,7 +190,7 @@ export class SprocketService {
   }
 
   async createMatchParentAndMatch(
-    client: { query: <T = InsertIdRow>(text: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+    client: LeagueIntegrationDbClient,
     league: League,
     submissionId: string,
     fixtureId?: number,

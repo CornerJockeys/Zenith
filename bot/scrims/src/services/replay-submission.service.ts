@@ -1,8 +1,8 @@
 import { QueryResult, QueryResultRow } from 'pg';
 import { db, tableName } from '../db/index.js';
 import { logger } from '../utils/logger.js';
-import { config } from '../config.js';
-import { mletmArchiveService } from './mletm-archive.service.js';
+import { leagueArchiveService } from './league-archive.service.js';
+import { leagueIntegrationService } from './league-integration.service.js';
 
 interface RawReplayPlayer {
   id?: string | null;
@@ -84,7 +84,6 @@ export interface ReplaySaveResult {
 
 interface TrackmaniaPlayerLookup {
   localPlayerId: number;
-  sprocketPlayerId: number | null;
 }
 
 type Queryable = {
@@ -336,8 +335,8 @@ async function findTrackmaniaPlayer(
   const appPlayersTable = tableName('players');
 
   if (platformAccountId && platformAccountId.trim() !== '') {
-    const localResult = await client.query<{ id: number; sprocket_player_id: number | null }>(
-      `SELECT id, sprocket_player_id
+    const localResult = await client.query<{ id: number }>(
+      `SELECT id
        FROM ${appPlayersTable}
        WHERE $1 = ANY(platform_account_ids)
        LIMIT 2`,
@@ -345,69 +344,29 @@ async function findTrackmaniaPlayer(
     );
 
     if (localResult.rows.length === 1) {
-      return {
-        localPlayerId: localResult.rows[0].id,
-        sprocketPlayerId: localResult.rows[0].sprocket_player_id,
-      };
+      return { localPlayerId: localResult.rows[0].id };
     }
     if (localResult.rows.length > 1) {
       throw new Error(`Multiple local Trackmania players resolved for platform account ${platformAccountId}`);
     }
 
-    if (config.sprocket.integrationMode !== 'disabled') {
-      await client.query('SAVEPOINT sprocket_player_lookup');
-      try {
-        const result = await client.query<{ id: number; sprocket_player_id: number | null }>(
-          `
-          SELECT lp.id, lp.sprocket_player_id
-          FROM ${appPlayersTable} lp
-          JOIN sprocket.member_platform_account mpa ON mpa."platformAccountId" = $1
-          JOIN sprocket.player sp ON sp.id = lp.sprocket_player_id AND sp."memberId" = mpa."memberId"
-          JOIN sprocket.game_skill_group gsg ON gsg.id = sp."skillGroupId"
-          JOIN sprocket.game g ON g.id = gsg."gameId"
-          WHERE g.title = 'Trackmania'
-          LIMIT 2
-          `,
-          [platformAccountId]
-        );
-
-        if (result.rows.length > 1) {
-          throw new Error(`Multiple Trackmania players resolved for platform account ${platformAccountId}`);
-        }
-
-        await client.query('RELEASE SAVEPOINT sprocket_player_lookup');
-
-        if (result.rows.length === 1) {
-          return {
-            localPlayerId: result.rows[0].id,
-            sprocketPlayerId: result.rows[0].sprocket_player_id,
-          };
-        }
-      } catch (error) {
-        await client.query('ROLLBACK TO SAVEPOINT sprocket_player_lookup');
-        await client.query('RELEASE SAVEPOINT sprocket_player_lookup');
-        if (config.sprocket.integrationMode === 'required') {
-          throw error;
-        }
-        logger.warn('Sprocket replay-player lookup unavailable; continuing with local identity data', {
-          platformAccountId,
-          error,
-        });
-      }
+    const integratedPlayerId = await leagueIntegrationService.resolveLocalPlayerIdByPlatformAccountId(
+      client,
+      platformAccountId,
+    );
+    if (integratedPlayerId) {
+      return { localPlayerId: integratedPlayerId };
     }
   }
 
   if (fallbackDiscordUsername.trim() !== '') {
-    const result = await client.query<{ id: number; sprocket_player_id: number | null }>(
-      `SELECT id, sprocket_player_id FROM ${appPlayersTable} WHERE discord_username = $1 LIMIT 2`,
+    const result = await client.query<{ id: number }>(
+      `SELECT id FROM ${appPlayersTable} WHERE discord_username = $1 LIMIT 2`,
       [fallbackDiscordUsername]
     );
 
     if (result.rows.length === 1) {
-      return {
-        localPlayerId: result.rows[0].id,
-        sprocketPlayerId: result.rows[0].sprocket_player_id,
-      };
+      return { localPlayerId: result.rows[0].id };
     }
     if (result.rows.length > 1) {
       throw new Error(`Multiple Trackmania players resolved for replay name ${fallbackDiscordUsername}`);
@@ -518,11 +477,16 @@ export class ReplaySubmissionService {
         throw new Error(`Unable to resolve replay players in Trackmania DB: ${unresolvedDrivers.join(', ')}`);
       }
 
-      await this.awardEligibilityPoints(client, scrimId, scrim.sprocket_match_parent_id, 3);
+      await leagueIntegrationService.awardEligibilityPoints(
+        client,
+        scrimId,
+        scrim.sprocket_match_parent_id,
+        3,
+      );
 
       await client.query('COMMIT');
 
-      await mletmArchiveService.archive(scrim.scrim_uid, 'submission', {
+      await leagueArchiveService.archive(scrim.scrim_uid, 'submission', {
         scrimId,
         scrimUid: scrim.scrim_uid,
         league: scrim.league,
@@ -548,69 +512,6 @@ export class ReplaySubmissionService {
       throw error;
     } finally {
       client.release();
-    }
-  }
-
-  private async awardEligibilityPoints(
-    client: Queryable,
-    scrimId: number,
-    matchParentId: number | null,
-    points: number
-  ): Promise<void> {
-    if (config.sprocket.integrationMode === 'disabled') {
-      return;
-    }
-
-    if (!matchParentId) {
-      if (config.sprocket.integrationMode === 'required') {
-        throw new Error('Scrim is missing sprocket_match_parent_id.');
-      }
-      logger.warn('Skipping Sprocket eligibility award for standalone MLETM scrim', { scrimId });
-      return;
-    }
-
-    const playerResult = await client.query<{ sprocket_player_id: number }>(
-      `
-      SELECT DISTINCT p.sprocket_player_id
-      FROM ${tableName('scrim_players')} sp
-      JOIN ${tableName('players')} p ON p.id = sp.player_id
-      WHERE sp.scrim_id = $1
-        AND p.sprocket_player_id IS NOT NULL
-      `,
-      [scrimId]
-    );
-
-    if (playerResult.rows.length === 0) {
-      if (config.sprocket.integrationMode === 'required') {
-        throw new Error('No Sprocket player IDs found for scrim eligibility award.');
-      }
-      logger.warn('Skipping Sprocket eligibility award; no linked Sprocket players', { scrimId });
-      return;
-    }
-
-    await client.query('SAVEPOINT sprocket_eligibility');
-    try {
-      for (const row of playerResult.rows) {
-        await client.query(
-          `
-          INSERT INTO sprocket.eligibility_data ("points", "matchParentId", "playerId")
-          VALUES ($1, $2, $3)
-          ON CONFLICT ("matchParentId", "playerId") DO NOTHING
-          `,
-          [points, matchParentId, row.sprocket_player_id]
-        );
-      }
-      await client.query('RELEASE SAVEPOINT sprocket_eligibility');
-    } catch (error) {
-      await client.query('ROLLBACK TO SAVEPOINT sprocket_eligibility');
-      await client.query('RELEASE SAVEPOINT sprocket_eligibility');
-      if (config.sprocket.integrationMode === 'required') {
-        throw error;
-      }
-      logger.warn('Sprocket eligibility write unavailable; preserving standalone replay result', {
-        scrimId,
-        error,
-      });
     }
   }
 }

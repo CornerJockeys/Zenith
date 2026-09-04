@@ -3,12 +3,11 @@ import { Scrim, ScrimPlayer, ScrimMap, League, Map, Player, MatchType, ScrimStat
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
 import { randomUUID } from 'crypto';
-import { sprocketService } from './sprocket.service.js';
 import { UrlGenerator } from '../utils/urlGenerator.js';
-import { fixtureService } from './fixture.service.js';
 import { playerService } from './player.service.js';
-import { mletmArchiveService } from './mletm-archive.service.js';
+import { leagueArchiveService } from './league-archive.service.js';
 import { leagueConfigService } from './league-config.service.js';
+import { leagueIntegrationService } from './league-integration.service.js';
 
 export interface AdminScrimDetail {
   scrim: Scrim;
@@ -43,9 +42,7 @@ export class ScrimService {
   private readonly scrimPlayersTable = tableName('scrim_players');
   private readonly scrimMapsTable = tableName('scrim_maps');
 
-  /**
-   * Create a new scrim
-   */
+  /** Create a new queue scrim. */
   async createScrim(
     league: League,
     playerIds: number[],
@@ -60,33 +57,16 @@ export class ScrimService {
     try {
       await client.query('BEGIN');
 
-      // Generate unique scrim ID
       const scrimUid = this.generateScrimId();
       const checkinDeadline = new Date(Date.now() + config.queue.checkInTimeout * 1000);
-      let sprocketMatch: { matchParentId: number; matchId: number } | null = null;
+      const integrationLink = await leagueIntegrationService.createQueueMatchLink(
+        client,
+        league,
+        scrimUid,
+      );
 
-      if (config.sprocket.integrationMode !== 'disabled') {
-        await client.query('SAVEPOINT sprocket_integration');
-        try {
-          sprocketMatch = await sprocketService.createMatchParentAndMatch(client, league, scrimUid);
-          await client.query('RELEASE SAVEPOINT sprocket_integration');
-        } catch (error) {
-          await client.query('ROLLBACK TO SAVEPOINT sprocket_integration');
-          await client.query('RELEASE SAVEPOINT sprocket_integration');
-
-          if (config.sprocket.integrationMode === 'required') {
-            throw error;
-          }
-
-          logger.warn('Sprocket linkage unavailable; creating standalone MLETM scrim', {
-            scrimUid,
-            league,
-            error,
-          });
-        }
-      }
-
-      // Create scrim
+      // The current DB schema still uses Sprocket-named columns. Treat those as
+      // persistence compatibility fields until the final schema migration.
       const scrimResult = await client.query<Scrim>(
         `INSERT INTO ${this.scrimsTable}
          (scrim_uid, league, status, match_type, created_at, checkin_deadline, sprocket_match_parent_id, sprocket_match_id)
@@ -97,14 +77,13 @@ export class ScrimService {
           league,
           'checking_in',
           checkinDeadline,
-          sprocketMatch?.matchParentId ?? null,
-          sprocketMatch?.matchId ?? null,
+          integrationLink?.matchParentId ?? null,
+          integrationLink?.matchId ?? null,
         ]
       );
 
       const scrim = scrimResult.rows[0];
 
-      // Add players to scrim
       for (const playerId of playerIds) {
         await client.query(
           `INSERT INTO ${this.scrimPlayersTable} (scrim_id, player_id, checked_in)
@@ -113,7 +92,6 @@ export class ScrimService {
         );
       }
 
-      // Add maps to scrim
       for (let i = 0; i < maps.length; i++) {
         await client.query(
           `INSERT INTO ${this.scrimMapsTable} (scrim_id, map_id, map_order)
@@ -129,7 +107,8 @@ export class ScrimService {
         scrimUid,
         league,
         playerIds,
-        mapIds: maps.map(m => m.id)
+        mapIds: maps.map(m => m.id),
+        integrationProvider: integrationLink?.provider ?? null,
       });
 
       await this.archiveScrimSession(scrim, playerIds, maps);
@@ -144,9 +123,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Create a scheduled match
-   */
+  /** Create a scheduled match. */
   async createScheduledMatch(
     league: League,
     players: Player[],
@@ -161,62 +138,30 @@ export class ScrimService {
     try {
       await client.query('BEGIN');
 
-      // Generate unique scrim ID
       const scrimUid = this.generateScrimId();
-      let fixture: { fixtureId: number } | null = null;
-      let sprocketMatch: { matchParentId: number; matchId: number } | null = null;
+      const integrationLink = await leagueIntegrationService.createScheduledMatchLink(
+        client,
+        league,
+        scrimUid,
+        options,
+      );
 
-      if (config.sprocket.integrationMode !== 'disabled') {
-        await client.query('SAVEPOINT sprocket_integration');
-        try {
-          fixture = options.fixtureId
-            ? await fixtureService.resolveFixture(client, options.fixtureId, league)
-            : options.homeFranchise && options.awayFranchise
-              ? await fixtureService.getOrCreateTestFixture(client, {
-                  league,
-                  homeFranchise: options.homeFranchise,
-                  awayFranchise: options.awayFranchise,
-                  scheduleGroupId: options.scheduleGroupId,
-                  week: options.week,
-                })
-              : null;
-          sprocketMatch = await sprocketService.createMatchParentAndMatch(
-            client,
-            league,
-            scrimUid,
-            fixture?.fixtureId
-          );
-          await client.query('RELEASE SAVEPOINT sprocket_integration');
-        } catch (error) {
-          await client.query('ROLLBACK TO SAVEPOINT sprocket_integration');
-          await client.query('RELEASE SAVEPOINT sprocket_integration');
-
-          if (config.sprocket.integrationMode === 'required') {
-            throw error;
-          }
-
-          fixture = null;
-          sprocketMatch = null;
-          logger.warn('Sprocket linkage unavailable; creating standalone MLETM scheduled match', {
-            scrimUid,
-            league,
-            error,
-          });
-        }
-      }
-
-      // Create scrim with SCHEDULED type and ACTIVE status (no check-in needed)
+      // Sprocket-named DB columns remain a persistence compatibility detail.
       const scrimResult = await client.query<Scrim>(
         `INSERT INTO ${this.scrimsTable}
          (scrim_uid, league, status, match_type, created_at, sprocket_match_parent_id, sprocket_match_id)
          VALUES ($1, $2, 'active', 'SCHEDULED', NOW(), $3, $4)
          RETURNING *`,
-        [scrimUid, league, sprocketMatch?.matchParentId ?? null, sprocketMatch?.matchId ?? null]
+        [
+          scrimUid,
+          league,
+          integrationLink?.matchParentId ?? null,
+          integrationLink?.matchId ?? null,
+        ]
       );
 
       const scrim = scrimResult.rows[0];
 
-      // Add players to scrim (auto checked-in)
       for (const player of players) {
         await client.query(
           `INSERT INTO ${this.scrimPlayersTable} (scrim_id, player_id, checked_in, checkin_at)
@@ -231,7 +176,8 @@ export class ScrimService {
         scrimId: scrim.id,
         scrimUid,
         league,
-        fixtureId: fixture?.fixtureId ?? null,
+        fixtureId: integrationLink?.fixtureId ?? null,
+        integrationProvider: integrationLink?.provider ?? null,
         playerIds: players.map(p => p.id)
       });
 
@@ -250,7 +196,7 @@ export class ScrimService {
   private async archiveScrimSession(scrim: Scrim, playerIds: number[], maps: Map[]): Promise<void> {
     try {
       const players = await playerService.getByIds(playerIds);
-      await mletmArchiveService.archive(scrim.scrim_uid, 'session', {
+      await leagueArchiveService.archive(scrim.scrim_uid, 'session', {
         scrimId: scrim.id,
         scrimUid: scrim.scrim_uid,
         league: scrim.league,
@@ -258,7 +204,9 @@ export class ScrimService {
         status: scrim.status,
         createdAt: new Date(scrim.created_at).toISOString(),
         checkinDeadline: scrim.checkin_deadline ? new Date(scrim.checkin_deadline).toISOString() : null,
-        sprocket: {
+        leagueIntegration: {
+          provider: leagueIntegrationService.providerId,
+          // Legacy DB columns currently store these provider-neutral linkage values.
           matchParentId: scrim.sprocket_match_parent_id ?? null,
           matchId: scrim.sprocket_match_id ?? null,
         },
@@ -267,8 +215,8 @@ export class ScrimService {
           discordId: player.discord_id,
           discordUsername: player.discord_username,
           platformAccountIds: player.platform_account_ids ?? [],
-          sprocketPlayerId: player.sprocket_player_id ?? null,
-          memberId: player.member_id ?? null,
+          providerPlayerId: player.sprocket_player_id ?? null,
+          providerMemberId: player.member_id ?? null,
         })),
         maps: maps.map((map, index) => ({
           mapId: map.id,
@@ -279,7 +227,7 @@ export class ScrimService {
         })),
       });
     } catch (error) {
-      logger.warn('Failed to build MLETM session archive payload', {
+      logger.warn('Failed to build TM League session archive payload', {
         scrimId: scrim.id,
         scrimUid: scrim.scrim_uid,
         error,
@@ -287,9 +235,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get a scrim by ID
-   */
+  /** Get a scrim by ID. */
   async getById(scrimId: number): Promise<Scrim | null> {
     try {
       const result = await db.query<Scrim>(
@@ -303,9 +249,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get a scrim by UID
-   */
+  /** Get a scrim by UID. */
   async getByUid(scrimUid: string): Promise<Scrim | null> {
     try {
       const result = await db.query<Scrim>(
@@ -319,9 +263,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get players in a scrim
-   */
+  /** Get players in a scrim. */
   async getScrimPlayers(scrimId: number): Promise<ScrimPlayer[]> {
     try {
       const result = await db.query<ScrimPlayer>(
@@ -335,9 +277,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get maps for a scrim
-   */
+  /** Get maps for a scrim. */
   async getScrimMaps(scrimId: number): Promise<ScrimMap[]> {
     try {
       const result = await db.query<ScrimMap>(
@@ -351,9 +291,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Check in a player for a scrim
-   */
+  /** Check in a player for a scrim. */
   async checkInPlayer(scrimId: number, playerId: number): Promise<boolean> {
     try {
       const result = await db.query(
@@ -371,7 +309,6 @@ export class ScrimService {
 
       logger.info('Player checked in', { scrimId, playerId });
 
-      // Check if all players have checked in
       const allCheckedIn = await this.areAllPlayersCheckedIn(scrimId);
       if (allCheckedIn) {
         await this.activateScrim(scrimId);
@@ -384,9 +321,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Check if all players in a scrim have checked in
-   */
+  /** Check if all players in a scrim have checked in. */
   async areAllPlayersCheckedIn(scrimId: number): Promise<boolean> {
     try {
       const result = await db.query<{ all_checked_in: boolean }>(
@@ -403,9 +338,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Activate a scrim (all players checked in)
-   */
+  /** Activate a scrim (all players checked in). */
   async activateScrim(scrimId: number): Promise<void> {
     try {
       await db.query(
@@ -421,9 +354,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Cancel a scrim
-   */
+  /** Cancel a scrim. */
   async cancelScrim(scrimId: number): Promise<void> {
     try {
       await db.query(
@@ -439,9 +370,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Complete a scrim
-   */
+  /** Complete a scrim. */
   async completeScrim(scrimId: number): Promise<void> {
     try {
       await db.query(
@@ -457,9 +386,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get players who didn't check in
-   */
+  /** Get players who didn't check in. */
   async getNoShowPlayers(scrimId: number): Promise<number[]> {
     try {
       const result = await db.query<{ player_id: number }>(
@@ -474,9 +401,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Check if check-in deadline has passed
-   */
+  /** Check if check-in deadline has passed. */
   async isCheckInExpired(scrimId: number): Promise<boolean> {
     try {
       const scrim = await this.getById(scrimId);
@@ -489,18 +414,13 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Generate a unique scrim ID
-   */
+  /** Generate a unique scrim ID. */
   private generateScrimId(): string {
-    // Format: SCRIM-XXXXXX (6 random alphanumeric chars)
     const uuid = randomUUID().replace(/-/g, '').substring(0, 6).toUpperCase();
     return `SCRIM-${uuid}`;
   }
 
-  /**
-   * Get active scrims for a league
-   */
+  /** Get active scrims for a league. */
   async getActiveScrimsByLeague(league: League): Promise<Scrim[]> {
     try {
       const result = await db.query<Scrim>(
@@ -517,9 +437,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get recent scrims for a player
-   */
+  /** Get recent scrims for a player. */
   async getPlayerRecentScrims(playerId: number, limit = 10): Promise<Scrim[]> {
     try {
       const result = await db.query<Scrim>(
@@ -537,9 +455,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get a detailed snapshot for a single scrim
-   */
+  /** Get a detailed snapshot for a single scrim. */
   async getAdminScrimDetail(scrimId: number): Promise<AdminScrimDetail | null> {
     try {
       const scrim = await this.getById(scrimId);
@@ -603,9 +519,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get admin-friendly scrim details for the requested filters
-   */
+  /** Get admin-friendly scrim details for the requested filters. */
   async getAdminScrimDetails(options: AdminScrimQueryOptions): Promise<AdminScrimDetail[]> {
     try {
       const conditions: string[] = [];
@@ -654,9 +568,7 @@ export class ScrimService {
     }
   }
 
-  /**
-   * Get queue scrims that are checking in or active
-   */
+  /** Get queue scrims that are checking in or active. */
   async getLiveAdminScrims(league?: League, limit = 10): Promise<AdminScrimDetail[]> {
     return this.getAdminScrimDetails({
       league,
@@ -666,9 +578,7 @@ export class ScrimService {
     });
   }
 
-  /**
-   * Get scheduled matches
-   */
+  /** Get scheduled matches. */
   async getScheduledAdminMatches(league?: League, limit = 10): Promise<AdminScrimDetail[]> {
     return this.getAdminScrimDetails({
       league,

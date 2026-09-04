@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QueueService } from './queue.service.js';
 import { playerService } from './player.service.js';
+import { playerResolverService } from './player-resolver.service.js';
 import { banService } from './ban.service.js';
 import { mapService } from './map.service.js';
 import { scrimService } from './scrim.service.js';
@@ -8,6 +9,7 @@ import { Player, Scrim, ScrimPlayer, Map as GameMap } from '../types.js';
 
 // Mock dependencies
 vi.mock('./player.service.js');
+vi.mock('./player-resolver.service.js');
 vi.mock('./ban.service.js');
 vi.mock('./map.service.js');
 vi.mock('./scrim.service.js');
@@ -70,7 +72,10 @@ describe('QueueService', () => {
         queueService = new QueueService();
 
         // Setup default mock implementations
-        vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(mockPlayer);
+        vi.mocked(playerResolverService.resolvePlayer).mockResolvedValue({
+            player: mockPlayer,
+            source: 'league-integration',
+        });
         vi.mocked(playerService.getByDiscordId).mockResolvedValue(mockPlayer);
         vi.mocked(banService.isPlayerBanned).mockResolvedValue(false);
         vi.mocked(playerService.getByIds).mockResolvedValue([mockPlayer, mockPlayer, mockPlayer, mockPlayer]);
@@ -105,7 +110,7 @@ describe('QueueService', () => {
         });
 
         it('should reject unregistered players', async () => {
-            vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
+            vi.mocked(playerResolverService.resolvePlayer).mockResolvedValue(null);
 
             const result = await queueService.joinQueue('unknown', 'unknown');
 
@@ -220,7 +225,10 @@ describe('QueueService', () => {
             // Add 3 players
             for (let i = 1; i <= 3; i++) {
                 const player = { ...mockPlayer, id: i, discord_id: `id${i}` };
-                vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValueOnce(player);
+                vi.mocked(playerResolverService.resolvePlayer).mockResolvedValueOnce({
+                    player,
+                    source: 'league-integration',
+                });
                 await queueService.joinQueue(player.discord_id, player.discord_username);
             }
 
@@ -229,7 +237,10 @@ describe('QueueService', () => {
 
             // Add 4th player
             const player4 = { ...mockPlayer, id: 4, discord_id: 'id4' };
-            vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValueOnce(player4);
+            vi.mocked(playerResolverService.resolvePlayer).mockResolvedValueOnce({
+                player: player4,
+                source: 'league-integration',
+            });
             await queueService.joinQueue(player4.discord_id, player4.discord_username);
 
             // Wait for async operations

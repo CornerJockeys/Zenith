@@ -1,19 +1,17 @@
 import { db, tableName } from '../db/index.js';
 import { Player, League } from '../types.js';
 import { logger } from '../utils/logger.js';
-import { sprocketService } from './sprocket.service.js';
+import { leagueIntegrationService } from './league-integration.service.js';
 
 export class PlayerService {
   private readonly playersTable = tableName('players');
 
-  /**
-   * Get a player by Discord ID
-   */
+  /** Get a player by Discord ID. */
   async getByDiscordId(discordId: string): Promise<Player | null> {
     try {
       const result = await db.query<Player>(
         `SELECT * FROM ${this.playersTable} WHERE discord_id = $1`,
-        [discordId]
+        [discordId],
       );
       return result.rows[0] || null;
     } catch (error) {
@@ -22,14 +20,12 @@ export class PlayerService {
     }
   }
 
-  /**
-   * Get a player by internal ID
-   */
+  /** Get a player by internal ID. */
   async getById(id: number): Promise<Player | null> {
     try {
       const result = await db.query<Player>(
         `SELECT * FROM ${this.playersTable} WHERE id = $1`,
-        [id]
+        [id],
       );
       return result.rows[0] || null;
     } catch (error) {
@@ -38,16 +34,14 @@ export class PlayerService {
     }
   }
 
-  /**
-   * Get multiple players by their IDs
-   */
+  /** Get multiple players by their IDs. */
   async getByIds(ids: number[]): Promise<Player[]> {
     if (ids.length === 0) return [];
 
     try {
       const result = await db.query<Player>(
         `SELECT * FROM ${this.playersTable} WHERE id = ANY($1)`,
-        [ids]
+        [ids],
       );
       return result.rows;
     } catch (error) {
@@ -56,14 +50,12 @@ export class PlayerService {
     }
   }
 
-  /**
-   * Check if a player exists in the database
-   */
+  /** Check if a player exists in the database. */
   async exists(discordId: string): Promise<boolean> {
     try {
       const result = await db.query<{ exists: boolean }>(
         `SELECT EXISTS(SELECT 1 FROM ${this.playersTable} WHERE discord_id = $1)`,
-        [discordId]
+        [discordId],
       );
       return result.rows[0]?.exists || false;
     } catch (error) {
@@ -72,14 +64,12 @@ export class PlayerService {
     }
   }
 
-  /**
-   * Get all players in a specific league
-   */
+  /** Get all players in a specific league. */
   async getByLeague(league: League): Promise<Player[]> {
     try {
       const result = await db.query<Player>(
         `SELECT * FROM ${this.playersTable} WHERE league = $1`,
-        [league]
+        [league],
       );
       return result.rows;
     } catch (error) {
@@ -88,14 +78,12 @@ export class PlayerService {
     }
   }
 
-  /**
-   * Update player's league
-   */
+  /** Update player's league. */
   async updateLeague(playerId: number, league: League): Promise<void> {
     try {
       await db.query(
         `UPDATE ${this.playersTable} SET league = $1, updated_at = NOW() WHERE id = $2`,
-        [league, playerId]
+        [league, playerId],
       );
       logger.info('Player league updated', { playerId, league });
     } catch (error) {
@@ -104,42 +92,29 @@ export class PlayerService {
     }
   }
 
-  /**
-   * Validate if a player exists in the Sprocket database for Trackmania
-   */
-  async validateSprocketIdentity(discordId: string): Promise<boolean> {
+  async validateLeagueIntegrationIdentity(discordId: string): Promise<boolean> {
     try {
-      const profile = await sprocketService.getTrackmaniaProfileByDiscordId(discordId);
+      const profile = await leagueIntegrationService.resolvePlayerByDiscordId(discordId);
       return profile !== null;
     } catch (error) {
-      logger.error('Error validating Sprocket identity:', { discordId, error });
+      logger.error('Error validating league integration identity:', { discordId, error });
       throw error;
     }
   }
 
-  async syncPlayerFromSprocket(discordId: string, discordUsername: string): Promise<Player | null> {
-    const profile = await sprocketService.getTrackmaniaProfileByDiscordId(discordId);
-    if (!profile) {
-      return null;
-    }
-
-    const league = sprocketService.deriveLeague({
-      code: profile.skill_group_code,
-      description: profile.skill_group_name,
-    });
-
-    if (!league) {
-      logger.warn('Unable to derive league from Sprocket skill group', {
-        discordId,
-        skillGroupId: profile.skill_group_id,
-        skillGroupCode: profile.skill_group_code,
-        skillGroupName: profile.skill_group_name,
-      });
-      return null;
-    }
+  async syncPlayerFromLeagueIntegration(
+    discordId: string,
+    discordUsername: string,
+  ): Promise<Player | null> {
+    const profile = await leagueIntegrationService.resolvePlayerByDiscordId(discordId);
+    if (!profile) return null;
 
     try {
       const existing = await this.getByDiscordId(discordId);
+
+      // The current schema still carries the historical Sprocket column names.
+      // Treat them as persistence compatibility fields until the final DB migration;
+      // core services consume providerPlayerId/providerMemberId instead.
       if (existing) {
         const result = await db.query<Player>(
           `UPDATE ${this.playersTable}
@@ -154,10 +129,10 @@ export class PlayerService {
           [
             discordId,
             discordUsername,
-            league,
-            profile.sprocket_player_id,
-            profile.member_id,
-            profile.platform_accounts,
+            profile.league,
+            profile.providerPlayerId,
+            profile.providerMemberId,
+            profile.platformAccountIds,
           ],
         );
         return result.rows[0] || existing;
@@ -177,17 +152,18 @@ export class PlayerService {
         [
           discordId,
           discordUsername,
-          league,
-          profile.sprocket_player_id,
-          profile.member_id,
-          profile.platform_accounts,
+          profile.league,
+          profile.providerPlayerId,
+          profile.providerMemberId,
+          profile.platformAccountIds,
         ],
       );
       return result.rows[0] || null;
     } catch (error) {
-      logger.error('Error syncing player from Sprocket:', {
+      logger.error('Error syncing player from league integration:', {
         discordId,
         discordUsername,
+        provider: profile.provider,
         error,
       });
       throw error;
@@ -197,7 +173,7 @@ export class PlayerService {
   /**
    * Upsert a player resolved through the league API into the bot's local state.
    * Discord ID is the identity key. Discord username is display-only.
-   * Existing Sprocket linkage is deliberately preserved when fallback is used.
+   * Existing provider linkage is deliberately preserved when fallback is used.
    */
   async syncPlayerFromLeagueApi(
     discordId: string,
@@ -245,6 +221,18 @@ export class PlayerService {
       });
       throw error;
     }
+  }
+
+  /** Legacy MLE/Sprocket compatibility aliases. */
+  async validateSprocketIdentity(discordId: string): Promise<boolean> {
+    return this.validateLeagueIntegrationIdentity(discordId);
+  }
+
+  async syncPlayerFromSprocket(
+    discordId: string,
+    discordUsername: string,
+  ): Promise<Player | null> {
+    return this.syncPlayerFromLeagueIntegration(discordId, discordUsername);
   }
 }
 

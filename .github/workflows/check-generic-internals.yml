@@ -104,6 +104,25 @@ jobs:
             exit 1
           fi
 
+      - name: Reject direct provider coupling in core scrim services
+        run: |
+          core_services=(
+            bot/scrims/src/services/player.service.ts
+            bot/scrims/src/services/player-resolver.service.ts
+            bot/scrims/src/services/scrim.service.ts
+            bot/scrims/src/services/queue.service.ts
+            bot/scrims/src/services/replay-submission.service.ts
+          )
+
+          if grep -n -E \
+            "from ['\"]\./(sprocket|fixture)\.service|sprocketService|fixtureService|config\.sprocket|JOIN sprocket\.|INSERT INTO sprocket\.|SAVEPOINT sprocket|ROLLBACK TO SAVEPOINT sprocket|RELEASE SAVEPOINT sprocket" \
+            "${core_services[@]}"; then
+            echo "Core scrim/player/replay code depends directly on the MLE Sprocket provider."
+            echo "Provider-specific behavior belongs behind LeagueIntegrationService / integrations/mle/."
+            echo "Legacy sprocket_* persistence column names remain allowed until the DB compatibility migration."
+            exit 1
+          fi
+
       - name: Check backend API JavaScript syntax
         run: |
           node --check backend/api/src/index.js

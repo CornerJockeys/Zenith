@@ -1,4 +1,5 @@
 import { League } from '../types.js';
+import type { LeagueIntegrationDbClient } from '../integrations/league-integration.types.js';
 import { logger } from '../utils/logger.js';
 import { sprocketService } from './sprocket.service.js';
 
@@ -30,7 +31,7 @@ interface IdRow {
 
 export class FixtureService {
   async getOrCreateTestFixture(
-    client: { query: <T = IdRow>(text: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+    client: LeagueIntegrationDbClient,
     options: FixtureCreateOptions
   ): Promise<FixtureInfo> {
     const skillGroupId = await sprocketService.getSkillGroupIdForLeague(options.league);
@@ -98,7 +99,7 @@ export class FixtureService {
   }
 
   async resolveFixture(
-    client: { query: <T = IdRow>(text: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+    client: LeagueIntegrationDbClient,
     fixtureId: number,
     league: League
   ): Promise<FixtureInfo> {
@@ -132,7 +133,7 @@ export class FixtureService {
   }
 
   private async getOrCreateTrackmaniaTestScheduleGroup(
-    client: { query: <T = IdRow>(text: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+    client: LeagueIntegrationDbClient,
     skillGroupId: number,
     week?: number
   ): Promise<number> {
@@ -163,7 +164,7 @@ export class FixtureService {
   }
 
   private async resolveFranchiseId(
-    client: { query: <T = IdNameRow>(text: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+    client: LeagueIntegrationDbClient,
     franchise: string
   ): Promise<number> {
     const numericId = Number(franchise);
@@ -182,7 +183,7 @@ export class FixtureService {
   }
 
   private async getTrackmaniaGameModeId(
-    client: { query: <T = IdRow>(text: string, params?: unknown[]) => Promise<{ rows: T[] }> }
+    client: LeagueIntegrationDbClient
   ): Promise<number | null> {
     const result = await client.query<IdRow>(
       `
