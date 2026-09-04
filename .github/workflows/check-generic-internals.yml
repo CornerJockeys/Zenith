@@ -174,7 +174,6 @@ jobs:
           if grep -R -n -F \
             --exclude='league-config.generated.js' \
             --exclude-dir='generated' \
-            --exclude='ProdRecorder.as' \
             'MLE TM' "${paths[@]}"; then
             echo "Reusable product identity still contains the retired 'MLE TM' brand."
             echo "Keep MLE references only where they describe MLE-specific data, rules, integrations, config, assets, or persisted compatibility metadata."

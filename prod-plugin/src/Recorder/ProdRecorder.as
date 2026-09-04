@@ -403,7 +403,7 @@ namespace ProdRecorder {
         CurrentMatch["schemaVersion"] = RecorderSchemaVersion;
 
         auto source = Json::Object();
-        source["plugin"] = "MLE TM PROD";
+        source["plugin"] = "TM League PROD";
         source["pluginVersion"] = "0.1.8";
         source["recorderVersion"] = RecorderSchemaVersion;
         CurrentMatch["source"] = source;
