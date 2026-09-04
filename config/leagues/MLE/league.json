@@ -28,5 +28,25 @@
       "key": "Casual",
       "label": "Casual"
     }
+  },
+  "leaderboards": {
+    "viewOrder": [
+      "AL",
+      "CL",
+      "ML",
+      "CL/ML",
+      "ALL"
+    ],
+    "combinedViews": {
+      "CL/ML": [
+        "CL",
+        "ML"
+      ],
+      "ALL": [
+        "AL",
+        "CL",
+        "ML"
+      ]
+    }
   }
 }
