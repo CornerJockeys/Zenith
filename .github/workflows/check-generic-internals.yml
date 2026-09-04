@@ -98,6 +98,12 @@ jobs:
             exit 1
           fi
 
+          if grep -n -E 'string mleName|\.mleName\b' prod-plugin/src/Network/ProdApiClient.as; then
+            echo "Generic PROD API model still exposes mleName as runtime identity."
+            echo "Read legacy mleName only as an API compatibility fallback; expose leagueName internally."
+            exit 1
+          fi
+
       - name: Check backend API JavaScript syntax
         run: |
           node --check backend/api/src/index.js
