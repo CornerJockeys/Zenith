@@ -122,7 +122,7 @@ namespace GhostToggle {
 
         if (IsLoading(record)) {
             RemoveLoadingMarker(record.accountId);
-            Notify("Cancelled ghost load for " + record.mleName + ".");
+            Notify("Cancelled ghost load for " + record.leagueName + ".");
             return;
         }
 
@@ -142,12 +142,12 @@ namespace GhostToggle {
 
         LoadingAccountIds.InsertLast(record.accountId);
 
-        trace("TM League ghost loading: " + record.mleName);
+        trace("TM League ghost loading: " + record.leagueName);
         startnew(
             LoadGhost,
             array<string> = {
                 record.accountId,
-                record.mleName,
+                record.leagueName,
                 mapUid,
                 record.replayUrl
             }
