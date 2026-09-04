@@ -6,6 +6,7 @@ import { leagueConfigService } from './league-config.service.js';
 export interface LeaguePlayerProfile {
   accountId: string;
   tmid: string;
+  leagueName: string;
   mleName: string;
   tmName: string;
   discordId: string;
@@ -20,6 +21,7 @@ export interface LeaguePlayerProfile {
 
 export interface LeaguePlayerSearchResult {
   tmid: string;
+  leagueName: string;
   mleName: string;
   tmName: string;
   team: string;
@@ -58,10 +60,15 @@ export class LeagueApiService {
       throw new Error('League API returned an invalid player payload');
     }
 
+    const leagueName = String(profile.leagueName ?? profile.mleName ?? '').trim();
+    const mleName = String(profile.mleName ?? leagueName).trim();
+
     return {
       accountId: profile.accountId,
       tmid: String(profile.tmid ?? ''),
-      mleName: String(profile.mleName ?? ''),
+      leagueName,
+      // Compatibility field for MLE-specific consumers such as the current eligibility card.
+      mleName,
       tmName: String(profile.tmName ?? ''),
       discordId: String(profile.discordId ?? ''),
       team: String(profile.team ?? 'FA'),
@@ -90,14 +97,19 @@ export class LeagueApiService {
     return profile;
   }
 
-  async getPlayerByMleName(mleName: string): Promise<LeaguePlayerProfile | null> {
-    const normalizedMleName = String(mleName || '').trim();
-    if (!normalizedMleName) return null;
+  async getPlayerByLeagueName(leagueName: string): Promise<LeaguePlayerProfile | null> {
+    const normalizedLeagueName = String(leagueName || '').trim();
+    if (!normalizedLeagueName) return null;
 
     return this.fetchPlayer(
-      `/v1/players/name/${encodeURIComponent(normalizedMleName)}`,
-      `name:${normalizedMleName}`,
+      `/v1/players/name/${encodeURIComponent(normalizedLeagueName)}`,
+      `name:${normalizedLeagueName}`,
     );
+  }
+
+  /** Compatibility alias for MLE-specific callers during the identity migration. */
+  async getPlayerByMleName(mleName: string): Promise<LeaguePlayerProfile | null> {
+    return this.getPlayerByLeagueName(mleName);
   }
 
   async searchPlayers(query: string, limit = 25): Promise<LeaguePlayerSearchResult[]> {
@@ -119,14 +131,19 @@ export class LeagueApiService {
     const payload = (await response.json()) as { players?: Partial<LeaguePlayerSearchResult>[] };
     if (!Array.isArray(payload.players)) return [];
 
-    return payload.players.slice(0, 25).map((player) => ({
-      tmid: String(player.tmid ?? ''),
-      mleName: String(player.mleName ?? ''),
-      tmName: String(player.tmName ?? ''),
-      team: String(player.team ?? 'FA'),
-      division: String(player.division ?? ''),
-      rostered: Boolean(player.rostered),
-    }));
+    return payload.players.slice(0, 25).map((player) => {
+      const leagueName = String(player.leagueName ?? player.mleName ?? '').trim();
+      const mleName = String(player.mleName ?? leagueName).trim();
+      return {
+        tmid: String(player.tmid ?? ''),
+        leagueName,
+        mleName,
+        tmName: String(player.tmName ?? ''),
+        team: String(player.team ?? 'FA'),
+        division: String(player.division ?? ''),
+        rostered: Boolean(player.rostered),
+      };
+    });
   }
 
   deriveLeague(league: string, division = ''): League | null {
