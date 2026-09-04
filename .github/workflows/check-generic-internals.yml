@@ -14,6 +14,7 @@ on:
       - "prod-plugin/overlay-template/**"
       - "bot/ops/README.md"
       - "bot/scrims/src/**"
+      - "bot/scrims/.env.example"
       - "bot/scrims/README.md"
       - "bot/scrims/docs/player-card-integration.md"
       - "com-plugin/README.md"
@@ -32,6 +33,7 @@ on:
       - "prod-plugin/overlay-template/**"
       - "bot/ops/README.md"
       - "bot/scrims/src/**"
+      - "bot/scrims/.env.example"
       - "bot/scrims/README.md"
       - "bot/scrims/docs/player-card-integration.md"
       - "com-plugin/README.md"
@@ -133,6 +135,15 @@ jobs:
             echo "MLE Sprocket SQL leaked into the generic services namespace."
             echo "Provider SQL belongs under bot/scrims/src/integrations/mle/."
             echo "Deprecated service re-export shims are allowed, but they must contain no provider implementation."
+            exit 1
+          fi
+
+      - name: Reject retired Sprocket configuration compatibility
+        run: |
+          if grep -n -E 'config\.sprocket|SPROCKET_INTEGRATION_MODE' \
+            bot/scrims/src/config.ts bot/scrims/.env.example; then
+            echo "Retired Sprocket-specific configuration compatibility found."
+            echo "Use LEAGUE_INTEGRATION_MODE and config.leagueIntegration instead."
             exit 1
           fi
 

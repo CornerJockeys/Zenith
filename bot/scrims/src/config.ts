@@ -41,10 +41,6 @@ interface Config {
     provider: string;
     mode: LeagueIntegrationMode;
   };
-  /** Legacy compatibility view. New code should use leagueIntegration. */
-  sprocket: {
-    integrationMode: LeagueIntegrationMode;
-  };
   appScript: {
     baseUrl: string;
   };
@@ -109,11 +105,7 @@ function getEnvBoolean(key: string, defaultValue = false): boolean {
 }
 
 function getLeagueIntegrationMode(): LeagueIntegrationMode {
-  const value = (
-    process.env.LEAGUE_INTEGRATION_MODE ??
-    process.env.SPROCKET_INTEGRATION_MODE ??
-    'optional'
-  ).trim().toLowerCase();
+  const value = (process.env.LEAGUE_INTEGRATION_MODE ?? 'optional').trim().toLowerCase();
 
   if (value === 'required' || value === 'optional' || value === 'disabled') {
     return value;
@@ -170,10 +162,6 @@ export const config: Config = {
     // MLE currently uses Sprocket/MLEDB. Other leagues can select another adapter later.
     provider: getEnvVar('LEAGUE_INTEGRATION_PROVIDER', 'mle-sprocket').trim().toLowerCase(),
     mode: leagueIntegrationMode,
-  },
-  sprocket: {
-    // Compatibility for older scripts/tests while they migrate to leagueIntegration.
-    integrationMode: leagueIntegrationMode,
   },
   appScript: {
     baseUrl: getEnvVar('APPSCRIPT_BASE_URL'),
