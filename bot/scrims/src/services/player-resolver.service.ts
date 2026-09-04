@@ -1,9 +1,9 @@
 import { Player } from '../types.js';
 import { logger } from '../utils/logger.js';
-import { mletmService } from './mletm.service.js';
+import { leagueApiService } from './league-api.service.js';
 import { playerService } from './player.service.js';
 
-export type PlayerResolutionSource = 'sprocket' | 'mletm';
+export type PlayerResolutionSource = 'sprocket' | 'league-api';
 
 export interface PlayerResolution {
   player: Player;
@@ -29,7 +29,7 @@ export class PlayerResolverService {
     }
 
     // Preferred path: preserve the bot's existing Sprocket/MLEDB integration.
-    // If no usable Trackmania identity is available there, fall back to MLETM.
+    // If no usable Trackmania identity is available there, fall back to the league API.
     try {
       const sprocketPlayer = await playerService.syncPlayerFromSprocket(
         normalizedDiscordId,
@@ -43,7 +43,7 @@ export class PlayerResolverService {
         };
       }
     } catch (error) {
-      logger.warn('Sprocket player resolution failed; trying MLETM fallback', {
+      logger.warn('Sprocket player resolution failed; trying league API fallback', {
         discordId: normalizedDiscordId,
         error,
       });
@@ -51,9 +51,9 @@ export class PlayerResolverService {
 
     let profile;
     try {
-      profile = await mletmService.getPlayerByDiscordId(normalizedDiscordId);
+      profile = await leagueApiService.getPlayerByDiscordId(normalizedDiscordId);
     } catch (error) {
-      logger.error('MLETM fallback player resolution failed', {
+      logger.error('League API fallback player resolution failed', {
         discordId: normalizedDiscordId,
         error,
       });
@@ -64,16 +64,16 @@ export class PlayerResolverService {
       return null;
     }
 
-    const league = mletmService.deriveLeague(profile.league);
+    const league = leagueApiService.deriveLeague(profile.league);
     if (!league) {
-      logger.warn('MLETM player has unsupported league', {
+      logger.warn('League API player has unsupported league', {
         discordId: normalizedDiscordId,
         league: profile.league,
       });
       return null;
     }
 
-    const player = await playerService.syncPlayerFromMleTm(
+    const player = await playerService.syncPlayerFromLeagueApi(
       normalizedDiscordId,
       displayName,
       profile.accountId,
@@ -84,7 +84,7 @@ export class PlayerResolverService {
       return null;
     }
 
-    logger.info('Player resolved through MLETM fallback', {
+    logger.info('Player resolved through league API fallback', {
       discordId: normalizedDiscordId,
       accountId: profile.accountId,
       league,
@@ -92,7 +92,7 @@ export class PlayerResolverService {
 
     return {
       player,
-      source: 'mletm',
+      source: 'league-api',
     };
   }
 }

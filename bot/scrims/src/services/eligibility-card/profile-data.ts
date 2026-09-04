@@ -1,4 +1,4 @@
-import { mletmService } from '../mletm.service.js';
+import { leagueApiService } from '../league-api.service.js';
 import { scrimPointsService, SCRIM_POINTS_ELIGIBILITY_THRESHOLD } from '../scrim-points.service.js';
 import { normalizeEligibilityCardData } from './normalize.js';
 import type { EligibilityCardData, FranchiseStaffRole } from './types.js';
@@ -21,7 +21,7 @@ function normalizeFranchiseStaff(value: string): FranchiseStaffRole {
 export async function getEligibilityCardDataByMleName(
   mleName: string,
 ): Promise<EligibilityCardData | null> {
-  const profile = await mletmService.getPlayerByMleName(mleName);
+  const profile = await leagueApiService.getPlayerByMleName(mleName);
   if (!profile) return null;
 
   const scrimPoints = profile.discordId

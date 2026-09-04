@@ -1,12 +1,14 @@
-# MLE TM API
+# TM League API
 
-This directory is the source of truth for the Cloudflare Worker that exposes the MLE Trackmania backend API.
+This directory is the source of truth for the Cloudflare Worker that exposes the Trackmania league backend API.
 
 ## Runtime
 
-- Cloudflare Worker name: `mle-tm-temp-api`
+- Current deployed Cloudflare Worker name: `mle-tm-temp-api`
 - Worker entry point: `src/index.js`
 - Temporary data source: generated repository snapshots under `backend/data/`
+
+The Worker name and hostname are legacy deployment identifiers and are being migrated separately from application internals so existing consumers are not broken by a source-only rename.
 
 Cloudflare is the runtime. The code and configuration in this directory are the canonical copy that should be changed first and then deployed.
 
@@ -16,13 +18,17 @@ Cloudflare is the runtime. The code and configuration in this directory are the 
 
 - `GET /v1/health`
 
+The service identifies itself as `tm-league-api` regardless of the current legacy Worker hostname.
+
 ### Players
 
 - `GET /v1/players/account/:accountId`
 - `GET /v1/players/discord/:discordId`
 - `GET /v1/players/tmid/:tmid`
+- `GET /v1/players/name/:mleName`
+- `GET /v1/players/search?q=<query>&limit=<1-25>`
 
-Trackmania account ID remains the canonical Trackmania identity. Discord ID is the canonical Discord identity used for bot/player resolution. Discord usernames are not used for identity matching.
+Trackmania account ID remains the canonical Trackmania identity. Discord ID is the canonical Discord identity used for bot/player resolution. Discord usernames are not used for identity matching. `mleName` remains an MLE-sourced data field and is intentionally not generalized away.
 
 ### Teams
 
@@ -41,12 +47,18 @@ During development, the scrim bot can persist lifecycle artifacts through the Wo
 - `POST /v1/runtime/scrims/:scrimUid/submission`
 - `POST /v1/runtime/scrims/:scrimUid/result`
 
-The Worker wraps the submitted payload and writes it to `runtime/scrims/<scrimUid>/<artifact>.json` on the repository `main` branch. This is temporary storage until the permanent database is ready.
+The Worker wraps the submitted payload and writes it to `runtime/scrims/<scrimUid>/<artifact>.json`. This is temporary storage until the permanent database is ready.
 
-The endpoint requires two Cloudflare Worker secrets:
+The endpoint uses these Worker bindings/secrets:
 
-- `MLETM_WRITE_TOKEN`: shared bearer token used by trusted MLETM bot processes.
-- `GITHUB_RUNTIME_TOKEN`: fine-grained GitHub token with Contents read/write access to this repository.
+- `TM_LEAGUE_API_WRITE_TOKEN`: preferred shared bearer token used by trusted bot processes.
+- `MLETM_WRITE_TOKEN`: legacy fallback accepted temporarily by existing deployments.
+- `GITHUB_RUNTIME_TOKEN`: fine-grained GitHub token with Contents read/write access to the configured runtime repository.
+- `TM_RUNTIME_REPOSITORY_OWNER`: optional runtime archive repository owner.
+- `TM_RUNTIME_REPOSITORY_REPO`: optional runtime archive repository name.
+- `TM_RUNTIME_REPOSITORY_BRANCH`: optional runtime archive repository branch.
+
+If the runtime repository bindings are absent, the Worker temporarily falls back to the historical `CornerJockeys/MLETM` `main` target. That fallback should be removed only after the production Worker has been explicitly configured for the new private runtime destination.
 
 Neither secret belongs in the repository or plugin.
 

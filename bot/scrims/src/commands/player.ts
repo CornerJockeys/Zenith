@@ -6,7 +6,7 @@ import {
 } from 'discord.js';
 import { getEligibilityCardDataByMleName } from '../services/eligibility-card/profile-data.js';
 import { renderEligibilityCardPng } from '../services/eligibility-card/render-png.js';
-import { mletmService } from '../services/mletm.service.js';
+import { leagueApiService } from '../services/league-api.service.js';
 import { logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -24,7 +24,7 @@ export async function autocomplete(interaction: AutocompleteInteraction): Promis
   const focused = interaction.options.getFocused();
 
   try {
-    const players = await mletmService.searchPlayers(focused, 25);
+    const players = await leagueApiService.searchPlayers(focused, 25);
     await interaction.respond(
       players.map((player) => ({
         name: [player.mleName, player.tmName ? `TM: ${player.tmName}` : null]

@@ -1,4 +1,4 @@
-name: Deploy MLE TM Backend
+name: Deploy TM League Backend
 
 on:
   push:

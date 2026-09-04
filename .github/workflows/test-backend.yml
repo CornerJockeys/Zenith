@@ -1,0 +1,30 @@
+name: Test TM League Backend
+
+on:
+  push:
+    paths:
+      - "backend/**"
+      - ".github/workflows/test-backend.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/test-backend.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Check Worker entry syntax
+        run: node --check backend/api/src/index.js
+
+      - name: Check runtime archive syntax
+        run: node --check backend/api/src/runtime-archive.js

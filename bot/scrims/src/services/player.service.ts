@@ -195,11 +195,11 @@ export class PlayerService {
   }
 
   /**
-   * Upsert a player resolved through the MLETM API into the bot's local state.
+   * Upsert a player resolved through the league API into the bot's local state.
    * Discord ID is the identity key. Discord username is display-only.
    * Existing Sprocket linkage is deliberately preserved when fallback is used.
    */
-  async syncPlayerFromMleTm(
+  async syncPlayerFromLeagueApi(
     discordId: string,
     discordUsername: string,
     accountId: string,
@@ -238,7 +238,7 @@ export class PlayerService {
       );
       return result.rows[0] || null;
     } catch (error) {
-      logger.error('Error syncing player from MLETM API:', {
+      logger.error('Error syncing player from league API:', {
         discordId,
         accountId,
         error,

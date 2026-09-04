@@ -1,4 +1,4 @@
-const RUNTIME_REPOSITORY = {
+const LEGACY_RUNTIME_REPOSITORY = {
   owner: "CornerJockeys",
   repo: "MLETM",
   branch: "main",
@@ -34,12 +34,20 @@ function getBearerToken(request) {
   return authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
 }
 
+function getRuntimeRepository(env) {
+  return {
+    owner: String(env?.TM_RUNTIME_REPOSITORY_OWNER ?? LEGACY_RUNTIME_REPOSITORY.owner).trim(),
+    repo: String(env?.TM_RUNTIME_REPOSITORY_REPO ?? LEGACY_RUNTIME_REPOSITORY.repo).trim(),
+    branch: String(env?.TM_RUNTIME_REPOSITORY_BRANCH ?? LEGACY_RUNTIME_REPOSITORY.branch).trim(),
+  };
+}
+
 function runtimeGitHubHeaders(token) {
   return {
     Accept: "application/vnd.github+json",
     Authorization: `Bearer ${token}`,
     "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "mle-tm-api",
+    "User-Agent": "tm-league-api",
   };
 }
 
@@ -49,12 +57,17 @@ async function writeRuntimeArtifact(env, path, document) {
     throw new Error("github_runtime_token_not_configured");
   }
 
+  const runtimeRepository = getRuntimeRepository(env);
+  if (!runtimeRepository.owner || !runtimeRepository.repo || !runtimeRepository.branch) {
+    throw new Error("runtime_repository_not_configured");
+  }
+
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  const apiUrl = `https://api.github.com/repos/${RUNTIME_REPOSITORY.owner}/${RUNTIME_REPOSITORY.repo}/contents/${encodedPath}`;
+  const apiUrl = `https://api.github.com/repos/${runtimeRepository.owner}/${runtimeRepository.repo}/contents/${encodedPath}`;
   const headers = runtimeGitHubHeaders(githubToken);
 
   const existingResponse = await fetch(
-    `${apiUrl}?ref=${encodeURIComponent(RUNTIME_REPOSITORY.branch)}`,
+    `${apiUrl}?ref=${encodeURIComponent(runtimeRepository.branch)}`,
     { headers },
   );
 
@@ -69,7 +82,7 @@ async function writeRuntimeArtifact(env, path, document) {
   const body = {
     message: `Archive ${document.scrimUid} ${document.artifact}`,
     content: encodeBase64Utf8(`${JSON.stringify(document, null, 2)}\n`),
-    branch: RUNTIME_REPOSITORY.branch,
+    branch: runtimeRepository.branch,
     ...(sha ? { sha } : {}),
   };
 
@@ -101,7 +114,9 @@ export async function handleRuntimeArchivePost(request, url, env) {
     return null;
   }
 
-  const expectedToken = String(env?.MLETM_WRITE_TOKEN ?? "").trim();
+  const expectedToken = String(
+    env?.TM_LEAGUE_API_WRITE_TOKEN ?? env?.MLETM_WRITE_TOKEN ?? "",
+  ).trim();
   const githubToken = String(env?.GITHUB_RUNTIME_TOKEN ?? "").trim();
 
   if (!expectedToken || !githubToken) {

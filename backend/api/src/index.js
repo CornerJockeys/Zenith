@@ -5,6 +5,8 @@ import clubTagsSnapshot from "../../data/club-tags.json";
 import prodWhitelistSnapshot from "../../data/prod-whitelist.json";
 import { handleRuntimeArchivePost } from "./runtime-archive.js";
 
+const SERVICE_NAME = "tm-league-api";
+
 function jsonError(error, status = 500, extra = {}) {
   return Response.json(
     {
@@ -282,7 +284,7 @@ function handleV1Get(url) {
   if (url.pathname === "/v1/health") {
     return Response.json({
       status: "ok",
-      service: "mle-tm-api",
+      service: SERVICE_NAME,
       apiVersion: "v1",
       playerSchemaVersion: playersSnapshot.schemaVersion ?? null,
       prodWhitelistSchemaVersion: prodWhitelistSnapshot.schemaVersion ?? null,
@@ -319,8 +321,9 @@ function handleLegacyGet(url) {
   if (url.pathname === "/health") {
     return Response.json({
       status: "ok",
-      service: "mle-tm-temp-api",
+      service: SERVICE_NAME,
       source: "tm-data-master-lo",
+      legacyRoute: true,
     });
   }
 
@@ -393,7 +396,7 @@ export default {
 
       return jsonError("method_not_allowed", 405);
     } catch (error) {
-      console.error("MLE TM API error", error);
+      console.error("TM League API error", error);
       return jsonError("internal_error", 500, {
         detail: error instanceof Error ? error.message : String(error),
       });

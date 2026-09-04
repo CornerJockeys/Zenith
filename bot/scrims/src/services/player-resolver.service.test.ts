@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Player } from '../types.js';
-import { mletmService } from './mletm.service.js';
+import { leagueApiService } from './league-api.service.js';
 import { PlayerResolverService } from './player-resolver.service.js';
 import { playerService } from './player.service.js';
 
-vi.mock('./mletm.service.js');
+vi.mock('./league-api.service.js');
 vi.mock('./player.service.js');
 vi.mock('../utils/logger.js');
 
@@ -18,13 +18,13 @@ describe('PlayerResolverService', () => {
     updated_at: new Date(),
   };
 
-  const mletmPlayer: Player = {
+  const leagueApiPlayer: Player = {
     ...sprocketPlayer,
     id: 2,
     platform_account_ids: ['d7da5be8-5117-442a-a4fa-bd00f4dc4be9'],
   };
 
-  const mletmProfile = {
+  const leagueApiProfile = {
     accountId: 'd7da5be8-5117-442a-a4fa-bd00f4dc4be9',
     tmid: 'T0001',
     mleName: 'Ant',
@@ -44,7 +44,7 @@ describe('PlayerResolverService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resolver = new PlayerResolverService();
-    vi.mocked(mletmService.deriveLeague).mockReturnValue('Academy');
+    vi.mocked(leagueApiService.deriveLeague).mockReturnValue('Academy');
   });
 
   it('uses Sprocket first when Discord ID resolves there', async () => {
@@ -57,41 +57,41 @@ describe('PlayerResolverService', () => {
       '244688236167823361',
       'Ant',
     );
-    expect(mletmService.getPlayerByDiscordId).not.toHaveBeenCalled();
+    expect(leagueApiService.getPlayerByDiscordId).not.toHaveBeenCalled();
   });
 
-  it('falls back to MLETM using the same Discord ID when Sprocket has no usable player', async () => {
+  it('falls back to the league API using the same Discord ID when Sprocket has no usable player', async () => {
     vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
-    vi.mocked(mletmService.getPlayerByDiscordId).mockResolvedValue(mletmProfile);
-    vi.mocked(playerService.syncPlayerFromMleTm).mockResolvedValue(mletmPlayer);
+    vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(leagueApiProfile);
+    vi.mocked(playerService.syncPlayerFromLeagueApi).mockResolvedValue(leagueApiPlayer);
 
     const result = await resolver.resolvePlayer('244688236167823361', 'Some Display Name');
 
-    expect(result).toEqual({ player: mletmPlayer, source: 'mletm' });
-    expect(mletmService.getPlayerByDiscordId).toHaveBeenCalledWith('244688236167823361');
-    expect(playerService.syncPlayerFromMleTm).toHaveBeenCalledWith(
+    expect(result).toEqual({ player: leagueApiPlayer, source: 'league-api' });
+    expect(leagueApiService.getPlayerByDiscordId).toHaveBeenCalledWith('244688236167823361');
+    expect(playerService.syncPlayerFromLeagueApi).toHaveBeenCalledWith(
       '244688236167823361',
       'Some Display Name',
-      mletmProfile.accountId,
+      leagueApiProfile.accountId,
       'Academy',
     );
   });
 
-  it('falls back to MLETM when the Sprocket lookup errors', async () => {
+  it('falls back to the league API when the Sprocket lookup errors', async () => {
     vi.mocked(playerService.syncPlayerFromSprocket).mockRejectedValue(new Error('Sprocket unavailable'));
-    vi.mocked(mletmService.getPlayerByDiscordId).mockResolvedValue(mletmProfile);
-    vi.mocked(playerService.syncPlayerFromMleTm).mockResolvedValue(mletmPlayer);
+    vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(leagueApiProfile);
+    vi.mocked(playerService.syncPlayerFromLeagueApi).mockResolvedValue(leagueApiPlayer);
 
     const result = await resolver.resolvePlayer('244688236167823361', 'Ant');
 
-    expect(result?.source).toBe('mletm');
-    expect(mletmService.getPlayerByDiscordId).toHaveBeenCalledWith('244688236167823361');
+    expect(result?.source).toBe('league-api');
+    expect(leagueApiService.getPlayerByDiscordId).toHaveBeenCalledWith('244688236167823361');
   });
 
   it('trims Discord ID before either identity source sees it', async () => {
     vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
-    vi.mocked(mletmService.getPlayerByDiscordId).mockResolvedValue(mletmProfile);
-    vi.mocked(playerService.syncPlayerFromMleTm).mockResolvedValue(mletmPlayer);
+    vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(leagueApiProfile);
+    vi.mocked(playerService.syncPlayerFromLeagueApi).mockResolvedValue(leagueApiPlayer);
 
     await resolver.resolvePlayer('  244688236167823361  ', 'Ant');
 
@@ -99,7 +99,7 @@ describe('PlayerResolverService', () => {
       '244688236167823361',
       'Ant',
     );
-    expect(mletmService.getPlayerByDiscordId).toHaveBeenCalledWith('244688236167823361');
+    expect(leagueApiService.getPlayerByDiscordId).toHaveBeenCalledWith('244688236167823361');
   });
 
   it('never attempts a username-only lookup when Discord ID is empty', async () => {
@@ -107,12 +107,12 @@ describe('PlayerResolverService', () => {
 
     expect(result).toBeNull();
     expect(playerService.syncPlayerFromSprocket).not.toHaveBeenCalled();
-    expect(mletmService.getPlayerByDiscordId).not.toHaveBeenCalled();
+    expect(leagueApiService.getPlayerByDiscordId).not.toHaveBeenCalled();
   });
 
   it('returns null when neither source resolves the Discord ID', async () => {
     vi.mocked(playerService.syncPlayerFromSprocket).mockResolvedValue(null);
-    vi.mocked(mletmService.getPlayerByDiscordId).mockResolvedValue(null);
+    vi.mocked(leagueApiService.getPlayerByDiscordId).mockResolvedValue(null);
 
     const result = await resolver.resolvePlayer('999999999999999999', 'Unknown');
 

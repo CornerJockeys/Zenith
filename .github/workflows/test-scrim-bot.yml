@@ -1,4 +1,4 @@
-name: Test MLE TM Scrim Bot
+name: Test TM League Scrim Bot
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
           cache-dependency-path: bot/scrims/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Build TypeScript
         run: npm run build

@@ -32,7 +32,7 @@ interface Config {
   elo: {
     enableCasualForTesting: boolean;
   };
-  mletmApi: {
+  leagueApi: {
     baseUrl: string;
     timeoutMs: number;
     writeToken: string;
@@ -59,8 +59,26 @@ function getEnvVar(key: string, defaultValue?: string): string {
   return value;
 }
 
+function getEnvVarWithLegacy(key: string, legacyKey: string, defaultValue?: string): string {
+  return getEnvVar(key, process.env[legacyKey] ?? defaultValue);
+}
+
 function getEnvNumber(key: string, defaultValue: number): number {
   const value = process.env[key];
+  if (!value) return defaultValue;
+  const parsed = parseInt(value, 10);
+  if (isNaN(parsed)) {
+    throw new Error(`Environment variable ${key} must be a number`);
+  }
+  return parsed;
+}
+
+function getEnvNumberWithLegacy(
+  key: string,
+  legacyKey: string,
+  defaultValue: number,
+): number {
+  const value = process.env[key] ?? process.env[legacyKey];
   if (!value) return defaultValue;
   const parsed = parseInt(value, 10);
   if (isNaN(parsed)) {
@@ -126,13 +144,16 @@ export const config: Config = {
     // scrims can exercise the Elo pipeline during development/testing.
     enableCasualForTesting: getEnvBoolean('ENABLE_CASUAL_ELO_FOR_TESTING', false),
   },
-  mletmApi: {
-    baseUrl: getEnvVar(
+  leagueApi: {
+    // Legacy MLETM_* names remain accepted temporarily so existing deployments
+    // do not break while secrets/environment configuration are migrated.
+    baseUrl: getEnvVarWithLegacy(
+      'TM_LEAGUE_API_BASE_URL',
       'MLETM_API_BASE_URL',
       'https://mle-tm-temp-api.mschifanoiii.workers.dev',
     ),
-    timeoutMs: getEnvNumber('MLETM_API_TIMEOUT_MS', 5000),
-    writeToken: process.env.MLETM_API_WRITE_TOKEN?.trim() ?? '',
+    timeoutMs: getEnvNumberWithLegacy('TM_LEAGUE_API_TIMEOUT_MS', 'MLETM_API_TIMEOUT_MS', 5000),
+    writeToken: (process.env.TM_LEAGUE_API_WRITE_TOKEN ?? process.env.MLETM_API_WRITE_TOKEN ?? '').trim(),
   },
   sprocket: {
     integrationMode: getSprocketIntegrationMode(),
