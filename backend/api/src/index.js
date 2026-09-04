@@ -6,6 +6,7 @@ import prodWhitelistSnapshot from "../../data/prod-whitelist.json";
 import { handleRuntimeArchivePost } from "./runtime-archive.js";
 
 const SERVICE_NAME = "tm-league-api";
+const PLAYER_IDENTITY_SCHEMA_VERSION = 1;
 
 function jsonError(error, status = 500, extra = {}) {
   return Response.json(
@@ -33,12 +34,32 @@ function getMapFromSnapshot(mapUid) {
   };
 }
 
+function getLeagueName(player) {
+  return String(player?.leagueName ?? player?.mleName ?? "").trim();
+}
+
+function normalizePlayer(player, accountId = "") {
+  if (!player) return null;
+
+  const leagueName = getLeagueName(player);
+  const mleName = String(player?.mleName ?? "").trim();
+
+  return {
+    ...player,
+    accountId: String(player?.accountId ?? accountId),
+    leagueName,
+    ...(mleName ? { mleName } : {}),
+  };
+}
+
 function getAllPlayers() {
-  return Object.values(playersSnapshot.players ?? {});
+  return Object.entries(playersSnapshot.players ?? {}).map(([accountId, player]) =>
+    normalizePlayer(player, accountId),
+  );
 }
 
 function getPlayerByAccountId(accountId) {
-  return playersSnapshot.players?.[accountId] ?? null;
+  return normalizePlayer(playersSnapshot.players?.[accountId] ?? null, accountId);
 }
 
 function getPlayerByDiscordId(discordId) {
@@ -69,18 +90,19 @@ function getPlayerByTmid(tmid) {
   );
 }
 
-function getPlayerByMleName(mleName) {
-  const normalizedMleName = String(mleName || "").trim().toLocaleLowerCase("en-US");
+function getPlayerByLeagueName(leagueName) {
+  const normalizedLeagueName = String(leagueName || "")
+    .trim()
+    .toLocaleLowerCase("en-US");
 
-  if (!normalizedMleName) {
+  if (!normalizedLeagueName) {
     return null;
   }
 
   return (
     getAllPlayers().find(
       (player) =>
-        String(player?.mleName ?? "").trim().toLocaleLowerCase("en-US") ===
-        normalizedMleName,
+        getLeagueName(player).toLocaleLowerCase("en-US") === normalizedLeagueName,
     ) ?? null
   );
 }
@@ -91,28 +113,35 @@ function searchPlayers(query, limit = 25) {
 
   const candidates = getAllPlayers()
     .map((player) => {
+      const leagueName = getLeagueName(player);
       const mleName = String(player?.mleName ?? "").trim();
       const tmName = String(player?.tmName ?? "").trim();
+      const leagueLower = leagueName.toLocaleLowerCase("en-US");
       const mleLower = mleName.toLocaleLowerCase("en-US");
       const tmLower = tmName.toLocaleLowerCase("en-US");
 
       let score = 4;
       if (!normalizedQuery) score = 3;
-      else if (mleLower === normalizedQuery) score = 0;
-      else if (mleLower.startsWith(normalizedQuery)) score = 1;
+      else if (leagueLower === normalizedQuery) score = 0;
+      else if (leagueLower.startsWith(normalizedQuery)) score = 1;
       else if (tmLower.startsWith(normalizedQuery)) score = 2;
-      else if (mleLower.includes(normalizedQuery) || tmLower.includes(normalizedQuery)) score = 3;
+      else if (
+        leagueLower.includes(normalizedQuery) ||
+        mleLower.includes(normalizedQuery) ||
+        tmLower.includes(normalizedQuery)
+      ) score = 3;
       else return null;
 
-      return { player, score, mleName, tmName };
+      return { player, score, leagueName, mleName, tmName };
     })
     .filter(Boolean)
-    .sort((a, b) => a.score - b.score || a.mleName.localeCompare(b.mleName))
+    .sort((a, b) => a.score - b.score || a.leagueName.localeCompare(b.leagueName))
     .slice(0, safeLimit);
 
-  return candidates.map(({ player, mleName, tmName }) => ({
+  return candidates.map(({ player, leagueName, mleName, tmName }) => ({
     tmid: String(player?.tmid ?? ""),
-    mleName,
+    leagueName,
+    ...(mleName ? { mleName } : {}),
     tmName,
     team: String(player?.team ?? "FA"),
     division: String(player?.division ?? ""),
@@ -170,9 +199,15 @@ function getLeaderboardFromSnapshot(mapUid, mapId, division) {
     records: records.map((record) => {
       const player = getPlayerByAccountId(record.accountId);
       const salary = player?.salary;
+      const leagueName = String(
+        record?.leagueName ?? player?.leagueName ?? record?.mleName ?? "",
+      ).trim();
+      const mleName = String(record?.mleName ?? player?.mleName ?? "").trim();
 
       return {
         ...record,
+        leagueName,
+        ...(mleName ? { mleName } : {}),
         ...getClubDisplayFromRoster(record.accountId),
         ...(typeof salary === "number" ? { salary } : {}),
       };
@@ -235,8 +270,10 @@ function handlePlayerLookup(parts) {
     player = getPlayerByTmid(lookupValue);
     extra = { tmid: lookupValue };
   } else if (lookupType === "name") {
-    player = getPlayerByMleName(lookupValue);
-    extra = { mleName: lookupValue };
+    player = getPlayerByLeagueName(lookupValue);
+    // mleName remains in the error metadata during the compatibility window for
+    // existing MLE callers that inspect lookup failures.
+    extra = { leagueName: lookupValue, mleName: lookupValue };
   } else {
     return jsonError("not_found", 404);
   }
@@ -287,6 +324,7 @@ function handleV1Get(url) {
       service: SERVICE_NAME,
       apiVersion: "v1",
       playerSchemaVersion: playersSnapshot.schemaVersion ?? null,
+      playerIdentitySchemaVersion: PLAYER_IDENTITY_SCHEMA_VERSION,
       prodWhitelistSchemaVersion: prodWhitelistSnapshot.schemaVersion ?? null,
       source: playersSnapshot.source ?? "repository-snapshots",
     });
