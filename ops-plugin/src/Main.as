@@ -4,6 +4,11 @@ void Main() {
     MedalTarget::Initialize();
     GhostPlusPlus::Initialize();
 
+    if (!LeagueDivisionConfig::Initialize()) {
+        error("TM League: league division configuration failed to initialize.");
+        return;
+    }
+
     if (!PlayerDirectory::Initialize()) {
         error("TM League: player directory failed to initialize.");
         return;

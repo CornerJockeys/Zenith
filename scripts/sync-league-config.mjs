@@ -63,6 +63,29 @@ if (
   throw new Error('league.json scrims.casualQueue must define enabled, key, and label');
 }
 
+const leaderboardRules = parsed.league.leaderboards;
+if (!leaderboardRules || !Array.isArray(leaderboardRules.viewOrder)) {
+  throw new Error('league.json leaderboards.viewOrder is required');
+}
+if (!leaderboardRules.combinedViews || typeof leaderboardRules.combinedViews !== 'object') {
+  throw new Error('league.json leaderboards.combinedViews is required');
+}
+for (const [viewId, members] of Object.entries(leaderboardRules.combinedViews)) {
+  if (!Array.isArray(members) || members.length === 0) {
+    throw new Error(`leaderboards.combinedViews.${viewId} must contain at least one division`);
+  }
+  for (const divisionCode of members) {
+    if (!parsed.divisions.divisions[divisionCode]) {
+      throw new Error(`leaderboards.combinedViews.${viewId} references unknown division ${divisionCode}`);
+    }
+  }
+}
+for (const viewId of leaderboardRules.viewOrder) {
+  if (!parsed.divisions.divisions[viewId] && !leaderboardRules.combinedViews[viewId]) {
+    throw new Error(`leaderboards.viewOrder references unknown view ${viewId}`);
+  }
+}
+
 const failures = [];
 
 async function writeOrCheck(filePath, contents) {
@@ -92,9 +115,9 @@ for (const fileName of configFiles) {
   await writeOrCheck(path.join(prodOutputDir, fileName), raw[fileName]);
 }
 
-// Scrim policy is intentionally bot-facing. Keep it out of the shared presentation
-// payload consumed by OBS/PROD while still packaging the full league.json for PROD.
-const { scrims: _scrims, ...sharedLeagueConfig } = parsed.league;
+// Operational policy is intentionally kept out of the shared presentation payload.
+// OBS and presentation consumers should not need to know queue or leaderboard-view rules.
+const { scrims: _scrims, leaderboards: _leaderboards, ...sharedLeagueConfig } = parsed.league;
 const payload = {
   league: sharedLeagueConfig,
   teams: parsed.teams,
@@ -118,6 +141,17 @@ const botScrimRulesGenerated = `// GENERATED FILE. Source: config/leagues/${leag
 await writeOrCheck(
   path.join(repoRoot, 'bot', 'scrims', 'src', 'generated', 'scrim-rules.generated.ts'),
   botScrimRulesGenerated,
+);
+
+const opsLeagueConfig = `${JSON.stringify({
+  schemaVersion: 1,
+  leagueId,
+  divisions: parsed.divisions,
+  leaderboards: leaderboardRules,
+}, null, 2)}\n`;
+await writeOrCheck(
+  path.join(repoRoot, 'ops-plugin', 'data', 'league-config.generated.json'),
+  opsLeagueConfig,
 );
 
 const prodTeamAssetDir = path.join(repoRoot, 'prod-plugin', 'assets', 'teams', leagueId);

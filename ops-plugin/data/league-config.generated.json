@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "MLE",
+  "divisions": {
+    "schemaVersion": 1,
+    "leagueId": "MLE",
+    "fallbackColor": "#1fbf5c",
+    "order": [
+      "AL",
+      "CL",
+      "ML"
+    ],
+    "divisions": {
+      "AL": {
+        "name": "Academy League",
+        "shortName": "Academy",
+        "aliases": [
+          "AL",
+          "ACADEMY",
+          "ACADEMY LEAGUE"
+        ],
+        "color": "#0085fa"
+      },
+      "CL": {
+        "name": "Champion League",
+        "shortName": "Champion",
+        "aliases": [
+          "CL",
+          "CHAMPION",
+          "CHAMPION LEAGUE"
+        ],
+        "color": "#7e55ce"
+      },
+      "ML": {
+        "name": "Master League",
+        "shortName": "Master",
+        "aliases": [
+          "ML",
+          "MASTER",
+          "MASTER LEAGUE"
+        ],
+        "color": "#d10057"
+      }
+    }
+  },
+  "leaderboards": {
+    "viewOrder": [
+      "AL",
+      "CL",
+      "ML",
+      "CL/ML",
+      "ALL"
+    ],
+    "combinedViews": {
+      "CL/ML": [
+        "CL",
+        "ML"
+      ],
+      "ALL": [
+        "AL",
+        "CL",
+        "ML"
+      ]
+    }
+  }
+}
