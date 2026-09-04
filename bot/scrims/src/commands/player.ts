@@ -52,7 +52,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
     }
 
     const png = await renderEligibilityCardPng(card);
-    const safeName = (card.mleName || leagueName)
+    const safeName = leagueName
       .replace(/[^a-z0-9_-]+/gi, '-')
       .replace(/^-+|-+$/g, '') || 'player';
     const attachment = new AttachmentBuilder(png, {
