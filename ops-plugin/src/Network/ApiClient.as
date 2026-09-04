@@ -66,20 +66,26 @@ namespace ApiClient {
                 return null;
             }
 
+            string mleName = playerJson.HasKey("mleName") ? string(playerJson["mleName"]) : "";
+            string leagueName = playerJson.HasKey("leagueName")
+                ? string(playerJson["leagueName"])
+                : mleName;
+
             auto player = PlayerInfo(
                 playerJson["accountId"],
                 playerJson["tmid"],
-                playerJson["mleName"],
+                leagueName,
                 playerJson["tmName"],
                 playerJson["team"],
                 playerJson["rosterSlot"],
                 playerJson["salary"],
                 playerJson["league"],
                 playerJson["division"],
-                playerJson["rostered"]
+                playerJson["rostered"],
+                mleName
             );
 
-            trace("TM League API player lookup passed: " + player.mleName);
+            trace("TM League API player lookup passed: " + player.leagueName);
             return player;
         } catch {
             error("TM League API player lookup threw an exception.");
@@ -238,10 +244,14 @@ namespace ApiClient {
                 string replayUrl = recordJson.HasKey("replayUrl") ? string(recordJson["replayUrl"]) : "";
                 string recordSetAt = recordJson.HasKey("recordSetAt") ? string(recordJson["recordSetAt"]) : "";
                 float salary = recordJson.HasKey("salary") ? float(recordJson["salary"]) : -1.0f;
+                string mleName = recordJson.HasKey("mleName") ? string(recordJson["mleName"]) : "";
+                string leagueName = recordJson.HasKey("leagueName")
+                    ? string(recordJson["leagueName"])
+                    : mleName;
 
                 leaderboard.records.InsertLast(LeaderboardRecord(
                     recordJson["accountId"],
-                    recordJson["mleName"],
+                    leagueName,
                     uint(recordJson["timeMs"]),
                     uint(recordJson["respawns"]),
                     false,
@@ -251,7 +261,8 @@ namespace ApiClient {
                     clubId,
                     replayUrl,
                     recordSetAt,
-                    salary
+                    salary,
+                    mleName
                 ));
             }
 
