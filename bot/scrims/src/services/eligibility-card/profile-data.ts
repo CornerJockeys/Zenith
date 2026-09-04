@@ -18,10 +18,10 @@ function normalizeFranchiseStaff(value: string): FranchiseStaffRole {
   }
 }
 
-export async function getEligibilityCardDataByMleName(
-  mleName: string,
+export async function getEligibilityCardDataByLeagueName(
+  leagueName: string,
 ): Promise<EligibilityCardData | null> {
-  const profile = await leagueApiService.getPlayerByMleName(mleName);
+  const profile = await leagueApiService.getPlayerByLeagueName(leagueName);
   if (!profile) return null;
 
   const scrimPoints = profile.discordId
@@ -32,7 +32,9 @@ export async function getEligibilityCardDataByMleName(
     schemaVersion: 1,
     tmid: profile.tmid,
     accountId: profile.accountId,
-    mleName: profile.mleName,
+    // Eligibility-card schema v1 remains MLE-shaped during the compatibility window.
+    // Feed the neutral league identity into that slot when no explicit MLE field exists.
+    mleName: profile.mleName || profile.leagueName,
     tmName: profile.tmName,
     team: profile.team,
     division: profile.division,
@@ -43,4 +45,11 @@ export async function getEligibilityCardDataByMleName(
     franchiseStaff: normalizeFranchiseStaff(profile.franchiseStaff),
     seasonEntry: 'S3',
   });
+}
+
+/** Compatibility alias for MLE-specific callers during the identity migration. */
+export async function getEligibilityCardDataByMleName(
+  mleName: string,
+): Promise<EligibilityCardData | null> {
+  return getEligibilityCardDataByLeagueName(mleName);
 }
