@@ -1,10 +1,10 @@
 (() => {
-  const teams = window.MLETM_TEAMS;
-  const divisionColors = window.MLETM_DIVISIONS;
-  const initialState = window.MLETM_cloneState(window.MLETM_DEMO_STATE);
-  const defaultLayout = window.MLETM_cloneState(initialState.layout || {});
-  const layoutStorageKey = 'mletm-prod-overlay-layout-v1';
-  let state = window.MLETM_cloneState(initialState);
+  const teams = window.TM_LEAGUE_TEAMS;
+  const divisionColors = window.TM_LEAGUE_DIVISIONS;
+  const initialState = window.tmLeagueCloneState(window.TM_LEAGUE_DEMO_STATE);
+  const defaultLayout = window.tmLeagueCloneState(initialState.layout || {});
+  const layoutStorageKey = 'tm-league-prod-overlay-layout-v1';
+  let state = window.tmLeagueCloneState(initialState);
   let layoutEdit = false;
 
   const $ = (id) => document.getElementById(id);
@@ -178,9 +178,9 @@
   }
 
   function ensureLayout() {
-    if (!state.layout) state.layout = window.MLETM_cloneState(defaultLayout);
+    if (!state.layout) state.layout = window.tmLeagueCloneState(defaultLayout);
     Object.keys(widgetElements).forEach((key) => {
-      if (!state.layout[key]) state.layout[key] = window.MLETM_cloneState(defaultLayout[key]);
+      if (!state.layout[key]) state.layout[key] = window.tmLeagueCloneState(defaultLayout[key]);
     });
   }
 
@@ -217,7 +217,7 @@
   }
 
   function emitStateChanged() {
-    window.dispatchEvent(new CustomEvent('mletm-state-changed', { detail: window.MLETM_cloneState(state) }));
+    window.dispatchEvent(new CustomEvent('tm-league-state-changed', { detail: window.tmLeagueCloneState(state) }));
   }
 
   function render() {
@@ -246,7 +246,7 @@
   function dispatch(action, payload = {}) {
     switch (action) {
       case 'RESET':
-        state = window.MLETM_cloneState(initialState);
+        state = window.tmLeagueCloneState(initialState);
         layoutEdit = false;
         saveLayout();
         break;
@@ -255,7 +255,7 @@
         renderLayout();
         return true;
       case 'RESET_LAYOUT':
-        state.layout = window.MLETM_cloneState(defaultLayout);
+        state.layout = window.tmLeagueCloneState(defaultLayout);
         saveLayout();
         break;
       case 'SET_WIDGET_POSITION': {
@@ -361,11 +361,11 @@
     });
   }
 
-  window.MLETMOverlay = {
+  window.TMLeagueOverlay = {
     dispatch,
-    getState: () => window.MLETM_cloneState(state),
+    getState: () => window.tmLeagueCloneState(state),
     setState(next) {
-      state = window.MLETM_cloneState(next);
+      state = window.tmLeagueCloneState(next);
       ensureLayout();
       render();
     },
@@ -373,7 +373,7 @@
 
   window.addEventListener('message', (event) => {
     const data = event.data;
-    if (!data || data.type !== 'mletm-action') return;
+    if (!data || data.type !== 'tm-league-action') return;
     dispatch(data.action, data.payload || {});
   });
 

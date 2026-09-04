@@ -1,0 +1,35 @@
+name: Check Generic Internals
+
+on:
+  push:
+    paths:
+      - "obs-overlay/**"
+      - "prod-plugin/src/**"
+      - ".github/workflows/check-generic-internals.yml"
+  pull_request:
+    paths:
+      - "obs-overlay/**"
+      - "prod-plugin/src/**"
+      - ".github/workflows/check-generic-internals.yml"
+
+jobs:
+  stale-symbols:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Reject retired OBS MLETM protocol symbols
+        run: |
+          if grep -R -n -E 'MLETM_|mletm-(action|state-changed)' obs-overlay/js; then
+            echo "Retired MLETM-specific OBS protocol symbol found."
+            exit 1
+          fi
+
+      - name: Reject retired PROD MLE-specific internal symbols
+        run: |
+          if grep -R -n -E 'S_ShowMleLogo|S_HotkeyMleLogo|ToggleMleLogo|MleGradient(Start|End)' prod-plugin/src; then
+            echo "Retired MLE-specific PROD internal symbol found."
+            exit 1
+          fi

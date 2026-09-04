@@ -165,6 +165,6 @@ namespace TeamThemes {
     vec4 RacingStripeA(const string &in teamName) { return Get(teamName).homeSecondary; }
     vec4 RacingStripeB(const string &in teamName) { return Get(teamName).alternateSecondary; }
     vec4 DivisionColor(const string &in divisionName) { return LeagueConfig::DivisionColor(divisionName); }
-    vec4 MleGradientStart() { return LeagueConfig::BrandingGradientStart; }
-    vec4 MleGradientEnd() { return LeagueConfig::BrandingGradientEnd; }
+    vec4 BrandGradientStart() { return LeagueConfig::BrandingGradientStart; }
+    vec4 BrandGradientEnd() { return LeagueConfig::BrandingGradientEnd; }
 }

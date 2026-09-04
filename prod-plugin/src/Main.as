@@ -1,5 +1,5 @@
 void Main() {
-    trace("MLE TM PROD plugin loaded.");
+    trace(LeagueConfig::BrandingFallbackText + " PROD plugin loaded.");
     ProdState::Initialize();
     ProdWhitelist::Initialize();
     ProdRecorder::Initialize();
@@ -26,25 +26,27 @@ void RenderInterface() {
 }
 
 void RenderMenu() {
-    if (UI::MenuItem("MLE TM PROD - Overlay", "", S_ShowProdOverlay)) {
+    string menuPrefix = LeagueConfig::BrandingFallbackText + " PROD - ";
+
+    if (UI::MenuItem(menuPrefix + "Overlay", "", S_ShowProdOverlay)) {
         S_ShowProdOverlay = !S_ShowProdOverlay;
     }
-    if (UI::MenuItem("MLE TM PROD - Test Controls", "", S_ShowTestControls)) {
+    if (UI::MenuItem(menuPrefix + "Test Controls", "", S_ShowTestControls)) {
         S_ShowTestControls = !S_ShowTestControls;
     }
-    if (UI::MenuItem("MLE TM PROD - Setup Mode", "", S_LayoutSetupMode)) {
+    if (UI::MenuItem(menuPrefix + "Setup Mode", "", S_LayoutSetupMode)) {
         S_LayoutSetupMode = !S_LayoutSetupMode;
     }
-    if (UI::MenuItem("MLE TM PROD - MLE Logo", "", S_ShowMleLogo)) {
-        S_ShowMleLogo = !S_ShowMleLogo;
+    if (UI::MenuItem(menuPrefix + "League Logo", "", S_ShowLeagueLogo)) {
+        S_ShowLeagueLogo = !S_ShowLeagueLogo;
     }
-    if (UI::MenuItem("MLE TM PROD - Recorder", "", S_RecorderEnabled)) {
+    if (UI::MenuItem(menuPrefix + "Recorder", "", S_RecorderEnabled)) {
         S_RecorderEnabled = !S_RecorderEnabled;
     }
-    if (UI::MenuItem("MLE TM PROD - Open Recorder Folder")) {
+    if (UI::MenuItem(menuPrefix + "Open Recorder Folder")) {
         ProdRecorder::OpenFolder();
     }
-    if (UI::MenuItem("MLE TM PROD - Open Overlay Folder")) {
+    if (UI::MenuItem(menuPrefix + "Open Overlay Folder")) {
         OverlayTheme::OpenFolder();
     }
 }

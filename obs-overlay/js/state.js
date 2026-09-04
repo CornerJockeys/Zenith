@@ -22,13 +22,13 @@
     };
   });
 
-  window.MLETM_TEAMS = Object.freeze(teams);
+  window.TM_LEAGUE_TEAMS = Object.freeze(teams);
 
   const divisionColors = {};
   Object.entries(config.divisions.divisions || {}).forEach(([key, division]) => {
     divisionColors[key] = division.color || config.divisions.fallbackColor || '#30343a';
   });
-  window.MLETM_DIVISIONS = Object.freeze(divisionColors);
+  window.TM_LEAGUE_DIVISIONS = Object.freeze(divisionColors);
 
   const teamKeys = Object.keys(teams);
   const preferredTeamA = config.league.presentation?.demoTeamA;
@@ -43,7 +43,7 @@
   const preferredDivision = config.league.presentation?.demoDivision;
   const division = divisionColors[preferredDivision] ? preferredDivision : (divisionKeys[0] || '');
 
-  window.MLETM_DEMO_STATE = {
+  window.TM_LEAGUE_DEMO_STATE = {
     colorMode: 'team',
     visibility: { banner: true, ranking: true, records: true },
     layout: {
@@ -68,7 +68,7 @@
     ],
   };
 
-  window.MLETM_cloneState = function cloneState(value) {
+  window.tmLeagueCloneState = function cloneState(value) {
     return JSON.parse(JSON.stringify(value));
   };
 })();

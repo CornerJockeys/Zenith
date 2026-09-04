@@ -1,12 +1,12 @@
-# MLE TM PROD OBS Overlay
+# TM League PROD OBS Overlay
 
-This package is the broadcast-rendering prototype for MLE TM PROD.
+This package is the generic broadcast-rendering prototype used by TM League Setup. The active league configuration currently supplies MLE presentation data.
 
 The Openplanet PROD plugin remains responsible for Trackmania-facing data, recorder behavior, and eventual bridge/control messages. This package is responsible only for presentation.
 
 ## League configuration
 
-The overlay no longer maintains its own MLE franchise/division palette. Canonical presentation data lives under:
+The overlay does not maintain its own league franchise/division palette. Canonical presentation data for the current MLE implementation lives under:
 
 ```text
 config/leagues/MLE/
@@ -21,6 +21,21 @@ node scripts/sync-league-config.mjs --league MLE
 The sync script regenerates `js/league-config.generated.js`. This generated JavaScript payload is used instead of a runtime JSON fetch so `index.html` and `control.html` continue to work when opened as local files and when used as local OBS browser sources.
 
 Do not edit `js/league-config.generated.js` by hand. CI checks it for drift against the canonical league JSON.
+
+## Runtime interface
+
+The browser prototype exposes generic integration names:
+
+- `window.TM_LEAGUE_TEAMS`
+- `window.TM_LEAGUE_DIVISIONS`
+- `window.TM_LEAGUE_DEMO_STATE`
+- `window.tmLeagueCloneState`
+- `window.TMLeagueOverlay`
+- `window.TMLeagueControl`
+- `tm-league-action` `postMessage` messages
+- `tm-league-state-changed` state-change events
+
+These are presentation-layer interfaces and do not encode the identity of the configured league.
 
 ## First milestone
 

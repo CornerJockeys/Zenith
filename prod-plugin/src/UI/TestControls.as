@@ -21,7 +21,7 @@ namespace ProdTestControls {
         S_ShowMatchBanner = true;
         S_ShowLiveRanking = true;
         S_ShowRecordsPanel = true;
-        S_ShowMleLogo = true;
+        S_ShowLeagueLogo = true;
         S_BannerPreset = 0;
         S_LockBannerAspect = true;
         S_NonBannerOpacity = 0.88f;
@@ -92,7 +92,7 @@ namespace ProdTestControls {
             S_ShowMatchBanner = UI::Checkbox("Match banner", S_ShowMatchBanner);
             S_ShowLiveRanking = UI::Checkbox("Live ranking", S_ShowLiveRanking);
             S_ShowRecordsPanel = UI::Checkbox("WR panel", S_ShowRecordsPanel);
-            S_ShowMleLogo = UI::Checkbox(LeagueConfig::BrandingFallbackText + " logo", S_ShowMleLogo);
+            S_ShowLeagueLogo = UI::Checkbox(LeagueConfig::BrandingFallbackText + " logo", S_ShowLeagueLogo);
 
             UI::Separator();
             UI::Text("Banner presentation");

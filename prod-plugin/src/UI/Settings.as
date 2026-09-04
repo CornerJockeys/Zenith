@@ -13,14 +13,14 @@ bool S_LockBannerAspect = true;
 [Setting category="PROD Overlay" name="Show live ranking"]
 bool S_ShowLiveRanking = true;
 
-[Setting category="PROD Overlay" name="Ranking positions" min=0 max=16 description="Number of ranking positions to reserve/display. 0 = Auto (all active eligible racers, capped at 16). Default MLE 3v3 presentation is 6."]
+[Setting category="PROD Overlay" name="Ranking positions" min=0 max=16 description="Number of ranking positions to reserve/display. 0 = Auto (all active eligible racers, capped at 16). The active league config supplies the default presentation count."]
 int S_RankingRowCount = 6;
+
+[Setting category="PROD Overlay" name="Show league logo"]
+bool S_ShowLeagueLogo = true;
 
 [Setting category="PROD Overlay" name="Show WR panel"]
 bool S_ShowRecordsPanel = true;
-
-[Setting category="PROD Overlay" name="Show MLE TM logo"]
-bool S_ShowMleLogo = true;
 
 [Setting category="PROD Overlay" name="Non-banner opacity" min=0.20 max=1.00 description="Transparency for ranking, WR and other non-banner broadcast panels."]
 float S_NonBannerOpacity = 0.88f;
@@ -55,8 +55,8 @@ VirtualKey S_HotkeyRanking = VirtualKey::F11;
 [Setting category="PROD Hotkeys" name="WR panel"]
 VirtualKey S_HotkeyRecords = VirtualKey::F12;
 
-[Setting category="PROD Hotkeys" name="MLE TM logo"]
-VirtualKey S_HotkeyMleLogo = VirtualKey::None;
+[Setting category="PROD Hotkeys" name="League logo"]
+VirtualKey S_HotkeyLeagueLogo = VirtualKey::None;
 
 [Setting category="PROD Hotkeys" name="Next banner preset"]
 VirtualKey S_HotkeyNextBannerPreset = VirtualKey::None;
@@ -115,7 +115,7 @@ VirtualKey S_HotkeyReloadAssets = VirtualKey::None;
 [Setting category="PROD Live Data" name="Use live MLFeed race data" description="OFF by default. When enabled, current map, round score, player ordering and respawn state are sourced from MLFeed where available."]
 bool S_UseLiveRaceData = false;
 
-[Setting category="PROD Live Data" name="Team A is Trackmania Blue" description="Temporary side mapping until PROD resolves franchise sides from the MLE API."]
+[Setting category="PROD Live Data" name="Team A is Trackmania Blue" description="Temporary side mapping until PROD resolves franchise sides from the league API."]
 bool S_LiveTeamAIsBlue = false;
 
 [Setting category="PROD Phase 1 Test Data" name="Division"]

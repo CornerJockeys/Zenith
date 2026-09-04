@@ -42,7 +42,7 @@ namespace BrandingLogo {
     }
 
     void Render() {
-        if (!S_ShowMleLogo) return;
+        if (!S_ShowLeagueLogo) return;
 
         LayoutState::PrepareLogo();
         UI::PushStyleColor(UI::Col::WindowBg, vec4(0, 0, 0, 0));

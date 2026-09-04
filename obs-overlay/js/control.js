@@ -20,7 +20,7 @@
   }
 
   function send(action, payload = {}) {
-    frame.contentWindow?.postMessage({ type: 'mletm-action', action, payload }, '*');
+    frame.contentWindow?.postMessage({ type: 'tm-league-action', action, payload }, '*');
   }
 
   function setLayoutEdit(enabled) {
@@ -58,5 +58,5 @@
   if ('ResizeObserver' in window) new ResizeObserver(resizePreview).observe(preview);
   resizePreview();
 
-  window.MLETMControl = { send, setLayoutEdit };
+  window.TMLeagueControl = { send, setLayoutEdit };
 })();

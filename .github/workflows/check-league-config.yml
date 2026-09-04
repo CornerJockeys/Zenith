@@ -6,8 +6,7 @@ on:
       - "config/leagues/**"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
-      - "obs-overlay/js/league-config.generated.js"
-      - "obs-overlay/js/state.js"
+      - "obs-overlay/js/**"
       - "bot/scrims/src/generated/league-config.generated.ts"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
@@ -17,8 +16,7 @@ on:
       - "config/leagues/**"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
-      - "obs-overlay/js/league-config.generated.js"
-      - "obs-overlay/js/state.js"
+      - "obs-overlay/js/**"
       - "bot/scrims/src/generated/league-config.generated.ts"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
@@ -40,8 +38,9 @@ jobs:
       - name: Verify generated league config outputs
         run: node scripts/sync-league-config.mjs --league MLE --check
 
-      - name: Check OBS config JavaScript syntax
-        run: node --check obs-overlay/js/league-config.generated.js
-
-      - name: Check OBS state JavaScript syntax
-        run: node --check obs-overlay/js/state.js
+      - name: Check OBS JavaScript syntax
+        run: |
+          node --check obs-overlay/js/league-config.generated.js
+          node --check obs-overlay/js/state.js
+          node --check obs-overlay/js/overlay.js
+          node --check obs-overlay/js/control.js

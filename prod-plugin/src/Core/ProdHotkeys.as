@@ -27,7 +27,7 @@ namespace ProdHotkeys {
     void ToggleBanner() { S_ShowMatchBanner = !S_ShowMatchBanner; }
     void ToggleRanking() { S_ShowLiveRanking = !S_ShowLiveRanking; }
     void ToggleRecords() { S_ShowRecordsPanel = !S_ShowRecordsPanel; }
-    void ToggleMleLogo() { S_ShowMleLogo = !S_ShowMleLogo; }
+    void ToggleLeagueLogo() { S_ShowLeagueLogo = !S_ShowLeagueLogo; }
 
     void ToggleChat() {
         ChatVisibility::Toggle();
@@ -158,7 +158,7 @@ namespace ProdHotkeys {
         if (key == S_HotkeyBanner) { ToggleBanner(); return true; }
         if (key == S_HotkeyRanking) { ToggleRanking(); return true; }
         if (key == S_HotkeyRecords) { ToggleRecords(); return true; }
-        if (key == S_HotkeyMleLogo) { ToggleMleLogo(); return true; }
+        if (key == S_HotkeyLeagueLogo) { ToggleLeagueLogo(); return true; }
         if (key == S_HotkeyNextBannerPreset) { NextBannerPreset(); return true; }
         if (key == S_HotkeyFitLayout) { LayoutState::FitCurrentResolution(); NotifyState("Layout fitted to " + LayoutState::CurrentResolutionLabel()); return true; }
         if (key == S_HotkeyResetLayout) { LayoutState::ResetDefaults(); NotifyState("Layout reset to 1080p default"); return true; }
