@@ -66,6 +66,14 @@ jobs:
             exit 1
           fi
 
+      - name: Reject hardcoded OPS leaderboard view rules
+        run: |
+          if grep -n -E '"(AL|CL|ML|CL/ML|ALL)"' ops-plugin/src/Core/RuntimeState.as; then
+            echo "OPS RuntimeState contains hardcoded MLE leaderboard/division view rules."
+            echo "Define division and combined-view behavior in league configuration instead."
+            exit 1
+          fi
+
       - name: Reject MLE TM as reusable product identity
         run: |
           paths=(
