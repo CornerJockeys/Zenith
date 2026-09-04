@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "MLE",
+  "logoFile": "MLETM.png",
+  "fallbackText": "MLE TM",
+  "gradient": {
+    "start": "#1fbf5c",
+    "end": "#02bae9"
+  }
+}

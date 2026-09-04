@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "MLE",
+  "fallback": {
+    "displayName": "Unknown",
+    "clubTag": "MLE",
+    "logoFile": null,
+    "overrideLogoFile": "Unknown.png",
+    "colors": {
+      "homePrimary": "#30343a",
+      "homeSecondary": "#f2f2f2",
+      "awayPrimary": "#30343a",
+      "awaySecondary": "#f2f2f2",
+      "alternatePrimary": "#30343a",
+      "alternateSecondary": "#f2f2f2",
+      "cardAccent": "#666666"
+    }
+  },
+  "teams": {
+    "DODGERS": {
+      "displayName": "Dodgers",
+      "clubTag": "DOD",
+      "logoFile": "Dodgers.png",
+      "overrideLogoFile": "Dodgers.png",
+      "colors": {
+        "homePrimary": "#041e42",
+        "homeSecondary": "#e7e9ea",
+        "awayPrimary": "#bfbfbf",
+        "awaySecondary": "#000666",
+        "alternatePrimary": "#000666",
+        "alternateSecondary": "#666666",
+        "cardAccent": "#000666"
+      }
+    },
+    "HIVE": {
+      "displayName": "Hive",
+      "clubTag": "HIVE",
+      "logoFile": "Hive.png",
+      "overrideLogoFile": "Hive.png",
+      "colors": {
+        "homePrimary": "#ffa000",
+        "homeSecondary": "#111111",
+        "awayPrimary": "#3f3f3f",
+        "awaySecondary": "#ff9f00",
+        "alternatePrimary": "#262626",
+        "alternateSecondary": "#ff5959",
+        "cardAccent": "#ff5959"
+      }
+    },
+    "HURRICANES": {
+      "displayName": "Hurricanes",
+      "clubTag": "HUR",
+      "logoFile": "Hurricanes.png",
+      "overrideLogoFile": "Hurricanes.png",
+      "colors": {
+        "homePrimary": "#005030",
+        "homeSecondary": "#f47321",
+        "awayPrimary": "#ff6532",
+        "awaySecondary": "#006628",
+        "alternatePrimary": "#bfbfbf",
+        "alternateSecondary": "#006600",
+        "cardAccent": "#006600"
+      }
+    },
+    "JETS": {
+      "displayName": "Jets",
+      "clubTag": "JETS",
+      "logoFile": "Jets.png",
+      "overrideLogoFile": "Jets.png",
+      "colors": {
+        "homePrimary": "#0a2b58",
+        "homeSecondary": "#c7102e",
+        "awayPrimary": "#ff002a",
+        "awaySecondary": "#002766",
+        "alternatePrimary": "#ffffff",
+        "alternateSecondary": "#ff002a",
+        "cardAccent": "#ff002a"
+      }
+    },
+    "FLAMES": {
+      "displayName": "Flames",
+      "clubTag": "FLUM",
+      "logoFile": "Flames.png",
+      "overrideLogoFile": "Flames.png",
+      "colors": {
+        "homePrimary": "#c92a06",
+        "homeSecondary": "#f6c432",
+        "awayPrimary": "#ffb232",
+        "awaySecondary": "#b22c00",
+        "alternatePrimary": "#bfbfbf",
+        "alternateSecondary": "#b22c00",
+        "cardAccent": "#b22c00"
+      }
+    },
+    "SABRES": {
+      "displayName": "Sabres",
+      "clubTag": "SAB",
+      "logoFile": "Sabres.png",
+      "overrideLogoFile": "Sabres.png",
+      "colors": {
+        "homePrimary": "#f36a22",
+        "homeSecondary": "#111111",
+        "awayPrimary": "#3f3f3f",
+        "awaySecondary": "#ff6532",
+        "alternatePrimary": "#ff3f00",
+        "alternateSecondary": "#ff8259",
+        "cardAccent": "#ff8259"
+      }
+    },
+    "SPECTRE": {
+      "displayName": "Spectre",
+      "clubTag": "SPE",
+      "logoFile": "Spectre.png",
+      "overrideLogoFile": "Spectre.png",
+      "colors": {
+        "homePrimary": "#58427c",
+        "homeSecondary": "#4dcf74",
+        "awayPrimary": "#00ff66",
+        "awaySecondary": "#d632ff",
+        "alternatePrimary": "#ffffff",
+        "alternateSecondary": "#00ff66",
+        "cardAccent": "#00ff66"
+      }
+    },
+    "WIZARDS": {
+      "displayName": "Wizards",
+      "clubTag": "WIZ",
+      "logoFile": "Wizards.png",
+      "overrideLogoFile": "Wizards.png",
+      "colors": {
+        "homePrimary": "#0066b2",
+        "homeSecondary": "#fdb927",
+        "awayPrimary": "#ff9f00",
+        "awaySecondary": "#0044b2",
+        "alternatePrimary": "#666666",
+        "alternateSecondary": "#0061ff",
+        "cardAccent": "#0061ff"
+      }
+    }
+  }
+}
