@@ -286,7 +286,7 @@ void RenderNoTimeLocalRow(MapLeaderboard@ leaderboard, PlayerInfo@ player) {
         }
     }
 
-    UI::Text(player.mleName + "  (You)");
+    UI::Text(player.leagueName + "  (You)");
 
     UI::TableNextColumn();
     UI::Text("-:--.---");
@@ -486,7 +486,7 @@ void RenderClubHoverTooltip(MapLeaderboard@ leaderboard, LeaderboardRecord@ hove
             UI::Text("#" + Text::Format("%d", placement));
 
             UI::TableNextColumn();
-            UI::Text(clubRecord.mleName);
+            UI::Text(clubRecord.leagueName);
 
             UI::TableNextColumn();
             UI::Text(FormatRaceTime(clubRecord.timeMs));
@@ -609,7 +609,7 @@ void RenderPBTransitionPlayerIdentity(LeaderboardRecord@ record, bool provisiona
         UI::SameLine();
     }
 
-    string playerLabel = record.mleName + "  (You)";
+    string playerLabel = record.leagueName + "  (You)";
     if (provisional) playerLabel += "  *";
     UI::Text(playerLabel);
 }
@@ -722,7 +722,7 @@ void RenderLeaderboardRow(MapLeaderboard@ leaderboard, uint rank, LeaderboardRec
         UI::SameLine();
     }
 
-    string playerLabel = record.mleName;
+    string playerLabel = record.leagueName;
     if (isLocalPlayer) playerLabel += "  (You)";
     if (record.provisional) playerLabel += "  *";
     UI::Text(playerLabel);
