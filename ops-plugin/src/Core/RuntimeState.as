@@ -41,13 +41,17 @@ namespace RuntimeState {
     bool SetDefaultViewedDivisionFromPlayer() {
         if (LocalPlayer is null) return false;
 
-        string playerDivision = LocalPlayer.division.ToUpper();
-        if (playerDivision != "AL" && playerDivision != "CL" && playerDivision != "ML") {
-            warn("TM League: cannot set default leaderboard division from unsupported player division: " + playerDivision);
+        string playerDivision = LeagueDivisionConfig::CanonicalDivision(LocalPlayer.division);
+        string defaultView = LeagueDivisionConfig::DefaultViewForDivision(playerDivision);
+        if (defaultView.Length == 0) {
+            warn(
+                "TM League: cannot set default leaderboard view from unsupported player division: "
+                + LocalPlayer.division
+            );
             return false;
         }
 
-        ViewedDivision = playerDivision;
+        ViewedDivision = defaultView;
         LeaderboardDirty = true;
         LeaderboardLoading = false;
         @CurrentLeaderboard = null;
@@ -133,7 +137,7 @@ namespace RuntimeState {
             }
 
             // Every newly loaded map starts on the local player's canonical division.
-            // Manual AL/CL/ML/combined browsing remains independent after that.
+            // Manual browsing through configured individual/combined views remains independent.
             SetDefaultViewedDivisionFromPlayer();
             LeaderboardDirty = true;
         }
@@ -150,11 +154,7 @@ namespace RuntimeState {
     }
 
     bool IsSupportedViewedDivision(const string &in division) {
-        return division == "AL"
-            || division == "CL"
-            || division == "ML"
-            || division == "CL/ML"
-            || division == "ALL";
+        return LeagueDivisionConfig::IsSupportedView(division);
     }
 
     void RequestViewedDivision(const string &in division) {
@@ -173,32 +173,8 @@ namespace RuntimeState {
     }
 
     void CycleViewedDivision(int direction) {
-        if (direction >= 0) {
-            if (ViewedDivision == "AL") {
-                RequestViewedDivision("CL");
-            } else if (ViewedDivision == "CL") {
-                RequestViewedDivision("ML");
-            } else if (ViewedDivision == "ML") {
-                RequestViewedDivision("CL/ML");
-            } else if (ViewedDivision == "CL/ML") {
-                RequestViewedDivision("ALL");
-            } else {
-                RequestViewedDivision("AL");
-            }
-            return;
-        }
-
-        if (ViewedDivision == "AL") {
-            RequestViewedDivision("ALL");
-        } else if (ViewedDivision == "ALL") {
-            RequestViewedDivision("CL/ML");
-        } else if (ViewedDivision == "CL/ML") {
-            RequestViewedDivision("ML");
-        } else if (ViewedDivision == "ML") {
-            RequestViewedDivision("CL");
-        } else {
-            RequestViewedDivision("AL");
-        }
+        string nextView = LeagueDivisionConfig::CycleView(ViewedDivision, direction);
+        if (nextView.Length > 0) RequestViewedDivision(nextView);
     }
 
     MapLeaderboard@ ResolveSingleLeaderboard(const string &in mapUid, const string &in division) {
@@ -228,7 +204,7 @@ namespace RuntimeState {
         if (combined is null || record is null) return;
 
         // A player should normally only belong to one division, but deduplicate by
-        // account ID anyway so stale/migrated data cannot create two ALL-view rows.
+        // account ID anyway so stale/migrated data cannot create duplicate combined-view rows.
         for (uint i = 0; i < combined.records.Length; i++) {
             auto existing = combined.records[i];
             if (existing.accountId != record.accountId) continue;
@@ -257,23 +233,19 @@ namespace RuntimeState {
         }
     }
 
-    MapLeaderboard@ ResolveViewedLeaderboard(const string &in mapUid, const string &in view) {
-        if (view == "CL/ML") {
-            auto combined = MapLeaderboard("CL/ML");
-            MergeLeaderboardInto(combined, ResolveSingleLeaderboard(mapUid, "CL"));
-            MergeLeaderboardInto(combined, ResolveSingleLeaderboard(mapUid, "ML"));
-            return combined;
+    MapLeaderboard@ ResolveViewedLeaderboard(const string &in mapUid, const string &in viewId) {
+        auto view = LeagueDivisionConfig::GetView(viewId);
+        if (view is null || view.members.Length == 0) return null;
+
+        if (view.members.Length == 1) {
+            return ResolveSingleLeaderboard(mapUid, view.members[0]);
         }
 
-        if (view == "ALL") {
-            auto combined = MapLeaderboard("ALL");
-            MergeLeaderboardInto(combined, ResolveSingleLeaderboard(mapUid, "AL"));
-            MergeLeaderboardInto(combined, ResolveSingleLeaderboard(mapUid, "CL"));
-            MergeLeaderboardInto(combined, ResolveSingleLeaderboard(mapUid, "ML"));
-            return combined;
+        auto combined = MapLeaderboard(view.id);
+        for (uint i = 0; i < view.members.Length; i++) {
+            MergeLeaderboardInto(combined, ResolveSingleLeaderboard(mapUid, view.members[i]));
         }
-
-        return ResolveSingleLeaderboard(mapUid, view);
+        return combined;
     }
 
     void ResolveLeaderboard() {
@@ -339,11 +311,7 @@ namespace RuntimeState {
 
     bool ViewedLeaderboardIncludesLocalDivision() {
         if (LocalPlayer is null) return false;
-        if (ViewedDivision == LocalPlayer.division) return true;
-        if (ViewedDivision == "ALL") return true;
-
-        return ViewedDivision == "CL/ML"
-            && (LocalPlayer.division == "CL" || LocalPlayer.division == "ML");
+        return LeagueDivisionConfig::ViewContainsDivision(ViewedDivision, LocalPlayer.division);
     }
 
     void ResolveProvisionalClubDisplay(
