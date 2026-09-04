@@ -16,7 +16,7 @@ on:
       - "bot/scrims/src/**"
       - "bot/scrims/.env.example"
       - "bot/scrims/README.md"
-      - "bot/scrims/docs/player-card-integration.md"
+      - "bot/scrims/docs/**"
       - "com-plugin/README.md"
       - "shared/community-card/README.md"
       - ".github/workflows/check-generic-internals.yml"
@@ -35,7 +35,7 @@ on:
       - "bot/scrims/src/**"
       - "bot/scrims/.env.example"
       - "bot/scrims/README.md"
-      - "bot/scrims/docs/player-card-integration.md"
+      - "bot/scrims/docs/**"
       - "com-plugin/README.md"
       - "shared/community-card/README.md"
       - ".github/workflows/check-generic-internals.yml"
@@ -147,6 +147,21 @@ jobs:
             exit 1
           fi
 
+      - name: Reject hardcoded admin league rules
+        run: |
+          if grep -n -E "\{ name: '(Academy|Champion|Master)', value: '(Academy|Champion|Master)' \}" \
+            bot/scrims/src/commands/admin.ts; then
+            echo "Admin command contains hardcoded MLE league choices."
+            echo "Use configuredLeagueChoices/configuredLeagueOrAllChoices from league configuration."
+            exit 1
+          fi
+
+          if grep -n -E "getUser\('p[1-9][0-9]*', true\)" bot/scrims/src/commands/admin.ts; then
+            echo "Admin scheduled-match handler contains fixed player-slot reads."
+            echo "Use getScheduledPlayerDiscordIds so scheduled player count follows league configuration."
+            exit 1
+          fi
+
       - name: Check backend API JavaScript syntax
         run: |
           node --check backend/api/src/index.js
@@ -167,7 +182,7 @@ jobs:
             bot/ops/README.md
             bot/scrims/src
             bot/scrims/README.md
-            bot/scrims/docs/player-card-integration.md
+            bot/scrims/docs
             com-plugin/README.md
             shared/community-card/README.md
           )

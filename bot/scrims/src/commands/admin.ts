@@ -14,7 +14,13 @@ import { rosterService } from '../services/roster.service.js';
 import { identityBackfillService } from '../services/identity-backfill.service.js';
 import { logger } from '../utils/logger.js';
 import { League } from '../types.js';
-import { parseLinkTmInput, executePlatformLink } from '../services/link-tm.service.js';
+import { leagueIntegrationService } from '../services/league-integration.service.js';
+import {
+  addScheduledPlayerOptions,
+  configuredLeagueChoices,
+  configuredLeagueOrAllChoices,
+  getScheduledPlayerDiscordIds,
+} from './admin-command-config.js';
 
 export const data = new SlashCommandBuilder()
   .setName('admin')
@@ -29,12 +35,7 @@ export const data = new SlashCommandBuilder()
           .setName('league')
           .setDescription('The league queue to reset')
           .setRequired(true)
-          .addChoices(
-            { name: 'Academy', value: 'Academy' },
-            { name: 'Champion', value: 'Champion' },
-            { name: 'Master', value: 'Master' },
-            { name: 'All', value: 'All' },
-          ),
+          .addChoices(...configuredLeagueOrAllChoices),
       ),
   )
   .addSubcommand((subcommand) =>
@@ -84,6 +85,7 @@ export const data = new SlashCommandBuilder()
           .setRequired(true),
       ),
   )
+
   .addSubcommand((subcommand) =>
     subcommand
       .setName('link-tm')
@@ -93,23 +95,6 @@ export const data = new SlashCommandBuilder()
       )
       .addStringOption((option) =>
         option
-          .setName('account-id')
-          .setDescription("Player's account ID (from Trackmania settings → Account)")
-          .setRequired(true),
-      ),
-  )
-  .addSubcommand((subcommand) =>
-    subcommand
-      .setName('link-tm')
-      .setDescription("Link a player's Trackmania account")
-      .addUserOption(option =>
-        option
-          .setName('player')
-          .setDescription('The player to link')
-          .setRequired(true)
-      )
-      .addStringOption(option =>
-        option
           .setName('platform')
           .setDescription('Gaming platform')
           .setRequired(true)
@@ -117,17 +102,17 @@ export const data = new SlashCommandBuilder()
             { name: 'Steam', value: 'STEAM' },
             { name: 'Epic', value: 'EPIC' },
             { name: 'Xbox', value: 'XBOX' },
-            { name: 'PS4/PS5', value: 'PS4' }
-          )
+            { name: 'PS4/PS5', value: 'PS4' },
+          ),
       )
-      .addStringOption(option =>
+      .addStringOption((option) =>
         option
           .setName('account-id')
           .setDescription("Player's account ID (from Trackmania settings → Account)")
-          .setRequired(true)
-      )
+          .setRequired(true),
+      ),
   )
-  .addSubcommand(subcommand =>
+  .addSubcommand((subcommand) => {
     subcommand
       .setName('create-match')
       .setDescription('Create a scheduled match')
@@ -136,24 +121,12 @@ export const data = new SlashCommandBuilder()
           .setName('league')
           .setDescription('The league for this match')
           .setRequired(true)
-          .addChoices(
-            { name: 'Academy', value: 'Academy' },
-            { name: 'Champion', value: 'Champion' },
-            { name: 'Master', value: 'Master' },
-          ),
-      )
-      .addUserOption((option) =>
-        option.setName('p1').setDescription('Home player 1').setRequired(true),
-      )
-      .addUserOption((option) =>
-        option.setName('p2').setDescription('Home player 2').setRequired(true),
-      )
-      .addUserOption((option) =>
-        option.setName('p3').setDescription('Away player 1').setRequired(true),
-      )
-      .addUserOption((option) =>
-        option.setName('p4').setDescription('Away player 2').setRequired(true),
-      )
+          .addChoices(...configuredLeagueChoices),
+      );
+
+    addScheduledPlayerOptions(subcommand);
+
+    return subcommand
       .addIntegerOption((option) =>
         option
           .setName('fixture_id')
@@ -183,8 +156,8 @@ export const data = new SlashCommandBuilder()
           .setName('week')
           .setDescription('Optional week for Trackmania Test schedule group')
           .setRequired(false),
-      ),
-  )
+      );
+  })
   .addSubcommand((subcommand) =>
     subcommand
       .setName('calc-elo')
@@ -216,11 +189,7 @@ export const data = new SlashCommandBuilder()
           .setName('league')
           .setDescription('Optional league filter')
           .setRequired(false)
-          .addChoices(
-            { name: 'Academy', value: 'Academy' },
-            { name: 'Champion', value: 'Champion' },
-            { name: 'Master', value: 'Master' },
-          ),
+          .addChoices(...configuredLeagueChoices),
       ),
   )
   .addSubcommand((subcommand) =>
@@ -261,11 +230,7 @@ export const data = new SlashCommandBuilder()
               .setName('league')
               .setDescription('League')
               .setRequired(true)
-              .addChoices(
-                { name: 'Academy', value: 'Academy' },
-                { name: 'Champion', value: 'Champion' },
-                { name: 'Master', value: 'Master' },
-              ),
+              .addChoices(...configuredLeagueChoices),
           ),
       )
       .addSubcommand((subcommand) =>
@@ -288,11 +253,7 @@ export const data = new SlashCommandBuilder()
               .setName('league')
               .setDescription('League')
               .setRequired(true)
-              .addChoices(
-                { name: 'Academy', value: 'Academy' },
-                { name: 'Champion', value: 'Champion' },
-                { name: 'Master', value: 'Master' },
-              ),
+              .addChoices(...configuredLeagueChoices),
           ),
       ),
   )
@@ -309,12 +270,7 @@ export const data = new SlashCommandBuilder()
               .setName('league')
               .setDescription('Limit results to a league')
               .setRequired(false)
-              .addChoices(
-                { name: 'All', value: 'All' },
-                { name: 'Academy', value: 'Academy' },
-                { name: 'Champion', value: 'Champion' },
-                { name: 'Master', value: 'Master' },
-              ),
+              .addChoices(...configuredLeagueOrAllChoices),
           ),
       )
       .addSubcommand((subcommand) =>
@@ -326,12 +282,7 @@ export const data = new SlashCommandBuilder()
               .setName('league')
               .setDescription('Limit results to a league')
               .setRequired(false)
-              .addChoices(
-                { name: 'All', value: 'All' },
-                { name: 'Academy', value: 'Academy' },
-                { name: 'Champion', value: 'Champion' },
-                { name: 'Master', value: 'Master' },
-              ),
+              .addChoices(...configuredLeagueOrAllChoices),
           ),
       )
       .addSubcommand((subcommand) =>
@@ -343,12 +294,7 @@ export const data = new SlashCommandBuilder()
               .setName('league')
               .setDescription('Limit results to a league')
               .setRequired(false)
-              .addChoices(
-                { name: 'All', value: 'All' },
-                { name: 'Academy', value: 'Academy' },
-                { name: 'Champion', value: 'Champion' },
-                { name: 'Master', value: 'Master' },
-              ),
+              .addChoices(...configuredLeagueOrAllChoices),
           ),
       ),
   );
@@ -611,34 +557,31 @@ async function handleLinkTm(interaction: ChatInputCommandInteraction) {
   const platform = interaction.options.getString('platform', true);
   const accountId = interaction.options.getString('account-id', true).trim();
 
-  const discordId = targetUser.id;
-
   try {
-    const result = await parseLinkTmInput(discordId, platform, accountId);
+    const result = await leagueIntegrationService.linkPlatformAccount(
+      targetUser.id,
+      platform,
+      accountId,
+    );
 
-    if ('error' in result && result.error) {
+    if (!result) {
       await interaction.editReply({
-        content: `❌ ${targetUser.username}: ${result.message}.`,
+        content: 'Account linking is not available for the configured league integration.',
       });
       return;
     }
 
-    const success = result as { memberId: number; platformId: number; platformCode: string };
-    const linkResult = await executePlatformLink(
-      success.memberId,
-      success.platformId,
-      success.platformCode,
-      accountId,
-    );
-
-    const message = linkResult.success
-      ? `✅ Updated ${targetUser.username}'s ${platform} account to \`${accountId}\`.`
-      : `${platform} account (\`${accountId}\`) already exists in the database. Not linked to ${targetUser.username}.`;
+    const message = result.success
+      ? `✅ Linked ${targetUser.username}'s ${platform} account to \`${accountId}\`.`
+      : `❌ ${targetUser.username}: ${result.message}.`;
 
     await interaction.editReply({ content: message });
-    logger.info(
-      `Admin linked ${targetUser.username} (${discordId}) ${platform} account: ${accountId}`,
-    );
+    logger.info('Admin linked Trackmania platform account through league integration', {
+      adminId: interaction.user.id,
+      targetDiscordId: targetUser.id,
+      platform,
+      provider: result.provider,
+    });
   } catch (error) {
     logger.error('Error in /admin link-tm:', error);
     await interaction.editReply({
@@ -842,10 +785,6 @@ function formatAdminScrimDetail(
 
 async function handleCreateMatch(interaction: ChatInputCommandInteraction) {
   const league = interaction.options.getString('league', true) as League;
-  const p1 = interaction.options.getUser('p1', true);
-  const p2 = interaction.options.getUser('p2', true);
-  const p3 = interaction.options.getUser('p3', true);
-  const p4 = interaction.options.getUser('p4', true);
 
   const fixtureId = interaction.options.getInteger('fixture_id') ?? undefined;
   const homeFranchise = interaction.options.getString('home_franchise') ?? undefined;
@@ -853,7 +792,7 @@ async function handleCreateMatch(interaction: ChatInputCommandInteraction) {
   const scheduleGroupId = interaction.options.getInteger('schedule_group_id') ?? undefined;
   const week = interaction.options.getInteger('week') ?? undefined;
 
-  const discordIds = [p1.id, p2.id, p3.id, p4.id];
+  const discordIds = getScheduledPlayerDiscordIds(interaction);
 
   // Ensure all players are registered
   const players = [];

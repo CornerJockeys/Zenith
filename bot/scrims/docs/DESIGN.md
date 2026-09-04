@@ -1,345 +1,180 @@
-# Trackmania Scrim Queue Bot - Design Document
+# TM League Scrim Bot - Design
 
 ## Overview
-A Discord bot for managing competitive Trackmania scrims on the MLE server. Handles matchmaking, map selection based on player history, and match result submission.
 
-## System Architecture
+The scrim bot provides Discord-based Trackmania queueing, check-in, map selection, scheduled matches, moderation, replay/result links, Elo processing, and league-specific integration hooks.
 
-### Deployment
-- **Platform**: DigitalOcean
-- **Containerization**: Docker container
-- **Process Management**: systemd unit
-- **Language**: TypeScript
-- **Runtime**: Node.js
+The reusable bot is **not** defined by MLE's league names or Sprocket schema. MLE is the current configured league implementation and supplies its own divisions, branding/rules, and `mle-sprocket` external adapter.
 
-### Components
-1. **Discord Bot** (discord.js)
-2. **Database** (PostgreSQL recommended)
-3. **Queue Management System**
-4. **Map Selection Algorithm**
-5. **Match Result Handler**
+## Architecture
 
-## Functional Requirements
+### Core Components
 
-### 1. Queue System
+1. **Discord command/event layer** (`discord.js`)
+2. **Generic queue/scrim services**
+3. **League configuration service** backed by generated config
+4. **PostgreSQL/local Trackmania state**
+5. **League integration boundary** for optional external league systems
+6. **Replay/result submission path**
+7. **Elo/stat processing**
 
-#### Queue Management
-- **League-based queues**: Separate queue for each league tier
-- **Match format**: 1v1v1v1 (4-player FFA)
-- **Queue method**: Discord slash commands (no reaction-based UI)
+### Configuration Boundary
 
-#### Player Queue Flow
-```
-/queue join → Join queue for your league (Academy, Champion, or Master)
-/queue leave → Leave current queue
-/queue status → Check current queue state
-/queue list → See all active queues
+League-specific queue rules live under:
+
+```text
+config/leagues/<league>/
 ```
 
-#### Leagues
-- **Academy** - Entry level
-- **Champion** - Mid level
-- **Master** - Top level
+The selected league config defines values such as:
 
-#### Match Population
-- When 4 players in same league queue → Pop queue
-- Generate unique scrim ID/link
-- Notify all 4 players
-- Start check-in process
+- division names and aliases
+- queue order
+- queue size
+- maps per scrim
+- Casual queue availability
+- presentation/branding data used by other components
 
-### 2. Check-in System
+Generated bot config is consumed by `LeagueConfigService`. Generic queue and command code should not duplicate those values.
 
-#### Check-in Flow
-- Players have **5 minutes** to check in after queue pop
-- Check-in command: `/checkin`
-- If any player fails to check in:
-  - Apply queue dodge penalty
-  - Return other players to queue with priority
-  - Log dodge to database
+The current MLE config uses Academy, Champion, and Master divisions, four players per queue scrim, three maps per scrim, and an enabled Casual queue.
 
-#### Dodge Penalties
-- **1st dodge**: 5-minute ban
-- **2nd dodge (24h window)**: 30-minute ban
-- **3rd dodge (24h window)**: 2-hour ban
-- **Persistent tracking** in database
+## Queue System
 
-### 3. Map Selection
+### Player Flow
 
-#### Algorithm
-For each scrim:
-1. Query last **N days** of map play history for all 4 players
-2. Calculate play count per map across all 4 players
-3. Select **3 random maps** from the least-played maps
-4. Ensure variety (no repeats within same scrim)
-
-#### Configuration
-- `MAP_HISTORY_DAYS`: Configurable lookback period (default: 14 days)
-- Minimum map pool size to prevent staleness
-
-#### Map Selection Flow
-```
-1. Get all maps in current map pool
-2. For each map, sum play counts of 4 players in last N days
-3. Sort by total play count (ascending)
-4. Take bottom 20% of maps
-5. Randomly select 3 unique maps
+```text
+/queue join
+  -> resolve player identity
+  -> derive configured league/division
+  -> join matching configured queue
+  -> pop when configured queue size is reached
+  -> create scrim and configured map set
+  -> start check-in window
 ```
 
-### 4. Match Result Submission
+Players do not choose MLE-style divisions from a hardcoded list. Resolution produces a league value and `LeagueConfigService` determines whether it belongs to the active configuration.
 
-#### Google Apps Script Integration
-- Deployed Apps Script web app handles replay upload and verification
-- Apps Script source is kept in-repo under `parser/`
-- Bot generates web app link with URL parameters:
-  - Scrim ID via `id`
-  - Player names
-  - Date/time
-- No separate form-prefill flow
-- Web app link sent to players when scrim starts
+### Check-In
 
-#### Data Processing
-- Apps Script receives replay uploads and verification actions
-- Parser writes match stats and eligibility outcomes to the database
-- Bot tracks scrim creation and player participation
+- timeout comes from `QUEUE_CHECK_IN_TIMEOUT`
+- every required scrim player must check in
+- missing players receive dodge handling
+- checked-in players can return to queue priority after a failed pop
 
-### 5. Admin Commands
+Queue size is taken from league config; check-in logic must use scrim/player state rather than assuming four participants.
 
-```
-/admin queue reset [league] → Reset specific queue
-/admin ban <user> <duration> <reason> → Manual ban
-/admin unban <user> → Remove ban
-/admin stats <user> → View player queue stats
-/admin dodges <user> → View dodge history
-```
+## Map Selection
 
-## Database Schema
+Map selection uses player history and runtime tuning such as:
 
-### Tables
+- `MAP_HISTORY_DAYS`
+- `MIN_MAP_POOL_SIZE`
 
-#### players
-```sql
-CREATE TABLE players (
-  id SERIAL PRIMARY KEY,
-  discord_id VARCHAR(20) UNIQUE NOT NULL,
-  discord_username VARCHAR(255) NOT NULL,
-  league VARCHAR(50) NOT NULL,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW()
-);
-```
+The number of maps selected for a scrim comes from `scrims.mapsPerScrim` in league configuration.
 
-#### queue_bans
-```sql
-CREATE TABLE queue_bans (
-  id SERIAL PRIMARY KEY,
-  player_id INTEGER REFERENCES players(id),
-  ban_start TIMESTAMP NOT NULL,
-  ban_end TIMESTAMP NOT NULL,
-  reason VARCHAR(255) NOT NULL,
-  dodge_count INTEGER DEFAULT 1,
-  is_manual BOOLEAN DEFAULT FALSE,
-  created_at TIMESTAMP DEFAULT NOW()
-);
+## Scheduled Matches
+
+`/admin create-match` uses:
+
+- configured league choices
+- one Discord player option per configured queue slot
+- generic scheduled-match state
+- optional provider-specific linkage metadata
+
+The current MLE adapter can additionally link scheduled matches to Sprocket fixtures/franchises/schedule groups. Those fields are MLE provider compatibility, not required generic match data.
+
+## External League Integration
+
+Generic services use the `LeagueIntegrationAdapter` contract rather than querying provider schemas directly.
+
+Current adapter:
+
+```text
+src/integrations/mle/
+  -> MLE/Sprocket player identity
+  -> fixture/match linkage
+  -> eligibility-point writes
+  -> platform-account linking
+  -> provider-specific roster compatibility
 ```
 
-#### map_play_history
-```sql
-CREATE TABLE map_play_history (
-  id SERIAL PRIMARY KEY,
-  player_id INTEGER REFERENCES players(id),
-  map_id INTEGER REFERENCES maps(id),
-  played_at TIMESTAMP NOT NULL,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-```
+The adapter contract may expose optional capabilities in addition to its required identity/match operations. Platform-account linking is one such capability: `/link-tm` and `/admin link-tm` call `LeagueIntegrationService`, which delegates to `adapter.linkPlatformAccount` when the selected adapter supports it. The generic commands do not import the MLE/Sprocket link implementation directly.
 
-#### maps
-```sql
-CREATE TABLE maps (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(255) NOT NULL,
-  uid VARCHAR(27) UNIQUE NOT NULL,
-  author VARCHAR(255),
-  is_active BOOLEAN DEFAULT TRUE,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-```
+`LEAGUE_INTEGRATION_MODE` controls failure behavior:
 
-#### scrims
-```sql
-CREATE TABLE scrims (
-  id SERIAL PRIMARY KEY,
-  scrim_uid VARCHAR(36) UNIQUE NOT NULL,
-  league VARCHAR(50) NOT NULL,
-  status VARCHAR(20) NOT NULL, -- 'checking_in', 'active', 'completed', 'cancelled'
-  created_at TIMESTAMP NOT NULL,
-  checkin_deadline TIMESTAMP,
-  completed_at TIMESTAMP
-);
-```
+- `required` — provider failures abort operations that require linkage
+- `optional` — provider failures allow standalone TM League state where supported
+- `disabled` — no provider adapter is used
 
-#### scrim_players
-```sql
-CREATE TABLE scrim_players (
-  id SERIAL PRIMARY KEY,
-  scrim_id INTEGER REFERENCES scrims(id),
-  player_id INTEGER REFERENCES players(id),
-  checked_in BOOLEAN DEFAULT FALSE,
-  checkin_at TIMESTAMP,
-  UNIQUE(scrim_id, player_id)
-);
-```
+New leagues should add an adapter instead of adding provider SQL to `src/services/` or generic commands.
 
-#### scrim_maps
-```sql
-CREATE TABLE scrim_maps (
-  id SERIAL PRIMARY KEY,
-  scrim_id INTEGER REFERENCES scrims(id),
-  map_id INTEGER REFERENCES maps(id),
-  map_order INTEGER NOT NULL
-);
-```
+## Database Direction
 
-#### scrim_results
-```sql
-CREATE TABLE scrim_results (
-  id SERIAL PRIMARY KEY,
-  scrim_id INTEGER REFERENCES scrims(id),
-  player_id INTEGER REFERENCES players(id),
-  final_position INTEGER NOT NULL,
-  total_time INTEGER, -- milliseconds
-  replay_file_url VARCHAR(512),
-  submitted_at TIMESTAMP DEFAULT NOW()
-);
-```
+The local database stores Trackmania queue/match state using generic string league values. Historical MLE-specific constraints are removed by `009_configurable_league_rules.sql`.
 
-## Discord Commands Specification
+Provider compatibility columns may remain while MLE integration exists, but generic logic should access provider behavior through the integration layer.
 
-### Player Commands
+## Replay And Result Submission
 
-#### /queue
-- **Subcommands**:
-  - `join` - Join queue for your league
-  - `leave` - Leave current queue
-  - `status` - View current queue status
-  - `list` - List all active queues
+The current implementation generates a Google Apps Script result/replay URL using `APPSCRIPT_BASE_URL`. The parser/verifier is expected to complete verified match state downstream.
 
-#### /checkin
-- No parameters
-- Used after queue pop to confirm readiness
-- Must be used within 5 minutes
+Apps Script is an implementation path, not part of the league-rule model; it can be replaced without changing queue configuration.
 
-#### /profile
-- **Optional**: `<user>` - View another player's profile
-- Shows: league, recent scrims, dodge count, ban status
+## Elo And Eligibility
 
-### Admin Commands
+Elo operates on completed scrims and local player IDs. Current MLE eligibility-point synchronization is implemented through the MLE integration adapter so generic Elo/scrim services do not write Sprocket tables directly.
 
-#### /admin
-- **Subcommands**:
-  - `queue reset <league>` - Reset specific queue
-  - `ban <user> <duration> <reason>` - Manual ban
-  - `unban <user>` - Remove ban
-  - `stats <user>` - View detailed stats
-  - `dodges <user>` - View dodge history
-  - `config set <key> <value>` - Update config
-  - `config get <key>` - View config value
+Casual Elo behavior remains separately configurable for testing and should stay disabled in production unless policy changes.
 
-## Configuration
+## Discord Command Design
 
-### Environment Variables
+### Generic Player Surface
+
+- `/queue`
+- `/checkin`
+- `/profile`
+- `/player`
+- `/link-tm` — delegates account linking to the configured integration when that capability exists
+
+### Admin Surface
+
+Generic league choices and scheduled player slots are derived from league configuration. `/admin link-tm` uses the same provider-neutral account-link capability as player `/link-tm`.
+
+The current MLE implementation still provides Sprocket-specific roster, fixture, audit, and identity tooling under `/admin`. Those operations remain provider administration and can later move into dedicated provider command modules without changing generic queue rules.
+
+## Runtime Configuration
+
+Environment variables are reserved for runtime/deployment behavior, for example:
+
 ```env
-# Discord
 DISCORD_BOT_TOKEN=
 DISCORD_GUILD_ID=
-
-# Database
-DATABASE_URL=postgresql://user:pass@host:5432/tmscrim
-
-# Queue Settings
-QUEUE_CHECK_IN_TIMEOUT=300    # 5 minutes
+DISCORD_CLIENT_ID=
+DATABASE_URL=
+DATABASE_SCHEMA=trackmania
+QUEUE_CHECK_IN_TIMEOUT=300
 MAP_HISTORY_DAYS=14
 MIN_MAP_POOL_SIZE=10
-
-# Ban Settings
-DODGE_BAN_1=300       # 5 minutes
-DODGE_BAN_2=1800      # 30 minutes
-DODGE_BAN_3=7200      # 2 hours
-DODGE_WINDOW=86400    # 24 hours
-
-# Google Apps Script
-APPSCRIPT_BASE_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
-
-# Deployment
-PORT=3000
-NODE_ENV=production
+LEAGUE_INTEGRATION_PROVIDER=mle-sprocket
+LEAGUE_INTEGRATION_MODE=optional
+TM_LEAGUE_API_BASE_URL=
+APPSCRIPT_BASE_URL=
 ```
 
-## Technical Implementation Notes
+Do not reintroduce a `LEAGUES=Academy,Champion,Master` style runtime list. League/division definitions belong in league configuration.
 
-### Queue State Management
-- In-memory queue state with database persistence
-- Handle bot restarts gracefully
-- Restore active queues from database on startup
+## Design Rules
 
-### Map Selection Performance
-- Cache map play counts with TTL
-- Batch database queries
-- Pre-compute least-played maps periodically
+1. **Generic services do not know MLE division names.**
+2. **Generic services do not issue Sprocket SQL.**
+3. **Discord choices derived from league rules come from config.**
+4. **Queue size and maps-per-scrim come from config.**
+5. **External provider behavior lives behind `LeagueIntegrationAdapter`.**
+6. **Generic account-link commands call the adapter capability rather than an MLE implementation.**
+7. **MLE-specific source/data remains valid inside MLE config/integration boundaries.**
+8. **Historical upstream/provenance files are preserved rather than scrubbed.**
 
-### Web App Generation
-- Use the Google Apps Script web app URL
-- Format: `BASE_URL?id=SCRIM-ABC-123&players=Player1,Player2,...`
-- Pass scrim ID, player names, maps, and timestamp as query params
-- Generate unique web app link per scrim
+## Current Remaining Compatibility Work
 
-### Match Data Processing (Future Enhancement)
-- Initially: Manual processing via Google Sheets
-- Future: Parse replay files from form submissions
-- Future: Automated stats updates
-
-## Error Handling
-
-### Queue Scenarios
-- Player already in queue → Inform user
-- Player not in queue (leave attempt) → Inform user
-- Queue pop with offline player → Auto-dodge penalty
-- Database unavailable → Queue to in-memory, sync when available
-
-### Match Scenarios
-- Partial check-ins → Cancel match, penalize no-shows
-- No replay submission after 24h → Manual review flag
-- Invalid replay data → Request resubmission
-
-## Future Enhancements (Out of Scope v1)
-- ELO/ranking system
-- Automated tournaments
-- Team-based scrims (2v2)
-- Map veto system
-- Live match tracking
-- Statistics dashboard
-- Discord embed for match results
-- Automated reminders for replay submission
-
-## Implementation Strategy
-
-**Keep it simple** - Build as a single, focused application with:
-- Core queue functionality
-- Check-in system with dodge penalties
-- Map selection algorithm
-- Form link generation
-- Admin commands
-- Basic tests for critical paths
-
-**Testing approach**:
-- Unit tests for map selection algorithm
-- Unit tests for ban/penalty logic
-- Integration tests for queue flow
-- Mock Discord interactions for testing
-
-## Success Metrics
-- Queue pop time < 2 minutes average
-- <5% dodge rate
-- Form submission rate > 90%
-- Bot uptime > 99.5%
-- Response time < 1 second for commands
+The reusable queue/scrim architecture and account-link command boundary are config/provider-driven. The major remaining cutover is live deployment migration of the generic backend Worker/consumer URL. MLE-specific provider administration can remain as an implementation surface or be split into dedicated provider modules later; it no longer defines the reusable queue rules.

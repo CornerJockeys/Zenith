@@ -31,6 +31,9 @@ const mocks = vi.hoisted(() => ({
   eloService: {
     processMatch: vi.fn(),
   },
+  leagueIntegrationService: {
+    linkPlatformAccount: vi.fn(),
+  },
 }));
 
 vi.mock('../services/queue.service.js', () => ({
@@ -53,6 +56,10 @@ vi.mock('../services/elo.service.js', () => ({
   eloService: mocks.eloService,
 }));
 
+vi.mock('../services/league-integration.service.js', () => ({
+  leagueIntegrationService: mocks.leagueIntegrationService,
+}));
+
 vi.mock('../utils/logger.js', () => ({
   logger: {
     info: vi.fn(),
@@ -62,7 +69,7 @@ vi.mock('../utils/logger.js', () => ({
   },
 }));
 
-import { execute } from './admin.js';
+import { data, execute } from './admin.js';
 
 describe('admin command state queries', () => {
   const liveDetail = {
@@ -148,6 +155,18 @@ describe('admin command state queries', () => {
       deferred: false,
     } as any;
   }
+
+  it('registers exactly one admin link-tm subcommand with provider-neutral inputs', () => {
+    const json = data.toJSON() as any;
+    const linkCommands = (json.options ?? []).filter((option: any) => option.name === 'link-tm');
+
+    expect(linkCommands).toHaveLength(1);
+    expect(linkCommands[0].options.map((option: any) => option.name)).toEqual([
+      'player',
+      'platform',
+      'account-id',
+    ]);
+  });
 
   it('renders a summary of live and scheduled scrims', async () => {
     mocks.scrimService.getLiveAdminScrims.mockResolvedValue([liveDetail]);

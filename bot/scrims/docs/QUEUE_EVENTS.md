@@ -1,175 +1,103 @@
 # Queue Event System
 
-The bot automatically sends Discord notifications when queues pop and when check-ins timeout.
+The bot sends Discord notifications when configured queues pop and when check-in windows expire.
 
 ## Event Flow
 
 ### Queue Pop Event
 
-When 4 players join the same league queue:
+When a configured queue reaches `scrims.queueSize` players:
 
-1. **Queue Service** emits a `queuePop` event
-2. **Queue Event Handler** catches the event
-3. **DM sent to each player** with:
-   - Match details (scrim ID, league)
-   - Player list
-   - Map list (3 maps selected from least-played)
-   - Check-in deadline (5 minutes)
-   - Google Apps Script web app link for replay submission
-4. **Optional**: Post to league-specific channel (if configured)
+1. **Queue Service** emits a `queuePop` event.
+2. **Queue Event Handler** catches the event.
+3. Each player receives a DM containing:
+   - scrim ID and resolved league/queue
+   - the full configured player list
+   - the configured map list (`scrims.mapsPerScrim`)
+   - the check-in deadline
+   - the current replay/result-submission link
+4. If a queue-specific Discord channel is configured, the bot also posts the notification there.
 
-### Check-in Timeout Event
+The current MLE configuration uses four players and three maps. Those values are league configuration, not queue-event constants.
 
-When the 5-minute check-in window expires and not all players have checked in:
+### Check-In Timeout Event
 
-1. **Queue Service** emits a `checkInTimeout` event
-2. **Queue Event Handler** catches the event
-3. **No-show players** receive:
-   - Dodge penalty notification
-   - Ban duration (escalating: 5min → 30min → 2hr)
-   - Dodge count in last 24 hours
-4. **Checked-in players** receive:
-   - Match cancelled notification
-   - Confirmation they're back in queue with priority
+When `QUEUE_CHECK_IN_TIMEOUT` expires before every required player checks in:
+
+1. **Queue Service** emits a `checkInTimeout` event.
+2. **Queue Event Handler** identifies checked-in and missing players.
+3. No-show players receive the configured dodge penalty.
+4. Checked-in players receive a cancellation notice and are returned to the queue with priority when eligible.
+
+The default check-in timeout remains 300 seconds unless overridden by environment configuration.
 
 ## Discord Notifications
 
 ### Queue Pop DM
 
-```
-⚠️ **SCRIM MATCH FOUND** ⚠️
+Conceptually, a queue-pop message contains:
 
-You have **5 minutes** to check in using /checkin
+```text
+SCRIM MATCH FOUND
 
-[Embed with:]
+Use /checkin before the deadline.
+
 - Scrim ID
-- League
-- 4 players
-- 3 maps
+- League / queue
+- Configured player list
+- Configured map list
 - Check-in deadline
-- Form submission link
+- Result-submission link
 ```
+
+Do not assume four players or three maps when changing league configuration; notification rendering should use the event payload.
 
 ### Dodge Penalty DM
 
-```
-[Embed with:]
-- ❌ Queue Dodge Penalty
-- Ban duration
-- Recent dodge count
-- Warning message
-```
+The no-show notification contains the penalty duration, recent dodge context, and queue-impact information.
 
-### Match Cancelled DM (for checked-in players)
+### Match Cancelled DM
 
-```
-[Embed with:]
-- ⚠️ Match Cancelled
-- Reason: not all players checked in
-- ✅ Returned to queue with priority
-```
+Players who checked in receive confirmation that the match was cancelled and, when applicable, that they were returned to the queue with priority.
 
 ## Optional Channel Notifications
 
-You can configure dedicated scrim channels per league in your `.env`:
+Queue notification channel names are derived from configured queue keys. Environment variables use the form:
+
+```env
+SCRIM_CHANNEL_<QUEUE_KEY>=123456789012345678
+```
+
+For the current MLE config, examples include:
 
 ```env
 SCRIM_CHANNEL_ACADEMY=123456789012345678
 SCRIM_CHANNEL_CHAMPION=123456789012345678
 SCRIM_CHANNEL_MASTER=123456789012345678
+SCRIM_CHANNEL_CASUAL=123456789012345678
 ```
 
-When configured, the bot will post scrim notifications to these channels in addition to DMs.
-
-### Getting Channel IDs
-
-1. Enable Developer Mode in Discord (Settings → Advanced → Developer Mode)
-2. Right-click the channel → Copy Channel ID
-3. Add to `.env`
+Those names are examples for MLE, not a fixed list built into the platform.
 
 ## Implementation Details
 
-### Queue Pop
+Queue event handling lives under `src/handlers/`. The handler uses the scrim/event state produced by queue services rather than maintaining a separate league-rule table.
 
-File: [src/handlers/queueEvents.ts](../src/handlers/queueEvents.ts)
+League queue size, queue keys, maps per scrim, and Casual availability are provided by generated league configuration. Timing values such as check-in timeout and dodge durations remain runtime environment configuration.
 
-The handler:
-- Fetches each player's Discord user object
-- Sends DM with embed
-- Generates Google Apps Script web app URL
-- Optionally posts to scrim channel
-- Logs all actions for debugging
+## Replay URL
 
-### Check-in Timeout
-
-The timeout is handled by:
-- Queue service starts a 5-minute timer when scrim is created
-- Timer callback checks if all players checked in
-- If not, emits `checkInTimeout` event
-- Event handler sends appropriate notifications
-
-### Error Handling
-
-- If a player has DMs disabled, the error is logged but doesn't stop other notifications
-- Failed channel posts are logged but don't affect DMs
-- All errors include player/scrim context for debugging
+The current replay/result link is generated from `APPSCRIPT_BASE_URL`. The Apps Script path is a current implementation detail and can be replaced later without changing league queue rules.
 
 ## Testing Queue Events
 
-Since the seed data has fake Discord IDs, you can't test the full flow without real players. However, you can:
+For local tests:
 
-1. **Check logs** - Events are logged when emitted
-2. **Modify seed data** - Update `db/seed.sql` with your real Discord ID
-3. **Test with real players** - Register actual Discord users
+1. start the local database or configured PostgreSQL instance
+2. use player records with Discord IDs you control
+3. confirm `/queue join` places players into the expected generated queue
+4. fill the queue to its configured size
+5. confirm all players receive the configured player/map payload and deadline
+6. test both full check-in and timeout paths
 
-### Testing with Your Discord ID
-
-Update `db/seed.sql`:
-
-```sql
-INSERT INTO players (discord_id, discord_username, league) VALUES
-('YOUR_DISCORD_ID', 'YourName', 'Academy')
-ON CONFLICT (discord_id) DO NOTHING;
-```
-
-Then:
-```bash
-docker exec -i tm-scrim-db psql -U tmscrim -d tmscrim < db/seed.sql
-```
-
-Now when you use `/queue join`, you'll receive actual DMs!
-
-## Customizing Notifications
-
-### Embed Colors
-
-In `src/handlers/queueEvents.ts`:
-- Queue pop: `0x00FF00` (green)
-- Dodge penalty: `0xFF0000` (red)
-- Match cancelled: `0xFFA500` (orange)
-
-### Message Content
-
-All message text is in `handleQueuePop()` and `handleCheckInTimeout()`. Customize as needed!
-
-### Replay URL
-
-The replay URL is generated by `UrlGenerator.generateWebAppUrl()` using:
-- `APPSCRIPT_BASE_URL`
-
-The bot sends links in the form:
-
-```text
-https://script.google.com/macros/s/.../exec?id=SCRIM-ABC123&players=...&maps=...&timestamp=...
-```
-
-## Monitoring
-
-All events are logged at INFO level:
-- `Handling queue pop`
-- `Sent queue pop DM`
-- `Handling check-in timeout`
-- `Sent dodge penalty notification`
-- `Sent match cancelled notification`
-
-Check your logs to verify events are working correctly.
+When testing another league configuration, verify the event payload changes with `scrims.queueSize`, `scrims.mapsPerScrim`, queue keys, and Casual settings rather than assuming the current MLE values.

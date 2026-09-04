@@ -1,6 +1,7 @@
 import { config } from '../config.js';
 import type { League } from '../types.js';
 import type {
+  LeagueIntegrationAccountLinkResult,
   LeagueIntegrationAdapter,
   LeagueIntegrationDbClient,
   LeagueIntegrationMatchLink,
@@ -65,6 +66,21 @@ export class LeagueIntegrationService {
     );
   }
 
+  async linkPlatformAccount(
+    discordId: string,
+    platform: string,
+    accountId: string,
+  ): Promise<LeagueIntegrationAccountLinkResult | null> {
+    return this.withIntegration(
+      'platform_account_link',
+      async (adapter) => {
+        if (!adapter.linkPlatformAccount) return null;
+        return adapter.linkPlatformAccount(discordId, platform, accountId);
+      },
+      { discordId, platform },
+    );
+  }
+
   async createQueueMatchLink(
     client: LeagueIntegrationDbClient,
     league: League,
@@ -111,6 +127,14 @@ export class LeagueIntegrationService {
     action: (adapter: LeagueIntegrationAdapter) => Promise<T>,
     context: Record<string, unknown>,
   ): Promise<T | null> {
+    return this.withIntegration(operation, action, context);
+  }
+
+  private async withIntegration<T>(
+    operation: string,
+    action: (adapter: LeagueIntegrationAdapter) => Promise<T | null>,
+    context: Record<string, unknown>,
+  ): Promise<T | null> {
     const adapter = this.getAdapter();
     if (!adapter) return null;
 
@@ -119,7 +143,7 @@ export class LeagueIntegrationService {
     } catch (error) {
       if (config.leagueIntegration.mode === 'required') throw error;
 
-      logger.warn('League integration lookup unavailable; continuing with fallback identity data', {
+      logger.warn('League integration operation unavailable; continuing with fallback behavior', {
         provider: adapter.id,
         operation,
         ...context,

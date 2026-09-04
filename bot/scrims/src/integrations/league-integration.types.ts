@@ -17,6 +17,12 @@ export interface LeagueIntegrationMatchLink {
   fixtureId: number | null;
 }
 
+export interface LeagueIntegrationAccountLinkResult {
+  provider: string;
+  success: boolean;
+  message: string;
+}
+
 export interface LeagueScheduledMatchOptions {
   fixtureId?: number;
   homeFranchise?: string;
@@ -65,4 +71,10 @@ export interface LeagueIntegrationAdapter {
     matchParentId: number | null,
     points: number,
   ): Promise<void>;
+
+  linkPlatformAccount?(
+    discordId: string,
+    platform: string,
+    accountId: string,
+  ): Promise<LeagueIntegrationAccountLinkResult>;
 }

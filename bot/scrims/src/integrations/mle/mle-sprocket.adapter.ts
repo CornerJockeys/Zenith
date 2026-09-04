@@ -1,11 +1,10 @@
 import type { League } from '../../types.js';
 import { tableName } from '../../db/index.js';
 import { fixtureService } from './fixture.service.js';
-import {
-  sprocketService,
-  type SprocketTrackmaniaProfile,
-} from './sprocket.service.js';
+import { sprocketService, type SprocketTrackmaniaProfile } from './sprocket.service.js';
+import { executePlatformLink, parseLinkTmInput } from './link-tm.service.js';
 import type {
+  LeagueIntegrationAccountLinkResult,
   LeagueIntegrationAdapter,
   LeagueIntegrationDbClient,
   LeagueIntegrationMatchLink,
@@ -43,10 +42,10 @@ export class MleSprocketAdapter implements LeagueIntegrationAdapter {
     };
   }
 
-  async resolvePlayerByDiscordId(discordId: string): Promise<LeagueIntegrationPlayerProfile | null> {
-    return this.normalizeProfile(
-      await sprocketService.getTrackmaniaProfileByDiscordId(discordId),
-    );
+  async resolvePlayerByDiscordId(
+    discordId: string,
+  ): Promise<LeagueIntegrationPlayerProfile | null> {
+    return this.normalizeProfile(await sprocketService.getTrackmaniaProfileByDiscordId(discordId));
   }
 
   async resolvePlayerByPlatformAccountId(
@@ -73,7 +72,9 @@ export class MleSprocketAdapter implements LeagueIntegrationAdapter {
     );
 
     if (result.rows.length > 1) {
-      throw new Error(`Multiple local players are linked to MLE Sprocket player ${profile.providerPlayerId}`);
+      throw new Error(
+        `Multiple local players are linked to MLE Sprocket player ${profile.providerPlayerId}`,
+      );
     }
 
     return result.rows[0]?.id ?? null;
@@ -161,6 +162,36 @@ export class MleSprocketAdapter implements LeagueIntegrationAdapter {
         [points, matchParentId, row.provider_player_id],
       );
     }
+  }
+
+  async linkPlatformAccount(
+    discordId: string,
+    platform: string,
+    accountId: string,
+  ): Promise<LeagueIntegrationAccountLinkResult> {
+    const parsed = await parseLinkTmInput(discordId, platform, accountId);
+    if ('error' in parsed && parsed.error) {
+      return {
+        provider: this.id,
+        success: false,
+        message: parsed.message,
+      };
+    }
+
+    const result = await executePlatformLink(
+      parsed.memberId,
+      parsed.platformId,
+      parsed.platformCode,
+      accountId,
+    );
+
+    return {
+      provider: this.id,
+      success: result.success,
+      message: result.success
+        ? `Linked ${platform} account ${accountId}`
+        : `Platform account ${accountId} is already linked`,
+    };
   }
 }
 
