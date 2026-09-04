@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "README.md"
+      - "backend/api/src/**"
       - "obs-overlay/**"
       - "ops-plugin/**"
       - "prod-plugin/src/**"
@@ -21,6 +22,7 @@ on:
   pull_request:
     paths:
       - "README.md"
+      - "backend/api/src/**"
       - "obs-overlay/**"
       - "ops-plugin/**"
       - "prod-plugin/src/**"
@@ -73,6 +75,33 @@ jobs:
             echo "Define division and combined-view behavior in league configuration instead."
             exit 1
           fi
+
+      - name: Reject MLE player identity in generic consumers
+        run: |
+          ops_consumers=(
+            ops-plugin/src/Core/RuntimeState.as
+            ops-plugin/src/Replays/GhostToggle.as
+            ops-plugin/src/Replays/ReplayViewer.as
+            ops-plugin/src/UI/GhostTabUI.as
+            ops-plugin/src/UI/LeaderboardWindow.as
+          )
+
+          if grep -n -E '\bmleName\b' "${ops_consumers[@]}"; then
+            echo "Generic OPS runtime/UI still consumes mleName directly."
+            echo "Use leagueName; mleName is allowed only at MLE compatibility/data boundaries."
+            exit 1
+          fi
+
+          if grep -n -E '\.mleName\b|getPlayerByMleName' bot/scrims/src/commands/player.ts; then
+            echo "Generic /player command still consumes MLE-specific player identity."
+            echo "Use leagueName and the neutral /v1/players/name route contract."
+            exit 1
+          fi
+
+      - name: Check backend API JavaScript syntax
+        run: |
+          node --check backend/api/src/index.js
+          node --check backend/api/src/runtime-archive.js
 
       - name: Reject MLE TM as reusable product identity
         run: |
