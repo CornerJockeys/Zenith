@@ -3,6 +3,7 @@ import { db, tableName } from '../db/index.js';
 import type { Map, Scrim } from '../types.js';
 import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
+import { leagueConfigService } from './league-config.service.js';
 
 export class CasualScrimService {
   private readonly scrimsTable = tableName('scrims');
@@ -10,23 +11,31 @@ export class CasualScrimService {
   private readonly scrimMapsTable = tableName('scrim_maps');
 
   async create(playerIds: number[], maps: Map[]): Promise<Scrim> {
-    if (playerIds.length !== 4) {
-      throw new Error('Casual scrim must have exactly 4 players');
+    if (!leagueConfigService.isCasualEnabled()) {
+      throw new Error('Casual scrims are not enabled for this league');
     }
+
+    const queueSize = leagueConfigService.getQueueSize();
+    if (playerIds.length !== queueSize) {
+      throw new Error(`Casual scrim must have exactly ${queueSize} players`);
+    }
+
+    const casualQueueKey = leagueConfigService.getCasualQueueKey();
+    const uidPrefix = casualQueueKey.toUpperCase().replace(/[^A-Z0-9]+/g, '-') || 'CASUAL';
 
     const client = await db.getClient();
     try {
       await client.query('BEGIN');
 
-      const scrimUid = `CASUAL-${randomUUID()}`;
+      const scrimUid = `${uidPrefix}-${randomUUID()}`;
       const checkinDeadline = new Date(Date.now() + config.queue.checkInTimeout * 1000);
 
       const scrimResult = await client.query<Scrim>(
         `INSERT INTO ${this.scrimsTable}
           (scrim_uid, league, status, match_type, created_at, checkin_deadline)
-         VALUES ($1, 'Casual', 'checking_in', 'CASUAL', NOW(), $2)
+         VALUES ($1, $2, 'checking_in', 'CASUAL', NOW(), $3)
          RETURNING *`,
-        [scrimUid, checkinDeadline],
+        [scrimUid, casualQueueKey, checkinDeadline],
       );
       const scrim = scrimResult.rows[0];
 
@@ -51,6 +60,7 @@ export class CasualScrimService {
       logger.info('Casual scrim created', {
         scrimId: scrim.id,
         scrimUid,
+        casualQueueKey,
         playerIds,
         mapIds: maps.map((map) => map.id),
       });
