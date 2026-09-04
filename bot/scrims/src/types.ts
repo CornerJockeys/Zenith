@@ -1,7 +1,13 @@
+import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
+import { TM_SCRIM_RULES } from './generated/scrim-rules.generated.js';
+
 // Core domain types
 
-export type League = 'Academy' | 'Champion' | 'Master';
-export type ScrimLeague = League | 'Casual';
+type DivisionMap = typeof TM_LEAGUE_CONFIG.divisions.divisions;
+export type DivisionCode = keyof DivisionMap;
+export type League = DivisionMap[DivisionCode]['shortName'];
+export type CasualQueueKey = typeof TM_SCRIM_RULES.casualQueue.key;
+export type ScrimLeague = League | CasualQueueKey;
 
 export type ScrimStatus = 'checking_in' | 'active' | 'completed' | 'cancelled';
 

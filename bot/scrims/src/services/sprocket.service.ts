@@ -1,6 +1,7 @@
 import { db } from '../db/index.js';
-import { League } from '../types.js';
+import type { League } from '../types.js';
 import { logger } from '../utils/logger.js';
+import { leagueConfigService } from './league-config.service.js';
 
 export interface SprocketTrackmaniaProfile {
   sprocket_player_id: number;
@@ -178,20 +179,7 @@ export class SprocketService {
   }
 
   deriveLeague(skillGroup: Pick<SprocketTrackmaniaSkillGroup, 'code' | 'description'>): League | null {
-    const code = (skillGroup.code || '').trim().toUpperCase();
-    const description = (skillGroup.description || '').trim().toLowerCase();
-
-    if (code === 'AL' || description.includes('academy')) {
-      return 'Academy';
-    }
-    if (code === 'CL' || description.includes('champion')) {
-      return 'Champion';
-    }
-    if (code === 'ML' || description.includes('master')) {
-      return 'Master';
-    }
-
-    return null;
+    return leagueConfigService.deriveLeague(skillGroup.code, skillGroup.description);
   }
 
   async getSkillGroupIdForLeague(league: League): Promise<number | null> {

@@ -1,6 +1,7 @@
 import { config } from '../config.js';
-import { League } from '../types.js';
+import type { League } from '../types.js';
 import { logger } from '../utils/logger.js';
+import { leagueConfigService } from './league-config.service.js';
 
 export interface LeaguePlayerProfile {
   accountId: string;
@@ -128,17 +129,8 @@ export class LeagueApiService {
     }));
   }
 
-  deriveLeague(league: string): League | null {
-    switch (String(league || '').trim().toUpperCase()) {
-      case 'ACADEMY':
-        return 'Academy';
-      case 'CHAMPION':
-        return 'Champion';
-      case 'MASTER':
-        return 'Master';
-      default:
-        return null;
-    }
+  deriveLeague(league: string, division = ''): League | null {
+    return leagueConfigService.deriveLeague(league, division);
   }
 }
 

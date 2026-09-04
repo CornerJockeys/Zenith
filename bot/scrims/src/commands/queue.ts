@@ -4,6 +4,7 @@ import {
   EmbedBuilder,
 } from 'discord.js';
 import { queueService, type QueueMode } from '../services/queue.service.js';
+import { leagueConfigService } from '../services/league-config.service.js';
 import { logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -13,16 +14,22 @@ export const data = new SlashCommandBuilder()
     subcommand
       .setName('join')
       .setDescription('Join a divisional or Casual scrim queue')
-      .addStringOption(option =>
+      .addStringOption(option => {
         option
           .setName('type')
           .setDescription('Queue type')
           .setRequired(false)
-          .addChoices(
-            { name: 'Divisional', value: 'DIVISIONAL' },
-            { name: 'Casual', value: 'CASUAL' },
-          ),
-      ),
+          .addChoices({ name: 'Divisional', value: 'DIVISIONAL' });
+
+        if (leagueConfigService.isCasualEnabled()) {
+          option.addChoices({
+            name: leagueConfigService.getCasualQueueLabel(),
+            value: 'CASUAL',
+          });
+        }
+
+        return option;
+      }),
   )
   .addSubcommand(subcommand =>
     subcommand
@@ -102,25 +109,34 @@ async function handleLeave(interaction: ChatInputCommandInteraction) {
 
 async function handleStatus(interaction: ChatInputCommandInteraction) {
   const status = queueService.getQueueStatus();
+  const queueSize = queueService.getQueueSize();
+  const queueKeys = queueService.getQueueKeys();
 
   const embed = new EmbedBuilder()
     .setColor(0x0099ff)
     .setTitle('Queue Status')
-    .setDescription('Divisional queues stay separated; Casual accepts players from any division.')
-    .addFields(
-      { name: 'Academy', value: `${status.Academy}/4 players`, inline: true },
-      { name: 'Champion', value: `${status.Champion}/4 players`, inline: true },
-      { name: 'Master', value: `${status.Master}/4 players`, inline: true },
-      { name: 'Casual', value: `${status.Casual}/4 players`, inline: true },
-    )
-    .setTimestamp();
+    .setDescription(
+      leagueConfigService.isCasualEnabled()
+        ? 'Divisional queues stay separated; the configured Casual queue accepts players from any division.'
+        : 'Divisional queues stay separated by configured league division.',
+    );
 
+  for (const queueKey of queueKeys) {
+    embed.addFields({
+      name: queueKey,
+      value: `${status[queueKey] ?? 0}/${queueSize} players`,
+      inline: true,
+    });
+  }
+
+  embed.setTimestamp();
   await interaction.reply({ embeds: [embed] });
 }
 
 async function handleList(interaction: ChatInputCommandInteraction) {
   const status = queueService.getQueueStatus();
-  const queueKeys = ['Academy', 'Champion', 'Master', 'Casual'] as const;
+  const queueSize = queueService.getQueueSize();
+  const queueKeys = queueService.getQueueKeys();
 
   const embed = new EmbedBuilder()
     .setColor(0x0099ff)
@@ -134,7 +150,10 @@ async function handleList(interaction: ChatInputCommandInteraction) {
 
     hasPlayers = true;
     const players = queue.map((player, index) => `${index + 1}. ${player.username}`).join('\n');
-    embed.addFields({ name: `${queueKey} (${status[queueKey]}/4)`, value: players });
+    embed.addFields({
+      name: `${queueKey} (${status[queueKey] ?? 0}/${queueSize})`,
+      value: players,
+    });
   }
 
   if (!hasPlayers) {

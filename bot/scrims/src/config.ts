@@ -48,7 +48,6 @@ interface Config {
     port: number;
     logLevel: string;
   };
-  leagues: string[];
 }
 
 function getEnvVar(key: string, defaultValue?: string): string {
@@ -166,5 +165,4 @@ export const config: Config = {
     port: getEnvNumber('PORT', 3000),
     logLevel: getEnvVar('LOG_LEVEL', 'info'),
   },
-  leagues: getEnvVar('LEAGUES', 'Academy,Champion,Master').split(','),
 };

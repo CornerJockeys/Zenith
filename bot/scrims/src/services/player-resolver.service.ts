@@ -1,4 +1,4 @@
-import { Player } from '../types.js';
+import type { Player } from '../types.js';
 import { logger } from '../utils/logger.js';
 import { leagueApiService } from './league-api.service.js';
 import { playerService } from './player.service.js';
@@ -64,11 +64,12 @@ export class PlayerResolverService {
       return null;
     }
 
-    const league = leagueApiService.deriveLeague(profile.league);
+    const league = leagueApiService.deriveLeague(profile.league, profile.division);
     if (!league) {
-      logger.warn('League API player has unsupported league', {
+      logger.warn('League API player has unsupported configured division', {
         discordId: normalizedDiscordId,
         league: profile.league,
+        division: profile.division,
       });
       return null;
     }
