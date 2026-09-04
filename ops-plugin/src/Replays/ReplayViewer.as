@@ -34,7 +34,7 @@ namespace ReplayViewer {
         }
 
         PendingReplayUrl = record.replayUrl;
-        PendingPlayerName = record.mleName;
+        PendingPlayerName = record.leagueName;
         Loading = true;
         startnew(LoadPendingReplay);
     }
