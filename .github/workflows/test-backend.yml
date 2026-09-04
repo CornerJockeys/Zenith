@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
   pull_request:
     paths:
       - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
 
 jobs:
@@ -28,3 +30,11 @@ jobs:
 
       - name: Check runtime archive syntax
         run: node --check backend/api/src/runtime-archive.js
+
+      - name: Dry-run legacy compatibility Worker bundle
+        working-directory: backend/api
+        run: npx wrangler@4.125.0 deploy --dry-run --name mle-tm-temp-api
+
+      - name: Dry-run generic Worker bundle
+        working-directory: backend/api
+        run: npx wrangler@4.125.0 deploy --dry-run
