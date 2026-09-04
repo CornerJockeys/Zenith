@@ -1,5 +1,6 @@
 class LeaderboardRecord {
     string accountId;
+    string leagueName;
     string mleName;
     uint timeMs;
     uint respawns;
@@ -15,13 +16,15 @@ class LeaderboardRecord {
 
     LeaderboardRecord(
         const string &in accountId,
-        const string &in mleName,
+        const string &in leagueName,
         uint timeMs,
         uint respawns,
-        bool provisional = false
+        bool provisional = false,
+        const string &in mleName = ""
     ) {
         this.accountId = accountId;
-        this.mleName = mleName;
+        this.leagueName = leagueName;
+        this.mleName = mleName.Length > 0 ? mleName : leagueName;
         this.timeMs = timeMs;
         this.respawns = respawns;
         this.provisional = provisional;
@@ -29,7 +32,7 @@ class LeaderboardRecord {
 
     LeaderboardRecord(
         const string &in accountId,
-        const string &in mleName,
+        const string &in leagueName,
         uint timeMs,
         uint respawns,
         bool provisional,
@@ -39,10 +42,12 @@ class LeaderboardRecord {
         const string &in clubId,
         const string &in replayUrl = "",
         const string &in recordSetAt = "",
-        float salary = -1.0f
+        float salary = -1.0f,
+        const string &in mleName = ""
     ) {
         this.accountId = accountId;
-        this.mleName = mleName;
+        this.leagueName = leagueName;
+        this.mleName = mleName.Length > 0 ? mleName : leagueName;
         this.timeMs = timeMs;
         this.respawns = respawns;
         this.provisional = provisional;

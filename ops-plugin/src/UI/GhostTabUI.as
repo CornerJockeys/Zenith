@@ -137,11 +137,11 @@ namespace GhostTabUI {
                 KeepExpanded(record.accountId);
 
                 if (loading) {
-                    UI::SetTooltip("Loading " + record.mleName + "'s ghost...");
+                    UI::SetTooltip("Loading " + record.leagueName + "'s ghost...");
                 } else if (active) {
-                    UI::SetTooltip("Disable " + record.mleName + "'s ghost");
+                    UI::SetTooltip("Disable " + record.leagueName + "'s ghost");
                 } else if (canToggle) {
-                    UI::SetTooltip("Enable " + record.mleName + "'s ghost");
+                    UI::SetTooltip("Enable " + record.leagueName + "'s ghost");
                 } else {
                     UI::SetTooltip("Ghost control unavailable right now");
                 }

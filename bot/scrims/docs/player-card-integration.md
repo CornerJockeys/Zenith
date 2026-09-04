@@ -4,11 +4,13 @@ The scrim bot is the Discord-side consumer of the shared TM League Community eli
 
 ## Command target
 
-The primary Discord interface is `/player name:<MLE name>` with API-backed autocomplete for the current MLE implementation.
+The primary Discord interface is `/player name:<league player name>` with API-backed autocomplete.
 
-The command resolves the requested player, fetches/assembles the normalized Community eligibility profile, renders the eligibility card, and sends it to Discord. Until PNG output is wired, `/player` returns a temporary embed from the same normalized card data.
+The command resolves the requested player by the neutral `leagueName` identity, fetches/assembles the normalized Community eligibility profile, renders the eligibility card, and sends it to Discord.
 
-A legacy `!player <MLE name>` alias may be added later, but it should call the same profile and renderer services rather than maintain separate logic.
+The current MLE eligibility-card V1 schema still calls that display field `mleName`. The profile adapter maps `leagueName` into that MLE-specific compatibility field rather than making the generic `/player` command depend on `mleName`.
+
+A legacy `!player <name>` alias may be added later, but it should call the same profile and renderer services rather than maintain separate logic.
 
 This V1 is an **eligibility/status card**, not the future collectible/career player-card system.
 
@@ -16,13 +18,13 @@ This V1 is an **eligibility/status card**, not the future collectible/career pla
 
 Canonical exact lookup:
 
-- `GET /v1/players/name/:mleName`
+- `GET /v1/players/name/:leagueName`
 
 Autocomplete search:
 
 - `GET /v1/players/search?q=<partial name>&limit=25`
 
-Search currently considers both MLE and Trackmania names, while the slash-command option stores the canonical MLE name as its value. That naming is part of the current league data contract, not the shared renderer identity.
+Search considers the league-facing name and Trackmania name. During the MLE compatibility window, the API derives `leagueName` from existing `mleName` snapshots and may return both fields. The slash-command option stores the neutral `leagueName` value.
 
 ## Scrim-point ownership
 

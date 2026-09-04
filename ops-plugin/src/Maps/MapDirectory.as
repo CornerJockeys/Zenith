@@ -73,11 +73,18 @@ namespace MapDirectory {
                         auto recordJson = recordsJson[r];
                         if (recordJson.GetType() != Json::Type::Object) continue;
 
+                        string mleName = recordJson.HasKey("mleName") ? string(recordJson["mleName"]) : "";
+                        string leagueName = recordJson.HasKey("leagueName")
+                            ? string(recordJson["leagueName"])
+                            : mleName;
+
                         leaderboard.records.InsertLast(LeaderboardRecord(
                             recordJson["accountId"],
-                            recordJson["mleName"],
+                            leagueName,
                             uint(recordJson["timeMs"]),
-                            uint(recordJson["respawns"])
+                            uint(recordJson["respawns"]),
+                            false,
+                            mleName
                         ));
                     }
 

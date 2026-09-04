@@ -1,13 +1,13 @@
 class ProdDivisionRecord {
     uint timeMs;
     string accountId;
-    string mleName;
+    string leagueName;
     string team;
 
-    ProdDivisionRecord(uint timeMs, const string &in accountId, const string &in mleName, const string &in team) {
+    ProdDivisionRecord(uint timeMs, const string &in accountId, const string &in leagueName, const string &in team) {
         this.timeMs = timeMs;
         this.accountId = accountId;
-        this.mleName = mleName;
+        this.leagueName = leagueName;
         this.team = team;
     }
 }
@@ -97,7 +97,9 @@ namespace ProdApiClient {
 
                 bestTime = timeMs;
                 bestAccountId = record.HasKey("accountId") ? string(record["accountId"]) : "";
-                bestName = record.HasKey("mleName") ? string(record["mleName"]) : "";
+                bestName = record.HasKey("leagueName")
+                    ? string(record["leagueName"])
+                    : (record.HasKey("mleName") ? string(record["mleName"]) : "");
                 bestTeam = record.HasKey("team") ? string(record["team"]) : "";
             }
 

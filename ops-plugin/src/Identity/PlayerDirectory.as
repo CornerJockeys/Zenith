@@ -46,17 +46,23 @@ namespace PlayerDirectory {
                 continue;
             }
 
+            string mleName = playerJson.HasKey("mleName") ? string(playerJson["mleName"]) : "";
+            string leagueName = playerJson.HasKey("leagueName")
+                ? string(playerJson["leagueName"])
+                : mleName;
+
             auto player = PlayerInfo(
                 accountId,
                 playerJson["tmid"],
-                playerJson["mleName"],
+                leagueName,
                 playerJson["tmName"],
                 playerJson["team"],
                 playerJson["rosterSlot"],
                 playerJson["salary"],
                 playerJson["league"],
                 playerJson["division"],
-                playerJson["rostered"]
+                playerJson["rostered"],
+                mleName
             );
 
             @Players[accountId] = player;

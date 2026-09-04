@@ -18,17 +18,21 @@ Cloudflare is the runtime. The code and configuration in this directory are the 
 
 - `GET /v1/health`
 
-The service identifies itself as `tm-league-api` regardless of the current legacy Worker hostname.
+The service identifies itself as `tm-league-api` regardless of the current legacy Worker hostname. Health responses expose `playerIdentitySchemaVersion` so consumers can distinguish the neutral player-identity contract from the underlying snapshot schema.
 
 ### Players
 
 - `GET /v1/players/account/:accountId`
 - `GET /v1/players/discord/:discordId`
 - `GET /v1/players/tmid/:tmid`
-- `GET /v1/players/name/:mleName`
+- `GET /v1/players/name/:leagueName`
 - `GET /v1/players/search?q=<query>&limit=<1-25>`
 
-Trackmania account ID remains the canonical Trackmania identity. Discord ID is the canonical Discord identity used for bot/player resolution. Discord usernames are not used for identity matching. `mleName` remains an MLE-sourced data field and is intentionally not generalized away.
+Trackmania account ID remains the canonical Trackmania identity. Discord ID is the canonical Discord identity used for bot/player resolution. Discord usernames are not used for identity matching.
+
+`leagueName` is the reusable league-facing player name exposed by the API. During the MLE compatibility window, snapshots that only contain `mleName` are normalized into `leagueName`, and responses continue to include `mleName` when MLE supplied it. New generic consumers should use `leagueName`; MLE-specific adapters may continue to read `mleName` where their downstream schema still requires it.
+
+The `/v1/players/name/:leagueName` route keeps the same URL shape used by existing callers; only the field semantics are generalized.
 
 ### Teams
 
@@ -38,6 +42,8 @@ Trackmania account ID remains the canonical Trackmania identity. Discord ID is t
 
 - `GET /v1/maps/:mapUid`
 - `GET /v1/maps/:mapUid/leaderboards/:division`
+
+Leaderboard records expose `leagueName` using the same compatibility normalization as player records.
 
 ## Temporary scrim runtime archive
 

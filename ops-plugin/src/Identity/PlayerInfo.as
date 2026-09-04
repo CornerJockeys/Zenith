@@ -1,6 +1,7 @@
 class PlayerInfo {
     string accountId;
     string tmid;
+    string leagueName;
     string mleName;
     string tmName;
     string team;
@@ -13,18 +14,20 @@ class PlayerInfo {
     PlayerInfo(
         const string &in accountId,
         const string &in tmid,
-        const string &in mleName,
+        const string &in leagueName,
         const string &in tmName,
         const string &in team,
         const string &in rosterSlot,
         float salary,
         const string &in league,
         const string &in division,
-        bool rostered
+        bool rostered,
+        const string &in mleName = ""
     ) {
         this.accountId = accountId;
         this.tmid = tmid;
-        this.mleName = mleName;
+        this.leagueName = leagueName;
+        this.mleName = mleName.Length > 0 ? mleName : leagueName;
         this.tmName = tmName;
         this.team = team;
         this.rosterSlot = rosterSlot;

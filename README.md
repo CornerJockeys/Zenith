@@ -44,7 +44,9 @@ Generated/package-specific copies should be produced from canonical league confi
 
 Use **TM League** / **TM League Setup** for reusable software, services, plugins, bots, workflows, and documentation.
 
-Use **MLE** only where the value actually belongs to the MLE implementation—for example `mleName`, MLE branding/assets, MLE league rules, MLE integrations, and `config/leagues/MLE/`.
+Generic player identity uses `leagueName`. The current MLE implementation may also carry `mleName` as a compatibility/data field while legacy snapshots, cards, and integrations migrate. Reusable runtime/UI code should consume `leagueName`; adapters may translate from or preserve `mleName` at MLE-specific boundaries.
+
+Use **MLE** only where the value actually belongs to the MLE implementation—for example MLE branding/assets, MLE league rules, MLE integrations, compatibility fields such as `mleName`, and `config/leagues/MLE/`.
 
 Temporary legacy infrastructure identifiers may still contain `mle` while deployed services are migrated. Those identifiers are compatibility details, not the application identity.
 

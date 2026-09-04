@@ -104,7 +104,7 @@ namespace RuntimeState {
             if (LocalPlayer is null) {
                 warn("TM League: local player is not present in the backend or local player directory.");
             } else {
-                trace("League player identified: " + LocalPlayer.mleName);
+                trace("League player identified: " + LocalPlayer.leagueName);
                 trace("Team: " + LocalPlayer.team);
                 trace("League: " + LocalPlayer.league);
                 trace("Division: " + LocalPlayer.division);
@@ -410,7 +410,7 @@ namespace RuntimeState {
 
         auto provisionalRecord = LeaderboardRecord(
             LocalPlayer.accountId,
-            LocalPlayer.mleName,
+            LocalPlayer.leagueName,
             timeMs,
             respawns,
             true,
@@ -434,7 +434,7 @@ namespace RuntimeState {
         string previousText = previousTime > 0 ? FormatRaceTime(previousTime) : "unranked";
         trace(
             "TM League provisional PB applied: "
-            + LocalPlayer.mleName
+            + LocalPlayer.leagueName
             + " "
             + previousText
             + " -> "
