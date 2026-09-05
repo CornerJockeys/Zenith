@@ -28,6 +28,7 @@ export interface ScrimRepository {
   get(scrimId: ScrimId): Promise<ScrimSession | null>;
   findCurrentByPlayer(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession | null>;
   listCheckinBefore(leagueId: LeagueId, before: Date): Promise<ScrimSession[]>;
+  cancelCheckin(scrimId: ScrimId, cancelledAt: Date): Promise<boolean>;
   setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void>;
   checkIn(scrimId: ScrimId, playerId: PlayerId, checkedInAt: Date): Promise<void>;
 }
