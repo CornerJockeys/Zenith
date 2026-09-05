@@ -12,7 +12,7 @@ Reusable behavior should still be designed around neutral contracts so league-sp
 
 Internal boundaries:
 
-- `src/core/` — queue, scrim, eligibility, rating, match-plan, and domain contracts. No Discord, SQL, or provider-specific logic.
+- `src/core/` — queue, scrim, eligibility, rating, map-selection, match-plan, and domain contracts. No Discord, SQL, or provider-specific logic.
 - `src/discord/` — Discord command and interaction transport.
 - `src/persistence/` — database repositories and migrations.
 - `src/integrations/` — provider-specific adapters used by this league implementation.
@@ -56,7 +56,11 @@ A scrim becomes `active` only after every participant has checked in. PostgreSQL
 
 The initial side-assignment policy is `slot-order-v1`: participants are ordered by their queue-assigned slot, the first half become Side A, and the second half become Side B. The policy version is stored with every assignment so a future Elo-aware or league-specific balancing policy can replace it without rewriting historical scrims.
 
-`league.json` currently defines `mapsPerScrim: 3`, but there is not yet a production scrim map-pool source in league configuration. `presentation.demoMaps` remains presentation/demo data and is intentionally not used for live scrim selection. Map planning should be added only after an explicit map-pool source of truth is defined.
+Live map planning is sourced from `config/leagues/MLE/scrim-maps.json`, not `presentation.demoMaps`. The config owns logical map identity, active state, queue-to-variant mapping, Trackmania UIDs/names for each variant, and map-selection policy. AL currently resolves the Academy variant; CL, ML, and Casual resolve the standard variant.
+
+The initial selection policy looks at the four participants' verified scrims from the previous 14 days, ranks active logical maps by combined play count, forms a candidate pool from the least-played 20% with a minimum pool size of 10, then randomly selects the configured three unique maps. Randomness is injected into the neutral core selector so the policy is deterministic under tests. A scrim does not activate if the configured pool cannot supply all `mapsPerScrim` maps.
+
+Selected logical keys and their queue-specific UIDs/names are persisted in `scrim_maps` in the same activation transaction as side assignments. History is derived from verified scrims, so cancelled or unverified planned maps do not count as played.
 
 ## Discord commands
 
@@ -99,4 +103,10 @@ npm run build
 npm test
 ```
 
-GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, match-plan activation and side persistence, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
+From the repository root, generated league artifacts can also be checked with:
+
+```bash
+node scripts/sync-league-config.mjs --league MLE --check
+```
+
+GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, side and map-plan persistence, map selection, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
