@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "provider": "nadeo-club",
+  "clubId": 51617,
+  "requiredClubRole": "Admin",
+  "naming": {
+    "maxLength": 20,
+    "separator": " ",
+    "includeDivision": true,
+    "includeRound": true
+  },
+  "workflow": {
+    "requirePlan": true,
+    "requireReview": true,
+    "allowDirectProvision": false,
+    "allowUnresolvedPlayoffParticipants": false
+  },
+  "audit": {
+    "recordDiscordActor": true,
+    "recordProviderIdentity": true,
+    "recordProviderIds": true,
+    "recordSettingsSnapshot": true
+  }
+}
