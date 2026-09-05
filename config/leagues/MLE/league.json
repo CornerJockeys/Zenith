@@ -7,7 +7,8 @@
   "files": {
     "teams": "teams.json",
     "divisions": "divisions.json",
-    "branding": "branding.json"
+    "branding": "branding.json",
+    "matchRooms": "match-rooms.json"
   },
   "presentation": {
     "defaultRankingRows": 6,
