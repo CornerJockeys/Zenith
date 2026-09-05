@@ -162,6 +162,23 @@ export class PostgresScrimRepository implements ScrimRepository {
     };
   }
 
+  async findCurrentByPlayer(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession | null> {
+    const result = await this.pool.query<{ scrim_id: string }>(
+      `SELECT sp.scrim_id
+       FROM scrim_participants sp
+       JOIN scrim_sessions ss ON ss.id = sp.scrim_id
+       WHERE ss.league_id = $1
+         AND sp.player_id = $2
+         AND ss.status IN ('forming', 'checkin', 'active', 'submitted')
+       ORDER BY ss.created_at DESC, ss.id DESC
+       LIMIT 1`,
+      [leagueId, playerId],
+    );
+
+    const scrimId = result.rows[0]?.scrim_id;
+    return scrimId ? this.get(scrimId) : null;
+  }
+
   async setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void> {
     const startedAt = status === 'active' ? at : null;
     const completedAt = status === 'verified' || status === 'cancelled' ? at : null;
