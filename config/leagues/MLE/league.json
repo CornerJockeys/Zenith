@@ -8,7 +8,8 @@
     "teams": "teams.json",
     "divisions": "divisions.json",
     "branding": "branding.json",
-    "matchRooms": "match-rooms.json"
+    "matchRooms": "match-rooms.json",
+    "scrimRoom": "scrim-room.json"
   },
   "presentation": {
     "defaultRankingRows": 6,
