@@ -63,49 +63,30 @@ export class QueueService {
       occurredAt: joinedAt,
     });
 
-    const active = await this.deps.queueRepository.listActive(input.leagueId, input.queueKey);
-    if (active.length < TM_SCRIM_RULES.queueSize) {
-      return { entry, formedScrim: null };
-    }
-
-    const selected = [...active]
-      .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime())
-      .slice(0, TM_SCRIM_RULES.queueSize);
-
     const formedAt = this.now();
-    const scrim: ScrimSession = {
-      id: this.newId(),
-      leagueId: input.leagueId,
-      queueKey: input.queueKey,
-      status: 'checkin',
-      participants: selected.map((queued, index) => ({
-        playerId: queued.playerId,
-        discordUserId: queued.discordUserId,
-        slot: index + 1,
-        checkedInAt: null,
-      })),
-      createdAt: formedAt,
-      startedAt: null,
-      completedAt: null,
-    };
+    const formedScrim = await this.deps.scrimRepository.formFromQueue(
+      input.leagueId,
+      input.queueKey,
+      TM_SCRIM_RULES.queueSize,
+      this.newId(),
+      formedAt,
+    );
 
-    await this.deps.scrimRepository.create(scrim);
-    for (const queued of selected) {
-      await this.deps.queueRepository.remove(queued.id, formedAt);
+    if (formedScrim) {
+      await this.deps.outbox.publish({
+        id: this.newId(),
+        leagueId: input.leagueId,
+        topic: 'scrim.formed',
+        aggregateId: formedScrim.id,
+        payload: {
+          queueKey: input.queueKey,
+          playerIds: formedScrim.participants.map((participant) => participant.playerId),
+        },
+        occurredAt: formedAt,
+      });
     }
-    await this.deps.outbox.publish({
-      id: this.newId(),
-      leagueId: input.leagueId,
-      topic: 'scrim.formed',
-      aggregateId: scrim.id,
-      payload: {
-        queueKey: input.queueKey,
-        playerIds: scrim.participants.map((participant) => participant.playerId),
-      },
-      occurredAt: formedAt,
-    });
 
-    return { entry, formedScrim: scrim };
+    return { entry, formedScrim };
   }
 
   async leave(leagueId: LeagueId, queueKey: string, playerId: PlayerId): Promise<boolean> {
@@ -175,5 +156,43 @@ export class QueueService {
     }
 
     return updated;
+  }
+
+  async cancelExpiredCheckins(leagueId: LeagueId, timeoutMs: number): Promise<ScrimSession[]> {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error('Check-in timeout must be a positive duration');
+    }
+
+    const cancelledAt = this.now();
+    const cutoff = new Date(cancelledAt.getTime() - timeoutMs);
+    const expired = await this.deps.scrimRepository.listCheckinBefore(leagueId, cutoff);
+    const cancelled: ScrimSession[] = [];
+
+    for (const scrim of expired) {
+      await this.deps.scrimRepository.setStatus(scrim.id, 'cancelled', cancelledAt);
+      const checkedInPlayerIds = scrim.participants
+        .filter((participant) => participant.checkedInAt !== null)
+        .map((participant) => participant.playerId);
+      const missingPlayerIds = scrim.participants
+        .filter((participant) => participant.checkedInAt === null)
+        .map((participant) => participant.playerId);
+
+      await this.deps.outbox.publish({
+        id: this.newId(),
+        leagueId,
+        topic: 'scrim.checkin_expired',
+        aggregateId: scrim.id,
+        payload: {
+          checkedInPlayerIds,
+          missingPlayerIds,
+          timeoutMs,
+        },
+        occurredAt: cancelledAt,
+      });
+
+      cancelled.push({ ...scrim, status: 'cancelled', completedAt: cancelledAt });
+    }
+
+    return cancelled;
   }
 }
