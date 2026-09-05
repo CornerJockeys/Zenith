@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createSlotOrderAssignments, SLOT_ORDER_POLICY_VERSION } from '../src/core/match-plan.js';
+import type { PlannedScrimMap } from '../src/core/match-plan.js';
 import type { ScrimSession } from '../src/core/types.js';
 import { PostgresMatchPlanRepository } from '../src/persistence/postgres-match-plan-repository.js';
 import { createPool } from '../src/persistence/pool.js';
@@ -12,6 +13,12 @@ describeWithDb('Postgres match plan', () => {
   const pool = createPool(databaseUrl!);
   const scrimRepository = new PostgresScrimRepository(pool);
   const matchPlanRepository = new PostgresMatchPlanRepository(pool);
+
+  const maps: PlannedScrimMap[] = [
+    { order: 1, key: 'BATTERY', uid: 'uid-battery', name: 'Battery' },
+    { order: 2, key: 'NIRVANA', uid: 'uid-nirvana', name: 'Nirvana' },
+    { order: 3, key: 'SKRRRT', uid: 'uid-skrrrt', name: 'Skrrrt' },
+  ];
 
   beforeAll(async () => {
     await pool.query('SELECT 1');
@@ -65,9 +72,10 @@ describeWithDb('Postgres match plan', () => {
     }
 
     const refreshed = await scrimRepository.get(session.id);
-    const activated = await matchPlanRepository.activateWithSides(
+    const activated = await matchPlanRepository.activateWithPlan(
       session.id,
       createSlotOrderAssignments(refreshed!),
+      maps,
       SLOT_ORDER_POLICY_VERSION,
       new Date('2026-09-05T02:02:00Z'),
     );
@@ -75,9 +83,10 @@ describeWithDb('Postgres match plan', () => {
     expect(activated).toBe(false);
     expect((await scrimRepository.get(session.id))?.status).toBe('checkin');
     expect(await matchPlanRepository.listSideAssignments(session.id)).toEqual([]);
+    expect(await matchPlanRepository.listPlannedMaps(session.id)).toEqual([]);
   });
 
-  it('activates once and persists two players per side after all check in', async () => {
+  it('activates once and persists sides plus three planned maps after all check in', async () => {
     const session = makeSession();
     await scrimRepository.create(session);
 
@@ -90,9 +99,10 @@ describeWithDb('Postgres match plan', () => {
     const startedAt = new Date('2026-09-05T02:02:00Z');
 
     expect(
-      await matchPlanRepository.activateWithSides(
+      await matchPlanRepository.activateWithPlan(
         session.id,
         assignments,
+        maps,
         SLOT_ORDER_POLICY_VERSION,
         startedAt,
       ),
@@ -105,11 +115,13 @@ describeWithDb('Postgres match plan', () => {
       { playerId: 'player-3', side: 'B' },
       { playerId: 'player-4', side: 'B' },
     ]);
+    expect(await matchPlanRepository.listPlannedMaps(session.id)).toEqual(maps);
 
     expect(
-      await matchPlanRepository.activateWithSides(
+      await matchPlanRepository.activateWithPlan(
         session.id,
         assignments,
+        maps,
         SLOT_ORDER_POLICY_VERSION,
         new Date('2026-09-05T02:03:00Z'),
       ),
