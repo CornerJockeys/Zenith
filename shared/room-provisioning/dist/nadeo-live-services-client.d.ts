@@ -1,4 +1,4 @@
-import type { NadeoAccessTokenProvider } from "./nadeo-access-token-provider.js";
+import { type NadeoAccessTokenProvider } from "./nadeo-access-token-provider.js";
 export declare const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
 export interface NadeoClubSummary {
     id: number;
