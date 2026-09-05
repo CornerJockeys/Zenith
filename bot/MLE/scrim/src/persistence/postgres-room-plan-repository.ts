@@ -87,6 +87,17 @@ export class PostgresRoomPlanRepository implements RoomPlanRepository {
     return result.rowCount === 1;
   }
 
+  async markFailed(planId: string, failedAt: Date): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE room_provisioning_plans
+       SET status = 'failed', updated_at = $2
+       WHERE plan_id = $1 AND status = 'provisioning'`,
+      [planId, failedAt],
+    );
+
+    return result.rowCount === 1;
+  }
+
   private toStoredPlan(row: RoomPlanRow | undefined): StoredRoomProvisioningPlan | null {
     if (!row) return null;
 
