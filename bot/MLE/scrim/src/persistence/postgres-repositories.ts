@@ -124,7 +124,6 @@ export class PostgresScrimRepository implements ScrimRepository {
     try {
       await client.query('BEGIN');
 
-      // Serialize formation attempts for this league/queue across all bot processes.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [leagueId, queueKey]);
 
       const queued = await client.query<{
@@ -272,6 +271,17 @@ export class PostgresScrimRepository implements ScrimRepository {
 
     const sessions = await Promise.all(result.rows.map((row) => this.get(row.id)));
     return sessions.filter((session): session is ScrimSession => session !== null);
+  }
+
+  async cancelCheckin(scrimId: ScrimId, cancelledAt: Date): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE scrim_sessions
+       SET status = 'cancelled', completed_at = COALESCE(completed_at, $2)
+       WHERE id = $1 AND status = 'checkin'
+       RETURNING id`,
+      [scrimId, cancelledAt],
+    );
+    return result.rowCount === 1;
   }
 
   async setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void> {
