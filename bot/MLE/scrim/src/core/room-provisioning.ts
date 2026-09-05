@@ -1,5 +1,5 @@
 import type { LeagueId } from './types.js';
-import type { PlannedMap } from './map-selection.js';
+import type { ScrimMapCandidate } from './map-selection.js';
 
 export type RoomProvisioningMode = 'automatic' | 'fallback' | 'disabled';
 
@@ -7,7 +7,7 @@ export interface ScrimRoomPlan {
   scrimId: string;
   leagueId: LeagueId;
   queueKey: string;
-  maps: PlannedMap[];
+  maps: ScrimMapCandidate[];
 }
 
 export interface ProvisionedRoom {
