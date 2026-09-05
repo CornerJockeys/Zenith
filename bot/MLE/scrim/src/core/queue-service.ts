@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { TM_SCRIM_MAPS } from '../generated/scrim-maps.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 import type { EventOutbox, QueueRepository, ScrimRepository } from './contracts.js';
+import {
+  selectScrimMaps,
+  type MapHistoryRepository,
+  type ScrimMapCandidate,
+} from './map-selection.js';
 import {
   createSlotOrderAssignments,
   SLOT_ORDER_POLICY_VERSION,
   type MatchPlanRepository,
+  type PlannedScrimMap,
 } from './match-plan.js';
 import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
 
@@ -12,9 +19,11 @@ export interface QueueServiceDeps {
   queueRepository: QueueRepository;
   scrimRepository: ScrimRepository;
   matchPlanRepository?: MatchPlanRepository;
+  mapHistoryRepository?: MapHistoryRepository;
   outbox: EventOutbox;
   now?: () => Date;
   newId?: () => string;
+  random?: () => number;
 }
 
 export interface JoinQueueInput {
@@ -32,19 +41,26 @@ export interface QueueJoinResult {
 export class QueueService {
   private readonly now: () => Date;
   private readonly newId: () => string;
+  private readonly random: () => number;
   private readonly matchPlanRepository: MatchPlanRepository;
+  private readonly mapHistoryRepository: MapHistoryRepository;
 
   constructor(private readonly deps: QueueServiceDeps) {
     this.now = deps.now ?? (() => new Date());
     this.newId = deps.newId ?? (() => randomUUID());
+    this.random = deps.random ?? Math.random;
     this.matchPlanRepository = deps.matchPlanRepository ?? {
-      activateWithSides: async (scrimId, _assignments, _policyVersion, startedAt) => {
+      activateWithPlan: async (scrimId, _assignments, _maps, _policyVersion, startedAt) => {
         const current = await deps.scrimRepository.get(scrimId);
         if (!current || current.status !== 'checkin') return false;
         await deps.scrimRepository.setStatus(scrimId, 'active', startedAt);
         return true;
       },
       listSideAssignments: async () => [],
+      listPlannedMaps: async () => [],
+    };
+    this.mapHistoryRepository = deps.mapHistoryRepository ?? {
+      getPlayCounts: async () => [],
     };
   }
 
@@ -160,9 +176,11 @@ export class QueueService {
 
     if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
       const assignments = createSlotOrderAssignments(updated);
-      const activated = await this.matchPlanRepository.activateWithSides(
+      const plannedMaps = await this.selectMaps(updated, checkedInAt);
+      const activated = await this.matchPlanRepository.activateWithPlan(
         scrimId,
         assignments,
+        plannedMaps,
         SLOT_ORDER_POLICY_VERSION,
         checkedInAt,
       );
@@ -177,6 +195,7 @@ export class QueueService {
             playerIds: updated.participants.map((participant) => participant.playerId),
             sideAssignments: assignments,
             sideAssignmentPolicy: SLOT_ORDER_POLICY_VERSION,
+            maps: plannedMaps,
           },
           occurredAt: checkedInAt,
         });
@@ -188,6 +207,40 @@ export class QueueService {
     }
 
     return updated;
+  }
+
+  private async selectMaps(session: ScrimSession, selectedAt: Date): Promise<PlannedScrimMap[]> {
+    const queueVariants = TM_SCRIM_MAPS.queueVariants as Record<string, string>;
+    const variantKey = queueVariants[session.queueKey];
+    if (!variantKey) throw new Error(`No map variant configured for queue ${session.queueKey}`);
+
+    const activeMaps: ScrimMapCandidate[] = TM_SCRIM_MAPS.maps
+      .filter((map) => map.active)
+      .map((map) => {
+        const variants = map.variants as Record<string, { uid: string; name: string }>;
+        const variant = variants[variantKey];
+        if (!variant) throw new Error(`Map ${map.key} has no ${variantKey} variant`);
+        return { key: map.key, uid: variant.uid, name: variant.name };
+      });
+
+    const historySince = new Date(
+      selectedAt.getTime() - TM_SCRIM_MAPS.policy.historyDays * 24 * 60 * 60 * 1000,
+    );
+    const playerIds = session.participants.map((participant) => participant.playerId);
+    const history = await this.mapHistoryRepository.getPlayCounts(
+      session.leagueId,
+      playerIds,
+      activeMaps.map((map) => map.key),
+      historySince,
+    );
+
+    return selectScrimMaps(
+      activeMaps,
+      history,
+      TM_SCRIM_RULES.mapsPerScrim,
+      TM_SCRIM_MAPS.policy,
+      this.random,
+    ).map((map, index) => ({ ...map, order: index + 1 }));
   }
 
   async cancelExpiredCheckins(leagueId: LeagueId, timeoutMs: number): Promise<ScrimSession[]> {
