@@ -16,15 +16,155 @@ export const TM_SCRIM_MAPS = {
     "Casual": "standard"
   },
   "maps": [
-    { "key": "CALABOOSE", "displayName": "Calaboose", "active": true, "variants": { "academy": { "uid": "X3ftQtwm4ZRzKy__8mG2XERu5gd", "name": "MLE - Calaboose [E]" }, "standard": { "uid": "8jfetYFElsrYtXiAZWizCcfObAb", "name": "MLE - Calaboose" } } },
-    { "key": "ANGLIONI", "displayName": "Anglioni", "active": true, "variants": { "academy": { "uid": "q8FBp3dSzAftMGWLDB786ctTund", "name": "MLE - Anglioni [E]" }, "standard": { "uid": "0CbeJt43ic92_FsErOyltuAiGia", "name": "MLE - Anglioni" } } },
-    { "key": "BELIZE", "displayName": "Belize", "active": true, "variants": { "academy": { "uid": "JxXG4fed5IdgmVsKTibWWW1pSt4", "name": "MLE - Belize [E]" }, "standard": { "uid": "zpcDq1D_YW7_z_XAdOsYEZ0558g", "name": "MLE - Belize" } } },
-    { "key": "EMILY", "displayName": "Emily", "active": true, "variants": { "academy": { "uid": "CoetQve2spyG8rVxnOKssXltbZa", "name": "MLE - emily! (bc it's mle haha) [e]" }, "standard": { "uid": "o_XM5k6nOvYLItQq90RiUSsQ8Z7", "name": "MLE - emily! (bc it's mle haha)" } } },
-    { "key": "ZANZIBAR", "displayName": "Zanzibar", "active": true, "variants": { "academy": { "uid": "A0wKKFkCcelPB8XdGPjCPt3nNu", "name": "MLE - Zanzibar [E]" }, "standard": { "uid": "2Gde9hBpW757HWHR6DaVKyfkHE4", "name": "MLE - Zanzibar" } } },
-    { "key": "BATTERY", "displayName": "Battery", "active": true, "variants": { "academy": { "uid": "lM3yYLLfZGvhl_KNgUMBJ6VFJil", "name": "MLE - Battery [E]" }, "standard": { "uid": "EnE2LPWnSnT0d8qnTbXCQBdseje", "name": "MLE - Battery" } } },
-    { "key": "WHATEVER", "displayName": "Whatever", "active": true, "variants": { "academy": { "uid": "UYIZz9nsMLE1yWrchpndOCI4Qim", "name": "MLE - whatever [e] ft' pph, sqlc" }, "standard": { "uid": "rokt8v3uVTwRdXbmZWTY7I27128", "name": "MLE - whatever ft' pph, sqlc" } } },
-    { "key": "SKRRRT", "displayName": "Skrrrt", "active": true, "variants": { "academy": { "uid": "QNMq73IPFJNoFNuwInnLMlHhvpa", "name": "MLE - Skrrrt [E]" }, "standard": { "uid": "92n52mkerJO01LWP1iLeRyb_IV4", "name": "MLE - Skrrrt" } } },
-    { "key": "NIRVANA", "displayName": "Nirvana", "active": true, "variants": { "academy": { "uid": "p96lil4JlBuAN7VtcRnk9now3c6", "name": "MLE - NIRVANA [E]" }, "standard": { "uid": "EpLQEXfOUWk6OFHAM8WYSY_X0aj", "name": "MLE - NIRVANA" } } },
-    { "key": "MELODRAMA", "displayName": "Melodrama", "active": true, "variants": { "academy": { "uid": "FlUyNttDehHGgMymYSUqbDucOia", "name": "MLE - Melodrama [E]" }, "standard": { "uid": "ee3twkI7DuYA0ocPBNLUIqq7q26", "name": "MLE - Melodrama" } } }
+    {
+      "key": "CALABOOSE",
+      "displayName": "Calaboose",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "X3ftQtwm4ZRzKy__8mG2XERu5gd",
+          "name": "MLE - Calaboose [E]"
+        },
+        "standard": {
+          "uid": "8jfetYFElsrYtXiAZWizCcfObAb",
+          "name": "MLE - Calaboose"
+        }
+      }
+    },
+    {
+      "key": "ANGLIONI",
+      "displayName": "Anglioni",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "q8FBp3dSzAftMGWLDB786ctTund",
+          "name": "MLE - Anglioni [E]"
+        },
+        "standard": {
+          "uid": "0CbeJt43ic92_FsErOyltuAiGia",
+          "name": "MLE - Anglioni"
+        }
+      }
+    },
+    {
+      "key": "BELIZE",
+      "displayName": "Belize",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "JxXG4fed5IdgmVsKTibWWW1pSt4",
+          "name": "MLE - Belize [E]"
+        },
+        "standard": {
+          "uid": "zpcDq1D_YW7_z_XAdOsYEZ0558g",
+          "name": "MLE - Belize"
+        }
+      }
+    },
+    {
+      "key": "EMILY",
+      "displayName": "Emily",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "CoetQve2spyG8rVxnOKssXltbZa",
+          "name": "MLE - emily! (bc it's mle haha) [e]"
+        },
+        "standard": {
+          "uid": "o_XM5k6nOvYLItQq90RiUSsQ8Z7",
+          "name": "MLE - emily! (bc it's mle haha)"
+        }
+      }
+    },
+    {
+      "key": "ZANZIBAR",
+      "displayName": "Zanzibar",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "A0wKKFkCcelPB8XdGPjCPt3nNu",
+          "name": "MLE - Zanzibar [E]"
+        },
+        "standard": {
+          "uid": "2Gde9hBpW757HWHR6DaVKyfkHE4",
+          "name": "MLE - Zanzibar"
+        }
+      }
+    },
+    {
+      "key": "BATTERY",
+      "displayName": "Battery",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "lM3yYLLfZGvhl_KNgUMBJ6VFJil",
+          "name": "MLE - Battery [E]"
+        },
+        "standard": {
+          "uid": "EnE2LPWnSnT0d8qnTbXCQBdseje",
+          "name": "MLE - Battery"
+        }
+      }
+    },
+    {
+      "key": "WHATEVER",
+      "displayName": "Whatever",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "UYIZz9nsMLE1yWrchpndOCI4Qim",
+          "name": "MLE - whatever [e] ft' pph, sqlc"
+        },
+        "standard": {
+          "uid": "rokt8v3uVTwRdXbmZWTY7I27128",
+          "name": "MLE - whatever ft' pph, sqlc"
+        }
+      }
+    },
+    {
+      "key": "SKRRRT",
+      "displayName": "Skrrrt",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "QNMq73IPFJNoFNuwInnLMlHhvpa",
+          "name": "MLE - Skrrrt [E]"
+        },
+        "standard": {
+          "uid": "92n52mkerJO01LWP1iLeRyb_IV4",
+          "name": "MLE - Skrrrt"
+        }
+      }
+    },
+    {
+      "key": "NIRVANA",
+      "displayName": "Nirvana",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "p96lil4JlBuAN7VtcRnk9now3c6",
+          "name": "MLE - NIRVANA [E]"
+        },
+        "standard": {
+          "uid": "EpLQEXfOUWk6OFHAM8WYSY_X0aj",
+          "name": "MLE - NIRVANA"
+        }
+      }
+    },
+    {
+      "key": "MELODRAMA",
+      "displayName": "Melodrama",
+      "active": true,
+      "variants": {
+        "academy": {
+          "uid": "FlUyNttDehHGgMymYSUqbDucOia",
+          "name": "MLE - Melodrama [E]"
+        },
+        "standard": {
+          "uid": "ee3twkI7DuYA0ocPBNLUIqq7q26",
+          "name": "MLE - Melodrama"
+        }
+      }
+    }
   ]
 } as const;
