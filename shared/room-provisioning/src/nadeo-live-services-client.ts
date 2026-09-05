@@ -1,5 +1,29 @@
 export const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
 
+export interface NadeoClubSummary {
+  id: number;
+  name: string;
+  tag?: string;
+  state?: string;
+}
+
+export interface NadeoClubActivity {
+  id: number;
+  name: string;
+  activityType: string;
+  activityId: number;
+  targetActivityId?: number;
+  public?: boolean;
+  active?: boolean;
+  clubId: number;
+}
+
+export interface NadeoClubActivitiesResponse {
+  activityList: NadeoClubActivity[];
+  itemCount?: number;
+  maxPage?: number;
+}
+
 export interface NadeoLiveServicesClientOptions {
   accessToken: string;
   baseUrl?: string;
@@ -42,6 +66,24 @@ export class NadeoLiveServicesClient {
     this.baseUrl = (options.baseUrl ?? NADEO_LIVE_SERVICES_BASE_URL).replace(/\/$/, "");
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.userAgent = options.userAgent ?? "tm-league-setup/room-provisioning";
+  }
+
+  async listMyClubs(): Promise<NadeoClubSummary[]> {
+    const result = await this.requestJson<{ clubList?: NadeoClubSummary[] } | NadeoClubSummary[]>(
+      "/api/token/club/mine?length=100&offset=0",
+      "GET",
+    );
+    return Array.isArray(result) ? result : result.clubList ?? [];
+  }
+
+  getClub(clubId: number): Promise<NadeoClubSummary> {
+    this.assertClubId(clubId);
+    return this.requestJson(`/api/token/club/${clubId}`, "GET");
+  }
+
+  listClubActivities(clubId: number): Promise<NadeoClubActivitiesResponse> {
+    this.assertClubId(clubId);
+    return this.requestJson(`/api/token/club/${clubId}/activity?length=100&offset=0`, "GET");
   }
 
   createClubRoom(clubId: number, payload: NadeoRoomCreatePayload): Promise<NadeoCreatedRoom> {
