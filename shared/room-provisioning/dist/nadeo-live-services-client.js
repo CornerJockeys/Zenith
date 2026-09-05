@@ -28,6 +28,11 @@ export class NadeoLiveServicesClient {
         this.assertClubId(clubId);
         return this.requestJson(`/api/token/club/${clubId}/room/create`, "POST", payload);
     }
+    editClubRoom(clubId, apiRoomId, payload) {
+        this.assertClubId(clubId);
+        this.assertRoomId(apiRoomId);
+        return this.requestJson(`/api/token/club/${clubId}/room/${apiRoomId}/edit`, "POST", payload);
+    }
     getClubRoom(clubId, apiRoomId) {
         this.assertClubId(clubId);
         this.assertRoomId(apiRoomId);
