@@ -1,0 +1,19 @@
+import { createScrimBotApp } from './app.js';
+import { loadBotEnvironment } from './config/env.js';
+
+const env = loadBotEnvironment();
+const app = createScrimBotApp({
+  discordToken: env.discordToken,
+  databaseUrl: env.databaseUrl,
+  apiBaseUrl: env.apiBaseUrl,
+});
+
+const shutdown = async () => {
+  await app.stop();
+  process.exit(0);
+};
+
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
+
+await app.start();
