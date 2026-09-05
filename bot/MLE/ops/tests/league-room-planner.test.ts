@@ -6,7 +6,7 @@ const policy: LeagueRoomPlanningPolicy = {
   provider: "nadeo-club",
   clubId: 51617,
   naming: {
-    maxLength: 16,
+    maxLength: 20,
     separator: " ",
     includeDivision: true,
     includeRound: true,
