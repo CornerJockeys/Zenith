@@ -6,7 +6,30 @@ export const TM_SCRIM_ROOM_CONFIG = {
   "leagueId": "MLE",
   "enabled": false,
   "clubId": 51617,
+  "baseline": {
+    "source": {
+      "activityId": 1162515,
+      "internalRoomId": 466224,
+      "roomName": "SPE VS DOD AL M8"
+    },
+    "policy": {
+      "region": "ca-central",
+      "maxPlayers": 6,
+      "script": "TrackMania/TM_Teams_Online.Script.txt",
+      "settings": {
+        "S_ForceLapsNb": -1,
+        "S_WarmUpNb": 1,
+        "S_WarmUpDuration": 60,
+        "S_DecoImageUrl_WhoAmIUrl": "/api/club/51617",
+        "S_FinishTimeout": 20,
+        "S_PointsLimit": 5
+      },
+      "scalable": false,
+      "password": true,
+      "shufflePlaylist": false
+    }
+  },
   "naming": null,
   "policy": null,
-  "notes": "Room planning remains disabled until the production MLE scrim room recipe is derived from an existing approved Club room. Do not fill script settings, region, capacity, password, or naming rules from test-room assumptions."
+  "notes": "Authoritative baseline derived read-only from MLE Club activity 1162515 (SPE VS DOD AL M8). Automatic provisioning remains disabled until naming, headless auth, and safe write validation are complete."
 } as const;
