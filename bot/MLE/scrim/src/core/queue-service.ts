@@ -126,15 +126,25 @@ export class QueueService {
     return true;
   }
 
+  async checkInCurrent(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession> {
+    const scrim = await this.deps.scrimRepository.findCurrentByPlayer(leagueId, playerId);
+    if (!scrim) {
+      throw new Error(`Player ${playerId} does not have a current scrim`);
+    }
+    return this.checkIn(scrim.id, playerId);
+  }
+
   async checkIn(scrimId: string, playerId: PlayerId): Promise<ScrimSession> {
     const scrim = await this.deps.scrimRepository.get(scrimId);
     if (!scrim) throw new Error(`Scrim ${scrimId} was not found`);
     if (scrim.status !== 'checkin') {
       throw new Error(`Scrim ${scrimId} is not accepting check-ins`);
     }
-    if (!scrim.participants.some((participant) => participant.playerId === playerId)) {
+    const existingParticipant = scrim.participants.find((participant) => participant.playerId === playerId);
+    if (!existingParticipant) {
       throw new Error(`Player ${playerId} is not a participant in scrim ${scrimId}`);
     }
+    if (existingParticipant.checkedInAt) return scrim;
 
     const checkedInAt = this.now();
     await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt);
