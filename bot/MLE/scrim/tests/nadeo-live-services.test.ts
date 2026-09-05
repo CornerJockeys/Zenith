@@ -10,7 +10,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('NadeoLiveServicesClient', () => {
   it('lists clubs with the Nadeo authorization header', async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse({
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => jsonResponse({
       clubList: [{ id: 123, name: 'MLE' }],
     }));
     const client = new NadeoLiveServicesClient({
@@ -29,7 +29,7 @@ describe('NadeoLiveServicesClient', () => {
   });
 
   it('reads a club and its activities without write calls', async () => {
-    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
       const value = String(url);
       if (value.endsWith('/api/token/club/42')) {
         return jsonResponse({ id: 42, name: 'MLE' });
@@ -52,13 +52,13 @@ describe('NadeoLiveServicesClient', () => {
     await expect(client.getClub(42)).resolves.toMatchObject({ id: 42, name: 'MLE' });
     await expect(client.listClubActivities(42)).resolves.toMatchObject({ itemCount: 1 });
     expect(fetchImpl).toHaveBeenCalledTimes(2);
-    for (const [, init] of fetchImpl.mock.calls) {
-      expect(init?.method).toBe('GET');
+    for (const call of fetchImpl.mock.calls) {
+      expect(call[1]?.method).toBe('GET');
     }
   });
 
   it('surfaces Nadeo errors without exposing the access token', async () => {
-    const fetchImpl = vi.fn(async () => new Response('permission denied', {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response('permission denied', {
       status: 403,
       statusText: 'Forbidden',
     }));
