@@ -1,0 +1,9 @@
+[meta]
+name = "Nadeo Live Access Token Export"
+author = "Corners"
+category = "Developer"
+version = "0.1.0"
+
+[script]
+dependencies = [ "NadeoServices" ]
+timeout = 0
