@@ -52,6 +52,7 @@ export interface NadeoRoomCreatePayload {
     scalable: 0 | 1;
     password: 0 | 1;
 }
+export type NadeoRoomEditPayload = NadeoRoomCreatePayload;
 export declare class NadeoLiveServicesClient {
     private readonly options;
     private readonly baseUrl;
@@ -62,6 +63,7 @@ export declare class NadeoLiveServicesClient {
     getClub(clubId: number): Promise<NadeoClubSummary>;
     listClubActivities(clubId: number): Promise<NadeoClubActivitiesResponse>;
     createClubRoom(clubId: number, payload: NadeoRoomCreatePayload): Promise<NadeoCreatedRoom>;
+    editClubRoom(clubId: number, apiRoomId: number, payload: NadeoRoomEditPayload): Promise<unknown>;
     getClubRoom<T = unknown>(clubId: number, apiRoomId: number): Promise<T>;
     joinClubRoom(clubId: number, apiRoomId: number): Promise<NadeoJoinResponse>;
     deactivateClubRoom(clubId: number, apiRoomId: number): Promise<unknown>;
