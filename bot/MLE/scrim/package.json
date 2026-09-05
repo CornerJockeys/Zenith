@@ -6,6 +6,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
     "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
