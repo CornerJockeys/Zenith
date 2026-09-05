@@ -1,8 +1,8 @@
 [meta]
-name = "Nadeo Live Token Helper"
+name = "MLE Club Room Probe"
 author = "Corners"
 category = "Developer"
-version = "0.1.0"
+version = "0.2.0"
 
 [script]
 dependencies = [ "NadeoServices" ]
