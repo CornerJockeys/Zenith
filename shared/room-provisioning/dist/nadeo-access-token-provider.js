@@ -30,6 +30,7 @@ export class NadeoRefreshTokenProvider {
     refreshSkewMs;
     cachedAccessToken;
     cachedAccessTokenExpiresAt = 0;
+    cachedRefreshToken;
     refreshInFlight;
     constructor(options) {
         this.options = options;
@@ -51,10 +52,17 @@ export class NadeoRefreshTokenProvider {
         }
         return this.refreshInFlight;
     }
-    async refreshAccessToken() {
+    async currentRefreshToken() {
+        if (this.cachedRefreshToken)
+            return this.cachedRefreshToken;
         const refreshToken = (await this.options.readRefreshToken()).trim();
         if (!refreshToken)
             throw new Error("A Nadeo refresh token is required");
+        this.cachedRefreshToken = refreshToken;
+        return refreshToken;
+    }
+    async refreshAccessToken() {
+        const refreshToken = await this.currentRefreshToken();
         const response = await this.fetchImpl(`${this.authBaseUrl}/v2/authentication/token/refresh`, {
             method: "POST",
             headers: {
@@ -73,15 +81,23 @@ export class NadeoRefreshTokenProvider {
             throw new Error("Nadeo token refresh response did not include an accessToken");
         }
         const payload = decodeJwtPayload(result.accessToken);
+        if (payload.aud !== "NadeoLiveServices") {
+            throw new Error(`Nadeo token refresh returned unexpected audience ${payload.aud ?? "(missing)"}`);
+        }
         if (!payload.exp)
             throw new Error("Nadeo access token did not include an expiration time");
+        if (payload.exp * 1000 <= this.now()) {
+            throw new Error("Nadeo token refresh returned an already-expired access token");
+        }
+        const rotatedRefreshToken = result.refreshToken?.trim();
+        if (rotatedRefreshToken && rotatedRefreshToken !== refreshToken) {
+            if (this.options.writeRefreshToken) {
+                await this.options.writeRefreshToken(rotatedRefreshToken);
+            }
+            this.cachedRefreshToken = rotatedRefreshToken;
+        }
         this.cachedAccessToken = result.accessToken;
         this.cachedAccessTokenExpiresAt = payload.exp * 1000;
-        if (result.refreshToken?.trim()
-            && result.refreshToken !== refreshToken
-            && this.options.writeRefreshToken) {
-            await this.options.writeRefreshToken(result.refreshToken);
-        }
         return result.accessToken;
     }
 }
