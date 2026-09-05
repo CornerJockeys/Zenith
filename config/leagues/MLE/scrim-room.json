@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "leagueId": "MLE",
+  "enabled": false,
+  "clubId": 51617,
+  "naming": null,
+  "policy": null,
+  "notes": "Room planning remains disabled until the production MLE scrim room recipe is derived from an existing approved Club room. Do not fill script settings, region, capacity, password, or naming rules from test-room assumptions."
+}
