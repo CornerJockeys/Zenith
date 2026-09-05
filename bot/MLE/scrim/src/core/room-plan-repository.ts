@@ -1,6 +1,14 @@
 import type { RoomProvisioningPlan } from '@tm-league/room-provisioning';
 
-export type RoomPlanStatus = 'planned';
+export type RoomPlanStatus =
+  | 'planned'
+  | 'provisioning'
+  | 'ready'
+  | 'active'
+  | 'completed'
+  | 'deactivated'
+  | 'failed'
+  | 'fallback';
 
 export interface StoredRoomProvisioningPlan {
   plan: RoomProvisioningPlan;
