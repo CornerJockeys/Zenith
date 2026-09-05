@@ -7,8 +7,7 @@
   "files": {
     "teams": "teams.json",
     "divisions": "divisions.json",
-    "branding": "branding.json",
-    "scrimMaps": "scrim-maps.json"
+    "branding": "branding.json"
   },
   "presentation": {
     "defaultRankingRows": 6,
