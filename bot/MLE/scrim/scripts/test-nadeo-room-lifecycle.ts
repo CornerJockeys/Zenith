@@ -2,6 +2,7 @@ import {
   NadeoLiveServicesClient,
   NadeoRoomProvisioner,
   type NadeoRoomCreatePayload,
+  type ProvisionedRoom,
   type RoomProvisioningPlan,
 } from '@tm-league/room-provisioning';
 import { TM_SCRIM_ROOM_CONFIG } from '../src/generated/scrim-room.generated.js';
@@ -153,34 +154,60 @@ async function main(): Promise<void> {
   const plan = buildPlan();
   const client = new NadeoLiveServicesClient({ accessToken });
   const provisioner = new NadeoRoomProvisioner({ client });
+  let provisioned: ProvisionedRoom | undefined;
+  let deactivated = false;
 
   console.log(`[nadeo:test-room] SAFETY: writes hard-locked to Club ${TEST_CLUB_ID}.`);
   console.log('[nadeo:test-room] Creating room from the recorded MLE baseline...');
 
-  const provisioned = await provisioner.provision(plan);
-  const apiRoomId = Number(provisioned.apiRoomId);
-  console.log(`[nadeo:test-room] Created API/activity ${apiRoomId}; internal room ${provisioned.internalRoomId ?? 'unknown'}.`);
-  console.log(`[nadeo:test-room] Join link ready: ${Boolean(provisioned.joinLink)}; password retrieved: ${Boolean(provisioned.password)}.`);
+  try {
+    provisioned = await provisioner.provision(plan);
+    const apiRoomId = Number(provisioned.apiRoomId);
+    console.log(`[nadeo:test-room] Created API/activity ${apiRoomId}; internal room ${provisioned.internalRoomId ?? 'unknown'}.`);
 
-  const initial = await client.getClubRoom<ClubRoomReadback>(TEST_CLUB_ID, apiRoomId);
-  assertReadback(initial, plan, CREATE_NAME);
-  console.log('[nadeo:test-room] Initial readback matches the baseline recipe.');
+    if (!provisioned.joinLink) {
+      throw new Error('Room was created but no join link became ready within the provisioner polling window');
+    }
+    if (plan.password && !provisioned.password) {
+      throw new Error('Room was created as passworded but no password was returned');
+    }
+    console.log('[nadeo:test-room] Join link and password are ready.');
 
-  console.log(`[nadeo:test-room] Editing room name to ${EDIT_NAME}...`);
-  await client.editClubRoom(TEST_CLUB_ID, apiRoomId, toPayload(plan, EDIT_NAME));
-  const edited = await client.getClubRoom<ClubRoomReadback>(TEST_CLUB_ID, apiRoomId);
-  assertReadback(edited, plan, EDIT_NAME);
-  console.log('[nadeo:test-room] Edited room readback verified.');
+    const initial = await client.getClubRoom<ClubRoomReadback>(TEST_CLUB_ID, apiRoomId);
+    assertReadback(initial, plan, CREATE_NAME);
+    console.log('[nadeo:test-room] Initial readback matches the baseline recipe.');
 
-  console.log('[nadeo:test-room] Deactivating test room...');
-  await provisioner.deactivate(provisioned);
-  const activities = await client.listClubActivities(TEST_CLUB_ID);
-  const activity = activities.activityList.find((item) => item.id === apiRoomId || item.activityId === apiRoomId);
-  if (!activity) throw new Error(`Could not find deactivated activity ${apiRoomId} in Club ${TEST_CLUB_ID}`);
-  if (activity.active !== false) {
-    throw new Error(`Activity ${apiRoomId} did not report active=false after deactivation`);
+    console.log(`[nadeo:test-room] Editing room name to ${EDIT_NAME}...`);
+    await client.editClubRoom(TEST_CLUB_ID, apiRoomId, toPayload(plan, EDIT_NAME));
+    const edited = await client.getClubRoom<ClubRoomReadback>(TEST_CLUB_ID, apiRoomId);
+    assertReadback(edited, plan, EDIT_NAME);
+    console.log('[nadeo:test-room] Edited room readback verified.');
+
+    console.log('[nadeo:test-room] Deactivating test room...');
+    await provisioner.deactivate(provisioned);
+    deactivated = true;
+    const activities = await client.listClubActivities(TEST_CLUB_ID);
+    const activity = activities.activityList.find((item) => item.id === apiRoomId || item.activityId === apiRoomId);
+    if (!activity) throw new Error(`Could not find deactivated activity ${apiRoomId} in Club ${TEST_CLUB_ID}`);
+    if (activity.active !== false) {
+      throw new Error(`Activity ${apiRoomId} did not report active=false after deactivation`);
+    }
+    console.log('[nadeo:test-room] Deactivation verified. Full safe-club lifecycle passed.');
+  } finally {
+    if (provisioned && !deactivated) {
+      try {
+        console.warn('[nadeo:test-room] Attempting cleanup deactivation after an incomplete test...');
+        await provisioner.deactivate(provisioned);
+        console.warn('[nadeo:test-room] Cleanup deactivation request completed.');
+      } catch (cleanupError) {
+        console.error(
+          `[nadeo:test-room] CLEANUP FAILED for activity ${provisioned.apiRoomId}: ${
+            cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+          }`,
+        );
+      }
+    }
   }
-  console.log('[nadeo:test-room] Deactivation verified. Full safe-club lifecycle passed.');
 }
 
 main().catch((error) => {
