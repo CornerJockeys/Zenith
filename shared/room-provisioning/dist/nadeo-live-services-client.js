@@ -1,4 +1,4 @@
-import { StaticNadeoAccessTokenProvider } from "./nadeo-access-token-provider.js";
+import { StaticNadeoAccessTokenProvider, } from "./nadeo-access-token-provider.js";
 export const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
 export class NadeoLiveServicesClient {
     options;
