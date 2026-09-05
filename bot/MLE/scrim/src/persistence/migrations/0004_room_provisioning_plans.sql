@@ -3,7 +3,9 @@ CREATE TABLE IF NOT EXISTS room_provisioning_plans (
   league_id TEXT NOT NULL,
   purpose TEXT NOT NULL,
   aggregate_id TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('planned')),
+  status TEXT NOT NULL CHECK (
+    status IN ('planned', 'provisioning', 'ready', 'active', 'completed', 'deactivated', 'failed', 'fallback')
+  ),
   plan_json JSONB NOT NULL,
   provider TEXT,
   provider_api_room_id TEXT,
