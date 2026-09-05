@@ -25,8 +25,10 @@ export declare class NadeoRefreshTokenProvider implements NadeoAccessTokenProvid
     private readonly refreshSkewMs;
     private cachedAccessToken?;
     private cachedAccessTokenExpiresAt;
+    private cachedRefreshToken?;
     private refreshInFlight?;
     constructor(options: NadeoRefreshTokenProviderOptions);
     getAccessToken(): Promise<string>;
+    private currentRefreshToken;
     private refreshAccessToken;
 }
