@@ -1,5 +1,8 @@
+import type { ProvisionedRoom, RoomProvisioner } from '@tm-league/room-provisioning';
 import type { LeagueId } from './types.js';
 import type { ScrimMapCandidate } from './map-selection.js';
+
+export type { ProvisionedRoom, RoomProvisioner } from '@tm-league/room-provisioning';
 
 export type RoomProvisioningMode = 'automatic' | 'fallback' | 'disabled';
 
@@ -8,21 +11,6 @@ export interface ScrimRoomPlan {
   leagueId: LeagueId;
   queueKey: string;
   maps: ScrimMapCandidate[];
-}
-
-export interface ProvisionedRoom {
-  provider: string;
-  providerRoomId: string;
-  providerActivityId?: string;
-  name: string;
-  joinLink?: string;
-  password?: string;
-  source: 'automatic' | 'fallback';
-}
-
-export interface RoomProvisioner {
-  provision(plan: ScrimRoomPlan): Promise<ProvisionedRoom>;
-  deactivate(room: ProvisionedRoom): Promise<void>;
 }
 
 export interface FallbackRoomDefinition {
@@ -49,3 +37,8 @@ export function findMatchingFallbackRoom(
     return roomMaps.every((mapKey, index) => mapKey === requestedMaps[index]);
   }) ?? null;
 }
+
+// Keep these imports type-checked here so scrim policy and the shared provider
+// contract cannot silently drift apart as either package evolves.
+export type ScrimProvisionedRoom = ProvisionedRoom;
+export type ScrimRoomProvisioner = RoomProvisioner;
