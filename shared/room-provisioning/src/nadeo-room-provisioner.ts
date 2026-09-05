@@ -46,6 +46,7 @@ export class NadeoRoomProvisioner implements RoomProvisioner {
 
     return {
       provider: "nadeo-club",
+      clubId: plan.clubId,
       apiRoomId: String(apiRoomId),
       internalRoomId: created.roomId ? String(created.roomId) : undefined,
       name: created.name || plan.roomName,
@@ -56,15 +57,7 @@ export class NadeoRoomProvisioner implements RoomProvisioner {
   }
 
   async deactivate(room: ProvisionedRoom): Promise<void> {
-    const clubId = Number((room as ProvisionedRoom & { clubId?: number }).clubId);
-    if (!Number.isInteger(clubId) || clubId <= 0) {
-      throw new Error("Provisioned room does not carry a valid clubId; pass club context through the provider adapter");
-    }
-    await this.options.client.deactivateClubRoom(clubId, Number(room.apiRoomId));
-  }
-
-  async deactivateInClub(clubId: number, room: ProvisionedRoom): Promise<void> {
-    await this.options.client.deactivateClubRoom(clubId, Number(room.apiRoomId));
+    await this.options.client.deactivateClubRoom(room.clubId, Number(room.apiRoomId));
   }
 
   private toCreatePayload(plan: RoomProvisioningPlan): NadeoRoomCreatePayload {
@@ -75,7 +68,7 @@ export class NadeoRoomProvisioner implements RoomProvisioner {
       script: plan.script,
       settings: Object.entries(plan.settings).map(([key, value]) => ({
         key,
-        value: typeof value === "boolean" ? String(value) : String(value),
+        value: String(value),
         type: typeof value === "boolean" ? "boolean" : typeof value === "number" ? "integer" : "text",
       })),
       maps: plan.maps.map((map) => map.uid),
