@@ -52,7 +52,10 @@ function requireSafeWriteConfirmation(): void {
       `Refusing Nadeo writes. Set NADEO_TEST_WRITE_CONFIRM=${WRITE_CONFIRMATION} to acknowledge the hard-locked test club.`,
     );
   }
-  if (TEST_CLUB_ID === OFFICIAL_MLE_CLUB_ID) {
+
+  const writeTargetClubId: number = TEST_CLUB_ID;
+  const productionClubId: number = TM_SCRIM_ROOM_CONFIG.clubId;
+  if (writeTargetClubId === productionClubId) {
     throw new Error('Safety invariant violated: the write-test club must never be the official MLE club');
   }
 }
@@ -155,7 +158,7 @@ async function main(): Promise<void> {
   const client = new NadeoLiveServicesClient({ accessToken });
   const provisioner = new NadeoRoomProvisioner({ client });
   let provisioned: ProvisionedRoom | undefined;
-  let deactivated = false;
+  let lifecycleCompleted = false;
 
   console.log(`[nadeo:test-room] SAFETY: writes hard-locked to Club ${TEST_CLUB_ID}.`);
   console.log('[nadeo:test-room] Creating room from the recorded MLE baseline...');
@@ -166,12 +169,12 @@ async function main(): Promise<void> {
     console.log(`[nadeo:test-room] Created API/activity ${apiRoomId}; internal room ${provisioned.internalRoomId ?? 'unknown'}.`);
 
     if (!provisioned.joinLink) {
-      throw new Error('Room was created but no join link became ready within the provisioner polling window');
+      throw new Error(`Room ${apiRoomId} never became join-ready within the provisioning poll window`);
     }
     if (plan.password && !provisioned.password) {
-      throw new Error('Room was created as passworded but no password was returned');
+      throw new Error(`Room ${apiRoomId} is passworded but no password was returned`);
     }
-    console.log('[nadeo:test-room] Join link and password are ready.');
+    console.log('[nadeo:test-room] Join link ready and password retrieved.');
 
     const initial = await client.getClubRoom<ClubRoomReadback>(TEST_CLUB_ID, apiRoomId);
     assertReadback(initial, plan, CREATE_NAME);
@@ -185,25 +188,22 @@ async function main(): Promise<void> {
 
     console.log('[nadeo:test-room] Deactivating test room...');
     await provisioner.deactivate(provisioned);
-    deactivated = true;
     const activities = await client.listClubActivities(TEST_CLUB_ID);
     const activity = activities.activityList.find((item) => item.id === apiRoomId || item.activityId === apiRoomId);
     if (!activity) throw new Error(`Could not find deactivated activity ${apiRoomId} in Club ${TEST_CLUB_ID}`);
     if (activity.active !== false) {
       throw new Error(`Activity ${apiRoomId} did not report active=false after deactivation`);
     }
+    lifecycleCompleted = true;
     console.log('[nadeo:test-room] Deactivation verified. Full safe-club lifecycle passed.');
   } finally {
-    if (provisioned && !deactivated) {
+    if (provisioned && !lifecycleCompleted) {
       try {
-        console.warn('[nadeo:test-room] Attempting cleanup deactivation after an incomplete test...');
         await provisioner.deactivate(provisioned);
-        console.warn('[nadeo:test-room] Cleanup deactivation request completed.');
+        console.warn(`[nadeo:test-room] Cleanup: deactivated test activity ${provisioned.apiRoomId} after failure.`);
       } catch (cleanupError) {
         console.error(
-          `[nadeo:test-room] CLEANUP FAILED for activity ${provisioned.apiRoomId}: ${
-            cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-          }`,
+          `[nadeo:test-room] Cleanup FAILED for test activity ${provisioned.apiRoomId}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
         );
       }
     }
