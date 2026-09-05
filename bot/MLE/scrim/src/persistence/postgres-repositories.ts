@@ -1,0 +1,290 @@
+import type {
+  EligibilityRepository,
+  EventOutbox,
+  QueueRepository,
+  RatingRepository,
+  ScrimRepository,
+} from '../core/contracts.js';
+import type {
+  EligibilityAdjustment,
+  LeagueId,
+  PlayerId,
+  QueueEntry,
+  QueueEntryId,
+  RatingEvent,
+  ScrimId,
+  ScrimSession,
+  ScrimStatus,
+} from '../core/types.js';
+import type { DatabasePool } from './pool.js';
+
+export class PostgresQueueRepository implements QueueRepository {
+  constructor(private readonly pool: DatabasePool) {}
+
+  async enqueue(entry: QueueEntry): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO queue_entries
+        (id, league_id, queue_key, player_id, discord_user_id, joined_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [entry.id, entry.leagueId, entry.queueKey, entry.playerId, entry.discordUserId, entry.joinedAt],
+    );
+  }
+
+  async remove(entryId: QueueEntryId, leftAt: Date): Promise<void> {
+    await this.pool.query(
+      `UPDATE queue_entries
+       SET left_at = $2
+       WHERE id = $1 AND left_at IS NULL`,
+      [entryId, leftAt],
+    );
+  }
+
+  async listActive(leagueId: LeagueId, queueKey: string): Promise<QueueEntry[]> {
+    const result = await this.pool.query<{
+      id: string;
+      league_id: string;
+      queue_key: string;
+      player_id: string;
+      discord_user_id: string;
+      joined_at: Date;
+    }>(
+      `SELECT id, league_id, queue_key, player_id, discord_user_id, joined_at
+       FROM queue_entries
+       WHERE league_id = $1 AND queue_key = $2 AND left_at IS NULL
+       ORDER BY joined_at ASC, id ASC`,
+      [leagueId, queueKey],
+    );
+
+    return result.rows.map((row) => ({
+      id: row.id,
+      leagueId: row.league_id,
+      queueKey: row.queue_key,
+      playerId: row.player_id,
+      discordUserId: row.discord_user_id,
+      joinedAt: row.joined_at,
+    }));
+  }
+}
+
+export class PostgresScrimRepository implements ScrimRepository {
+  constructor(private readonly pool: DatabasePool) {}
+
+  async create(session: ScrimSession): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO scrim_sessions
+          (id, league_id, queue_key, status, created_at, started_at, completed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          session.id,
+          session.leagueId,
+          session.queueKey,
+          session.status,
+          session.createdAt,
+          session.startedAt,
+          session.completedAt,
+        ],
+      );
+
+      for (const participant of session.participants) {
+        await client.query(
+          `INSERT INTO scrim_participants
+            (scrim_id, player_id, discord_user_id, slot, checked_in_at, joined_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            session.id,
+            participant.playerId,
+            participant.discordUserId,
+            participant.slot,
+            participant.checkedInAt,
+            session.createdAt,
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async get(scrimId: ScrimId): Promise<ScrimSession | null> {
+    const sessionResult = await this.pool.query<{
+      id: string;
+      league_id: string;
+      queue_key: string;
+      status: ScrimStatus;
+      created_at: Date;
+      started_at: Date | null;
+      completed_at: Date | null;
+    }>(
+      `SELECT id, league_id, queue_key, status, created_at, started_at, completed_at
+       FROM scrim_sessions
+       WHERE id = $1`,
+      [scrimId],
+    );
+
+    const session = sessionResult.rows[0];
+    if (!session) return null;
+
+    const participantsResult = await this.pool.query<{
+      player_id: string;
+      discord_user_id: string;
+      slot: number;
+      checked_in_at: Date | null;
+    }>(
+      `SELECT player_id, discord_user_id, slot, checked_in_at
+       FROM scrim_participants
+       WHERE scrim_id = $1
+       ORDER BY slot ASC`,
+      [scrimId],
+    );
+
+    return {
+      id: session.id,
+      leagueId: session.league_id,
+      queueKey: session.queue_key,
+      status: session.status,
+      participants: participantsResult.rows.map((row) => ({
+        playerId: row.player_id,
+        discordUserId: row.discord_user_id,
+        slot: row.slot,
+        checkedInAt: row.checked_in_at,
+      })),
+      createdAt: session.created_at,
+      startedAt: session.started_at,
+      completedAt: session.completed_at,
+    };
+  }
+
+  async setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void> {
+    const startedAt = status === 'active' ? at : null;
+    const completedAt = status === 'verified' || status === 'cancelled' ? at : null;
+
+    await this.pool.query(
+      `UPDATE scrim_sessions
+       SET status = $2,
+           started_at = COALESCE(started_at, $3),
+           completed_at = COALESCE(completed_at, $4)
+       WHERE id = $1`,
+      [scrimId, status, startedAt, completedAt],
+    );
+  }
+
+  async checkIn(scrimId: ScrimId, playerId: PlayerId, checkedInAt: Date): Promise<void> {
+    await this.pool.query(
+      `UPDATE scrim_participants
+       SET checked_in_at = $3
+       WHERE scrim_id = $1 AND player_id = $2`,
+      [scrimId, playerId, checkedInAt],
+    );
+  }
+}
+
+export class PostgresEligibilityRepository implements EligibilityRepository {
+  constructor(private readonly pool: DatabasePool) {}
+
+  async add(adjustment: EligibilityAdjustment): Promise<void> {
+    const sourceId = adjustment.scrimId
+      ? `${adjustment.scrimId}:${adjustment.reason}`
+      : null;
+
+    await this.pool.query(
+      `INSERT INTO eligibility_ledger
+        (league_id, player_id, scrim_id, points_delta, reason, source_type, source_id, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, 'scrim', $6, $7)
+       ON CONFLICT DO NOTHING`,
+      [
+        adjustment.leagueId,
+        adjustment.playerId,
+        adjustment.scrimId,
+        adjustment.pointsDelta,
+        adjustment.reason,
+        sourceId,
+        adjustment.occurredAt,
+      ],
+    );
+  }
+
+  async getPoints(leagueId: LeagueId, playerId: PlayerId): Promise<number> {
+    const result = await this.pool.query<{ points: string }>(
+      `SELECT COALESCE(SUM(points_delta), 0)::text AS points
+       FROM eligibility_ledger
+       WHERE league_id = $1 AND player_id = $2`,
+      [leagueId, playerId],
+    );
+
+    return Number(result.rows[0]?.points ?? 0);
+  }
+}
+
+export class PostgresRatingRepository implements RatingRepository {
+  constructor(private readonly pool: DatabasePool) {}
+
+  async record(event: RatingEvent): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO rating_events
+          (id, league_id, scrim_id, rating_system, policy_version, occurred_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          event.id,
+          event.leagueId,
+          event.scrimId,
+          event.ratingSystem,
+          event.policyVersion,
+          event.occurredAt,
+        ],
+      );
+
+      for (const change of event.changes) {
+        await client.query(
+          `INSERT INTO rating_event_entries
+            (rating_event_id, player_id, rating_before, rating_after, delta)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [
+            event.id,
+            change.playerId,
+            change.ratingBefore,
+            change.ratingAfter,
+            change.delta,
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+export class PostgresEventOutbox implements EventOutbox {
+  constructor(private readonly pool: DatabasePool) {}
+
+  async publish(event: Parameters<EventOutbox['publish']>[0]): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO event_outbox
+        (id, league_id, topic, aggregate_id, payload, occurred_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+      [
+        event.id,
+        event.leagueId,
+        event.topic,
+        event.aggregateId,
+        JSON.stringify(event.payload),
+        event.occurredAt,
+      ],
+    );
+  }
+}
