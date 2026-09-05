@@ -8,9 +8,7 @@ on:
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
       - "obs-overlay/js/**"
-      - "bot/league/src/generated/league-config.generated.ts"
-      - "bot/league/src/generated/scrim-rules.generated.ts"
-      - "bot/league/src/generated/league-integration.generated.ts"
+      - "bot/*/scrim/src/generated/**"
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
@@ -22,9 +20,7 @@ on:
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
       - "obs-overlay/js/**"
-      - "bot/league/src/generated/league-config.generated.ts"
-      - "bot/league/src/generated/scrim-rules.generated.ts"
-      - "bot/league/src/generated/league-integration.generated.ts"
+      - "bot/*/scrim/src/generated/**"
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
@@ -51,6 +47,10 @@ jobs:
 
       - name: Verify generated league config outputs
         run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --check
+
+      - name: Verify league-scoped bot target
+        run: |
+          test -d "bot/${{ steps.active.outputs.league_id }}/scrim/src/generated"
 
       - name: Require explicit league target
         run: |

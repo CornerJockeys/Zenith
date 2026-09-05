@@ -13,12 +13,7 @@ on:
       - "prod-plugin/README.md"
       - "prod-plugin/RECORDER.md"
       - "prod-plugin/overlay-template/**"
-      - "bot/ops/README.md"
-      - "bot/scrims/src/**"
-      - "bot/scrims/scripts/**"
-      - "bot/scrims/.env.example"
-      - "bot/scrims/README.md"
-      - "bot/scrims/docs/**"
+      - "bot/**"
       - "com-plugin/README.md"
       - "shared/community-card/README.md"
       - ".github/workflows/check-generic-internals.yml"
@@ -34,12 +29,7 @@ on:
       - "prod-plugin/README.md"
       - "prod-plugin/RECORDER.md"
       - "prod-plugin/overlay-template/**"
-      - "bot/ops/README.md"
-      - "bot/scrims/src/**"
-      - "bot/scrims/scripts/**"
-      - "bot/scrims/.env.example"
-      - "bot/scrims/README.md"
-      - "bot/scrims/docs/**"
+      - "bot/**"
       - "com-plugin/README.md"
       - "shared/community-card/README.md"
       - ".github/workflows/check-generic-internals.yml"
@@ -51,6 +41,47 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Enforce active bot layout
+        run: |
+          if [ -e bot/scrims ] || [ -e bot/league ] || [ -e bot/ops ]; then
+            echo "Retired bot layout found. Active bots must live under bot/<LEAGUE_ID>/<BOT_TYPE>/."
+            exit 1
+          fi
+
+          if [ ! -d bot/MLE/scrim ] || [ ! -d bot/MLE/ops ]; then
+            echo "Expected MLE bot workspaces are missing."
+            exit 1
+          fi
+
+      - name: Protect archived scrim-bot provenance boundary
+        run: |
+          test -f reference/legacy-scrim-bot/UPSTREAM.md
+          test -f reference/legacy-scrim-bot/LICENSE
+
+          if grep -R -n -E 'Minor-League-Esports/tm-q-bot|0201c534c824347163df9815354546efc6fa4070' \
+            bot backend shared scripts ops-plugin prod-plugin com-plugin obs-overlay \
+            --exclude-dir=generated; then
+            echo "Upstream scrim-bot provenance leaked into active production source."
+            echo "The inherited implementation must remain reference-only."
+            exit 1
+          fi
+
+          if grep -R -n -F 'reference/legacy-scrim-bot' bot --exclude='README.md'; then
+            echo "Active bot source depends on the archived legacy scrim bot."
+            exit 1
+          fi
+
+      - name: Reject provider coupling in scrim core
+        run: |
+          while IFS= read -r core_dir; do
+            if grep -R -n -E 'sprocket|mle-sprocket|Minor League Esports|\bMLE\b' "$core_dir" \
+              --include='*.ts' --include='*.js' --exclude-dir=generated; then
+              echo "League/provider-specific behavior leaked into a scrim core directory: $core_dir"
+              echo "Keep provider behavior in the league bot integration boundary."
+              exit 1
+            fi
+          done < <(find bot -type d -path '*/scrim/src/core' -print)
 
       - name: Reject retired OBS MLETM protocol symbols
         run: |
@@ -74,20 +105,6 @@ jobs:
             exit 1
           fi
 
-      - name: Reject retired generic-path MLE compatibility files
-        run: |
-          retired_files=(
-            bot/scrims/src/services/mletm.service.ts
-            bot/scrims/src/services/mletm-archive.service.ts
-            backend/api/src/sheet.js
-          )
-          for file in "${retired_files[@]}"; do
-            if [ -e "$file" ]; then
-              echo "Retired MLE-specific compatibility file still exists in active generic source: $file"
-              exit 1
-            fi
-          done
-
       - name: Reject hardcoded MLE active league and demo presentation fixtures
         run: |
           prod_files=(
@@ -108,20 +125,17 @@ jobs:
 
           if grep -n -E 'ActiveLeagueId[[:space:]]*=[[:space:]]*"MLE"' "${prod_files[@]}"; then
             echo "PROD still selects MLE directly in reusable source."
-            echo "Active league selection must come from generated data/active-league.json."
             exit 1
           fi
 
           if grep -n -E 'BATTERY|MELODRAMA|NIRVANA|SKRRRT|WHATEVER|CHAMPION LEAGUE|FLAMES|HURRICANES' \
             "${prod_files[@]}" "${obs_files[@]}"; then
             echo "Reusable PROD/OBS presentation code still contains MLE demo fixtures."
-            echo "Demo teams, divisions, and maps belong in league configuration."
             exit 1
           fi
 
           if grep -n -E 'ACADEMY|CHAMPION|MASTER' prod-plugin/src/Core/RecordsState.as; then
             echo "PROD record labels still hardcode MLE division aliases."
-            echo "Resolve division labels through LeagueConfig."
             exit 1
           fi
 
@@ -129,7 +143,6 @@ jobs:
         run: |
           if grep -n -E '"(AL|CL|ML|CL/ML|ALL)"' ops-plugin/src/Core/RuntimeState.as; then
             echo "OPS RuntimeState contains hardcoded MLE leaderboard/division view rules."
-            echo "Define division and combined-view behavior in league configuration instead."
             exit 1
           fi
 
@@ -145,74 +158,11 @@ jobs:
 
           if grep -n -E '\bmleName\b' "${ops_consumers[@]}"; then
             echo "Generic OPS runtime/UI still consumes mleName directly."
-            echo "Use leagueName; mleName is allowed only at MLE compatibility/data boundaries."
-            exit 1
-          fi
-
-          if grep -n -E '\.mleName\b|getPlayerByMleName' bot/scrims/src/commands/player.ts; then
-            echo "Generic /player command still consumes MLE-specific player identity."
-            echo "Use leagueName and the neutral /v1/players/name route contract."
             exit 1
           fi
 
           if grep -n -E 'string mleName|\.mleName\b' prod-plugin/src/Network/ProdApiClient.as; then
             echo "Generic PROD API model still exposes mleName as runtime identity."
-            echo "Read legacy mleName only as an API compatibility fallback; expose leagueName internally."
-            exit 1
-          fi
-
-      - name: Reject direct provider coupling in core scrim services
-        run: |
-          core_services=(
-            bot/scrims/src/services/player.service.ts
-            bot/scrims/src/services/player-resolver.service.ts
-            bot/scrims/src/services/scrim.service.ts
-            bot/scrims/src/services/queue.service.ts
-            bot/scrims/src/services/replay-submission.service.ts
-          )
-
-          if grep -n -E \
-            "from ['\"]\./(sprocket|fixture)\.service|sprocketService|fixtureService|config\.sprocket|JOIN sprocket\.|INSERT INTO sprocket\.|SAVEPOINT sprocket|ROLLBACK TO SAVEPOINT sprocket|RELEASE SAVEPOINT sprocket" \
-            "${core_services[@]}"; then
-            echo "Core scrim/player/replay code depends directly on the MLE Sprocket provider."
-            echo "Provider-specific behavior belongs behind LeagueIntegrationService / integrations/mle/."
-            echo "Legacy sprocket_* persistence column names remain allowed until the DB compatibility migration."
-            exit 1
-          fi
-
-      - name: Reject Sprocket SQL in generic service implementations
-        run: |
-          if grep -R -n -E \
-            '(FROM|JOIN|INSERT INTO|UPDATE|DELETE FROM)[[:space:]]+sprocket\.' \
-            bot/scrims/src/services \
-            --include='*.ts' \
-            --exclude='*.test.ts'; then
-            echo "MLE Sprocket SQL leaked into the generic services namespace."
-            echo "Provider SQL belongs under bot/scrims/src/integrations/mle/."
-            exit 1
-          fi
-
-      - name: Reject retired Sprocket configuration compatibility
-        run: |
-          if grep -n -E 'config\.sprocket|SPROCKET_INTEGRATION_MODE' \
-            bot/scrims/src/config.ts bot/scrims/.env.example; then
-            echo "Retired Sprocket-specific configuration compatibility found."
-            echo "Use LEAGUE_INTEGRATION_MODE and config.leagueIntegration instead."
-            exit 1
-          fi
-
-      - name: Reject hardcoded admin league rules
-        run: |
-          if grep -n -E "\{ name: '(Academy|Champion|Master)', value: '(Academy|Champion|Master)' \}" \
-            bot/scrims/src/commands/admin.ts; then
-            echo "Admin command contains hardcoded MLE league choices."
-            echo "Use configuredLeagueChoices/configuredLeagueOrAllChoices from league configuration."
-            exit 1
-          fi
-
-          if grep -n -E "getUser\('p[1-9][0-9]*', true\)" bot/scrims/src/commands/admin.ts; then
-            echo "Admin scheduled-match handler contains fixed player-slot reads."
-            echo "Use getScheduledPlayerDiscordIds so scheduled player count follows league configuration."
             exit 1
           fi
 
@@ -233,10 +183,6 @@ jobs:
             prod-plugin/RECORDER.md
             prod-plugin/overlay-template/README.md
             obs-overlay
-            bot/ops/README.md
-            bot/scrims/src
-            bot/scrims/README.md
-            bot/scrims/docs
             com-plugin/README.md
             shared/community-card/README.md
           )
@@ -245,6 +191,5 @@ jobs:
             --exclude-dir='generated' \
             'MLE TM' "${paths[@]}"; then
             echo "Reusable product identity still contains the retired 'MLE TM' brand."
-            echo "Keep MLE references only where they describe MLE-specific data, rules, integrations, config, assets, or persisted compatibility metadata."
             exit 1
           fi
