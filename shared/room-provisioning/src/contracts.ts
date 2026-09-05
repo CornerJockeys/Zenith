@@ -23,6 +23,7 @@ export interface RoomProvisioningPlan {
 
 export interface ProvisionedRoom {
   provider: string;
+  clubId: number;
   apiRoomId: string;
   internalRoomId?: string;
   name: string;
