@@ -1,3 +1,4 @@
+import type { NadeoAccessTokenProvider } from "./nadeo-access-token-provider.js";
 export declare const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
 export interface NadeoClubSummary {
     id: number;
@@ -21,7 +22,8 @@ export interface NadeoClubActivitiesResponse {
     maxPage?: number;
 }
 export interface NadeoLiveServicesClientOptions {
-    accessToken: string;
+    accessToken?: string;
+    accessTokenProvider?: NadeoAccessTokenProvider;
     baseUrl?: string;
     fetchImpl?: typeof fetch;
     userAgent?: string;
@@ -58,6 +60,7 @@ export declare class NadeoLiveServicesClient {
     private readonly baseUrl;
     private readonly fetchImpl;
     private readonly userAgent;
+    private readonly accessTokenProvider;
     constructor(options: NadeoLiveServicesClientOptions);
     listMyClubs(): Promise<NadeoClubSummary[]>;
     getClub(clubId: number): Promise<NadeoClubSummary>;
