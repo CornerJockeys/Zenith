@@ -9,6 +9,7 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/src/index.js",
     "commands:deploy": "tsx scripts/deploy-commands.ts",
+    "nadeo:probe": "tsx scripts/probe-nadeo-club.ts",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:migrate": "tsx scripts/migrate.ts"
