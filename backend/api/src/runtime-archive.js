@@ -1,9 +1,3 @@
-const LEGACY_RUNTIME_REPOSITORY = {
-  owner: "CornerJockeys",
-  repo: "MLETM",
-  branch: "main",
-};
-
 const SCRIM_ARCHIVE_STAGES = new Set(["session", "submission", "result"]);
 
 function jsonError(error, status = 500, extra = {}) {
@@ -36,9 +30,9 @@ function getBearerToken(request) {
 
 function getRuntimeRepository(env) {
   return {
-    owner: String(env?.TM_RUNTIME_REPOSITORY_OWNER ?? LEGACY_RUNTIME_REPOSITORY.owner).trim(),
-    repo: String(env?.TM_RUNTIME_REPOSITORY_REPO ?? LEGACY_RUNTIME_REPOSITORY.repo).trim(),
-    branch: String(env?.TM_RUNTIME_REPOSITORY_BRANCH ?? LEGACY_RUNTIME_REPOSITORY.branch).trim(),
+    owner: String(env?.TM_RUNTIME_REPOSITORY_OWNER ?? "").trim(),
+    repo: String(env?.TM_RUNTIME_REPOSITORY_REPO ?? "").trim(),
+    branch: String(env?.TM_RUNTIME_REPOSITORY_BRANCH ?? "").trim(),
   };
 }
 
@@ -114,12 +108,17 @@ export async function handleRuntimeArchivePost(request, url, env) {
     return null;
   }
 
-  const expectedToken = String(
-    env?.TM_LEAGUE_API_WRITE_TOKEN ?? env?.MLETM_WRITE_TOKEN ?? "",
-  ).trim();
+  const expectedToken = String(env?.TM_LEAGUE_API_WRITE_TOKEN ?? "").trim();
   const githubToken = String(env?.GITHUB_RUNTIME_TOKEN ?? "").trim();
+  const runtimeRepository = getRuntimeRepository(env);
 
-  if (!expectedToken || !githubToken) {
+  if (
+    !expectedToken ||
+    !githubToken ||
+    !runtimeRepository.owner ||
+    !runtimeRepository.repo ||
+    !runtimeRepository.branch
+  ) {
     return jsonError("runtime_archive_not_configured", 503);
   }
 

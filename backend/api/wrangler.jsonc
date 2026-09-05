@@ -2,5 +2,10 @@
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "tm-league-api",
   "main": "src/index.js",
-  "compatibility_date": "2026-08-25"
+  "compatibility_date": "2026-08-25",
+  "vars": {
+    "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
+    "TM_RUNTIME_REPOSITORY_REPO": "tmleaguesetup",
+    "TM_RUNTIME_REPOSITORY_BRANCH": "main"
+  }
 }

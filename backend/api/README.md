@@ -5,13 +5,12 @@ This directory is the source of truth for the Cloudflare Worker that exposes the
 ## Runtime
 
 - Canonical Cloudflare Worker name: `tm-league-api`
+- Canonical workers.dev URL: `https://tm-league-api.mschifanoiii.workers.dev`
 - Legacy compatibility Worker name: `mle-tm-temp-api`
 - Worker entry point: `src/index.js`
 - Temporary data source: generated repository snapshots under `backend/data/`
 
-The deploy workflow intentionally publishes the same backend code to both Worker names during the infrastructure migration. It deploys `mle-tm-temp-api` first so existing consumers remain current even if creation/update of the generic Worker fails, then deploys the canonical `tm-league-api` Worker from `wrangler.jsonc`.
-
-Existing consumer defaults remain on the legacy workers.dev URL until the generic Worker has the required production secrets and runtime-repository bindings. After that cutover is verified, consumer defaults can move to the generic URL and the legacy deployment can be retired in a separate change.
+Consumer defaults now point at the canonical `tm-league-api` Worker. The deploy workflow still publishes the same backend code to `mle-tm-temp-api` first for a short compatibility window so already-installed clients with a persisted legacy URL remain current. The legacy Worker can be retired after those clients are no longer expected in active use.
 
 Cloudflare is the runtime. The code and configuration in this directory are the canonical copy that should be changed first and then deployed.
 
@@ -60,18 +59,15 @@ The Worker wraps the submitted payload and writes it to `runtime/scrims/<scrimUi
 
 The endpoint uses these Worker bindings/secrets:
 
-- `TM_LEAGUE_API_WRITE_TOKEN`: preferred shared bearer token used by trusted bot processes.
-- `MLETM_WRITE_TOKEN`: legacy fallback accepted temporarily by existing deployments.
+- `TM_LEAGUE_API_WRITE_TOKEN`: shared bearer token used by trusted bot processes.
 - `GITHUB_RUNTIME_TOKEN`: fine-grained GitHub token with Contents read/write access to the configured runtime repository.
-- `TM_RUNTIME_REPOSITORY_OWNER`: optional runtime archive repository owner.
-- `TM_RUNTIME_REPOSITORY_REPO`: optional runtime archive repository name.
-- `TM_RUNTIME_REPOSITORY_BRANCH`: optional runtime archive repository branch.
+- `TM_RUNTIME_REPOSITORY_OWNER`: runtime archive repository owner.
+- `TM_RUNTIME_REPOSITORY_REPO`: runtime archive repository name.
+- `TM_RUNTIME_REPOSITORY_BRANCH`: runtime archive repository branch.
 
-The new `tm-league-api` Worker should not become the default write target until its secrets and `TM_RUNTIME_REPOSITORY_*` bindings are configured. If the runtime repository bindings are absent, the code still temporarily falls back to the historical `CornerJockeys/MLETM` `main` target so the legacy Worker remains compatible during migration.
+The three `TM_RUNTIME_REPOSITORY_*` values are non-secret deployment configuration and are defined in `wrangler.jsonc` as `CornerJockeys/tmleaguesetup` on `main`. Runtime archive writes do not have an MLE repository fallback. If any required binding is absent, the write endpoint returns `runtime_archive_not_configured` rather than writing to an implicit destination.
 
-That historical repository fallback is the final runtime-archive compatibility dependency. Remove it only after the canonical Worker has an explicit private runtime destination and archive writes have been verified there.
-
-Neither secret belongs in the repository or plugin.
+`TM_LEAGUE_API_WRITE_TOKEN` and `GITHUB_RUNTIME_TOKEN` are Cloudflare secrets and must never be committed to the repository or included in a plugin.
 
 ## Temporary compatibility routes
 

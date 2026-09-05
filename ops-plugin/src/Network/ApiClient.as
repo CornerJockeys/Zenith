@@ -1,5 +1,5 @@
 [Setting category="TM League Ops" name="API Base URL" description="Base URL for the TM League backend API. Clear this value to use local snapshot data only."]
-string S_ApiBaseUrl = "https://mle-tm-temp-api.mschifanoiii.workers.dev";
+string S_ApiBaseUrl = "https://tm-league-api.mschifanoiii.workers.dev";
 
 namespace ApiClient {
     bool HealthCheckRunning = false;
