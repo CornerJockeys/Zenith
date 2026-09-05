@@ -6,7 +6,7 @@ import type { QueueEntry, ScrimSession, ScrimStatus } from '../src/core/types.js
 class QueueRepo implements QueueRepository {
   entries: QueueEntry[] = [];
   async enqueue(entry: QueueEntry): Promise<void> { this.entries.push(entry); }
-  async remove(entryId: string): Promise<void> { this.entries = this.entries.filter((entry) => entry.id !== entryId); }
+  async remove(entryId: string, _leftAt: Date): Promise<void> { this.entries = this.entries.filter((entry) => entry.id !== entryId); }
   async listActive(leagueId: string, queueKey: string): Promise<QueueEntry[]> {
     return this.entries.filter((entry) => entry.leagueId === leagueId && entry.queueKey === queueKey);
   }
