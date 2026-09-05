@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { RoomProvisioningPlan } from '@tm-league/room-provisioning';
+import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
 import { TM_SCRIM_MAPS } from '../generated/scrim-maps.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 import type { EventOutbox, QueueRepository, ScrimRepository } from './contracts.js';
@@ -22,6 +22,8 @@ export type ScrimRoomPlanFactory = (
   maps: readonly PlannedScrimMap[],
 ) => RoomProvisioningPlan;
 
+export type ScrimRoomPlanExecutor = (planId: string) => Promise<ProvisionedRoom | null>;
+
 export interface QueueServiceDeps {
   queueRepository: QueueRepository;
   scrimRepository: ScrimRepository;
@@ -29,6 +31,7 @@ export interface QueueServiceDeps {
   mapHistoryRepository?: MapHistoryRepository;
   roomPlanFactory?: ScrimRoomPlanFactory;
   roomPlanRepository?: RoomPlanRepository;
+  roomPlanExecutor?: ScrimRoomPlanExecutor;
   outbox: EventOutbox;
   now?: () => Date;
   newId?: () => string;
@@ -57,6 +60,9 @@ export class QueueService {
   constructor(private readonly deps: QueueServiceDeps) {
     if (deps.roomPlanFactory && !deps.roomPlanRepository) {
       throw new Error('roomPlanRepository is required when roomPlanFactory is configured');
+    }
+    if (deps.roomPlanExecutor && !deps.roomPlanFactory) {
+      throw new Error('roomPlanFactory is required when roomPlanExecutor is configured');
     }
 
     this.now = deps.now ?? (() => new Date());
@@ -220,6 +226,40 @@ export class QueueService {
             payload: roomPlan,
             occurredAt: checkedInAt,
           });
+
+          if (this.deps.roomPlanExecutor) {
+            try {
+              const provisioned = await this.deps.roomPlanExecutor(roomPlan.planId);
+              if (provisioned) {
+                await this.deps.outbox.publish({
+                  id: this.newId(),
+                  leagueId: updated.leagueId,
+                  topic: 'scrim.room_ready',
+                  aggregateId: scrimId,
+                  payload: {
+                    roomPlanId: roomPlan.planId,
+                    provider: provisioned.provider,
+                    apiRoomId: provisioned.apiRoomId,
+                    internalRoomId: provisioned.internalRoomId ?? null,
+                    joinLink: provisioned.joinLink ?? null,
+                  },
+                  occurredAt: this.now(),
+                });
+              }
+            } catch (error) {
+              await this.deps.outbox.publish({
+                id: this.newId(),
+                leagueId: updated.leagueId,
+                topic: 'scrim.room_failed',
+                aggregateId: scrimId,
+                payload: {
+                  roomPlanId: roomPlan.planId,
+                  message: error instanceof Error ? error.message : String(error),
+                },
+                occurredAt: this.now(),
+              });
+            }
+          }
         }
 
         await this.deps.outbox.publish({
