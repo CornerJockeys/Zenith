@@ -15,6 +15,7 @@
     "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
+    "@tm-league/room-provisioning": "file:../../../shared/room-provisioning",
     "discord.js": "^14.22.1",
     "pg": "^8.16.3"
   },
