@@ -13,14 +13,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
-    "postinstall": "npm run build"
-  },
-  "dependencies": {
-    "@types/node": "^24.3.0",
-    "typescript": "^5.9.2"
+    "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "^24.3.0",
+    "typescript": "^5.9.2",
     "vitest": "^3.2.4"
   }
 }
