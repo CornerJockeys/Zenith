@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { commandDefinitions } from '../src/discord/commands.js';
 
-function queueChoiceValues() {
-  const queue = commandDefinitions.find((command) => command.name === 'queue');
-  const join = queue?.options?.find((option) => option.name === 'join');
-  const queueOption = join && 'options' in join
-    ? join.options?.find((option) => option.name === 'queue')
-    : undefined;
-  return queueOption && 'choices' in queueOption
-    ? queueOption.choices?.map((choice) => choice.value)
-    : [];
+function queueChoiceValues(): string[] {
+  const queue = commandDefinitions.find((command) => command.name === 'queue') as any;
+  const join = queue?.options?.find((option: any) => option.name === 'join');
+  const queueOption = join?.options?.find((option: any) => option.name === 'queue');
+  return (queueOption?.choices ?? []).map((choice: any) => String(choice.value));
 }
 
 describe('Discord command definitions', () => {
