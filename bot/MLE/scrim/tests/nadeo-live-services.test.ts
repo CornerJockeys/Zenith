@@ -57,6 +57,34 @@ describe('NadeoLiveServicesClient', () => {
     }
   });
 
+  it('edits a room through the Club room edit endpoint', async () => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => jsonResponse({ ok: true }));
+    const client = new NadeoLiveServicesClient({
+      accessToken: 'test-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const payload = {
+      name: 'TMLS EDIT TEST',
+      region: 'ca-central',
+      maxPlayersPerServer: 6,
+      script: 'TrackMania/TM_Teams_Online.Script.txt',
+      settings: [{ key: 'S_PointsLimit', value: '5', type: 'integer' as const }],
+      maps: ['uid-a'],
+      scalable: 0 as const,
+      password: 1 as const,
+    };
+
+    await client.editClubRoom(144574, 1163159, payload);
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://live-services.trackmania.nadeo.live/api/token/club/144574/room/1163159/edit',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    );
+  });
+
   it('surfaces Nadeo errors without exposing the access token', async () => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response('permission denied', {
       status: 403,
