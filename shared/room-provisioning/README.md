@@ -19,10 +19,14 @@ The package owns neutral Nadeo Live Services access and room provisioning behavi
 
 ## Nadeo credentials
 
-`NadeoLiveServicesClient` accepts either a temporary static access token or a `NadeoAccessTokenProvider`. Renewable deployments should use `NadeoRefreshTokenProvider`, which exchanges a refresh token at the Nadeo core authentication endpoint, caches only the short-lived access token in memory, serializes concurrent refreshes, and can persist a rotated refresh token through injected callbacks.
+`NadeoLiveServicesClient` accepts either a temporary static access token or a `NadeoAccessTokenProvider`. Renewable deployments should use `NadeoRefreshTokenProvider`, which exchanges a refresh token at the Nadeo core authentication endpoint, caches only the short-lived access token in memory, serializes concurrent refreshes, retains refresh-token rotation in memory, and can persist a rotated refresh token through injected callbacks.
 
-The package deliberately does not choose a durable secret backend. League deployments must supply `readRefreshToken` and, where rotation is supported, `writeRefreshToken` using an encrypted/private secret store appropriate to the runtime.
+`NadeoUbisoftBootstrapper` provides the recovery/bootstrap boundary for player-scoped `NadeoLiveServices` credentials. It exchanges Ubisoft account authentication for a Nadeo access/refresh pair without logging the Ubisoft password, Ubisoft ticket, access token, or refresh token. League/runtime code remains responsible for choosing where those durable secrets live.
 
-Do not commit Nadeo access tokens, refresh tokens, Ubisoft credentials, or authorization headers to this repository. Do not place durable refresh tokens in league JSON, Discord configuration, logs, or generated public assets.
+The package deliberately does not choose a production secret backend. League deployments must supply private credential storage appropriate to the runtime. A production deployment should normally persist only the renewable credential material it needs and keep short-lived access tokens in memory.
 
-For local lifecycle testing, `bot/<LEAGUE_ID>/scrim/scripts/test-nadeo-room-lifecycle.ts` can read a refresh token from a private file outside the repository and rotate that file in place with owner-only permissions. That local file is a test convenience, not the production secret-store design.
+Do not commit Nadeo access tokens, refresh tokens, Ubisoft credentials, or authorization headers to this repository. Do not place durable credentials in league JSON, Discord configuration, logs, generated public assets, or ordinary tracked `.env` files.
+
+For local lifecycle testing, `bot/<LEAGUE_ID>/scrim/scripts/bootstrap-nadeo-auth.ts` accepts a `0600` Ubisoft credential file outside the repository, verifies the authenticated account against an explicitly expected Club ID, and writes only the refresh token to a separate `0600` file outside the repository. Delete the temporary Ubisoft credential file after bootstrap. `test-nadeo-room-lifecycle.ts` can then consume and rotate that refresh-token file automatically.
+
+The local files are development conveniences, not the production secret-store design. Testing and production deployments should use isolated credentials and secret stores so a testing deployment cannot reach production resources.
