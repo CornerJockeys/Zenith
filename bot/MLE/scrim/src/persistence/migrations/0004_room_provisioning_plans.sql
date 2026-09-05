@@ -10,8 +10,6 @@ CREATE TABLE IF NOT EXISTS room_provisioning_plans (
   provider TEXT,
   provider_api_room_id TEXT,
   provider_internal_room_id TEXT,
-  join_link TEXT,
-  room_password TEXT,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );
