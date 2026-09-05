@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 import type { EventOutbox, QueueRepository, ScrimRepository } from './contracts.js';
+import {
+  createSlotOrderAssignments,
+  SLOT_ORDER_POLICY_VERSION,
+  type MatchPlanRepository,
+} from './match-plan.js';
 import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
 
 export interface QueueServiceDeps {
   queueRepository: QueueRepository;
   scrimRepository: ScrimRepository;
+  matchPlanRepository: MatchPlanRepository;
   outbox: EventOutbox;
   now?: () => Date;
   newId?: () => string;
@@ -143,16 +149,32 @@ export class QueueService {
     });
 
     if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
-      await this.deps.scrimRepository.setStatus(scrimId, 'active', checkedInAt);
-      await this.deps.outbox.publish({
-        id: this.newId(),
-        leagueId: updated.leagueId,
-        topic: 'scrim.started',
-        aggregateId: scrimId,
-        payload: { playerIds: updated.participants.map((participant) => participant.playerId) },
-        occurredAt: checkedInAt,
-      });
-      return { ...updated, status: 'active', startedAt: checkedInAt };
+      const assignments = createSlotOrderAssignments(updated);
+      const activated = await this.deps.matchPlanRepository.activateWithSides(
+        scrimId,
+        assignments,
+        SLOT_ORDER_POLICY_VERSION,
+        checkedInAt,
+      );
+
+      if (activated) {
+        await this.deps.outbox.publish({
+          id: this.newId(),
+          leagueId: updated.leagueId,
+          topic: 'scrim.started',
+          aggregateId: scrimId,
+          payload: {
+            playerIds: updated.participants.map((participant) => participant.playerId),
+            sideAssignments: assignments,
+            sideAssignmentPolicy: SLOT_ORDER_POLICY_VERSION,
+          },
+          occurredAt: checkedInAt,
+        });
+        return { ...updated, status: 'active', startedAt: checkedInAt };
+      }
+
+      const current = await this.deps.scrimRepository.get(scrimId);
+      return current ?? updated;
     }
 
     return updated;
