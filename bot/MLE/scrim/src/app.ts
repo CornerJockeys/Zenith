@@ -1,6 +1,7 @@
 import { Client, GatewayIntentBits } from 'discord.js';
 import { QueueService } from './core/queue-service.js';
 import { InteractionHandler } from './discord/interaction-handler.js';
+import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
 import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-resolver.js';
 import { createPool } from './persistence/pool.js';
 import {
@@ -13,6 +14,7 @@ export interface ScrimBotAppOptions {
   discordToken: string;
   databaseUrl: string;
   apiBaseUrl: string;
+  checkinTimeoutMinutes: number;
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
@@ -25,6 +27,8 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const interactionHandler = new InteractionHandler({ queueService, playerIdentityResolver });
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  let checkinSweep: NodeJS.Timeout | null = null;
+
   client.on('interactionCreate', async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
     await interactionHandler.handle(interaction);
@@ -34,12 +38,31 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     console.log(`MLE scrim bot connected as ${readyClient.user.tag}`);
   });
 
+  const sweepExpiredCheckins = async () => {
+    try {
+      const cancelled = await queueService.cancelExpiredCheckins(
+        TM_LEAGUE_CONFIG.league.id,
+        options.checkinTimeoutMinutes * 60 * 1000,
+      );
+      if (cancelled.length > 0) {
+        console.log(`Cancelled ${cancelled.length} expired scrim check-in session(s).`);
+      }
+    } catch (error) {
+      console.error('Failed to sweep expired scrim check-ins:', error);
+    }
+  };
+
   return {
     async start() {
       await pool.query('SELECT 1');
+      await sweepExpiredCheckins();
+      checkinSweep = setInterval(() => void sweepExpiredCheckins(), 60_000);
+      checkinSweep.unref();
       await client.login(options.discordToken);
     },
     async stop() {
+      if (checkinSweep) clearInterval(checkinSweep);
+      checkinSweep = null;
       client.destroy();
       await pool.end();
     },
