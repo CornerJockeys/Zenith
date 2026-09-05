@@ -17,12 +17,23 @@ function required(name: string): string {
   return value;
 }
 
+function positiveInteger(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return value;
+}
+
 export interface BotEnvironment {
   discordToken: string;
   discordApplicationId: string;
   discordGuildId: string;
   databaseUrl: string;
   apiBaseUrl: string;
+  checkinTimeoutMinutes: number;
 }
 
 export function loadBotEnvironment(): BotEnvironment {
@@ -32,5 +43,6 @@ export function loadBotEnvironment(): BotEnvironment {
     discordGuildId: required('DISCORD_GUILD_ID'),
     databaseUrl: required('DATABASE_URL'),
     apiBaseUrl: required('TM_LEAGUE_API_BASE_URL'),
+    checkinTimeoutMinutes: positiveInteger('CHECKIN_TIMEOUT_MINUTES', 10),
   };
 }
