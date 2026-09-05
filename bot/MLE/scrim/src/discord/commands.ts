@@ -2,8 +2,8 @@ import { SlashCommandBuilder } from 'discord.js';
 import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 
-function queueChoices() {
-  const divisionChoices = TM_SCRIM_RULES.queueDivisionOrder.map((key) => ({
+function queueChoices(): Array<{ name: string; value: string }> {
+  const divisionChoices: Array<{ name: string; value: string }> = TM_SCRIM_RULES.queueDivisionOrder.map((key) => ({
     name: TM_LEAGUE_CONFIG.divisions.divisions[key]?.name ?? key,
     value: key,
   }));
