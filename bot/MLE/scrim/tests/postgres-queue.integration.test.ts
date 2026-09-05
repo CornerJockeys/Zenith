@@ -17,15 +17,13 @@ describeWithDb('Postgres queue lifecycle', () => {
   const outbox = new PostgresEventOutbox(pool);
 
   let nowTick = 0;
+  let id = 0;
   const service = new QueueService({
     queueRepository,
     scrimRepository,
     outbox,
     now: () => new Date(Date.UTC(2026, 8, 5, 2, 0, nowTick++)),
-    newId: (() => {
-      let id = 0;
-      return () => `test-${++id}`;
-    })(),
+    newId: () => `test-${++id}`,
   });
 
   beforeAll(async () => {
@@ -47,6 +45,7 @@ describeWithDb('Postgres queue lifecycle', () => {
       RESTART IDENTITY CASCADE
     `);
     nowTick = 0;
+    id = 0;
   });
 
   afterAll(async () => {
@@ -105,6 +104,81 @@ describeWithDb('Postgres queue lifecycle', () => {
       'scrim.checked_in',
       'scrim.checked_in',
       'scrim.started',
+    ]);
+  });
+
+  it('forms exactly two non-overlapping scrims from eight simultaneous joins', async () => {
+    await Promise.all(
+      Array.from({ length: 8 }, (_, offset) => {
+        const index = offset + 1;
+        return service.join({
+          leagueId: 'MLE',
+          queueKey: 'CL',
+          playerId: `concurrent-player-${index}`,
+          discordUserId: `concurrent-discord-${index}`,
+        });
+      }),
+    );
+
+    expect(await queueRepository.listActive('MLE', 'CL')).toEqual([]);
+
+    const sessions = await pool.query<{ id: string }>(
+      `SELECT id FROM scrim_sessions
+       WHERE league_id = 'MLE' AND queue_key = 'CL'
+       ORDER BY created_at ASC, id ASC`,
+    );
+    expect(sessions.rows).toHaveLength(2);
+
+    const participants = await pool.query<{ player_id: string; scrim_id: string }>(
+      `SELECT player_id, scrim_id
+       FROM scrim_participants
+       WHERE scrim_id = ANY($1::text[])
+       ORDER BY player_id ASC`,
+      [sessions.rows.map((row) => row.id)],
+    );
+    expect(participants.rows).toHaveLength(8);
+    expect(new Set(participants.rows.map((row) => row.player_id)).size).toBe(8);
+    expect(new Set(participants.rows.map((row) => row.scrim_id)).size).toBe(2);
+  });
+
+  it('cancels stale check-in sessions and preserves an auditable event', async () => {
+    let scrimId = '';
+    for (let index = 1; index <= 4; index += 1) {
+      const result = await service.join({
+        leagueId: 'MLE',
+        queueKey: 'ML',
+        playerId: `expiry-player-${index}`,
+        discordUserId: `expiry-discord-${index}`,
+      });
+      if (result.formedScrim) scrimId = result.formedScrim.id;
+    }
+
+    await service.checkIn(scrimId, 'expiry-player-1');
+    await pool.query(
+      `UPDATE scrim_sessions
+       SET created_at = $2
+       WHERE id = $1`,
+      [scrimId, new Date(Date.UTC(2026, 8, 5, 1, 0, 0))],
+    );
+
+    const cancelled = await service.cancelExpiredCheckins('MLE', 10 * 60 * 1000);
+    expect(cancelled.map((session) => session.id)).toContain(scrimId);
+
+    const persisted = await scrimRepository.get(scrimId);
+    expect(persisted?.status).toBe('cancelled');
+    expect(persisted?.completedAt).not.toBeNull();
+
+    const event = await pool.query<{ topic: string; payload: { missingPlayerIds: string[] } }>(
+      `SELECT topic, payload
+       FROM event_outbox
+       WHERE aggregate_id = $1 AND topic = 'scrim.checkin_expired'`,
+      [scrimId],
+    );
+    expect(event.rows[0]?.topic).toBe('scrim.checkin_expired');
+    expect(event.rows[0]?.payload.missingPlayerIds).toEqual([
+      'expiry-player-2',
+      'expiry-player-3',
+      'expiry-player-4',
     ]);
   });
 });
