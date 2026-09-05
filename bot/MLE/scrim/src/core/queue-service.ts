@@ -169,7 +169,9 @@ export class QueueService {
     const cancelled: ScrimSession[] = [];
 
     for (const scrim of expired) {
-      await this.deps.scrimRepository.setStatus(scrim.id, 'cancelled', cancelledAt);
+      const wonCancellation = await this.deps.scrimRepository.cancelCheckin(scrim.id, cancelledAt);
+      if (!wonCancellation) continue;
+
       const checkedInPlayerIds = scrim.participants
         .filter((participant) => participant.checkedInAt !== null)
         .map((participant) => participant.playerId);
