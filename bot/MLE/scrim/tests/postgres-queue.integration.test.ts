@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { QueueService } from '../src/core/queue-service.js';
-import { createDatabasePool } from '../src/persistence/pool.js';
+import { createPool } from '../src/persistence/pool.js';
 import {
   PostgresEventOutbox,
   PostgresQueueRepository,
@@ -11,7 +11,7 @@ const databaseUrl = process.env.DATABASE_URL?.trim();
 const describeWithDb = databaseUrl ? describe : describe.skip;
 
 describeWithDb('Postgres queue lifecycle', () => {
-  const pool = createDatabasePool(databaseUrl!);
+  const pool = createPool(databaseUrl!);
   const queueRepository = new PostgresQueueRepository(pool);
   const scrimRepository = new PostgresScrimRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
