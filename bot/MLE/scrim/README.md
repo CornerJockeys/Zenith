@@ -12,12 +12,12 @@ Reusable behavior should still be designed around neutral contracts so league-sp
 
 Internal boundaries:
 
-- `src/core/` — queue, scrim, eligibility, rating, map-selection, match-plan, and domain contracts. No Discord, SQL, or provider-specific logic.
+- `src/core/` — queue, scrim, eligibility, rating, map-selection, match-plan, room-provisioning, and domain contracts. No Discord, SQL, or provider-specific logic.
 - `src/discord/` — Discord command and interaction transport.
 - `src/persistence/` — database repositories and migrations.
 - `src/integrations/` — provider-specific adapters used by this league implementation.
 - `src/generated/` — generated MLE configuration artifacts. Do not edit these by hand.
-- `scripts/` — deployment/development utilities such as the migration runner.
+- `scripts/` — deployment/development utilities such as the migration runner and read-only Nadeo probe.
 
 The MLE implementation currently uses the `mle-sprocket` integration, but the bot's core behavior should not require Sprocket-specific data shapes outside that integration boundary.
 
@@ -61,6 +61,26 @@ Live map planning is sourced from `config/leagues/MLE/scrim-maps.json`, not `pre
 The initial selection policy looks at the four participants' verified scrims from the previous 14 days, ranks active logical maps by combined play count, forms a candidate pool from the least-played 20% with a minimum pool size of 10, then randomly selects the configured three unique maps. Randomness is injected into the neutral core selector so the policy is deterministic under tests. A scrim does not activate if the configured pool cannot supply all `mapsPerScrim` maps.
 
 Selected logical keys and their queue-specific UIDs/names are persisted in `scrim_maps` in the same activation transaction as side assignments. History is derived from verified scrims, so cancelled or unverified planned maps do not count as played.
+
+## Nadeo room provisioning research
+
+Room automation is being validated before it is connected to the scrim lifecycle. The current Nadeo client is intentionally read-only and targets `NadeoLiveServices` club endpoints only.
+
+For the first probe, place a short-lived access token whose audience is `NadeoLiveServices` in `.env` as `NADEO_LIVE_ACCESS_TOKEN`. Do not commit or share the real token. If `NADEO_CLUB_ID` is omitted, the probe lists clubs visible to the authenticated account:
+
+```bash
+npm run nadeo:probe
+```
+
+After setting `NADEO_CLUB_ID`, running the same command reads that club and lists its activities. The probe makes GET requests only; room creation/edit/deactivation is not enabled yet.
+
+Room provisioning is designed behind a neutral `RoomProvisioner` contract. `ROOM_PROVISIONING_MODE` is intended to support:
+
+- `automatic` — create/configure a Nadeo-hosted room from the persisted scrim plan;
+- `fallback` — claim a pre-created room whose queue and exact logical three-map preset match the scrim plan;
+- `disabled` — do not provision a room.
+
+The checked-in example defaults to `fallback` while automatic writes remain unvalidated. Fallback matching uses logical map keys, so Academy and standard UIDs can represent the same preset without treating them as different maps. Pool ownership/claiming will be persisted before fallback is connected to live Discord traffic so two scrims cannot be assigned the same room concurrently.
 
 ## Discord commands
 
@@ -109,4 +129,4 @@ From the repository root, generated league artifacts can also be checked with:
 node scripts/sync-league-config.mjs --league MLE --check
 ```
 
-GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, side and map-plan persistence, map selection, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
+GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, side and map-plan persistence, map selection, fallback-room matching, Nadeo Live Services request construction, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
