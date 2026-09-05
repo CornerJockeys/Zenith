@@ -23,11 +23,18 @@ The MLE implementation currently uses the `mle-sprocket` integration, but the bo
 
 ## Database
 
-The bot uses PostgreSQL through `DATABASE_URL`. Copy `.env.example` into your local environment and create an empty database, then run:
+The bot uses PostgreSQL through `DATABASE_URL`. The checked-in `compose.yaml` provides a local PostgreSQL 16 instance on `127.0.0.1:55432` that matches `.env.example`.
 
 ```bash
 npm install
+npm run db:up
 npm run db:migrate
+```
+
+Stop the local database with:
+
+```bash
+npm run db:down
 ```
 
 The initial schema owns only bot-domain state:
