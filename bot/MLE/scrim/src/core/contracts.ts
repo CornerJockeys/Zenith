@@ -18,8 +18,16 @@ export interface QueueRepository {
 
 export interface ScrimRepository {
   create(session: ScrimSession): Promise<void>;
+  formFromQueue(
+    leagueId: LeagueId,
+    queueKey: string,
+    queueSize: number,
+    scrimId: ScrimId,
+    formedAt: Date,
+  ): Promise<ScrimSession | null>;
   get(scrimId: ScrimId): Promise<ScrimSession | null>;
   findCurrentByPlayer(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession | null>;
+  listCheckinBefore(leagueId: LeagueId, before: Date): Promise<ScrimSession[]>;
   setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void>;
   checkIn(scrimId: ScrimId, playerId: PlayerId, checkedInAt: Date): Promise<void>;
 }
