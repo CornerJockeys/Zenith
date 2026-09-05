@@ -6,6 +6,7 @@ const app = createScrimBotApp({
   discordToken: env.discordToken,
   databaseUrl: env.databaseUrl,
   apiBaseUrl: env.apiBaseUrl,
+  checkinTimeoutMinutes: env.checkinTimeoutMinutes,
 });
 
 const shutdown = async () => {
