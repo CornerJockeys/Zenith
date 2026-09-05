@@ -3,6 +3,7 @@ import { QueueService } from './core/queue-service.js';
 import { InteractionHandler } from './discord/interaction-handler.js';
 import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
 import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-resolver.js';
+import { PostgresMapHistoryRepository } from './persistence/postgres-map-history-repository.js';
 import { PostgresMatchPlanRepository } from './persistence/postgres-match-plan-repository.js';
 import { createPool } from './persistence/pool.js';
 import {
@@ -23,11 +24,13 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const queueRepository = new PostgresQueueRepository(pool);
   const scrimRepository = new PostgresScrimRepository(pool);
   const matchPlanRepository = new PostgresMatchPlanRepository(pool);
+  const mapHistoryRepository = new PostgresMapHistoryRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
   const queueService = new QueueService({
     queueRepository,
     scrimRepository,
     matchPlanRepository,
+    mapHistoryRepository,
     outbox,
   });
   const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl);
