@@ -12,7 +12,7 @@ Reusable behavior should still be designed around neutral contracts so league-sp
 
 Internal boundaries:
 
-- `src/core/` — queue, scrim, eligibility, rating, and domain contracts. No Discord, SQL, or provider-specific logic.
+- `src/core/` — queue, scrim, eligibility, rating, match-plan, and domain contracts. No Discord, SQL, or provider-specific logic.
 - `src/discord/` — Discord command and interaction transport.
 - `src/persistence/` — database repositories and migrations.
 - `src/integrations/` — provider-specific adapters used by this league implementation.
@@ -37,10 +37,11 @@ Stop the local database with:
 npm run db:down
 ```
 
-The initial schema owns only bot-domain state:
+The schema owns only bot-domain state:
 
 - active/history queue entries;
 - scrim sessions, participants, maps, and submissions;
+- versioned side assignments for activated scrims;
 - append-only eligibility point adjustments;
 - versioned rating events and per-player rating deltas;
 - a transactional event outbox for later API/Discord notifications.
@@ -48,6 +49,14 @@ The initial schema owns only bot-domain state:
 Canonical roster, salary, team, and player-profile data are deliberately **not** owned by this database. Those remain backend/integration concerns and are referenced by stable player IDs.
 
 Queue formation is serialized inside PostgreSQL per league/queue using a transaction-scoped advisory lock. The selected queue rows, scrim session, participants, and queue consumption are therefore committed as one formation operation even if multiple bot processes receive joins at the same time.
+
+## Match activation
+
+A scrim becomes `active` only after every participant has checked in. PostgreSQL enforces that invariant during activation rather than relying only on Discord/application code.
+
+The initial side-assignment policy is `slot-order-v1`: participants are ordered by their queue-assigned slot, the first half become Side A, and the second half become Side B. The policy version is stored with every assignment so a future Elo-aware or league-specific balancing policy can replace it without rewriting historical scrims.
+
+`league.json` currently defines `mapsPerScrim: 3`, but there is not yet a production scrim map-pool source in league configuration. `presentation.demoMaps` remains presentation/demo data and is intentionally not used for live scrim selection. Map planning should be added only after an explicit map-pool source of truth is defined.
 
 ## Discord commands
 
@@ -85,8 +94,9 @@ Cancelled sessions are retained in the database with their checked-in and missin
 
 ```bash
 npm install
+npm run db:migrate
 npm run build
 npm test
 ```
 
-The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
+GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, match-plan activation and side persistence, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
