@@ -15,10 +15,16 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
       await client.query('BEGIN');
 
       const activated = await client.query(
-        `UPDATE scrim_sessions
+        `UPDATE scrim_sessions ss
          SET status = 'active', started_at = COALESCE(started_at, $2)
-         WHERE id = $1 AND status = 'checkin'
-         RETURNING id`,
+         WHERE ss.id = $1
+           AND ss.status = 'checkin'
+           AND NOT EXISTS (
+             SELECT 1
+             FROM scrim_participants sp
+             WHERE sp.scrim_id = ss.id AND sp.checked_in_at IS NULL
+           )
+         RETURNING ss.id`,
         [scrimId, startedAt],
       );
 
