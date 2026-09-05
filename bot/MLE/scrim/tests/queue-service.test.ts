@@ -89,6 +89,14 @@ class MemoryScrimRepository implements ScrimRepository {
       .map((session) => structuredClone(session));
   }
 
+  async cancelCheckin(scrimId: string, cancelledAt: Date): Promise<boolean> {
+    const session = this.sessions.get(scrimId);
+    if (!session || session.status !== 'checkin') return false;
+    session.status = 'cancelled';
+    session.completedAt = cancelledAt;
+    return true;
+  }
+
   async setStatus(scrimId: string, status: ScrimStatus, at: Date): Promise<void> {
     const session = this.sessions.get(scrimId);
     if (!session) return;
@@ -242,5 +250,8 @@ describe('QueueService', () => {
         missingPlayerIds: ['p2', 'p3', 'p4'],
       },
     });
+
+    const repeated = await service.cancelExpiredCheckins('MLE', 10 * 60 * 1000);
+    expect(repeated).toEqual([]);
   });
 });
