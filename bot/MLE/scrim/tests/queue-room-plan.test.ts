@@ -1,4 +1,4 @@
-import type { RoomProvisioningPlan } from '@tm-league/room-provisioning';
+import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
 import { describe, expect, it } from 'vitest';
 import type { DomainEvent, EventOutbox, QueueRepository, ScrimRepository } from '../src/core/contracts.js';
 import { QueueService } from '../src/core/queue-service.js';
@@ -70,6 +70,28 @@ class RoomPlanRepo implements RoomPlanRepository {
 
   async get(planId: string): Promise<StoredRoomProvisioningPlan | null> {
     return this.stored.get(planId) ?? null;
+  }
+
+  async claimProvisioning(planId: string, _claimedAt: Date): Promise<StoredRoomProvisioningPlan | null> {
+    const stored = this.stored.get(planId);
+    if (!stored || stored.status !== 'planned') return null;
+    const claimed: StoredRoomProvisioningPlan = { ...stored, status: 'provisioning' };
+    this.stored.set(planId, claimed);
+    return claimed;
+  }
+
+  async markReady(planId: string, room: ProvisionedRoom, _readyAt: Date): Promise<boolean> {
+    const stored = this.stored.get(planId);
+    if (!stored || stored.status !== 'provisioning') return false;
+    this.stored.set(planId, {
+      ...stored,
+      status: 'ready',
+      provider: room.provider,
+      providerApiRoomId: room.apiRoomId,
+      providerInternalRoomId: room.internalRoomId,
+      joinLink: room.joinLink,
+    });
+    return true;
   }
 }
 
