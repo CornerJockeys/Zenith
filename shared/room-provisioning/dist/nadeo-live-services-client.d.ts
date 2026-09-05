@@ -1,4 +1,25 @@
 export declare const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
+export interface NadeoClubSummary {
+    id: number;
+    name: string;
+    tag?: string;
+    state?: string;
+}
+export interface NadeoClubActivity {
+    id: number;
+    name: string;
+    activityType: string;
+    activityId: number;
+    targetActivityId?: number;
+    public?: boolean;
+    active?: boolean;
+    clubId: number;
+}
+export interface NadeoClubActivitiesResponse {
+    activityList: NadeoClubActivity[];
+    itemCount?: number;
+    maxPage?: number;
+}
 export interface NadeoLiveServicesClientOptions {
     accessToken: string;
     baseUrl?: string;
@@ -37,6 +58,9 @@ export declare class NadeoLiveServicesClient {
     private readonly fetchImpl;
     private readonly userAgent;
     constructor(options: NadeoLiveServicesClientOptions);
+    listMyClubs(): Promise<NadeoClubSummary[]>;
+    getClub(clubId: number): Promise<NadeoClubSummary>;
+    listClubActivities(clubId: number): Promise<NadeoClubActivitiesResponse>;
     createClubRoom(clubId: number, payload: NadeoRoomCreatePayload): Promise<NadeoCreatedRoom>;
     getClubRoom<T = unknown>(clubId: number, apiRoomId: number): Promise<T>;
     joinClubRoom(clubId: number, apiRoomId: number): Promise<NadeoJoinResponse>;
