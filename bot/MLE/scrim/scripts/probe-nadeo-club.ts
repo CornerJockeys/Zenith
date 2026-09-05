@@ -1,7 +1,7 @@
 import { loadEnvFile } from 'node:process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NadeoLiveServicesClient } from '../src/integrations/nadeo/live-services-client.js';
+import { NadeoLiveServicesClient } from '@tm-league/room-provisioning';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -16,7 +16,10 @@ if (!accessToken) {
   throw new Error('NADEO_LIVE_ACCESS_TOKEN is required for the read-only probe');
 }
 
-const client = new NadeoLiveServicesClient({ accessToken });
+const client = new NadeoLiveServicesClient({
+  accessToken,
+  userAgent: 'tm-league-setup/mle-scrim-bot',
+});
 const configuredClubId = process.env.NADEO_CLUB_ID?.trim();
 
 if (!configuredClubId) {
