@@ -12,6 +12,18 @@ export class NadeoLiveServicesClient {
         this.fetchImpl = options.fetchImpl ?? fetch;
         this.userAgent = options.userAgent ?? "tm-league-setup/room-provisioning";
     }
+    async listMyClubs() {
+        const result = await this.requestJson("/api/token/club/mine?length=100&offset=0", "GET");
+        return Array.isArray(result) ? result : result.clubList ?? [];
+    }
+    getClub(clubId) {
+        this.assertClubId(clubId);
+        return this.requestJson(`/api/token/club/${clubId}`, "GET");
+    }
+    listClubActivities(clubId) {
+        this.assertClubId(clubId);
+        return this.requestJson(`/api/token/club/${clubId}/activity?length=100&offset=0`, "GET");
+    }
     createClubRoom(clubId, payload) {
         this.assertClubId(clubId);
         return this.requestJson(`/api/token/club/${clubId}/room/create`, "POST", payload);
