@@ -1,0 +1,48 @@
+export declare const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
+export interface NadeoLiveServicesClientOptions {
+    accessToken: string;
+    baseUrl?: string;
+    fetchImpl?: typeof fetch;
+    userAgent?: string;
+}
+export interface NadeoCreatedRoom {
+    id: number;
+    roomId: number;
+    activityId: number;
+    name: string;
+    nadeo: boolean;
+    password?: boolean;
+}
+export interface NadeoJoinResponse {
+    joinLink?: string;
+    starting?: boolean;
+}
+export interface NadeoRoomCreatePayload {
+    name: string;
+    region: string;
+    maxPlayersPerServer: number;
+    script: string;
+    settings: Array<{
+        key: string;
+        value: string;
+        type: "boolean" | "integer" | "text";
+    }>;
+    maps: string[];
+    scalable: 0 | 1;
+    password: 0 | 1;
+}
+export declare class NadeoLiveServicesClient {
+    private readonly options;
+    private readonly baseUrl;
+    private readonly fetchImpl;
+    private readonly userAgent;
+    constructor(options: NadeoLiveServicesClientOptions);
+    createClubRoom(clubId: number, payload: NadeoRoomCreatePayload): Promise<NadeoCreatedRoom>;
+    getClubRoom<T = unknown>(clubId: number, apiRoomId: number): Promise<T>;
+    joinClubRoom(clubId: number, apiRoomId: number): Promise<NadeoJoinResponse>;
+    deactivateClubRoom(clubId: number, apiRoomId: number): Promise<unknown>;
+    getRoomPassword(clubId: number, apiRoomId: number): Promise<string | undefined>;
+    private requestJson;
+    private assertClubId;
+    private assertRoomId;
+}
