@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { RoomProvisioningPlan } from '@tm-league/room-provisioning';
 import { TM_SCRIM_MAPS } from '../generated/scrim-maps.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 import type { EventOutbox, QueueRepository, ScrimRepository } from './contracts.js';
@@ -15,11 +16,17 @@ import {
 } from './match-plan.js';
 import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
 
+export type ScrimRoomPlanFactory = (
+  session: ScrimSession,
+  maps: readonly PlannedScrimMap[],
+) => RoomProvisioningPlan;
+
 export interface QueueServiceDeps {
   queueRepository: QueueRepository;
   scrimRepository: ScrimRepository;
   matchPlanRepository?: MatchPlanRepository;
   mapHistoryRepository?: MapHistoryRepository;
+  roomPlanFactory?: ScrimRoomPlanFactory;
   outbox: EventOutbox;
   now?: () => Date;
   newId?: () => string;
@@ -186,6 +193,20 @@ export class QueueService {
       );
 
       if (activated) {
+        const activeSession: ScrimSession = { ...updated, status: 'active', startedAt: checkedInAt };
+        const roomPlan = this.deps.roomPlanFactory?.(activeSession, plannedMaps);
+
+        if (roomPlan) {
+          await this.deps.outbox.publish({
+            id: this.newId(),
+            leagueId: updated.leagueId,
+            topic: 'scrim.room_planned',
+            aggregateId: scrimId,
+            payload: roomPlan,
+            occurredAt: checkedInAt,
+          });
+        }
+
         await this.deps.outbox.publish({
           id: this.newId(),
           leagueId: updated.leagueId,
@@ -196,10 +217,11 @@ export class QueueService {
             sideAssignments: assignments,
             sideAssignmentPolicy: SLOT_ORDER_POLICY_VERSION,
             maps: plannedMaps,
+            roomPlanId: roomPlan?.planId ?? null,
           },
           occurredAt: checkedInAt,
         });
-        return { ...updated, status: 'active', startedAt: checkedInAt };
+        return activeSession;
       }
 
       const current = await this.deps.scrimRepository.get(scrimId);
@@ -269,11 +291,7 @@ export class QueueService {
         leagueId,
         topic: 'scrim.checkin_expired',
         aggregateId: scrim.id,
-        payload: {
-          checkedInPlayerIds,
-          missingPlayerIds,
-          timeoutMs,
-        },
+        payload: { checkedInPlayerIds, missingPlayerIds },
         occurredAt: cancelledAt,
       });
 
