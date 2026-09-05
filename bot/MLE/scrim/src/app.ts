@@ -5,6 +5,7 @@ import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
 import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-resolver.js';
 import { PostgresMapHistoryRepository } from './persistence/postgres-map-history-repository.js';
 import { PostgresMatchPlanRepository } from './persistence/postgres-match-plan-repository.js';
+import { PostgresRoomPlanRepository } from './persistence/postgres-room-plan-repository.js';
 import { createPool } from './persistence/pool.js';
 import {
   PostgresEventOutbox,
@@ -25,12 +26,14 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const scrimRepository = new PostgresScrimRepository(pool);
   const matchPlanRepository = new PostgresMatchPlanRepository(pool);
   const mapHistoryRepository = new PostgresMapHistoryRepository(pool);
+  const roomPlanRepository = new PostgresRoomPlanRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
   const queueService = new QueueService({
     queueRepository,
     scrimRepository,
     matchPlanRepository,
     mapHistoryRepository,
+    roomPlanRepository,
     outbox,
   });
   const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl);
