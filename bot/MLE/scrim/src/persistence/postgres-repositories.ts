@@ -113,6 +113,88 @@ export class PostgresScrimRepository implements ScrimRepository {
     }
   }
 
+  async formFromQueue(
+    leagueId: LeagueId,
+    queueKey: string,
+    queueSize: number,
+    scrimId: ScrimId,
+    formedAt: Date,
+  ): Promise<ScrimSession | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // Serialize formation attempts for this league/queue across all bot processes.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [leagueId, queueKey]);
+
+      const queued = await client.query<{
+        id: string;
+        player_id: string;
+        discord_user_id: string;
+        joined_at: Date;
+      }>(
+        `SELECT id, player_id, discord_user_id, joined_at
+         FROM queue_entries
+         WHERE league_id = $1 AND queue_key = $2 AND left_at IS NULL
+         ORDER BY joined_at ASC, id ASC
+         LIMIT $3
+         FOR UPDATE`,
+        [leagueId, queueKey, queueSize],
+      );
+
+      if (queued.rows.length < queueSize) {
+        await client.query('COMMIT');
+        return null;
+      }
+
+      await client.query(
+        `INSERT INTO scrim_sessions
+          (id, league_id, queue_key, status, created_at, started_at, completed_at)
+         VALUES ($1, $2, $3, 'checkin', $4, NULL, NULL)`,
+        [scrimId, leagueId, queueKey, formedAt],
+      );
+
+      for (const [index, row] of queued.rows.entries()) {
+        await client.query(
+          `INSERT INTO scrim_participants
+            (scrim_id, player_id, discord_user_id, slot, checked_in_at, joined_at)
+           VALUES ($1, $2, $3, $4, NULL, $5)`,
+          [scrimId, row.player_id, row.discord_user_id, index + 1, formedAt],
+        );
+      }
+
+      await client.query(
+        `UPDATE queue_entries
+         SET left_at = $2
+         WHERE id = ANY($1::text[]) AND left_at IS NULL`,
+        [queued.rows.map((row) => row.id), formedAt],
+      );
+
+      await client.query('COMMIT');
+
+      return {
+        id: scrimId,
+        leagueId,
+        queueKey,
+        status: 'checkin',
+        participants: queued.rows.map((row, index) => ({
+          playerId: row.player_id,
+          discordUserId: row.discord_user_id,
+          slot: index + 1,
+          checkedInAt: null,
+        })),
+        createdAt: formedAt,
+        startedAt: null,
+        completedAt: null,
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async get(scrimId: ScrimId): Promise<ScrimSession | null> {
     const sessionResult = await this.pool.query<{
       id: string;
@@ -177,6 +259,19 @@ export class PostgresScrimRepository implements ScrimRepository {
 
     const scrimId = result.rows[0]?.scrim_id;
     return scrimId ? this.get(scrimId) : null;
+  }
+
+  async listCheckinBefore(leagueId: LeagueId, before: Date): Promise<ScrimSession[]> {
+    const result = await this.pool.query<{ id: string }>(
+      `SELECT id
+       FROM scrim_sessions
+       WHERE league_id = $1 AND status = 'checkin' AND created_at <= $2
+       ORDER BY created_at ASC, id ASC`,
+      [leagueId, before],
+    );
+
+    const sessions = await Promise.all(result.rows.map((row) => this.get(row.id)));
+    return sessions.filter((session): session is ScrimSession => session !== null);
   }
 
   async setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void> {
