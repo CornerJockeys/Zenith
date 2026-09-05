@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 import type { EventOutbox, QueueRepository, ScrimRepository } from './contracts.js';
 import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
@@ -28,7 +29,7 @@ export class QueueService {
 
   constructor(private readonly deps: QueueServiceDeps) {
     this.now = deps.now ?? (() => new Date());
-    this.newId = deps.newId ?? (() => crypto.randomUUID());
+    this.newId = deps.newId ?? (() => randomUUID());
   }
 
   async join(input: JoinQueueInput): Promise<QueueJoinResult> {
