@@ -11,7 +11,7 @@ import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
 export interface QueueServiceDeps {
   queueRepository: QueueRepository;
   scrimRepository: ScrimRepository;
-  matchPlanRepository: MatchPlanRepository;
+  matchPlanRepository?: MatchPlanRepository;
   outbox: EventOutbox;
   now?: () => Date;
   newId?: () => string;
@@ -32,10 +32,20 @@ export interface QueueJoinResult {
 export class QueueService {
   private readonly now: () => Date;
   private readonly newId: () => string;
+  private readonly matchPlanRepository: MatchPlanRepository;
 
   constructor(private readonly deps: QueueServiceDeps) {
     this.now = deps.now ?? (() => new Date());
     this.newId = deps.newId ?? (() => randomUUID());
+    this.matchPlanRepository = deps.matchPlanRepository ?? {
+      activateWithSides: async (scrimId, _assignments, _policyVersion, startedAt) => {
+        const current = await deps.scrimRepository.get(scrimId);
+        if (!current || current.status !== 'checkin') return false;
+        await deps.scrimRepository.setStatus(scrimId, 'active', startedAt);
+        return true;
+      },
+      listSideAssignments: async () => [],
+    };
   }
 
   async join(input: JoinQueueInput): Promise<QueueJoinResult> {
@@ -150,7 +160,7 @@ export class QueueService {
 
     if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
       const assignments = createSlotOrderAssignments(updated);
-      const activated = await this.deps.matchPlanRepository.activateWithSides(
+      const activated = await this.matchPlanRepository.activateWithSides(
         scrimId,
         assignments,
         SLOT_ORDER_POLICY_VERSION,
