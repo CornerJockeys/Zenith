@@ -5,7 +5,7 @@ export class NadeoRoomProvisioner {
     sleep;
     constructor(options) {
         this.options = options;
-        this.intervalMs = options.joinPollIntervalMs ?? 2000;
+        this.intervalMs = options.joinPollIntervalMs ?? 2_000;
         this.attempts = options.joinPollAttempts ?? 15;
         this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     }
@@ -15,6 +15,7 @@ export class NadeoRoomProvisioner {
         const apiRoomId = created.activityId || created.id;
         if (!apiRoomId)
             throw new Error("Nadeo room creation response did not include an API room/activity ID");
+        // Read-back is intentional: it proves the API-facing activity ID is usable before we publish the room.
         await this.options.client.getClubRoom(plan.clubId, apiRoomId);
         let joinLink;
         for (let attempt = 0; attempt < this.attempts; attempt += 1) {
