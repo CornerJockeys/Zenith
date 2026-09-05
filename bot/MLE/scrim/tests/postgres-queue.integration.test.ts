@@ -53,7 +53,7 @@ describeWithDb('Postgres queue lifecycle', () => {
     await pool.end();
   });
 
-  it('persists FIFO formation, queue consumption, check-ins, and active transition', async () => {
+  it('persists FIFO formation, queue consumption, player-scoped check-ins, and active transition', async () => {
     let formedScrimId: string | null = null;
 
     for (let index = 1; index <= 4; index += 1) {
@@ -79,11 +79,11 @@ describeWithDb('Postgres queue lifecycle', () => {
     ]);
 
     for (let index = 1; index <= 3; index += 1) {
-      const state = await service.checkIn(formedScrimId!, `player-${index}`);
+      const state = await service.checkInCurrent('MLE', `player-${index}`);
       expect(state.status).toBe('checkin');
     }
 
-    const active = await service.checkIn(formedScrimId!, 'player-4');
+    const active = await service.checkInCurrent('MLE', 'player-4');
     expect(active.status).toBe('active');
     expect(active.startedAt).not.toBeNull();
 
