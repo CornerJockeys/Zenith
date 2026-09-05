@@ -34,6 +34,15 @@ class MemoryScrimRepository implements ScrimRepository {
     return session ? structuredClone(session) : null;
   }
 
+  async findCurrentByPlayer(leagueId: string, playerId: string): Promise<ScrimSession | null> {
+    const sessions = [...this.sessions.values()]
+      .filter((session) => session.leagueId === leagueId)
+      .filter((session) => ['forming', 'checkin', 'active', 'submitted'].includes(session.status))
+      .filter((session) => session.participants.some((participant) => participant.playerId === playerId))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return sessions[0] ? structuredClone(sessions[0]) : null;
+  }
+
   async setStatus(scrimId: string, status: ScrimStatus, at: Date): Promise<void> {
     const session = this.sessions.get(scrimId);
     if (!session) return;
@@ -142,5 +151,20 @@ describe('QueueService', () => {
     const started = await service.checkIn(scrimId, 'p4');
     expect(started.status).toBe('active');
     expect(started.startedAt).not.toBeNull();
+  });
+
+  it('finds the current scrim when a player checks in without a scrim id', async () => {
+    const { service } = harness();
+    for (let i = 1; i <= 4; i += 1) {
+      await service.join({
+        leagueId: 'MLE',
+        queueKey: 'AL',
+        playerId: `p${i}`,
+        discordUserId: `d${i}`,
+      });
+    }
+
+    const checkedIn = await service.checkInCurrent('MLE', 'p1');
+    expect(checkedIn.participants.find((participant) => participant.playerId === 'p1')?.checkedInAt).not.toBeNull();
   });
 });
