@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { RoomProvisioningPlan } from '@tm-league/room-provisioning';
+import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
 import { PostgresRoomPlanRepository } from '../src/persistence/postgres-room-plan-repository.js';
 import { createPool } from '../src/persistence/pool.js';
 
@@ -27,6 +27,16 @@ describeWithDb('Postgres room plan repository', () => {
     script: 'TrackMania/TM_Rounds_Online.Script.txt',
     scalable: false,
     password: true,
+  };
+
+  const provisionedRoom: ProvisionedRoom = {
+    provider: 'nadeo-club',
+    clubId: 51617,
+    apiRoomId: '1163159',
+    internalRoomId: '466491',
+    name: 'SCRIM TEST',
+    joinLink: 'join-link',
+    source: 'automatic',
   };
 
   beforeAll(async () => {
@@ -64,5 +74,48 @@ describeWithDb('Postgres room plan repository', () => {
       [plan.planId],
     );
     expect(count.rows[0]?.count).toBe('1');
+  });
+
+  it('allows only one worker to claim a planned room for provisioning', async () => {
+    const createdAt = new Date('2026-09-05T20:30:00Z');
+    const claimedAt = new Date('2026-09-05T20:31:00Z');
+    await repository.savePlanned(plan, 'scrim-1', createdAt);
+
+    const [first, second] = await Promise.all([
+      repository.claimProvisioning(plan.planId, claimedAt),
+      repository.claimProvisioning(plan.planId, claimedAt),
+    ]);
+
+    const winners = [first, second].filter((candidate) => candidate !== null);
+    expect(winners).toHaveLength(1);
+    expect(winners[0]).toMatchObject({
+      plan,
+      aggregateId: 'scrim-1',
+      status: 'provisioning',
+    });
+    expect((await repository.get(plan.planId))?.status).toBe('provisioning');
+  });
+
+  it('records provider identifiers only after a successful provisioning claim', async () => {
+    const createdAt = new Date('2026-09-05T20:30:00Z');
+    const claimedAt = new Date('2026-09-05T20:31:00Z');
+    const readyAt = new Date('2026-09-05T20:32:00Z');
+    await repository.savePlanned(plan, 'scrim-1', createdAt);
+
+    expect(await repository.markReady(plan.planId, provisionedRoom, readyAt)).toBe(false);
+    expect(await repository.claimProvisioning(plan.planId, claimedAt)).not.toBeNull();
+    expect(await repository.markReady(plan.planId, provisionedRoom, readyAt)).toBe(true);
+    expect(await repository.markReady(plan.planId, provisionedRoom, readyAt)).toBe(false);
+
+    await expect(repository.get(plan.planId)).resolves.toMatchObject({
+      plan,
+      aggregateId: 'scrim-1',
+      status: 'ready',
+      provider: 'nadeo-club',
+      providerApiRoomId: '1163159',
+      providerInternalRoomId: '466491',
+      joinLink: 'join-link',
+      createdAt,
+    });
   });
 });
