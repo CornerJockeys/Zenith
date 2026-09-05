@@ -1,0 +1,107 @@
+export const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
+
+export interface NadeoLiveServicesClientOptions {
+  accessToken: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  userAgent?: string;
+}
+
+export interface NadeoCreatedRoom {
+  id: number;
+  roomId: number;
+  activityId: number;
+  name: string;
+  nadeo: boolean;
+  password?: boolean;
+}
+
+export interface NadeoJoinResponse {
+  joinLink?: string;
+  starting?: boolean;
+}
+
+export interface NadeoRoomCreatePayload {
+  name: string;
+  region: string;
+  maxPlayersPerServer: number;
+  script: string;
+  settings: Array<{ key: string; value: string; type: "boolean" | "integer" | "text" }>;
+  maps: string[];
+  scalable: 0 | 1;
+  password: 0 | 1;
+}
+
+export class NadeoLiveServicesClient {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly userAgent: string;
+
+  constructor(private readonly options: NadeoLiveServicesClientOptions) {
+    if (!options.accessToken.trim()) throw new Error("A NadeoLiveServices access token is required");
+    this.baseUrl = (options.baseUrl ?? NADEO_LIVE_SERVICES_BASE_URL).replace(/\/$/, "");
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.userAgent = options.userAgent ?? "tm-league-setup/room-provisioning";
+  }
+
+  createClubRoom(clubId: number, payload: NadeoRoomCreatePayload): Promise<NadeoCreatedRoom> {
+    this.assertClubId(clubId);
+    return this.requestJson(`/api/token/club/${clubId}/room/create`, "POST", payload);
+  }
+
+  getClubRoom<T = unknown>(clubId: number, apiRoomId: number): Promise<T> {
+    this.assertClubId(clubId);
+    this.assertRoomId(apiRoomId);
+    return this.requestJson<T>(`/api/token/club/${clubId}/room/${apiRoomId}`, "GET");
+  }
+
+  joinClubRoom(clubId: number, apiRoomId: number): Promise<NadeoJoinResponse> {
+    this.assertClubId(clubId);
+    this.assertRoomId(apiRoomId);
+    return this.requestJson(`/api/token/club/${clubId}/room/${apiRoomId}/join`, "POST", {});
+  }
+
+  deactivateClubRoom(clubId: number, apiRoomId: number): Promise<unknown> {
+    this.assertClubId(clubId);
+    this.assertRoomId(apiRoomId);
+    return this.requestJson(`/api/token/club/${clubId}/activity/${apiRoomId}/edit`, "POST", { active: false });
+  }
+
+  async getRoomPassword(clubId: number, apiRoomId: number): Promise<string | undefined> {
+    this.assertClubId(clubId);
+    this.assertRoomId(apiRoomId);
+    const result = await this.requestJson<{ password?: string }>(
+      `/api/token/club/${clubId}/room/${apiRoomId}/get-password`,
+      "GET",
+    );
+    return result.password || undefined;
+  }
+
+  private async requestJson<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `nadeo_v1 t=${this.options.accessToken}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": this.userAgent,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(`Nadeo Live Services ${response.status} ${response.statusText}: ${text.slice(0, 500)}`);
+    }
+    if (!text.trim()) return undefined as T;
+    return JSON.parse(text) as T;
+  }
+
+  private assertClubId(clubId: number): void {
+    if (!Number.isInteger(clubId) || clubId <= 0) throw new Error("clubId must be a positive integer");
+  }
+
+  private assertRoomId(roomId: number): void {
+    if (!Number.isInteger(roomId) || roomId <= 0) throw new Error("roomId must be a positive integer");
+  }
+}
