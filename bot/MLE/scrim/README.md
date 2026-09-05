@@ -10,12 +10,42 @@ The implementation is intentionally being built independently from the archived 
 
 Reusable behavior should still be designed around neutral contracts so league-specific rules enter through league configuration or adapters instead of becoming hidden MLE assumptions in queue, player, rating, eligibility, replay, or persistence logic.
 
-Planned internal boundaries:
+Internal boundaries:
 
-- `core/` — queue, match, player, eligibility, rating, and event behavior.
-- `discord/` — Discord command and interaction transport.
-- `persistence/` — database repositories and migrations.
-- `integrations/` — provider-specific adapters used by this league implementation.
+- `src/core/` — queue, scrim, eligibility, rating, and domain contracts. No Discord, SQL, or provider-specific logic.
+- `src/discord/` — Discord command and interaction transport.
+- `src/persistence/` — database repositories and migrations.
+- `src/integrations/` — provider-specific adapters used by this league implementation.
 - `src/generated/` — generated MLE configuration artifacts. Do not edit these by hand.
+- `scripts/` — deployment/development utilities such as the migration runner.
 
 The MLE implementation currently uses the `mle-sprocket` integration, but the bot's core behavior should not require Sprocket-specific data shapes outside that integration boundary.
+
+## Database
+
+The bot uses PostgreSQL through `DATABASE_URL`. Copy `.env.example` into your local environment and create an empty database, then run:
+
+```bash
+npm install
+npm run db:migrate
+```
+
+The initial schema owns only bot-domain state:
+
+- active/history queue entries;
+- scrim sessions, participants, maps, and submissions;
+- append-only eligibility point adjustments;
+- versioned rating events and per-player rating deltas;
+- a transactional event outbox for later API/Discord notifications.
+
+Canonical roster, salary, team, and player-profile data are deliberately **not** owned by this database. Those remain backend/integration concerns and are referenced by stable player IDs.
+
+## Development
+
+```bash
+npm install
+npm run build
+npm test
+```
+
+The first policy test verifies the generated MLE eligibility rule: 3 points per valid scrim, 30 required, or 10 valid scrims from zero.
