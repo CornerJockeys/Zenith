@@ -1,6 +1,7 @@
 const string LIVE_AUDIENCE = "NadeoLiveServices";
 const uint MLE_CLUB_ID = 51617;
 const uint TARGET_ACTIVITY_ID = 1162515;
+const string OUTPUT_FILE = "mle-room-1162515.json";
 
 void Main() {
     print("[MLE Club Room Probe] Starting read-only probe.");
@@ -22,8 +23,10 @@ void Main() {
     }
 
     const string body = req.String();
-    print("[MLE Club Room Probe] BEGIN ROOM JSON");
-    print(body);
-    print("[MLE Club Room Probe] END ROOM JSON");
+    auto roomJson = Json::Parse(body);
+    const string outputPath = IO::FromStorageFolder(OUTPUT_FILE);
+    Json::ToFile(outputPath, roomJson);
+
+    print("[MLE Club Room Probe] Saved full room JSON to: " + outputPath);
     print("[MLE Club Room Probe] Read-only probe complete. No write endpoints were called.");
 }
