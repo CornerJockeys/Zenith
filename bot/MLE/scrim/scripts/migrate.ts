@@ -1,16 +1,27 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const { Pool } = pg;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Local development uses bot/MLE/scrim/.env. Deployment environments can
+// continue to provide DATABASE_URL directly without a file.
+try {
+  loadEnvFile(path.join(root, '.env'));
+} catch (error) {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code !== 'ENOENT') throw error;
+}
+
 const databaseUrl = process.env.DATABASE_URL?.trim();
 
 if (!databaseUrl) {
-  throw new Error('DATABASE_URL is required');
+  throw new Error('DATABASE_URL is required (set it in the environment or bot/MLE/scrim/.env)');
 }
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(root, 'src', 'persistence', 'migrations');
 const pool = new Pool({ connectionString: databaseUrl });
 const client = await pool.connect();
