@@ -25,8 +25,46 @@ class MemoryQueueRepository implements QueueRepository {
 class MemoryScrimRepository implements ScrimRepository {
   sessions = new Map<string, ScrimSession>();
 
+  constructor(private readonly queueRepository: MemoryQueueRepository) {}
+
   async create(session: ScrimSession): Promise<void> {
     this.sessions.set(session.id, structuredClone(session));
+  }
+
+  async formFromQueue(
+    leagueId: string,
+    queueKey: string,
+    queueSize: number,
+    scrimId: string,
+    formedAt: Date,
+  ): Promise<ScrimSession | null> {
+    const active = await this.queueRepository.listActive(leagueId, queueKey);
+    const selected = [...active]
+      .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime())
+      .slice(0, queueSize);
+    if (selected.length < queueSize) return null;
+
+    const session: ScrimSession = {
+      id: scrimId,
+      leagueId,
+      queueKey,
+      status: 'checkin',
+      participants: selected.map((entry, index) => ({
+        playerId: entry.playerId,
+        discordUserId: entry.discordUserId,
+        slot: index + 1,
+        checkedInAt: null,
+      })),
+      createdAt: formedAt,
+      startedAt: null,
+      completedAt: null,
+    };
+
+    this.sessions.set(scrimId, structuredClone(session));
+    for (const entry of selected) {
+      await this.queueRepository.remove(entry.id, formedAt);
+    }
+    return structuredClone(session);
   }
 
   async get(scrimId: string): Promise<ScrimSession | null> {
@@ -43,11 +81,20 @@ class MemoryScrimRepository implements ScrimRepository {
     return sessions[0] ? structuredClone(sessions[0]) : null;
   }
 
+  async listCheckinBefore(leagueId: string, before: Date): Promise<ScrimSession[]> {
+    return [...this.sessions.values()]
+      .filter((session) => session.leagueId === leagueId)
+      .filter((session) => session.status === 'checkin' && session.createdAt.getTime() <= before.getTime())
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((session) => structuredClone(session));
+  }
+
   async setStatus(scrimId: string, status: ScrimStatus, at: Date): Promise<void> {
     const session = this.sessions.get(scrimId);
     if (!session) return;
     session.status = status;
     if (status === 'active') session.startedAt = at;
+    if (status === 'verified' || status === 'cancelled') session.completedAt = at;
   }
 
   async checkIn(scrimId: string, playerId: string, checkedInAt: Date): Promise<void> {
@@ -67,7 +114,7 @@ class MemoryOutbox implements EventOutbox {
 
 function harness() {
   const queueRepository = new MemoryQueueRepository();
-  const scrimRepository = new MemoryScrimRepository();
+  const scrimRepository = new MemoryScrimRepository(queueRepository);
   const outbox = new MemoryOutbox();
   let tick = 0;
   let id = 0;
@@ -166,5 +213,34 @@ describe('QueueService', () => {
 
     const checkedIn = await service.checkInCurrent('MLE', 'p1');
     expect(checkedIn.participants.find((participant) => participant.playerId === 'p1')?.checkedInAt).not.toBeNull();
+  });
+
+  it('cancels expired check-in sessions and records missing players', async () => {
+    const { service, scrimRepository, outbox } = harness();
+    let scrimId = '';
+    for (let i = 1; i <= 4; i += 1) {
+      const result = await service.join({
+        leagueId: 'MLE',
+        queueKey: 'CL',
+        playerId: `p${i}`,
+        discordUserId: `d${i}`,
+      });
+      if (result.formedScrim) scrimId = result.formedScrim.id;
+    }
+
+    await service.checkIn(scrimId, 'p1');
+    const session = scrimRepository.sessions.get(scrimId)!;
+    session.createdAt = new Date(Date.UTC(2026, 8, 5, 1, 0, 0));
+
+    const cancelled = await service.cancelExpiredCheckins('MLE', 10 * 60 * 1000);
+    expect(cancelled).toHaveLength(1);
+    expect(cancelled[0]?.status).toBe('cancelled');
+    expect(outbox.events.at(-1)).toMatchObject({
+      topic: 'scrim.checkin_expired',
+      payload: {
+        checkedInPlayerIds: ['p1'],
+        missingPlayerIds: ['p2', 'p3', 'p4'],
+      },
+    });
   });
 });
