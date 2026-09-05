@@ -1,4 +1,4 @@
-import type { RoomProvisioningPlan } from '@tm-league/room-provisioning';
+import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
 
 export type RoomPlanStatus =
   | 'planned'
@@ -14,6 +14,10 @@ export interface StoredRoomProvisioningPlan {
   plan: RoomProvisioningPlan;
   aggregateId: string;
   status: RoomPlanStatus;
+  provider?: string;
+  providerApiRoomId?: string;
+  providerInternalRoomId?: string;
+  joinLink?: string;
   createdAt: Date;
 }
 
@@ -24,4 +28,6 @@ export interface RoomPlanRepository {
     createdAt: Date,
   ): Promise<boolean>;
   get(planId: string): Promise<StoredRoomProvisioningPlan | null>;
+  claimProvisioning(planId: string, claimedAt: Date): Promise<StoredRoomProvisioningPlan | null>;
+  markReady(planId: string, room: ProvisionedRoom, readyAt: Date): Promise<boolean>;
 }
