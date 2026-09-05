@@ -1,0 +1,80 @@
+export const UBISOFT_SESSION_URL = "https://public-ubiservices.ubi.com/v3/profiles/sessions";
+export const TRACKMANIA_UBISOFT_APP_ID = "86263886-327a-4328-ac69-527f0d20a237";
+function decodeJwtPayload(token) {
+    const parts = token.split(".");
+    if (parts.length !== 3)
+        throw new Error("Nadeo bootstrap access token is not a JWT");
+    try {
+        return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    }
+    catch {
+        throw new Error("Could not decode Nadeo bootstrap access token payload");
+    }
+}
+export class NadeoUbisoftBootstrapper {
+    fetchImpl;
+    userAgent;
+    ubisoftSessionUrl;
+    authBaseUrl;
+    ubisoftAppId;
+    constructor(options = {}) {
+        this.fetchImpl = options.fetchImpl ?? fetch;
+        this.userAgent = options.userAgent ?? "tm-league-setup/nadeo-auth";
+        this.ubisoftSessionUrl = options.ubisoftSessionUrl ?? UBISOFT_SESSION_URL;
+        this.authBaseUrl = (options.authBaseUrl ?? "https://prod.trackmania.core.nadeo.online").replace(/\/$/, "");
+        this.ubisoftAppId = options.ubisoftAppId ?? TRACKMANIA_UBISOFT_APP_ID;
+    }
+    async bootstrap(credentials) {
+        const username = credentials.username.trim();
+        const password = credentials.password;
+        if (!username)
+            throw new Error("Ubisoft username/email is required");
+        if (!password)
+            throw new Error("Ubisoft password is required");
+        const basic = Buffer.from(`${username}:${password}`, "utf8").toString("base64");
+        const sessionResponse = await this.fetchImpl(this.ubisoftSessionUrl, {
+            method: "POST",
+            headers: {
+                Authorization: `Basic ${basic}`,
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "Ubi-AppId": this.ubisoftAppId,
+                "Ubi-RequestedPlatformType": "uplay",
+                "User-Agent": this.userAgent,
+            },
+        });
+        if (!sessionResponse.ok) {
+            throw new Error(`Ubisoft authentication failed with ${sessionResponse.status} ${sessionResponse.statusText}`);
+        }
+        const session = await sessionResponse.json();
+        const ticket = session.ticket?.trim();
+        if (!ticket)
+            throw new Error("Ubisoft authentication response did not include a ticket");
+        const nadeoResponse = await this.fetchImpl(`${this.authBaseUrl}/v2/authentication/token/ubiservices`, {
+            method: "POST",
+            headers: {
+                Authorization: `ubi_v1 t=${ticket}`,
+                Accept: "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": this.userAgent,
+            },
+            body: JSON.stringify({ audience: "NadeoLiveServices" }),
+        });
+        if (!nadeoResponse.ok) {
+            throw new Error(`Nadeo bootstrap failed with ${nadeoResponse.status} ${nadeoResponse.statusText}`);
+        }
+        const tokens = await nadeoResponse.json();
+        const accessToken = tokens.accessToken?.trim();
+        const refreshToken = tokens.refreshToken?.trim();
+        if (!accessToken || !refreshToken) {
+            throw new Error("Nadeo bootstrap response did not include both access and refresh tokens");
+        }
+        const payload = decodeJwtPayload(accessToken);
+        if (payload.aud !== "NadeoLiveServices") {
+            throw new Error(`Nadeo bootstrap returned unexpected audience ${payload.aud ?? "(missing)"}`);
+        }
+        if (!payload.exp)
+            throw new Error("Nadeo bootstrap access token did not include an expiration time");
+        return { accessToken, refreshToken };
+    }
+}
