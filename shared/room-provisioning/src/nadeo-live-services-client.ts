@@ -1,3 +1,8 @@
+import {
+  StaticNadeoAccessTokenProvider,
+  type NadeoAccessTokenProvider,
+} from "./nadeo-access-token-provider.js";
+
 export const NADEO_LIVE_SERVICES_BASE_URL = "https://live-services.trackmania.nadeo.live";
 
 export interface NadeoClubSummary {
@@ -25,7 +30,8 @@ export interface NadeoClubActivitiesResponse {
 }
 
 export interface NadeoLiveServicesClientOptions {
-  accessToken: string;
+  accessToken?: string;
+  accessTokenProvider?: NadeoAccessTokenProvider;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   userAgent?: string;
@@ -62,9 +68,19 @@ export class NadeoLiveServicesClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly userAgent: string;
+  private readonly accessTokenProvider: NadeoAccessTokenProvider;
 
   constructor(private readonly options: NadeoLiveServicesClientOptions) {
-    if (!options.accessToken.trim()) throw new Error("A NadeoLiveServices access token is required");
+    const staticToken = options.accessToken?.trim();
+    if (staticToken && options.accessTokenProvider) {
+      throw new Error("Provide either accessToken or accessTokenProvider, not both");
+    }
+    if (!staticToken && !options.accessTokenProvider) {
+      throw new Error("A NadeoLiveServices access token or access token provider is required");
+    }
+
+    this.accessTokenProvider = options.accessTokenProvider
+      ?? new StaticNadeoAccessTokenProvider(staticToken as string);
     this.baseUrl = (options.baseUrl ?? NADEO_LIVE_SERVICES_BASE_URL).replace(/\/$/, "");
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.userAgent = options.userAgent ?? "tm-league-setup/room-provisioning";
@@ -128,10 +144,11 @@ export class NadeoLiveServicesClient {
   }
 
   private async requestJson<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
+    const accessToken = await this.accessTokenProvider.getAccessToken();
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method,
       headers: {
-        Authorization: `nadeo_v1 t=${this.options.accessToken}`,
+        Authorization: `nadeo_v1 t=${accessToken}`,
         Accept: "application/json",
         "Content-Type": "application/json",
         "User-Agent": this.userAgent,
