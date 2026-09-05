@@ -56,6 +56,8 @@ export interface NadeoRoomCreatePayload {
   password: 0 | 1;
 }
 
+export type NadeoRoomEditPayload = NadeoRoomCreatePayload;
+
 export class NadeoLiveServicesClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -89,6 +91,12 @@ export class NadeoLiveServicesClient {
   createClubRoom(clubId: number, payload: NadeoRoomCreatePayload): Promise<NadeoCreatedRoom> {
     this.assertClubId(clubId);
     return this.requestJson(`/api/token/club/${clubId}/room/create`, "POST", payload);
+  }
+
+  editClubRoom(clubId: number, apiRoomId: number, payload: NadeoRoomEditPayload): Promise<unknown> {
+    this.assertClubId(clubId);
+    this.assertRoomId(apiRoomId);
+    return this.requestJson(`/api/token/club/${clubId}/room/${apiRoomId}/edit`, "POST", payload);
   }
 
   getClubRoom<T = unknown>(clubId: number, apiRoomId: number): Promise<T> {
