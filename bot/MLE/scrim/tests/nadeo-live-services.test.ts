@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NadeoLiveServicesClient } from '../src/integrations/nadeo/live-services-client.js';
+import { NadeoLiveServicesClient } from '@tm-league/room-provisioning';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
