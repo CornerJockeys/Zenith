@@ -30,4 +30,5 @@ export interface RoomPlanRepository {
   get(planId: string): Promise<StoredRoomProvisioningPlan | null>;
   claimProvisioning(planId: string, claimedAt: Date): Promise<StoredRoomProvisioningPlan | null>;
   markReady(planId: string, room: ProvisionedRoom, readyAt: Date): Promise<boolean>;
+  markFailed(planId: string, failedAt: Date): Promise<boolean>;
 }
