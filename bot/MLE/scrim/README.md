@@ -47,6 +47,8 @@ The initial schema owns only bot-domain state:
 
 Canonical roster, salary, team, and player-profile data are deliberately **not** owned by this database. Those remain backend/integration concerns and are referenced by stable player IDs.
 
+Queue formation is serialized inside PostgreSQL per league/queue using a transaction-scoped advisory lock. The selected queue rows, scrim session, participants, and queue consumption are therefore committed as one formation operation even if multiple bot processes receive joins at the same time.
+
 ## Discord commands
 
 The first command surface is intentionally small:
@@ -71,6 +73,14 @@ Run the bot locally with:
 npm run dev
 ```
 
+## Check-in expiry
+
+`CHECKIN_TIMEOUT_MINUTES` controls how long a newly formed scrim may remain in `checkin`. The local example defaults to 10 minutes. This is deployment behavior rather than an MLE eligibility/scoring rule and can be changed without editing league configuration.
+
+The bot checks for stale sessions on startup and once per minute. Cancellation is compare-and-set at the database layer, so only one bot process can win an expiry cancellation and publish its audit event.
+
+Cancelled sessions are retained in the database with their checked-in and missing player IDs represented in the `scrim.checkin_expired` outbox event. Players are not silently requeued; a future replacement/no-show workflow can make that policy explicit.
+
 ## Development
 
 ```bash
@@ -79,4 +89,4 @@ npm run build
 npm test
 ```
 
-The current tests cover generated eligibility policy, queue lifecycle behavior, Postgres-backed formation/check-ins, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
+The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
