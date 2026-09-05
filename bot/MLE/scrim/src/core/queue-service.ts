@@ -14,6 +14,7 @@ import {
   type MatchPlanRepository,
   type PlannedScrimMap,
 } from './match-plan.js';
+import type { RoomPlanRepository } from './room-plan-repository.js';
 import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
 
 export type ScrimRoomPlanFactory = (
@@ -27,6 +28,7 @@ export interface QueueServiceDeps {
   matchPlanRepository?: MatchPlanRepository;
   mapHistoryRepository?: MapHistoryRepository;
   roomPlanFactory?: ScrimRoomPlanFactory;
+  roomPlanRepository?: RoomPlanRepository;
   outbox: EventOutbox;
   now?: () => Date;
   newId?: () => string;
@@ -53,6 +55,10 @@ export class QueueService {
   private readonly mapHistoryRepository: MapHistoryRepository;
 
   constructor(private readonly deps: QueueServiceDeps) {
+    if (deps.roomPlanFactory && !deps.roomPlanRepository) {
+      throw new Error('roomPlanRepository is required when roomPlanFactory is configured');
+    }
+
     this.now = deps.now ?? (() => new Date());
     this.newId = deps.newId ?? (() => randomUUID());
     this.random = deps.random ?? Math.random;
@@ -197,6 +203,15 @@ export class QueueService {
         const roomPlan = this.deps.roomPlanFactory?.(activeSession, plannedMaps);
 
         if (roomPlan) {
+          const persisted = await this.deps.roomPlanRepository!.savePlanned(
+            roomPlan,
+            scrimId,
+            checkedInAt,
+          );
+          if (!persisted) {
+            throw new Error(`Room plan ${roomPlan.planId} already exists`);
+          }
+
           await this.deps.outbox.publish({
             id: this.newId(),
             leagueId: updated.leagueId,
