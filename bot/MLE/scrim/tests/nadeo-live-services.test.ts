@@ -28,6 +28,24 @@ describe('NadeoLiveServicesClient', () => {
     );
   });
 
+  it('uses a provider-supplied access token', async () => {
+    const getAccessToken = vi.fn().mockResolvedValue('provider-token');
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => jsonResponse({ id: 42, name: 'MLE' }));
+    const client = new NadeoLiveServicesClient({
+      accessTokenProvider: { getAccessToken },
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    await expect(client.getClub(42)).resolves.toMatchObject({ id: 42, name: 'MLE' });
+    expect(getAccessToken).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://live-services.trackmania.nadeo.live/api/token/club/42',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'nadeo_v1 t=provider-token' }),
+      }),
+    );
+  });
+
   it('reads a club and its activities without write calls', async () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
       const value = String(url);
