@@ -93,6 +93,13 @@ class RoomPlanRepo implements RoomPlanRepository {
     });
     return true;
   }
+
+  async markFailed(planId: string, _failedAt: Date): Promise<boolean> {
+    const stored = this.stored.get(planId);
+    if (!stored || stored.status !== 'provisioning') return false;
+    this.stored.set(planId, { ...stored, status: 'failed' });
+    return true;
+  }
 }
 
 class Outbox implements EventOutbox {
