@@ -1,5 +1,10 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import {
   NadeoLiveServicesClient,
+  NadeoRefreshTokenProvider,
+  StaticNadeoAccessTokenProvider,
+  type NadeoAccessTokenProvider,
   NadeoRoomProvisioner,
   type NadeoRoomCreatePayload,
   type ProvisionedRoom,
@@ -60,12 +65,40 @@ function requireSafeWriteConfirmation(): void {
   }
 }
 
-function requireAccessToken(): string {
-  const token = process.env.NADEO_LIVE_ACCESS_TOKEN?.trim();
-  if (!token) {
-    throw new Error('NADEO_LIVE_ACCESS_TOKEN is required locally for the live lifecycle test');
+async function buildAccessTokenProvider(): Promise<NadeoAccessTokenProvider> {
+  const temporaryAccessToken = process.env.NADEO_LIVE_ACCESS_TOKEN?.trim();
+  if (temporaryAccessToken) {
+    console.warn('[nadeo:test-room] Auth mode: temporary access token (not renewable).');
+    return new StaticNadeoAccessTokenProvider(temporaryAccessToken);
   }
-  return token;
+
+  const configuredPath = process.env.NADEO_REFRESH_TOKEN_FILE?.trim();
+  if (!configuredPath) {
+    throw new Error(
+      'Authentication is required. Set a temporary NADEO_LIVE_ACCESS_TOKEN or point NADEO_REFRESH_TOKEN_FILE at a private refresh-token file outside the repository.',
+    );
+  }
+
+  const tokenFile = path.resolve(configuredPath);
+  const repoRoot = path.resolve(process.cwd(), '../../..');
+  const relativeToRepo = path.relative(repoRoot, tokenFile);
+  if (!path.isAbsolute(configuredPath) || (!relativeToRepo.startsWith('..') && !path.isAbsolute(relativeToRepo))) {
+    throw new Error('NADEO_REFRESH_TOKEN_FILE must be an absolute path outside the tmleaguesetup repository');
+  }
+
+  const readRefreshToken = async (): Promise<string> => {
+    const token = (await fs.readFile(tokenFile, 'utf8')).trim();
+    if (!token) throw new Error(`Nadeo refresh-token file is empty: ${tokenFile}`);
+    return token;
+  };
+
+  const writeRefreshToken = async (refreshToken: string): Promise<void> => {
+    await fs.writeFile(tokenFile, `${refreshToken}\n`, { mode: 0o600 });
+    await fs.chmod(tokenFile, 0o600);
+  };
+
+  console.log(`[nadeo:test-room] Auth mode: renewable refresh token from private file ${tokenFile}.`);
+  return new NadeoRefreshTokenProvider({ readRefreshToken, writeRefreshToken });
 }
 
 function baselineSettings(): Record<string, string | number | boolean> {
@@ -153,9 +186,9 @@ function assertReadback(room: ClubRoomReadback, plan: RoomProvisioningPlan, expe
 
 async function main(): Promise<void> {
   requireSafeWriteConfirmation();
-  const accessToken = requireAccessToken();
+  const accessTokenProvider = await buildAccessTokenProvider();
   const plan = buildPlan();
-  const client = new NadeoLiveServicesClient({ accessToken });
+  const client = new NadeoLiveServicesClient({ accessTokenProvider });
   const provisioner = new NadeoRoomProvisioner({ client });
   let provisioned: ProvisionedRoom | undefined;
   let lifecycleCompleted = false;
