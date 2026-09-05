@@ -47,6 +47,30 @@ The initial schema owns only bot-domain state:
 
 Canonical roster, salary, team, and player-profile data are deliberately **not** owned by this database. Those remain backend/integration concerns and are referenced by stable player IDs.
 
+## Discord commands
+
+The first command surface is intentionally small:
+
+- `/queue join queue:<division|Casual>` — resolves the Discord user through the TM League API and joins the configured queue.
+- `/queue leave queue:<division|Casual>` — leaves that queue.
+- `/checkin` — finds the caller's current scrim and records their check-in without requiring a scrim ID.
+
+Competitive queue joins are checked against the player's current division when the API supplies one. Casual remains available through the configured Casual queue.
+
+Guild commands can be deployed with:
+
+```bash
+npm run commands:deploy
+```
+
+This requires `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, and `DISCORD_GUILD_ID` in the environment or `.env`.
+
+Run the bot locally with:
+
+```bash
+npm run dev
+```
+
 ## Development
 
 ```bash
@@ -55,4 +79,4 @@ npm run build
 npm test
 ```
 
-The first policy test verifies the generated MLE eligibility rule: 3 points per valid scrim, 30 required, or 10 valid scrims from zero.
+The current tests cover generated eligibility policy, queue lifecycle behavior, Postgres-backed formation/check-ins, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
