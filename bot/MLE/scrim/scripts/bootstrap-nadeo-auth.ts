@@ -37,7 +37,11 @@ function requireAbsoluteOutsideRepo(name: string, configuredPath: string): strin
 async function requirePrivateFile(filePath: string): Promise<void> {
   const stat = await fs.stat(filePath);
   if (!stat.isFile()) throw new Error(`Credential path is not a file: ${filePath}`);
-  if ((stat.mode & 0o077) !== 0) {
+
+  // POSIX permission bits are meaningful on Unix-like systems. On Windows,
+  // Node reports compatibility mode bits that do not reflect NTFS ACLs, so a
+  // chmod-600 check can falsely reject a file that lives in the user's profile.
+  if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
     throw new Error(`Credential file permissions are too broad; run chmod 600 ${filePath}`);
   }
 }
@@ -58,9 +62,9 @@ async function writeRefreshToken(filePath: string, refreshToken: string): Promis
   const temporary = `${filePath}.tmp-${process.pid}`;
   try {
     await fs.writeFile(temporary, `${refreshToken}\n`, { mode: 0o600, flag: 'wx' });
-    await fs.chmod(temporary, 0o600);
+    if (process.platform !== 'win32') await fs.chmod(temporary, 0o600);
     await fs.rename(temporary, filePath);
-    await fs.chmod(filePath, 0o600);
+    if (process.platform !== 'win32') await fs.chmod(filePath, 0o600);
   } finally {
     await fs.rm(temporary, { force: true }).catch(() => undefined);
   }
