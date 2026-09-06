@@ -43,6 +43,26 @@ function decodeJwtPayload(token: string): JwtPayload {
   }
 }
 
+function sanitizeFailureBody(text: string, secrets: readonly string[]): string {
+  let sanitized = text.trim();
+  for (const secret of secrets) {
+    if (!secret) continue;
+    sanitized = sanitized.split(secret).join("[redacted]");
+  }
+  sanitized = sanitized.replace(/(?:Basic|ubi_v1|nadeo_v1)\s+[^\s"']+/gi, "[redacted-auth]");
+  return sanitized.slice(0, 500);
+}
+
+async function describeFailure(response: Response, secrets: readonly string[]): Promise<string> {
+  let body = "";
+  try {
+    body = sanitizeFailureBody(await response.text(), secrets);
+  } catch {
+    // Status still provides a safe diagnostic if the body cannot be read.
+  }
+  return body ? `${response.status} ${response.statusText}: ${body}` : `${response.status} ${response.statusText}`;
+}
+
 export class NadeoUbisoftBootstrapper {
   private readonly fetchImpl: typeof fetch;
   private readonly userAgent: string;
@@ -78,9 +98,8 @@ export class NadeoUbisoftBootstrapper {
     });
 
     if (!sessionResponse.ok) {
-      throw new Error(
-        `Ubisoft authentication failed with ${sessionResponse.status} ${sessionResponse.statusText}`,
-      );
+      const detail = await describeFailure(sessionResponse, [username, password, basic]);
+      throw new Error(`Ubisoft authentication failed with ${detail}`);
     }
 
     const session = await sessionResponse.json() as UbisoftSessionResponse;
@@ -99,9 +118,8 @@ export class NadeoUbisoftBootstrapper {
     });
 
     if (!nadeoResponse.ok) {
-      throw new Error(
-        `Nadeo bootstrap failed with ${nadeoResponse.status} ${nadeoResponse.statusText}`,
-      );
+      const detail = await describeFailure(nadeoResponse, [ticket]);
+      throw new Error(`Nadeo bootstrap failed with ${detail}`);
     }
 
     const tokens = await nadeoResponse.json() as NadeoBootstrapResponse;
