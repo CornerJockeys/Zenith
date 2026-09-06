@@ -8,16 +8,18 @@ const policy: LeagueRoomPlanningPolicy = {
   naming: {
     maxLength: 20,
     separator: " ",
+    versusToken: "vs",
     includeDivision: true,
     includeRound: true,
+    allowedRoundKeys: ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "USF", "LSF"],
   },
 };
 
 const regularMatch: LeagueMatchDescriptor = {
-  matchId: "S3-M9-AL-JETS-SAB",
+  matchId: "S3-M8-AL-JETS-SAB",
   leagueId: "MLE",
   stage: "regular",
-  roundKey: "M9",
+  roundKey: "M8",
   divisionKey: "AL",
   homeTeamKey: "JETS",
   awayTeamKey: "SAB",
@@ -25,8 +27,27 @@ const regularMatch: LeagueMatchDescriptor = {
 };
 
 describe("league room planner", () => {
-  it("builds a deterministic short room name", () => {
-    expect(buildLeagueRoomName(regularMatch, policy)).toBe("JETS VS SAB AL M9");
+  it("builds the agreed team-vs-team room name", () => {
+    expect(buildLeagueRoomName(regularMatch, policy)).toBe("JETS vs SAB M8 AL");
+  });
+
+  it("keeps the longest supported playoff shape within Nadeo's 20-character limit", () => {
+    expect(buildLeagueRoomName({
+      ...regularMatch,
+      stage: "playoffs",
+      roundKey: "USF",
+      homeTeamKey: "HIVE",
+      awayTeamKey: "JETS",
+      divisionKey: "ML",
+    }, policy)).toBe("HIVE vs JETS USF ML");
+    expect(buildLeagueRoomName({
+      ...regularMatch,
+      stage: "playoffs",
+      roundKey: "USF",
+      homeTeamKey: "HIVE",
+      awayTeamKey: "JETS",
+      divisionKey: "ML",
+    }, policy).length).toBe(19);
   });
 
   it("produces a reviewable plan without provisioning anything", () => {
@@ -35,8 +56,8 @@ describe("league room planner", () => {
     expect(result.errors).toEqual([]);
     expect(result.plans).toEqual([
       expect.objectContaining({
-        planId: "MLE:S3-M9-AL-JETS-SAB",
-        roomName: "JETS VS SAB AL M9",
+        planId: "MLE:S3-M8-AL-JETS-SAB",
+        roomName: "JETS vs SAB M8 AL",
         status: "planned",
         provider: "nadeo-club",
         clubId: 51617,
@@ -48,9 +69,9 @@ describe("league room planner", () => {
     const result = planLeagueRooms([
       {
         ...regularMatch,
-        matchId: "S3-PO-SF1",
+        matchId: "S3-PO-USF1",
         stage: "playoffs",
-        roundKey: "SF",
+        roundKey: "USF",
         homeTeamKey: "",
         awayTeamKey: "SAB",
       },
@@ -60,23 +81,29 @@ describe("league room planner", () => {
     expect(result.errors[0]).toContain("both teams must be resolved");
   });
 
-  it("fails review when a generated name exceeds league policy", () => {
+  it("rejects team room codes longer than four characters", () => {
     const result = planLeagueRooms([
       {
         ...regularMatch,
         homeTeamKey: "HURRICANES",
-        awayTeamKey: "SPECTRES",
       },
     ], policy);
 
     expect(result.plans).toHaveLength(0);
-    expect(result.errors[0]).toContain("generated room name");
+    expect(result.errors[0]).toContain("at most 4 characters");
+  });
+
+  it("rejects room round labels outside the agreed regular-season and playoff set", () => {
+    const result = planLeagueRooms([{ ...regularMatch, roundKey: "M9" }], policy);
+
+    expect(result.plans).toHaveLength(0);
+    expect(result.errors[0]).toContain("round M9 is not allowed");
   });
 
   it("rejects duplicate match IDs", () => {
     const result = planLeagueRooms([regularMatch, regularMatch], policy);
 
     expect(result.plans).toHaveLength(1);
-    expect(result.errors).toContain("Duplicate matchId: S3-M9-AL-JETS-SAB");
+    expect(result.errors).toContain("Duplicate matchId: S3-M8-AL-JETS-SAB");
   });
 });
