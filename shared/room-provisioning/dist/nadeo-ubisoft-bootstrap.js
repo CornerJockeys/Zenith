@@ -11,6 +11,26 @@ function decodeJwtPayload(token) {
         throw new Error("Could not decode Nadeo bootstrap access token payload");
     }
 }
+function sanitizeFailureBody(text, secrets) {
+    let sanitized = text.trim();
+    for (const secret of secrets) {
+        if (!secret)
+            continue;
+        sanitized = sanitized.split(secret).join("[redacted]");
+    }
+    sanitized = sanitized.replace(/(?:Basic|ubi_v1|nadeo_v1)\s+[^\s"']+/gi, "[redacted-auth]");
+    return sanitized.slice(0, 500);
+}
+async function describeFailure(response, secrets) {
+    let body = "";
+    try {
+        body = sanitizeFailureBody(await response.text(), secrets);
+    }
+    catch {
+        // Status still provides a safe diagnostic if the body cannot be read.
+    }
+    return body ? `${response.status} ${response.statusText}: ${body}` : `${response.status} ${response.statusText}`;
+}
 export class NadeoUbisoftBootstrapper {
     fetchImpl;
     userAgent;
@@ -44,7 +64,8 @@ export class NadeoUbisoftBootstrapper {
             },
         });
         if (!sessionResponse.ok) {
-            throw new Error(`Ubisoft authentication failed with ${sessionResponse.status} ${sessionResponse.statusText}`);
+            const detail = await describeFailure(sessionResponse, [username, password, basic]);
+            throw new Error(`Ubisoft authentication failed with ${detail}`);
         }
         const session = await sessionResponse.json();
         const ticket = session.ticket?.trim();
@@ -61,7 +82,8 @@ export class NadeoUbisoftBootstrapper {
             body: JSON.stringify({ audience: "NadeoLiveServices" }),
         });
         if (!nadeoResponse.ok) {
-            throw new Error(`Nadeo bootstrap failed with ${nadeoResponse.status} ${nadeoResponse.statusText}`);
+            const detail = await describeFailure(nadeoResponse, [ticket]);
+            throw new Error(`Nadeo bootstrap failed with ${detail}`);
         }
         const tokens = await nadeoResponse.json();
         const accessToken = tokens.accessToken?.trim();
