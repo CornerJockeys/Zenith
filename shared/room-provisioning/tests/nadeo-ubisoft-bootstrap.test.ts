@@ -73,19 +73,23 @@ describe("NadeoUbisoftBootstrapper", () => {
     ).rejects.toThrow("unexpected audience NadeoServices");
   });
 
-  it("does not expose credentials when Ubisoft authentication fails", async () => {
-    const fetchImpl = vi.fn(async () => new Response("denied", {
-      status: 401,
-      statusText: "Unauthorized",
-    }));
+  it("reports sanitized Ubisoft failure details without exposing credentials", async () => {
+    const username = "secret@example.com";
+    const password = "super-secret-password";
+    const basic = Buffer.from(`${username}:${password}`, "utf8").toString("base64");
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      errorCode: 42,
+      message: `Challenge for ${username}`,
+      authorization: `Basic ${basic}`,
+    }, 403));
     const bootstrapper = new NadeoUbisoftBootstrapper({ fetchImpl: fetchImpl as typeof fetch });
 
-    const promise = bootstrapper.bootstrap({
-      username: "secret@example.com",
-      password: "super-secret-password",
-    });
-    await expect(promise).rejects.toThrow("Ubisoft authentication failed with 401 Unauthorized");
-    await expect(promise).rejects.not.toThrow("secret@example.com");
-    await expect(promise).rejects.not.toThrow("super-secret-password");
+    const promise = bootstrapper.bootstrap({ username, password });
+    await expect(promise).rejects.toThrow("Ubisoft authentication failed with 403");
+    await expect(promise).rejects.toThrow("errorCode");
+    await expect(promise).rejects.toThrow("[redacted]");
+    await expect(promise).rejects.not.toThrow(username);
+    await expect(promise).rejects.not.toThrow(password);
+    await expect(promise).rejects.not.toThrow(basic);
   });
 });
