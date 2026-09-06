@@ -25,8 +25,10 @@ export interface LeagueMatchDescriptor {
 export interface LeagueRoomNamingPolicy {
   maxLength: number;
   separator: string;
+  versusToken: string;
   includeDivision: boolean;
   includeRound: boolean;
+  allowedRoundKeys?: readonly string[];
 }
 
 export interface LeagueRoomPlanningPolicy {
