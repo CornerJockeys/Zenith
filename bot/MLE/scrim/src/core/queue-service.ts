@@ -1,0 +1,358 @@
+import { randomUUID } from 'node:crypto';
+import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
+import { TM_SCRIM_MAPS } from '../generated/scrim-maps.generated.js';
+import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
+import type { EventOutbox, QueueRepository, ScrimRepository } from './contracts.js';
+import {
+  selectScrimMaps,
+  type MapHistoryRepository,
+  type ScrimMapCandidate,
+} from './map-selection.js';
+import {
+  createSlotOrderAssignments,
+  SLOT_ORDER_POLICY_VERSION,
+  type MatchPlanRepository,
+  type PlannedScrimMap,
+} from './match-plan.js';
+import type { RoomPlanRepository } from './room-plan-repository.js';
+import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
+
+export type ScrimRoomPlanFactory = (
+  session: ScrimSession,
+  maps: readonly PlannedScrimMap[],
+) => RoomProvisioningPlan;
+
+export type ScrimRoomPlanExecutor = (planId: string) => Promise<ProvisionedRoom | null>;
+
+export interface QueueServiceDeps {
+  queueRepository: QueueRepository;
+  scrimRepository: ScrimRepository;
+  matchPlanRepository?: MatchPlanRepository;
+  mapHistoryRepository?: MapHistoryRepository;
+  roomPlanFactory?: ScrimRoomPlanFactory;
+  roomPlanRepository?: RoomPlanRepository;
+  roomPlanExecutor?: ScrimRoomPlanExecutor;
+  outbox: EventOutbox;
+  now?: () => Date;
+  newId?: () => string;
+  random?: () => number;
+}
+
+export interface JoinQueueInput {
+  leagueId: LeagueId;
+  queueKey: string;
+  playerId: PlayerId;
+  discordUserId: string;
+}
+
+export interface QueueJoinResult {
+  entry: QueueEntry;
+  formedScrim: ScrimSession | null;
+}
+
+export class QueueService {
+  private readonly now: () => Date;
+  private readonly newId: () => string;
+  private readonly random: () => number;
+  private readonly matchPlanRepository: MatchPlanRepository;
+  private readonly mapHistoryRepository: MapHistoryRepository;
+
+  constructor(private readonly deps: QueueServiceDeps) {
+    if (deps.roomPlanFactory && !deps.roomPlanRepository) {
+      throw new Error('roomPlanRepository is required when roomPlanFactory is configured');
+    }
+    if (deps.roomPlanExecutor && !deps.roomPlanFactory) {
+      throw new Error('roomPlanFactory is required when roomPlanExecutor is configured');
+    }
+
+    this.now = deps.now ?? (() => new Date());
+    this.newId = deps.newId ?? (() => randomUUID());
+    this.random = deps.random ?? Math.random;
+    this.matchPlanRepository = deps.matchPlanRepository ?? {
+      activateWithPlan: async (scrimId, _assignments, _maps, _policyVersion, startedAt) => {
+        const current = await deps.scrimRepository.get(scrimId);
+        if (!current || current.status !== 'checkin') return false;
+        await deps.scrimRepository.setStatus(scrimId, 'active', startedAt);
+        return true;
+      },
+      listSideAssignments: async () => [],
+      listPlannedMaps: async () => [],
+    };
+    this.mapHistoryRepository = deps.mapHistoryRepository ?? {
+      getPlayCounts: async () => [],
+    };
+  }
+
+  async join(input: JoinQueueInput): Promise<QueueJoinResult> {
+    const activeBefore = await this.deps.queueRepository.listActive(input.leagueId, input.queueKey);
+    const duplicate = activeBefore.find((entry) => entry.playerId === input.playerId);
+    if (duplicate) {
+      throw new Error(`Player ${input.playerId} is already queued in ${input.queueKey}`);
+    }
+
+    const joinedAt = this.now();
+    const entry: QueueEntry = {
+      id: this.newId(),
+      leagueId: input.leagueId,
+      queueKey: input.queueKey,
+      playerId: input.playerId,
+      discordUserId: input.discordUserId,
+      joinedAt,
+    };
+
+    await this.deps.queueRepository.enqueue(entry);
+    await this.deps.outbox.publish({
+      id: this.newId(),
+      leagueId: input.leagueId,
+      topic: 'queue.joined',
+      aggregateId: entry.id,
+      payload: {
+        queueKey: input.queueKey,
+        playerId: input.playerId,
+        discordUserId: input.discordUserId,
+      },
+      occurredAt: joinedAt,
+    });
+
+    const formedAt = this.now();
+    const formedScrim = await this.deps.scrimRepository.formFromQueue(
+      input.leagueId,
+      input.queueKey,
+      TM_SCRIM_RULES.queueSize,
+      this.newId(),
+      formedAt,
+    );
+
+    if (formedScrim) {
+      await this.deps.outbox.publish({
+        id: this.newId(),
+        leagueId: input.leagueId,
+        topic: 'scrim.formed',
+        aggregateId: formedScrim.id,
+        payload: {
+          queueKey: input.queueKey,
+          playerIds: formedScrim.participants.map((participant) => participant.playerId),
+        },
+        occurredAt: formedAt,
+      });
+    }
+
+    return { entry, formedScrim };
+  }
+
+  async leave(leagueId: LeagueId, queueKey: string, playerId: PlayerId): Promise<boolean> {
+    const active = await this.deps.queueRepository.listActive(leagueId, queueKey);
+    const entry = active.find((queued) => queued.playerId === playerId);
+    if (!entry) return false;
+
+    const leftAt = this.now();
+    await this.deps.queueRepository.remove(entry.id, leftAt);
+    await this.deps.outbox.publish({
+      id: this.newId(),
+      leagueId,
+      topic: 'queue.left',
+      aggregateId: entry.id,
+      payload: { queueKey, playerId },
+      occurredAt: leftAt,
+    });
+    return true;
+  }
+
+  async checkInCurrent(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession> {
+    const scrim = await this.deps.scrimRepository.findCurrentByPlayer(leagueId, playerId);
+    if (!scrim) {
+      throw new Error(`Player ${playerId} does not have a current scrim`);
+    }
+    return this.checkIn(scrim.id, playerId);
+  }
+
+  async checkIn(scrimId: string, playerId: PlayerId): Promise<ScrimSession> {
+    const scrim = await this.deps.scrimRepository.get(scrimId);
+    if (!scrim) throw new Error(`Scrim ${scrimId} was not found`);
+    if (scrim.status !== 'checkin') {
+      throw new Error(`Scrim ${scrimId} is not accepting check-ins`);
+    }
+    const existingParticipant = scrim.participants.find((participant) => participant.playerId === playerId);
+    if (!existingParticipant) {
+      throw new Error(`Player ${playerId} is not a participant in scrim ${scrimId}`);
+    }
+    if (existingParticipant.checkedInAt) return scrim;
+
+    const checkedInAt = this.now();
+    await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt);
+
+    const updated = await this.deps.scrimRepository.get(scrimId);
+    if (!updated) throw new Error(`Scrim ${scrimId} disappeared after check-in`);
+
+    await this.deps.outbox.publish({
+      id: this.newId(),
+      leagueId: updated.leagueId,
+      topic: 'scrim.checked_in',
+      aggregateId: scrimId,
+      payload: { playerId },
+      occurredAt: checkedInAt,
+    });
+
+    if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
+      const assignments = createSlotOrderAssignments(updated);
+      const plannedMaps = await this.selectMaps(updated, checkedInAt);
+      const activated = await this.matchPlanRepository.activateWithPlan(
+        scrimId,
+        assignments,
+        plannedMaps,
+        SLOT_ORDER_POLICY_VERSION,
+        checkedInAt,
+      );
+
+      if (activated) {
+        const activeSession: ScrimSession = { ...updated, status: 'active', startedAt: checkedInAt };
+        const roomPlan = this.deps.roomPlanFactory?.(activeSession, plannedMaps);
+
+        if (roomPlan) {
+          const persisted = await this.deps.roomPlanRepository!.savePlanned(
+            roomPlan,
+            scrimId,
+            checkedInAt,
+          );
+          if (!persisted) {
+            throw new Error(`Room plan ${roomPlan.planId} already exists`);
+          }
+
+          await this.deps.outbox.publish({
+            id: this.newId(),
+            leagueId: updated.leagueId,
+            topic: 'scrim.room_planned',
+            aggregateId: scrimId,
+            payload: roomPlan,
+            occurredAt: checkedInAt,
+          });
+
+          if (this.deps.roomPlanExecutor) {
+            try {
+              const provisioned = await this.deps.roomPlanExecutor(roomPlan.planId);
+              if (provisioned) {
+                await this.deps.outbox.publish({
+                  id: this.newId(),
+                  leagueId: updated.leagueId,
+                  topic: 'scrim.room_ready',
+                  aggregateId: scrimId,
+                  payload: {
+                    roomPlanId: roomPlan.planId,
+                    provider: provisioned.provider,
+                    apiRoomId: provisioned.apiRoomId,
+                    internalRoomId: provisioned.internalRoomId ?? null,
+                    joinLink: provisioned.joinLink ?? null,
+                  },
+                  occurredAt: this.now(),
+                });
+              }
+            } catch (error) {
+              await this.deps.outbox.publish({
+                id: this.newId(),
+                leagueId: updated.leagueId,
+                topic: 'scrim.room_failed',
+                aggregateId: scrimId,
+                payload: {
+                  roomPlanId: roomPlan.planId,
+                  message: error instanceof Error ? error.message : String(error),
+                },
+                occurredAt: this.now(),
+              });
+            }
+          }
+        }
+
+        await this.deps.outbox.publish({
+          id: this.newId(),
+          leagueId: updated.leagueId,
+          topic: 'scrim.started',
+          aggregateId: scrimId,
+          payload: {
+            playerIds: updated.participants.map((participant) => participant.playerId),
+            sideAssignments: assignments,
+            sideAssignmentPolicy: SLOT_ORDER_POLICY_VERSION,
+            maps: plannedMaps,
+            roomPlanId: roomPlan?.planId ?? null,
+          },
+          occurredAt: checkedInAt,
+        });
+        return activeSession;
+      }
+
+      const current = await this.deps.scrimRepository.get(scrimId);
+      return current ?? updated;
+    }
+
+    return updated;
+  }
+
+  private async selectMaps(session: ScrimSession, selectedAt: Date): Promise<PlannedScrimMap[]> {
+    const queueVariants = TM_SCRIM_MAPS.queueVariants as Record<string, string>;
+    const variantKey = queueVariants[session.queueKey];
+    if (!variantKey) throw new Error(`No map variant configured for queue ${session.queueKey}`);
+
+    const activeMaps: ScrimMapCandidate[] = TM_SCRIM_MAPS.maps
+      .filter((map) => map.active)
+      .map((map) => {
+        const variants = map.variants as Record<string, { uid: string; name: string }>;
+        const variant = variants[variantKey];
+        if (!variant) throw new Error(`Map ${map.key} has no ${variantKey} variant`);
+        return { key: map.key, uid: variant.uid, name: variant.name };
+      });
+
+    const historySince = new Date(
+      selectedAt.getTime() - TM_SCRIM_MAPS.policy.historyDays * 24 * 60 * 60 * 1000,
+    );
+    const playerIds = session.participants.map((participant) => participant.playerId);
+    const history = await this.mapHistoryRepository.getPlayCounts(
+      session.leagueId,
+      playerIds,
+      activeMaps.map((map) => map.key),
+      historySince,
+    );
+
+    return selectScrimMaps(
+      activeMaps,
+      history,
+      TM_SCRIM_RULES.mapsPerScrim,
+      TM_SCRIM_MAPS.policy,
+      this.random,
+    ).map((map, index) => ({ ...map, order: index + 1 }));
+  }
+
+  async cancelExpiredCheckins(leagueId: LeagueId, timeoutMs: number): Promise<ScrimSession[]> {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error('Check-in timeout must be a positive duration');
+    }
+
+    const cancelledAt = this.now();
+    const cutoff = new Date(cancelledAt.getTime() - timeoutMs);
+    const expired = await this.deps.scrimRepository.listCheckinBefore(leagueId, cutoff);
+    const cancelled: ScrimSession[] = [];
+
+    for (const scrim of expired) {
+      const wonCancellation = await this.deps.scrimRepository.cancelCheckin(scrim.id, cancelledAt);
+      if (!wonCancellation) continue;
+
+      const checkedInPlayerIds = scrim.participants
+        .filter((participant) => participant.checkedInAt !== null)
+        .map((participant) => participant.playerId);
+      const missingPlayerIds = scrim.participants
+        .filter((participant) => participant.checkedInAt === null)
+        .map((participant) => participant.playerId);
+
+      await this.deps.outbox.publish({
+        id: this.newId(),
+        leagueId,
+        topic: 'scrim.checkin_expired',
+        aggregateId: scrim.id,
+        payload: { checkedInPlayerIds, missingPlayerIds },
+        occurredAt: cancelledAt,
+      });
+
+      cancelled.push({ ...scrim, status: 'cancelled', completedAt: cancelledAt });
+    }
+
+    return cancelled;
+  }
+}

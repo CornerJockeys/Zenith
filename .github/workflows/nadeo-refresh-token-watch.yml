@@ -1,12 +1,6 @@
 name: Nadeo Refresh Token Watch
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/nadeo-refresh-token-watch.yml"
-      - "tools/nadeo-auth/rotate-refresh-token.mjs"
   schedule:
     # Rotate four times per day. This is intentionally far inside the reported
     # refresh-token lifetime so the test proves that a rotated player session can

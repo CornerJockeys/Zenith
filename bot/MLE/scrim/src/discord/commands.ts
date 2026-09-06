@@ -1,0 +1,52 @@
+import { SlashCommandBuilder } from 'discord.js';
+import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
+import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
+
+function queueChoices(): Array<{ name: string; value: string }> {
+  const divisionChoices: Array<{ name: string; value: string }> = TM_SCRIM_RULES.queueDivisionOrder.map((key) => ({
+    name: TM_LEAGUE_CONFIG.divisions.divisions[key]?.name ?? key,
+    value: key,
+  }));
+
+  if (TM_SCRIM_RULES.casualQueue.enabled) {
+    divisionChoices.push({
+      name: TM_SCRIM_RULES.casualQueue.label,
+      value: TM_SCRIM_RULES.casualQueue.key,
+    });
+  }
+
+  return divisionChoices;
+}
+
+export const commandDefinitions = [
+  new SlashCommandBuilder()
+    .setName('queue')
+    .setDescription('Join or leave a scrim queue')
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('join')
+        .setDescription('Join a scrim queue')
+        .addStringOption((option) =>
+          option
+            .setName('queue')
+            .setDescription('Queue to join')
+            .setRequired(true)
+            .addChoices(...queueChoices()),
+        ),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('leave')
+        .setDescription('Leave a scrim queue')
+        .addStringOption((option) =>
+          option
+            .setName('queue')
+            .setDescription('Queue to leave')
+            .setRequired(true)
+            .addChoices(...queueChoices()),
+        ),
+    ),
+  new SlashCommandBuilder()
+    .setName('checkin')
+    .setDescription('Check in to your current scrim'),
+].map((command) => command.toJSON());

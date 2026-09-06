@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from "vitest";
+import { NadeoRoomProvisioner } from "../src/nadeo-room-provisioner.js";
+import type { RoomProvisioningPlan } from "../src/contracts.js";
+
+const plan: RoomProvisioningPlan = {
+  planId: "MLE:test",
+  leagueId: "MLE",
+  purpose: "league-match",
+  clubId: 144574,
+  roomName: "TMLS API TEST",
+  maps: [
+    { key: "A", uid: "uid-a" },
+    { key: "B", uid: "uid-b" },
+    { key: "C", uid: "uid-c" },
+  ],
+  settings: { S_UseTieBreak: false, S_WarmUpNb: 1 },
+  region: "ca-central",
+  maxPlayers: 16,
+  script: "TrackMania/TM_Rounds_Online.Script.txt",
+  scalable: false,
+  password: true,
+};
+
+function client() {
+  return {
+    createClubRoom: vi.fn().mockResolvedValue({
+      id: 1163159,
+      activityId: 1163159,
+      roomId: 466491,
+      name: "TMLS API TEST",
+      nadeo: true,
+    }),
+    getClubRoom: vi.fn().mockResolvedValue({ id: 1163159 }),
+    joinClubRoom: vi
+      .fn()
+      .mockResolvedValueOnce({ joinLink: "", starting: true })
+      .mockResolvedValueOnce({ joinLink: "join://room", starting: false }),
+    getRoomPassword: vi.fn().mockResolvedValue("secret"),
+    deactivateClubRoom: vi.fn().mockResolvedValue({ active: false }),
+  };
+}
+
+describe("NadeoRoomProvisioner", () => {
+  it("uses the activity ID as the API-facing room ID and preserves the internal room ID", async () => {
+    const fake = client();
+    const provisioner = new NadeoRoomProvisioner({
+      client: fake as never,
+      joinPollIntervalMs: 0,
+      sleep: async () => undefined,
+    });
+
+    const room = await provisioner.provision(plan);
+
+    expect(room).toEqual({
+      provider: "nadeo-club",
+      clubId: 144574,
+      apiRoomId: "1163159",
+      internalRoomId: "466491",
+      name: "TMLS API TEST",
+      joinLink: "join://room",
+      password: "secret",
+      source: "automatic",
+    });
+    expect(fake.getClubRoom).toHaveBeenCalledWith(144574, 1163159);
+    expect(fake.joinClubRoom).toHaveBeenCalledTimes(2);
+  });
+
+  it("deactivates using persisted club and API room IDs", async () => {
+    const fake = client();
+    const provisioner = new NadeoRoomProvisioner({ client: fake as never });
+
+    await provisioner.deactivate({
+      provider: "nadeo-club",
+      clubId: 144574,
+      apiRoomId: "1163159",
+      internalRoomId: "466491",
+      name: "TMLS API TEST",
+      source: "automatic",
+    });
+
+    expect(fake.deactivateClubRoom).toHaveBeenCalledWith(144574, 1163159);
+  });
+
+  it("rejects names longer than the Nadeo cap before making an API call", async () => {
+    const fake = client();
+    const provisioner = new NadeoRoomProvisioner({ client: fake as never });
+
+    await expect(
+      provisioner.provision({ ...plan, roomName: "123456789012345678901" }),
+    ).rejects.toThrow("20-character limit");
+    expect(fake.createClubRoom).not.toHaveBeenCalled();
+  });
+
+  it("allows provisioner policy to differ by purpose without changing provider behavior", async () => {
+    const fake = client();
+    const provisioner = new NadeoRoomProvisioner({
+      client: fake as never,
+      joinPollIntervalMs: 0,
+      sleep: async () => undefined,
+    });
+
+    const scrimRoom = await provisioner.provision({ ...plan, purpose: "scrim", planId: "MLE:scrim:test" });
+    expect(scrimRoom.provider).toBe("nadeo-club");
+    expect(fake.createClubRoom).toHaveBeenCalledTimes(1);
+  });
+});

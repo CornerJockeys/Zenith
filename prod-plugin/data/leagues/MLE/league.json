@@ -34,6 +34,10 @@
       "enabled": true,
       "key": "Casual",
       "label": "Casual"
+    },
+    "eligibility": {
+      "pointsPerValidScrim": 3,
+      "requiredPoints": 30
     }
   },
   "integration": {

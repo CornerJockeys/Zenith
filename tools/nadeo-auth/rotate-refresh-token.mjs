@@ -49,6 +49,8 @@ async function main() {
   const authBaseUrl = (process.env.NADEO_CORE_AUTH_BASE_URL?.trim() || CORE_AUTH_BASE_URL).replace(/\/$/, "");
   const userAgent = process.env.NADEO_AUTH_USER_AGENT?.trim() || "tm-league-setup/nadeo-refresh-watch";
 
+  // Defense in depth. GitHub already masks repository secrets, but explicitly mask
+  // every token value this process handles before any further logging.
   console.log(`::add-mask::${refreshToken}`);
 
   const currentPayload = logTokenMetadata("Current refresh token", refreshToken);
@@ -81,8 +83,12 @@ async function main() {
   const accessToken = result.accessToken?.trim();
   const nextRefreshToken = result.refreshToken?.trim();
 
-  if (!accessToken) throw new Error("Nadeo token refresh response did not include an accessToken");
-  if (!nextRefreshToken) throw new Error("Nadeo token refresh response did not include a refreshToken");
+  if (!accessToken) {
+    throw new Error("Nadeo token refresh response did not include an accessToken");
+  }
+  if (!nextRefreshToken) {
+    throw new Error("Nadeo token refresh response did not include a refreshToken");
+  }
 
   console.log(`::add-mask::${accessToken}`);
   console.log(`::add-mask::${nextRefreshToken}`);
@@ -96,6 +102,11 @@ async function main() {
   if (nextRefreshPayload?.exp && nextRefreshPayload.exp * 1000 <= Date.now()) {
     throw new Error("Nadeo returned an already-expired refresh token");
   }
+
+  // The existing room-provisioning code expects the renewable player token chain
+  // used for NadeoLiveServices. Fail closed if a JWT explicitly reports a different
+  // access-token audience. If the token format ever becomes opaque, expiry/audience
+  // logging gracefully becomes "unknown" instead of exposing token contents.
   if (accessPayload?.aud && accessPayload.aud !== "NadeoLiveServices") {
     throw new Error(`Unexpected refreshed access-token audience: ${accessPayload.aud}`);
   }

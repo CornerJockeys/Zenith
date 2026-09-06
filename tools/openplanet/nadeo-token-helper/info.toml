@@ -1,0 +1,9 @@
+[meta]
+name = "MLE Club Room Probe"
+author = "Corners"
+category = "Developer"
+version = "0.2.0"
+
+[script]
+dependencies = [ "NadeoServices" ]
+timeout = 0

@@ -1,0 +1,78 @@
+name: Nadeo Room Lifecycle Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Share the same lock as the refresh-token watchdog so two jobs never rotate the
+# same player refresh token at the same time.
+concurrency:
+  group: nadeo-refresh-token-watch
+  cancel-in-progress: false
+
+jobs:
+  lifecycle:
+    name: Test Nadeo room lifecycle on Club 144574
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NADEO_TEST_WRITE_CONFIRM: "144574"
+      NADEO_REFRESH_TOKEN_FILE: /tmp/tmleague-nadeo-refresh-token
+
+    steps:
+      - name: Check required secrets
+        env:
+          REFRESH_TOKEN: ${{ secrets.NADEO_REFRESH_TOKEN }}
+          ROTATOR_TOKEN: ${{ secrets.NADEO_SECRET_ROTATOR_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${REFRESH_TOKEN:-}" ]]; then
+            echo "::error::Missing repository secret NADEO_REFRESH_TOKEN"
+            exit 1
+          fi
+          if [[ -z "${ROTATOR_TOKEN:-}" ]]; then
+            echo "::error::Missing repository secret NADEO_SECRET_ROTATOR_TOKEN"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$REFRESH_TOKEN" > "$NADEO_REFRESH_TOKEN_FILE"
+          chmod 600 "$NADEO_REFRESH_TOKEN_FILE"
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install scrim bot dependencies
+        working-directory: bot/MLE/scrim
+        run: npm ci
+
+      - name: Run safe Club room lifecycle
+        working-directory: bot/MLE/scrim
+        run: npm run nadeo:test-room
+
+      - name: Persist rotated refresh token
+        env:
+          GH_TOKEN: ${{ secrets.NADEO_SECRET_ROTATOR_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s "$NADEO_REFRESH_TOKEN_FILE" ]]; then
+            echo "::error::Lifecycle test did not leave a rotated refresh token"
+            exit 1
+          fi
+          gh secret set NADEO_REFRESH_TOKEN \
+            --repo "$GITHUB_REPOSITORY" \
+            < "$NADEO_REFRESH_TOKEN_FILE"
+          echo "Rotated refresh token persisted after successful lifecycle test."
+
+      - name: Remove refresh-token file
+        if: always()
+        shell: bash
+        run: rm -f "$NADEO_REFRESH_TOKEN_FILE"

@@ -15,14 +15,16 @@ Generic application code should depend on that data through configuration, adapt
 - `ops-plugin/` — player-facing Openplanet plugin and league runtime/leaderboard features.
 - `prod-plugin/` — production, broadcast, recorder, operator, and access-gated tooling.
 - `com-plugin/` — Community plugin workspace for identity, career, prestige, and social features.
-- `bot/scrims/` — player-facing Discord scrim queue and eligibility workflows.
-- `bot/ops/` — staff/operations Discord bot workspace.
+- `bot/<LEAGUE_ID>/scrim/` — league-scoped Discord scrim queue and eligibility bot workspace.
+- `bot/<LEAGUE_ID>/ops/` — league-scoped staff/operations Discord bot workspace.
 - `backend/` — API and backend data/runtime services.
 - `obs-overlay/` — browser-source broadcast presentation layer.
 - `shared/` — reusable contracts and presentation assets shared across consumers.
 - `config/leagues/` — canonical league-specific static configuration.
 - `scripts/` — synchronization and development tooling.
-- `reference/` — retained upstream/reference material; not the source of product identity.
+- `reference/` — retained upstream/reference material; not active production source.
+
+The current MLE bot workspaces live under `bot/MLE/`. The former scrim-bot implementation is preserved under `reference/legacy-scrim-bot/` with its upstream provenance and license intact. It is reference material only; the active MLE scrim bot is being rebuilt independently under `bot/MLE/scrim/` from TM League Setup requirements, contracts, tests, and league configuration.
 
 ## League configuration
 
@@ -38,7 +40,7 @@ The current implementation uses:
 config/leagues/MLE/
 ```
 
-Generated/package-specific copies should be produced from canonical league configuration rather than edited independently.
+Generated/package-specific copies should be produced from canonical league configuration rather than edited independently. League-scoped bot artifacts are generated into the matching `bot/<LEAGUE_ID>/...` workspace.
 
 ## Naming boundary
 

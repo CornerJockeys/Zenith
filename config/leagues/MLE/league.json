@@ -7,7 +7,9 @@
   "files": {
     "teams": "teams.json",
     "divisions": "divisions.json",
-    "branding": "branding.json"
+    "branding": "branding.json",
+    "matchRooms": "match-rooms.json",
+    "scrimRoom": "scrim-room.json"
   },
   "presentation": {
     "defaultRankingRows": 6,
@@ -34,6 +36,10 @@
       "enabled": true,
       "key": "Casual",
       "label": "Casual"
+    },
+    "eligibility": {
+      "pointsPerValidScrim": 3,
+      "requiredPoints": 30
     }
   },
   "integration": {
