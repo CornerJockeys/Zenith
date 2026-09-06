@@ -6,8 +6,21 @@
   "naming": {
     "maxLength": 20,
     "separator": " ",
+    "versusToken": "vs",
     "includeDivision": true,
-    "includeRound": true
+    "includeRound": true,
+    "allowedRoundKeys": [
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6",
+      "M7",
+      "M8",
+      "USF",
+      "LSF"
+    ]
   },
   "workflow": {
     "requirePlan": true,
