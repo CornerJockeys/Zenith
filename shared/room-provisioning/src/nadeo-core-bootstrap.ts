@@ -1,4 +1,4 @@
-export const NADEO_CORE_AUTH_BASE_URL = "https://prod.trackmania.core.nadeo.online";
+export const NADEO_CORE_BOOTSTRAP_BASE_URL = "https://prod.trackmania.core.nadeo.online";
 
 export interface NadeoCoreBootstrapOptions {
   fetchImpl?: typeof fetch;
@@ -50,7 +50,7 @@ export class NadeoCoreBootstrapper {
 
   constructor(private readonly options: NadeoCoreBootstrapOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.authBaseUrl = (options.authBaseUrl ?? NADEO_CORE_AUTH_BASE_URL).replace(/\/$/, "");
+    this.authBaseUrl = (options.authBaseUrl ?? NADEO_CORE_BOOTSTRAP_BASE_URL).replace(/\/$/, "");
     this.userAgent = options.userAgent ?? "tm-league-setup/nadeo-core-bootstrap";
   }
 
