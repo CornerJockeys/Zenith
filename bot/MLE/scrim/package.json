@@ -10,6 +10,7 @@
     "start": "node dist/src/index.js",
     "commands:deploy": "tsx scripts/deploy-commands.ts",
     "nadeo:probe": "tsx scripts/probe-nadeo-club.ts",
+    "nadeo:bootstrap-core": "tsx scripts/bootstrap-nadeo-core.ts",
     "nadeo:bootstrap-auth": "tsx scripts/bootstrap-nadeo-auth.ts",
     "nadeo:test-room": "tsx scripts/test-nadeo-room-lifecycle.ts",
     "db:up": "docker compose up -d --wait postgres",
