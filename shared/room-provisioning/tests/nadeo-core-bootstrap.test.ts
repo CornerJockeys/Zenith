@@ -15,9 +15,10 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("NadeoCoreBootstrapper", () => {
-  it("refreshes NadeoCore and derives a NadeoLiveServices token pair", async () => {
+  it("refreshes NadeoCore, persists rotation, and derives a NadeoLiveServices token pair", async () => {
     const coreAccessToken = jwt({ aud: "NadeoServices", exp: 1_900_000_000 });
     const liveAccessToken = jwt({ aud: "NadeoLiveServices", exp: 1_900_000_000 });
+    const writeCoreRefreshToken = vi.fn(async () => undefined);
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({
@@ -32,6 +33,7 @@ describe("NadeoCoreBootstrapper", () => {
     const bootstrapper = new NadeoCoreBootstrapper({
       fetchImpl: fetchImpl as typeof fetch,
       userAgent: "tm-league-setup/test",
+      writeCoreRefreshToken,
     });
 
     await expect(bootstrapper.bootstrapFromRefreshToken("core-seed")).resolves.toEqual({
@@ -41,6 +43,7 @@ describe("NadeoCoreBootstrapper", () => {
       liveRefreshToken: "live-refresh",
     });
 
+    expect(writeCoreRefreshToken).toHaveBeenCalledWith("rotated-core-refresh");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(fetchImpl.mock.calls[0][0]).toBe(
       "https://prod.trackmania.core.nadeo.online/v2/authentication/token/refresh",
