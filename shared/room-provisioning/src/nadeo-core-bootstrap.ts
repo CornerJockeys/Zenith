@@ -4,6 +4,7 @@ export interface NadeoCoreBootstrapOptions {
   fetchImpl?: typeof fetch;
   authBaseUrl?: string;
   userAgent?: string;
+  writeCoreRefreshToken?: (refreshToken: string) => void | Promise<void>;
 }
 
 export interface NadeoCoreBootstrapResult {
@@ -47,7 +48,7 @@ export class NadeoCoreBootstrapper {
   private readonly authBaseUrl: string;
   private readonly userAgent: string;
 
-  constructor(options: NadeoCoreBootstrapOptions = {}) {
+  constructor(private readonly options: NadeoCoreBootstrapOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.authBaseUrl = (options.authBaseUrl ?? NADEO_CORE_AUTH_BASE_URL).replace(/\/$/, "");
     this.userAgent = options.userAgent ?? "tm-league-setup/nadeo-core-bootstrap";
@@ -78,6 +79,10 @@ export class NadeoCoreBootstrapper {
       throw new Error(`NadeoCore refresh returned unexpected audience ${corePayload.aud ?? "(missing)"}`);
     }
     if (!corePayload.exp) throw new Error("NadeoCore access token did not include an expiration time");
+
+    if (core.refreshToken !== seed && this.options.writeCoreRefreshToken) {
+      await this.options.writeCoreRefreshToken(core.refreshToken);
+    }
 
     const liveResponse = await this.fetchImpl(`${this.authBaseUrl}/v2/authentication/token/nadeoservices`, {
       method: "POST",
