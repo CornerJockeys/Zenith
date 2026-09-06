@@ -15,16 +15,16 @@ export function buildLeagueRoomName(
 ): string {
   const tokens = [
     normalizeToken(match.homeTeamKey),
-    "VS",
+    policy.naming.versusToken,
     normalizeToken(match.awayTeamKey),
   ];
 
-  if (policy.naming.includeDivision && match.divisionKey) {
-    tokens.push(normalizeToken(match.divisionKey));
-  }
-
   if (policy.naming.includeRound) {
     tokens.push(normalizeToken(match.roundKey));
+  }
+
+  if (policy.naming.includeDivision && match.divisionKey) {
+    tokens.push(normalizeToken(match.divisionKey));
   }
 
   return tokens.join(policy.naming.separator);
@@ -54,6 +54,22 @@ export function planLeagueRooms(
 
     if (!match.homeTeamKey || !match.awayTeamKey) {
       errors.push(`${match.matchId}: both teams must be resolved before room planning`);
+      continue;
+    }
+
+    const homeTeam = normalizeToken(match.homeTeamKey);
+    const awayTeam = normalizeToken(match.awayTeamKey);
+    if (homeTeam.length > 4 || awayTeam.length > 4) {
+      errors.push(`${match.matchId}: team room codes must be at most 4 characters`);
+      continue;
+    }
+
+    const roundKey = normalizeToken(match.roundKey);
+    if (
+      policy.naming.allowedRoundKeys
+      && !policy.naming.allowedRoundKeys.map(normalizeToken).includes(roundKey)
+    ) {
+      errors.push(`${match.matchId}: round ${roundKey} is not allowed by room naming policy`);
       continue;
     }
 
