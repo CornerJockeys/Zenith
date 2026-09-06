@@ -28,7 +28,6 @@ jobs:
     timeout-minutes: 5
     env:
       NADEO_REFRESH_TOKEN: ${{ secrets.NADEO_REFRESH_TOKEN }}
-      NADEO_REFRESH_TOKEN_OUT: ${{ runner.temp }}/nadeo-refresh-token.next
 
     steps:
       - name: Check required secrets
@@ -55,11 +54,14 @@ jobs:
           node-version: "22"
 
       - name: Refresh Nadeo player token chain
+        env:
+          NADEO_REFRESH_TOKEN_OUT: ${{ runner.temp }}/nadeo-refresh-token.next
         run: node tools/nadeo-auth/rotate-refresh-token.mjs
 
       - name: Persist rotated refresh token
         env:
           GH_TOKEN: ${{ secrets.NADEO_SECRET_ROTATOR_TOKEN }}
+          NADEO_REFRESH_TOKEN_OUT: ${{ runner.temp }}/nadeo-refresh-token.next
         shell: bash
         run: |
           set -euo pipefail
@@ -76,5 +78,7 @@ jobs:
 
       - name: Remove token handoff file
         if: always()
+        env:
+          NADEO_REFRESH_TOKEN_OUT: ${{ runner.temp }}/nadeo-refresh-token.next
         shell: bash
         run: rm -f "$NADEO_REFRESH_TOKEN_OUT"
