@@ -1,0 +1,80 @@
+name: Nadeo Refresh Token Watch
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/nadeo-refresh-token-watch.yml"
+      - "tools/nadeo-auth/rotate-refresh-token.mjs"
+  schedule:
+    # Rotate four times per day. This is intentionally far inside the reported
+    # refresh-token lifetime so the test proves that a rotated player session can
+    # survive repeated headless renewal rather than waiting until the last moment.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nadeo-refresh-token-watch
+  cancel-in-progress: false
+
+jobs:
+  rotate:
+    name: Rotate player refresh token
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NADEO_REFRESH_TOKEN: ${{ secrets.NADEO_REFRESH_TOKEN }}
+      NADEO_REFRESH_TOKEN_OUT: ${{ runner.temp }}/nadeo-refresh-token.next
+
+    steps:
+      - name: Check required secrets
+        env:
+          ROTATOR_TOKEN: ${{ secrets.NADEO_SECRET_ROTATOR_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${NADEO_REFRESH_TOKEN:-}" ]]; then
+            echo "::error::Missing repository secret NADEO_REFRESH_TOKEN"
+            exit 1
+          fi
+          if [[ -z "${ROTATOR_TOKEN:-}" ]]; then
+            echo "::error::Missing repository secret NADEO_SECRET_ROTATOR_TOKEN"
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Refresh Nadeo player token chain
+        run: node tools/nadeo-auth/rotate-refresh-token.mjs
+
+      - name: Persist rotated refresh token
+        env:
+          GH_TOKEN: ${{ secrets.NADEO_SECRET_ROTATOR_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s "$NADEO_REFRESH_TOKEN_OUT" ]]; then
+            echo "::error::Refresh step did not produce a rotated token handoff file"
+            exit 1
+          fi
+
+          gh secret set NADEO_REFRESH_TOKEN \
+            --repo "$GITHUB_REPOSITORY" \
+            < "$NADEO_REFRESH_TOKEN_OUT"
+
+          echo "Rotated refresh token persisted to repository secret NADEO_REFRESH_TOKEN."
+
+      - name: Remove token handoff file
+        if: always()
+        shell: bash
+        run: rm -f "$NADEO_REFRESH_TOKEN_OUT"
