@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "status": "descriptive",
+  "description": "Initial module boundaries for TM League Setup. This registry documents ownership and dependency direction before distribution tooling begins enforcing profiles.",
+  "modules": {
+    "foundation.league-config": {
+      "class": "foundation",
+      "paths": [
+        "config/leagues/",
+        "scripts/sync-league-config.mjs"
+      ],
+      "dependsOn": []
+    },
+    "backend.api": {
+      "class": "foundation",
+      "paths": [
+        "backend/api/",
+        "backend/data/"
+      ],
+      "dependsOn": [
+        "foundation.league-config"
+      ]
+    },
+    "shared.room-provisioning": {
+      "class": "optional",
+      "paths": [
+        "shared/room-provisioning/"
+      ],
+      "dependsOn": []
+    },
+    "shared.community-card": {
+      "class": "optional",
+      "paths": [
+        "shared/community-card/"
+      ],
+      "dependsOn": [
+        "foundation.league-config"
+      ]
+    },
+    "plugin.ops": {
+      "class": "optional",
+      "paths": [
+        "ops-plugin/"
+      ],
+      "dependsOn": [
+        "foundation.league-config"
+      ]
+    },
+    "plugin.prod": {
+      "class": "optional",
+      "paths": [
+        "prod-plugin/"
+      ],
+      "dependsOn": [
+        "foundation.league-config",
+        "backend.api"
+      ]
+    },
+    "plugin.community": {
+      "class": "optional",
+      "paths": [
+        "com-plugin/"
+      ],
+      "dependsOn": [
+        "foundation.league-config"
+      ]
+    },
+    "overlay.obs": {
+      "class": "optional",
+      "paths": [
+        "obs-overlay/"
+      ],
+      "dependsOn": [
+        "foundation.league-config"
+      ]
+    },
+    "bot.scrim": {
+      "class": "optional",
+      "paths": [
+        "bot/<LEAGUE_ID>/scrim/"
+      ],
+      "dependsOn": [
+        "foundation.league-config",
+        "backend.api",
+        "shared.room-provisioning"
+      ]
+    },
+    "bot.ops": {
+      "class": "optional",
+      "paths": [
+        "bot/<LEAGUE_ID>/ops/"
+      ],
+      "dependsOn": [
+        "foundation.league-config",
+        "shared.room-provisioning"
+      ]
+    },
+    "tools.nadeo": {
+      "class": "development",
+      "paths": [
+        "tools/nadeo-auth/",
+        "tools/openplanet/"
+      ],
+      "dependsOn": [
+        "shared.room-provisioning"
+      ]
+    },
+    "reference.legacy": {
+      "class": "development",
+      "paths": [
+        "reference/"
+      ],
+      "dependsOn": []
+    },
+    "runtime.scrims": {
+      "class": "runtime-data",
+      "paths": [
+        "runtime/scrims/"
+      ],
+      "dependsOn": [
+        "bot.scrim"
+      ]
+    }
+  }
+}
