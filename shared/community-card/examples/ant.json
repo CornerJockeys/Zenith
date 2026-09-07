@@ -1,17 +1,26 @@
 {
-  "schemaVersion": 1,
-  "tmid": "T0001",
+  "schemaVersion": 2,
+  "leagueId": "MLE",
+  "playerId": "d7da5be8-5117-442a-a4fa-bd00f4dc4be9",
   "accountId": "d7da5be8-5117-442a-a4fa-bd00f4dc4be9",
-  "mleName": "Ant",
+  "leagueName": "Ant",
   "tmName": "AntHill12",
   "team": "Jets",
   "division": "AL",
-  "salary": 8.5,
   "status": "Eligible",
-  "scrimPoints": 35,
-  "scrimPointsRequired": 30,
-  "franchiseStaff": "GM",
+  "eligibilityPoints": 35,
+  "eligibilityPointsRequired": 30,
+  "eligibilityLabel": "SCRIM PTS",
   "seasonEntry": "S3",
+  "primaryMetric": {
+    "label": "SALARY",
+    "value": 8.5
+  },
+  "staffBadge": {
+    "value": "GM",
+    "topLabel": "FRANCHISE",
+    "bottomLabel": "STAFF"
+  },
   "teamFrameKey": "jets",
   "teamLogoKey": "jets",
   "divisionStampKey": "al",
