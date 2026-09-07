@@ -17,7 +17,7 @@ on:
       - "prod-plugin/overlay-template/**"
       - "bot/**"
       - "com-plugin/README.md"
-      - "shared/community-card/README.md"
+      - "shared/community-card/**"
       - ".github/workflows/check-generic-internals.yml"
   pull_request:
     paths:
@@ -35,7 +35,7 @@ on:
       - "prod-plugin/overlay-template/**"
       - "bot/**"
       - "com-plugin/README.md"
-      - "shared/community-card/README.md"
+      - "shared/community-card/**"
       - ".github/workflows/check-generic-internals.yml"
 
 jobs:
@@ -168,6 +168,20 @@ jobs:
 
           if grep -n -E 'string mleName|\.mleName\b' prod-plugin/src/Network/ProdApiClient.as; then
             echo "Generic PROD API model still exposes mleName as runtime identity."
+            exit 1
+          fi
+
+      - name: Reject league-specific shared card semantics
+        run: |
+          shared_card_contracts=(
+            shared/community-card/player-card.schema.json
+            shared/community-card/layout-v1.json
+          )
+
+          if grep -n -E '\bmleName\b|franchiseStaff|scrimPoints|mletm\.example|MLE TM Community' \
+            "${shared_card_contracts[@]}"; then
+            echo "Shared eligibility-card contracts contain MLE-specific identity or eligibility semantics."
+            echo "Map league-specific fields through a league adapter instead."
             exit 1
           fi
 
