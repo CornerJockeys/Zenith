@@ -190,8 +190,22 @@ export async function renderEligibilityCardPng(
   const backgroundLayer = sharedBackground
     ? `
       <g clip-path="url(#cardInnerClip)">
-        <image href="${sharedBackground}" x="42" y="42" width="996" height="1266" preserveAspectRatio="xMidYMid slice" opacity="0.44"/>
-        <rect x="42" y="42" width="996" height="1266" fill="url(#backgroundWash)"/>
+        <image
+          href="${sharedBackground}"
+          x="420"
+          y="110"
+          width="620"
+          height="980"
+          preserveAspectRatio="xMidYMid meet"
+          opacity="0.78"
+        />
+        <rect
+          x="42"
+          y="42"
+          width="996"
+          height="1266"
+          fill="url(#backgroundWash)"
+        />
       </g>`
     : '';
 
@@ -204,9 +218,10 @@ export async function renderEligibilityCardPng(
         <stop offset="1" stop-color="#07120f"/>
       </linearGradient>
       <linearGradient id="backgroundWash" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stop-color="#050b13" stop-opacity="0.82"/>
-        <stop offset="0.42" stop-color="#050b13" stop-opacity="0.48"/>
-        <stop offset="1" stop-color="#050b13" stop-opacity="0.18"/>
+        <stop offset="0" stop-color="#050b13" stop-opacity="0.92"/>
+        <stop offset="0.38" stop-color="#050b13" stop-opacity="0.62"/>
+        <stop offset="0.72" stop-color="#050b13" stop-opacity="0.28"/>
+        <stop offset="1" stop-color="#050b13" stop-opacity="0.12"/>
       </linearGradient>
       <linearGradient id="portraitShade" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="#000000" stop-opacity="0.04"/>
