@@ -5,12 +5,14 @@ on:
     paths:
       - "backend/**"
       - "scripts/smoke-backend-api.mjs"
+      - "scripts/test-capability-sessions.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
   pull_request:
     paths:
       - "backend/**"
       - "scripts/smoke-backend-api.mjs"
+      - "scripts/test-capability-sessions.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
 
@@ -38,6 +40,9 @@ jobs:
 
       - name: Check capability session syntax
         run: node --check backend/api/src/capability-sessions.js
+
+      - name: Test capability session hardening
+        run: node scripts/test-capability-sessions.mjs
 
       - name: Dry-run legacy compatibility Worker bundle
         working-directory: backend/api
