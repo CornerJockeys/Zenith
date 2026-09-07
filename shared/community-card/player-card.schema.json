@@ -1,44 +1,57 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://mletm.example/schemas/community-eligibility-card-v1.json",
-  "title": "MLE TM Community Eligibility Card",
+  "$id": "https://tm-league-setup.example/schemas/community-eligibility-card-v2.json",
+  "title": "TM League Community Eligibility Card",
   "type": "object",
   "required": [
     "schemaVersion",
-    "tmid",
-    "mleName",
+    "leagueId",
+    "playerId",
+    "leagueName",
     "tmName",
-    "team",
-    "division",
-    "salary",
     "status",
-    "scrimPoints",
-    "scrimPointsRequired",
-    "seasonEntry",
+    "eligibilityPoints",
+    "eligibilityPointsRequired",
     "teamFrameKey"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
-    "tmid": { "type": "string", "minLength": 1 },
+    "schemaVersion": { "const": 2 },
+    "leagueId": { "type": "string", "minLength": 1 },
+    "playerId": { "type": "string", "minLength": 1 },
     "accountId": { "type": ["string", "null"] },
-    "mleName": { "type": "string", "minLength": 1 },
+    "leagueName": { "type": "string", "minLength": 1 },
     "tmName": { "type": "string", "minLength": 1 },
-    "team": { "type": "string", "minLength": 1 },
-    "division": { "type": "string", "minLength": 1 },
-    "salary": { "type": "number", "minimum": 0 },
+    "team": { "type": ["string", "null"] },
+    "division": { "type": ["string", "null"] },
     "status": { "type": "string", "minLength": 1 },
-    "scrimPoints": { "type": "integer", "minimum": 0, "default": 0 },
-    "scrimPointsRequired": { "type": "integer", "minimum": 1, "default": 30 },
-    "franchiseStaff": {
-      "type": ["string", "null"],
-      "enum": ["GM", "AGM", "CAPT", null]
-    },
-    "seasonEntry": { "type": "string", "minLength": 1 },
+    "eligibilityPoints": { "type": "integer", "minimum": 0, "default": 0 },
+    "eligibilityPointsRequired": { "type": "integer", "minimum": 1 },
+    "eligibilityLabel": { "type": "string", "minLength": 1, "default": "ELIGIBILITY" },
+    "seasonEntry": { "type": ["string", "null"] },
     "teamFrameKey": { "type": "string", "minLength": 1 },
     "teamLogoKey": { "type": ["string", "null"] },
     "divisionStampKey": { "type": ["string", "null"] },
     "seasonStampKey": { "type": ["string", "null"] },
-    "staffStampKey": { "type": ["string", "null"] }
+    "staffStampKey": { "type": ["string", "null"] },
+    "primaryMetric": {
+      "type": ["object", "null"],
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "value": { "type": ["string", "number"] }
+      },
+      "additionalProperties": false
+    },
+    "staffBadge": {
+      "type": ["object", "null"],
+      "required": ["value"],
+      "properties": {
+        "value": { "type": "string", "minLength": 1 },
+        "topLabel": { "type": ["string", "null"] },
+        "bottomLabel": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
   },
   "additionalProperties": true
 }
