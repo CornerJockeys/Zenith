@@ -27,6 +27,7 @@ if (!sampleMapUid || !sampleMap?.mapId) throw new Error('No suitable map exists 
 
 const port = 8791;
 const origin = `http://127.0.0.1:${port}`;
+const detachedProcessGroup = process.platform !== 'win32';
 const child = spawn(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',
   ['--yes', 'wrangler@4.125.0', 'dev', '--local', '--port', String(port)],
@@ -34,6 +35,7 @@ const child = spawn(
     cwd: backendDir,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, CI: '1' },
+    detached: detachedProcessGroup,
   },
 );
 
@@ -76,6 +78,35 @@ async function getJson(pathname, expectedStatus = 200) {
     `${pathname}: expected HTTP ${expectedStatus}, got ${response.status}: ${JSON.stringify(body)}`,
   );
   return body;
+}
+
+function signalWorker(signal) {
+  if (child.exitCode != null || !child.pid) return;
+  try {
+    if (detachedProcessGroup) {
+      process.kill(-child.pid, signal);
+    } else {
+      child.kill(signal);
+    }
+  } catch (error) {
+    if (error?.code !== 'ESRCH') throw error;
+  }
+}
+
+async function stopWorker() {
+  if (child.exitCode != null) return;
+
+  signalWorker('SIGTERM');
+  await Promise.race([
+    new Promise((resolve) => child.once('exit', resolve)),
+    new Promise((resolve) => setTimeout(resolve, 3_000)),
+  ]);
+
+  if (child.exitCode == null) signalWorker('SIGKILL');
+
+  child.stdout.destroy();
+  child.stderr.destroy();
+  child.unref();
 }
 
 try {
@@ -144,12 +175,5 @@ try {
   console.log(`- player: ${samplePlayer.leagueName ?? samplePlayer.mleName} (${samplePlayer.accountId})`);
   console.log(`- map: ${sampleMap.name} (${sampleMapUid})`);
 } finally {
-  if (child.exitCode == null) {
-    child.kill('SIGTERM');
-    await Promise.race([
-      new Promise((resolve) => child.once('exit', resolve)),
-      new Promise((resolve) => setTimeout(resolve, 3_000)),
-    ]);
-    if (child.exitCode == null) child.kill('SIGKILL');
-  }
+  await stopWorker();
 }
