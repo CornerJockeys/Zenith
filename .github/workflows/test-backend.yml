@@ -45,4 +45,5 @@ jobs:
         run: npx wrangler@4.125.0 deploy --dry-run
 
       - name: Run local API contract smoke checks
+        timeout-minutes: 2
         run: node scripts/smoke-backend-api.mjs
