@@ -47,4 +47,18 @@ describe('eligibility card renderer', () => {
 
     expectPng(png);
   });
+
+  it('renders safely with a staff badge', async () => {
+    const png = await renderEligibilityCardPng({
+      ...card,
+      staffBadge: {
+        value: 'AGM',
+        topLabel: 'FRANCHISE',
+        bottomLabel: 'STAFF',
+      },
+      staffStampKey: 'agm',
+    });
+
+    expectPng(png);
+  });
 });
