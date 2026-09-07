@@ -45,7 +45,7 @@ for (const moduleId of profile.modules ?? []) resolveModule(moduleId);
 
 const leagueId = profile.leagueId == null ? null : String(profile.leagueId).trim();
 if (resolved.has('backend.api') && !leagueId) {
-  throw new Error('backend.api packaging currently requires a profile with an explicit leagueId');
+  throw new Error('backend.api packaging requires a profile with an explicit leagueId');
 }
 
 const defaultOut = path.join(repoRoot, 'dist', 'profiles', profileId);
@@ -59,7 +59,7 @@ await fs.mkdir(outputDir, { recursive: true });
 
 async function copyRelative(relativePath) {
   const normalized = relativePath.replaceAll('<LEAGUE_ID>', leagueId ?? '');
-  if (normalized.includes('<LEAGUE_ID>') || (!leagueId && relativePath.includes('<LEAGUE_ID>'))) {
+  if (!leagueId && relativePath.includes('<LEAGUE_ID>')) {
     throw new Error(`Module path ${relativePath} requires a leagueId`);
   }
 
@@ -95,9 +95,16 @@ if (leagueId) {
 }
 
 if (resolved.has('backend.api')) {
+  const sourceLeagueData = path.join(repoRoot, 'backend', 'data', 'leagues', leagueId);
+  try {
+    await fs.access(sourceLeagueData);
+  } catch {
+    throw new Error(`backend.api selected but no backend snapshots exist for league ${leagueId}`);
+  }
+
   await fs.mkdir(path.join(outputDir, 'backend', 'data', 'leagues'), { recursive: true });
   await fs.cp(
-    path.join(repoRoot, 'backend', 'data', 'leagues', leagueId),
+    sourceLeagueData,
     path.join(outputDir, 'backend', 'data', 'leagues', leagueId),
     { recursive: true },
   );
@@ -105,6 +112,9 @@ if (resolved.has('backend.api')) {
     path.join(outputDir, 'backend', 'data', 'active-league.json'),
     `${JSON.stringify({ schemaVersion: 1, leagueId }, null, 2)}\n`,
   );
+
+  const adapter = `import activeLeague from "../../data/active-league.json";\nimport maps from "../../data/leagues/${leagueId}/maps.json";\nimport players from "../../data/leagues/${leagueId}/players.json";\nimport mapRecords from "../../data/leagues/${leagueId}/map-records.json";\nimport clubTags from "../../data/leagues/${leagueId}/club-tags.json";\nimport prodWhitelist from "../../data/leagues/${leagueId}/prod-whitelist.json";\n\nexport const ACTIVE_LEAGUE_ID = String(activeLeague.leagueId ?? "").trim();\nif (ACTIVE_LEAGUE_ID !== ${JSON.stringify(leagueId)}) {\n  throw new Error(\`Packaged backend expected league ${leagueId}, received \${ACTIVE_LEAGUE_ID || "(missing)"}\`);\n}\n\nexport const mapsSnapshot = maps;\nexport const playersSnapshot = players;\nexport const mapRecordsSnapshot = mapRecords;\nexport const clubTagsSnapshot = clubTags;\nexport const prodWhitelistSnapshot = prodWhitelist;\n`;
+  await fs.writeFile(path.join(outputDir, 'backend', 'api', 'src', 'league-data.js'), adapter);
 }
 
 async function keepOnlyChildren(relativeDir, allowed) {
