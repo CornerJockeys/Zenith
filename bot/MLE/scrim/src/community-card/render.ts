@@ -123,24 +123,57 @@ function stamp(
   stroke: string,
   topLabel?: string | null,
 ): string {
-  const valueSize = fitFontSize(value, 39, 30, 4);
-  const topLabelSize = topLabel ? fitFontSize(topLabel, 12, 10, 9) : 12;
+  const valueSize = fitFontSize(value, 39, 29, 4);
+  const topLabelSize = fitFontSize(topLabel ?? '', 12, 10, 9);
   const bottomLabelSize = fitFontSize(bottomLabel, 15, 11, 9);
 
   return `
     <g transform="translate(${x} 90)">
       <circle cx="67.5" cy="67.5" r="61" fill="#0b1220" stroke="${stroke}" stroke-width="5"/>
-      ${topLabel ? `<text x="67.5" y="31" text-anchor="middle" font-family="Arial, sans-serif" font-size="${topLabelSize}" font-weight="800" letter-spacing="0.4" fill="#d7e0ec">${escapeXml(topLabel)}</text>` : ''}
+      ${topLabel ? `<text x="67.5" y="31" text-anchor="middle" font-family="Arial, sans-serif" font-size="${topLabelSize}" font-weight="800" fill="#d8e1ef">${escapeXml(topLabel)}</text>` : ''}
       <text x="67.5" y="81" text-anchor="middle" font-family="Arial, sans-serif" font-size="${valueSize}" font-weight="900" fill="#ffffff">${escapeXml(value)}</text>
       <text x="67.5" y="111" text-anchor="middle" font-family="Arial, sans-serif" font-size="${bottomLabelSize}" font-weight="800" fill="${stroke}">${escapeXml(bottomLabel)}</text>
     </g>`;
 }
 
-function stampPositions(count: number): number[] {
-  if (count >= 3) return [560, 715, 870];
-  if (count === 2) return [620, 805];
-  if (count === 1) return [715];
-  return [];
+function renderStampRow(data: EligibilityCardData, theme: TeamTheme): string {
+  const stamps: StampSpec[] = [];
+
+  if (data.staffBadge) {
+    stamps.push({
+      value: data.staffBadge.value,
+      bottomLabel: data.staffBadge.bottomLabel || 'STAFF',
+      stroke: theme.accent,
+      topLabel: data.staffBadge.topLabel,
+    });
+  }
+
+  if (data.division) {
+    stamps.push({ value: data.division, bottomLabel: 'DIVISION', stroke: '#158cff' });
+  }
+
+  if (data.seasonEntry) {
+    stamps.push({ value: data.seasonEntry, bottomLabel: 'SEASON', stroke: theme.secondary });
+  }
+
+  const xPositionsByCount: Record<number, number[]> = {
+    1: [792.5],
+    2: [640, 825],
+    3: [560, 715, 870],
+  };
+  const positions = xPositionsByCount[stamps.length] ?? [];
+
+  return stamps
+    .map((spec, index) =>
+      stamp(
+        positions[index] ?? 560 + index * 155,
+        spec.value,
+        spec.bottomLabel,
+        spec.stroke,
+        spec.topLabel,
+      ),
+    )
+    .join('');
 }
 
 function formatMetric(value: string | number): string {
@@ -164,6 +197,7 @@ export async function renderEligibilityCardPng(
   const tableTmNameSize = fitFontSize(data.tmName, 22, 17, 18);
   const tableTeamSize = fitFontSize(data.team || 'FA', 22, 17, 14);
   const tableStatusSize = fitFontSize(data.status, 22, 17, 14);
+  const stampRow = renderStampRow(data, theme);
 
   const primaryMetric = data.primaryMetric
     ? `
@@ -173,33 +207,6 @@ export async function renderEligibilityCardPng(
         <text x="297.5" y="875" text-anchor="middle" font-family="Arial, sans-serif" font-size="62" font-weight="900" fill="#ffffff">${escapeXml(formatMetric(data.primaryMetric.value))}</text>
       </g>`
     : '';
-
-  const stampSpecs: StampSpec[] = [];
-  if (data.staffBadge) {
-    stampSpecs.push({
-      value: data.staffBadge.value,
-      topLabel: data.staffBadge.topLabel,
-      bottomLabel: data.staffBadge.bottomLabel || 'STAFF',
-      stroke: theme.accent,
-    });
-  }
-  if (data.division) {
-    stampSpecs.push({ value: data.division, bottomLabel: 'DIVISION', stroke: '#158cff' });
-  }
-  if (data.seasonEntry) {
-    stampSpecs.push({ value: data.seasonEntry, bottomLabel: 'SEASON', stroke: theme.secondary });
-  }
-
-  const positions = stampPositions(stampSpecs.length);
-  const stamps = stampSpecs
-    .map((spec, index) => stamp(
-      positions[index] ?? 715,
-      spec.value,
-      spec.bottomLabel,
-      spec.stroke,
-      spec.topLabel,
-    ))
-    .join('');
 
   const portrait = avatar
     ? `
@@ -242,7 +249,7 @@ export async function renderEligibilityCardPng(
     <text x="95" y="112" font-family="Arial, sans-serif" font-size="38" font-weight="900" fill="#ffffff">${escapeXml(brand)}</text>
     <text x="95" y="154" font-family="Arial, sans-serif" font-size="27" font-weight="900" fill="${theme.secondary}">COMMUNITY</text>
 
-    ${stamps}
+    ${stampRow}
 
     <rect x="84" y="174" width="432" height="562" rx="29" fill="#07111c" stroke="${theme.accent}" stroke-width="3"/>
     ${portrait}
