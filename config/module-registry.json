@@ -1,21 +1,22 @@
 {
   "schemaVersion": 1,
-  "status": "descriptive",
-  "description": "Initial module boundaries for TM League Setup. This registry documents ownership and dependency direction before distribution tooling begins enforcing profiles.",
+  "status": "enforced",
+  "description": "Module boundaries and dependency direction for TM League Setup profile resolution and packaging.",
   "modules": {
     "foundation.league-config": {
       "class": "foundation",
       "paths": [
-        "config/leagues/",
-        "scripts/sync-league-config.mjs"
+        "config/leagues/README.md",
+        "scripts/sync-league-config.mjs",
+        "scripts/sync-league-config-impl.mjs",
+        "scripts/resolve-module-profile.mjs"
       ],
       "dependsOn": []
     },
     "backend.api": {
-      "class": "foundation",
+      "class": "optional",
       "paths": [
-        "backend/api/",
-        "backend/data/"
+        "backend/api/"
       ],
       "dependsOn": [
         "foundation.league-config"
