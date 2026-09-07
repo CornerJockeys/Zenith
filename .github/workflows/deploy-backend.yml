@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/**"
+      - "scripts/smoke-backend-api.mjs"
       - ".github/workflows/deploy-backend.yml"
 
   workflow_dispatch:
@@ -17,6 +18,24 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Check Worker entry syntax
+        run: node --check backend/api/src/index.js
+
+      - name: Check league data adapter syntax
+        run: node --check backend/api/src/league-data.js
+
+      - name: Check runtime archive syntax
+        run: node --check backend/api/src/runtime-archive.js
+
+      - name: Run local API contract smoke checks
+        timeout-minutes: 2
+        run: node scripts/smoke-backend-api.mjs
 
       - name: Check Cloudflare deployment credentials
         id: cloudflare-auth
@@ -31,11 +50,45 @@ jobs:
             echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets."
           fi
 
-      - name: Set up Node.js
+      - name: Deploy canonical Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler@4.125.0 deploy
+
+      - name: Verify canonical Worker
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        env:
+          EXPECTED_LEAGUE_ID: MLE
+          HEALTH_URL: https://tm-league-api.mschifanoiii.workers.dev/v1/health
+        run: |
+          node --input-type=module <<'NODE'
+          const deadline = Date.now() + 60_000;
+          let lastError = null;
+          while (Date.now() < deadline) {
+            try {
+              const response = await fetch(process.env.HEALTH_URL, { signal: AbortSignal.timeout(5_000) });
+              const body = await response.json();
+              if (
+                response.ok &&
+                body.status === 'ok' &&
+                body.service === 'tm-league-api' &&
+                body.apiVersion === 'v1' &&
+                body.leagueId === process.env.EXPECTED_LEAGUE_ID
+              ) {
+                console.log(`Verified ${process.env.HEALTH_URL}`);
+                process.exit(0);
+              }
+              lastError = new Error(`HTTP ${response.status}: ${JSON.stringify(body)}`);
+            } catch (error) {
+              lastError = error;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2_000));
+          }
+          throw new Error(`Canonical Worker health verification failed: ${lastError?.message ?? 'unknown error'}`);
+          NODE
 
       - name: Deploy legacy compatibility Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
@@ -45,10 +98,34 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler@4.125.0 deploy --name mle-tm-temp-api
 
-      - name: Deploy generic Worker
+      - name: Verify legacy compatibility Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
-        working-directory: backend/api
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler@4.125.0 deploy
+          EXPECTED_LEAGUE_ID: MLE
+          HEALTH_URL: https://mle-tm-temp-api.mschifanoiii.workers.dev/v1/health
+        run: |
+          node --input-type=module <<'NODE'
+          const deadline = Date.now() + 60_000;
+          let lastError = null;
+          while (Date.now() < deadline) {
+            try {
+              const response = await fetch(process.env.HEALTH_URL, { signal: AbortSignal.timeout(5_000) });
+              const body = await response.json();
+              if (
+                response.ok &&
+                body.status === 'ok' &&
+                body.service === 'tm-league-api' &&
+                body.apiVersion === 'v1' &&
+                body.leagueId === process.env.EXPECTED_LEAGUE_ID
+              ) {
+                console.log(`Verified ${process.env.HEALTH_URL}`);
+                process.exit(0);
+              }
+              lastError = new Error(`HTTP ${response.status}: ${JSON.stringify(body)}`);
+            } catch (error) {
+              lastError = error;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2_000));
+          }
+          throw new Error(`Legacy Worker health verification failed: ${lastError?.message ?? 'unknown error'}`);
+          NODE
