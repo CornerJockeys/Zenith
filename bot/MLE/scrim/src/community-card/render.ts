@@ -20,6 +20,12 @@ function escapeXml(value: unknown): string {
     .replaceAll("'", '&apos;');
 }
 
+function fitFontSize(value: unknown, maxSize: number, minSize: number, softLimit: number): number {
+  const length = Array.from(String(value ?? '')).length;
+  if (length <= softLimit) return maxSize;
+  return Math.max(minSize, Math.floor((maxSize * softLimit) / length));
+}
+
 function resolveTeamTheme(team: string | null): TeamTheme {
   const normalized = team?.trim().toLowerCase() ?? '';
   for (const [teamKey, config] of Object.entries(TM_LEAGUE_CONFIG.teams.teams)) {
@@ -134,12 +140,19 @@ export async function renderEligibilityCardPng(
   ]);
 
   const brand = TM_LEAGUE_CONFIG.branding.fallbackText || TM_LEAGUE_CONFIG.league.name;
+  const playerNameSize = fitFontSize(data.leagueName, 72, 46, 10);
+  const tmNameSize = fitFontSize(data.tmName, 35, 24, 18);
+  const tableLeagueNameSize = fitFontSize(data.leagueName, 22, 17, 15);
+  const tableTmNameSize = fitFontSize(data.tmName, 22, 17, 18);
+  const tableTeamSize = fitFontSize(data.team || 'FA', 22, 17, 14);
+  const tableStatusSize = fitFontSize(data.status, 22, 17, 14);
+
   const primaryMetric = data.primaryMetric
     ? `
       <g>
-        <rect x="95" y="700" width="405" height="245" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
-        <text x="297.5" y="766" text-anchor="middle" font-family="Arial, sans-serif" font-size="27" font-weight="800" fill="#aebbd0">${escapeXml(data.primaryMetric.label)}</text>
-        <text x="297.5" y="865" text-anchor="middle" font-family="Arial, sans-serif" font-size="72" font-weight="900" fill="#ffffff">${escapeXml(formatMetric(data.primaryMetric.value))}</text>
+        <rect x="95" y="745" width="405" height="200" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
+        <text x="297.5" y="798" text-anchor="middle" font-family="Arial, sans-serif" font-size="27" font-weight="800" fill="#aebbd0">${escapeXml(data.primaryMetric.label)}</text>
+        <text x="297.5" y="885" text-anchor="middle" font-family="Arial, sans-serif" font-size="68" font-weight="900" fill="#ffffff">${escapeXml(formatMetric(data.primaryMetric.value))}</text>
       </g>`
     : '';
 
@@ -201,32 +214,32 @@ export async function renderEligibilityCardPng(
     <rect x="84" y="174" width="432" height="562" rx="29" fill="#07111c" stroke="${theme.accent}" stroke-width="3"/>
     ${portrait}
 
-    <text x="560" y="322" font-family="Arial, sans-serif" font-size="72" font-weight="900" fill="#ffffff">${escapeXml(data.leagueName)}</text>
-    <text x="560" y="383" font-family="Arial, sans-serif" font-size="35" font-weight="800" fill="${theme.secondary}">${escapeXml(data.tmName)}</text>
+    <text x="560" y="322" font-family="Arial, sans-serif" font-size="${playerNameSize}" font-weight="900" fill="#ffffff">${escapeXml(data.leagueName)}</text>
+    <text x="560" y="383" font-family="Arial, sans-serif" font-size="${tmNameSize}" font-weight="800" fill="${theme.secondary}">${escapeXml(data.tmName)}</text>
     <line x1="560" y1="408" x2="950" y2="408" stroke="${theme.accent}" stroke-width="6" stroke-linecap="round"/>
 
     ${primaryMetric}
 
-    <rect x="95" y="955" width="405" height="290" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
-    <g font-family="Arial, sans-serif" font-size="22" font-weight="800">
-      <text x="125" y="998" fill="#aebbd0">${escapeXml(data.leagueId)} NAME</text>
-      <text x="470" y="998" text-anchor="end" fill="#ffffff">${escapeXml(data.leagueName)}</text>
-      <text x="125" y="1060" fill="#aebbd0">TM NAME</text>
-      <text x="470" y="1060" text-anchor="end" fill="#ffffff">${escapeXml(data.tmName)}</text>
-      <text x="125" y="1122" fill="#aebbd0">TEAM</text>
-      <text x="470" y="1122" text-anchor="end" fill="#ffffff">${escapeXml(data.team || 'FA')}</text>
-      <text x="125" y="1184" fill="#aebbd0">STATUS</text>
-      <text x="470" y="1184" text-anchor="end" fill="#ffffff">${escapeXml(data.status)}</text>
+    <rect x="95" y="960" width="405" height="285" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
+    <g font-family="Arial, sans-serif" font-weight="800">
+      <text x="125" y="1003" font-size="22" fill="#aebbd0">${escapeXml(data.leagueId)} NAME</text>
+      <text x="470" y="1003" text-anchor="end" font-size="${tableLeagueNameSize}" fill="#ffffff">${escapeXml(data.leagueName)}</text>
+      <text x="125" y="1065" font-size="22" fill="#aebbd0">TM NAME</text>
+      <text x="470" y="1065" text-anchor="end" font-size="${tableTmNameSize}" fill="#ffffff">${escapeXml(data.tmName)}</text>
+      <text x="125" y="1127" font-size="22" fill="#aebbd0">TEAM</text>
+      <text x="470" y="1127" text-anchor="end" font-size="${tableTeamSize}" fill="#ffffff">${escapeXml(data.team || 'FA')}</text>
+      <text x="125" y="1189" font-size="22" fill="#aebbd0">STATUS</text>
+      <text x="470" y="1189" text-anchor="end" font-size="${tableStatusSize}" fill="#ffffff">${escapeXml(data.status)}</text>
     </g>
 
     <rect x="565" y="625" width="420" height="365" rx="28" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.94"/>
     ${logo}
 
-    <rect x="625" y="1030" width="320" height="150" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
-    <text x="785" y="1085" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" font-weight="800" fill="#aebbd0">${escapeXml(data.eligibilityLabel)}</text>
-    <text x="785" y="1150" text-anchor="middle" font-family="Arial, sans-serif" font-size="55" font-weight="900" fill="#ffffff">${data.eligibilityPoints}/${data.eligibilityPointsRequired}</text>
+    <rect x="625" y="1038" width="320" height="132" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
+    <text x="785" y="1082" text-anchor="middle" font-family="Arial, sans-serif" font-size="23" font-weight="800" fill="#aebbd0">${escapeXml(data.eligibilityLabel)}</text>
+    <text x="785" y="1141" text-anchor="middle" font-family="Arial, sans-serif" font-size="52" font-weight="900" fill="#ffffff">${data.eligibilityPoints}/${data.eligibilityPointsRequired}</text>
 
-    <text x="540" y="1308" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="800" letter-spacing="2" fill="${theme.secondary}">${escapeXml(brand)} ELIGIBILITY CARD</text>
+    <text x="540" y="1284" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="800" letter-spacing="2" fill="${theme.secondary}">${escapeXml(brand)} ELIGIBILITY CARD</text>
   </svg>`;
 
   return sharp(Buffer.from(svg, 'utf8')).png().toBuffer();
