@@ -1,8 +1,11 @@
-import mapsSnapshot from "../../data/maps.json";
-import playersSnapshot from "../../data/players.json";
-import mapRecordsSnapshot from "../../data/map-records.json";
-import clubTagsSnapshot from "../../data/club-tags.json";
-import prodWhitelistSnapshot from "../../data/prod-whitelist.json";
+import {
+  ACTIVE_LEAGUE_ID,
+  mapsSnapshot,
+  playersSnapshot,
+  mapRecordsSnapshot,
+  clubTagsSnapshot,
+  prodWhitelistSnapshot,
+} from "./league-data.js";
 import { handleRuntimeArchivePost } from "./runtime-archive.js";
 
 const SERVICE_NAME = "tm-league-api";
@@ -323,6 +326,7 @@ function handleV1Get(url) {
       status: "ok",
       service: SERVICE_NAME,
       apiVersion: "v1",
+      leagueId: ACTIVE_LEAGUE_ID,
       playerSchemaVersion: playersSnapshot.schemaVersion ?? null,
       playerIdentitySchemaVersion: PLAYER_IDENTITY_SCHEMA_VERSION,
       prodWhitelistSchemaVersion: prodWhitelistSnapshot.schemaVersion ?? null,
