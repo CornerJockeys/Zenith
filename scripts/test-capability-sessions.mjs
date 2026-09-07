@@ -91,7 +91,6 @@ try {
     assert(!line.includes(env.TM_OPS_SESSION_SIGNING_SECRET), 'security event leaked signing secret');
   }
 
-  console.log = originalInfo;
   originalInfo('Capability session hardening checks passed.');
 } finally {
   console.info = originalInfo;
