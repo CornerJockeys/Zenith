@@ -1,6 +1,7 @@
 const SESSION_VERSION = 1;
 const SESSION_PREFIX = "tmcap1";
 const SESSION_TTL_SECONDS = 60 * 60;
+const MAX_AUTH_BODY_BYTES = 16 * 1024;
 
 export const CAPABILITY_SCOPES = new Set([
   "room.read",
@@ -23,14 +24,23 @@ const ACTIVITY_TYPES = new Set([
   "authorized_live_context",
 ]);
 
+function jsonResponse(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 function jsonError(error, status = 500, extra = {}) {
-  return Response.json(
+  return jsonResponse(
     {
       status: "error",
       error,
       ...extra,
     },
-    { status },
+    status,
   );
 }
 
@@ -204,14 +214,49 @@ function publicSession(claims) {
   };
 }
 
+function logSecurityEvent(event, claims, extra = {}) {
+  console.info(
+    "TM League API capability event",
+    JSON.stringify({
+      event,
+      at: new Date().toISOString(),
+      sessionId: claims.sessionId,
+      leagueId: claims.leagueId,
+      actor: {
+        discordUserId: claims.actor.discordUserId,
+        tmAccountId: claims.actor.tmAccountId ?? "",
+      },
+      source: claims.source,
+      scopes: claims.scopes,
+      ...extra,
+    }),
+  );
+}
+
 async function parseJsonBody(request) {
   const contentType = request.headers.get("Content-Type") ?? "";
   if (!contentType.toLowerCase().startsWith("application/json")) {
     return { ok: false, response: jsonError("content_type_must_be_application_json", 415) };
   }
 
+  const contentLength = Number(request.headers.get("Content-Length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AUTH_BODY_BYTES) {
+    return { ok: false, response: jsonError("request_too_large", 413) };
+  }
+
+  let text;
   try {
-    return { ok: true, value: await request.json() };
+    text = await request.text();
+  } catch {
+    return { ok: false, response: jsonError("invalid_json", 400) };
+  }
+
+  if (new TextEncoder().encode(text).byteLength > MAX_AUTH_BODY_BYTES) {
+    return { ok: false, response: jsonError("request_too_large", 413) };
+  }
+
+  try {
+    return { ok: true, value: JSON.parse(text) };
   } catch {
     return { ok: false, response: jsonError("invalid_json", 400) };
   }
@@ -264,7 +309,9 @@ async function handleIssueSession(request, env, leagueId) {
   const capability = await mintCapability(claims, env);
   if (!capability) return jsonError("capability_sessions_not_configured", 503);
 
-  return Response.json({
+  logSecurityEvent("session.issued", claims);
+
+  return jsonResponse({
     status: "ok",
     capability,
     session: publicSession(claims),
@@ -281,7 +328,7 @@ async function handleGetSession(request, env, leagueId) {
     return jsonError("capability_wrong_league", 403);
   }
 
-  return Response.json({ status: "ok", session: publicSession(verification.claims) });
+  return jsonResponse({ status: "ok", session: publicSession(verification.claims) });
 }
 
 async function handleSessionActivity(request, env, leagueId) {
@@ -310,7 +357,9 @@ async function handleSessionActivity(request, env, leagueId) {
   };
   const capability = await mintCapability(refreshedClaims, env);
 
-  return Response.json({
+  logSecurityEvent("session.renewed", refreshedClaims, { activityType });
+
+  return jsonResponse({
     status: "ok",
     activityType,
     capability,
