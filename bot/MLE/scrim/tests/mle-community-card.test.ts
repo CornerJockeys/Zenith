@@ -34,3 +34,28 @@ describe('MLE community card season stamp', () => {
     expect(card.seasonStampKey).toBe('s1');
   });
 });
+
+describe('MLE community card staff badge', () => {
+  it('normalizes division-qualified captain roles to CAPT', () => {
+    const card = buildMleEligibilityCard(profile({ franchiseStaff: 'AL Captain' }), 0);
+
+    expect(card.staffBadge).toEqual({
+      value: 'CAPT',
+      topLabel: 'FRANCHISE',
+      bottomLabel: 'STAFF',
+    });
+    expect(card.staffStampKey).toBe('capt');
+  });
+
+  it('preserves supported GM and AGM roles', () => {
+    expect(buildMleEligibilityCard(profile({ franchiseStaff: 'GM' }), 0).staffBadge?.value).toBe('GM');
+    expect(buildMleEligibilityCard(profile({ franchiseStaff: 'agm' }), 0).staffBadge?.value).toBe('AGM');
+  });
+
+  it('does not invent a staff badge for unrelated roles', () => {
+    const card = buildMleEligibilityCard(profile({ franchiseStaff: 'Coach' }), 0);
+
+    expect(card.staffBadge).toBeNull();
+    expect(card.staffStampKey).toBeNull();
+  });
+});
