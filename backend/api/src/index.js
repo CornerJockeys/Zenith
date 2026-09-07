@@ -7,7 +7,10 @@ import {
   prodWhitelistSnapshot,
 } from "./league-data.js";
 import { handleRuntimeArchivePost } from "./runtime-archive.js";
-import { handleCapabilitySessionRequest } from "./capability-sessions.js";
+import {
+  authorizeCapabilityRequest,
+  handleCapabilitySessionRequest,
+} from "./capability-sessions.js";
 
 const SERVICE_NAME = "tm-league-api";
 const PLAYER_IDENTITY_SCHEMA_VERSION = 1;
@@ -262,6 +265,44 @@ function handleProdAccessLookup(parts) {
   return Response.json(getProdAccess(accountId));
 }
 
+async function handleProtectedProdGet(request, url, env) {
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (
+    parts.length !== 7 ||
+    parts[0] !== "v1" ||
+    parts[1] !== "prod" ||
+    parts[2] !== "advanced" ||
+    parts[3] !== "maps" ||
+    parts[5] !== "leaderboards"
+  ) {
+    return null;
+  }
+
+  const authorization = await authorizeCapabilityRequest(
+    request,
+    env,
+    ACTIVE_LEAGUE_ID,
+    "stats.advanced",
+  );
+  if (!authorization.ok) {
+    return authorization.response;
+  }
+
+  const mapUid = decodeURIComponent(parts[4]);
+  const division = decodeURIComponent(parts[6]);
+  const map = getMapFromSnapshot(mapUid);
+  if (!map) {
+    return jsonError("map_not_found", 404, { mapUid });
+  }
+
+  const leaderboard = getLeaderboardFromSnapshot(mapUid, map.mapId, division);
+  if (!leaderboard) {
+    return jsonError("leaderboard_not_found", 404, { mapUid, division });
+  }
+
+  return Response.json(leaderboard);
+}
+
 function handlePlayerLookup(parts) {
   if (parts.length !== 4) {
     return jsonError("not_found", 404);
@@ -442,6 +483,11 @@ export default {
       }
 
       if (request.method === "GET") {
+        const protectedProdResponse = await handleProtectedProdGet(request, url, env);
+        if (protectedProdResponse) {
+          return protectedProdResponse;
+        }
+
         const v1Response = handleV1Get(url);
         if (v1Response) {
           return v1Response;
