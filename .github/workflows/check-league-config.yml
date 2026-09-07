@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "config/leagues/**"
+      - "config/module-registry.json"
       - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
@@ -12,10 +13,12 @@ on:
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
+      - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
   pull_request:
     paths:
       - "config/leagues/**"
+      - "config/module-registry.json"
       - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
@@ -24,6 +27,7 @@ on:
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
+      - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
 
 jobs:
@@ -45,8 +49,31 @@ jobs:
           league_id=$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync('prod-plugin/data/active-league.json','utf8')); if(!data.leagueId) process.exit(1); process.stdout.write(String(data.leagueId));")
           echo "league_id=$league_id" >> "$GITHUB_OUTPUT"
 
-      - name: Verify generated league config outputs
+      - name: Verify historical full-consumer sync
         run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --check
+
+      - name: Verify foundation-only sync
+        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules foundation.league-config --check
+
+      - name: Verify selective presentation sync
+        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules overlay.obs,plugin.ops --check
+
+      - name: Verify selective scrim sync
+        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules bot.scrim --check
+
+      - name: Reject unknown module selection
+        run: |
+          if node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules does.not.exist --check >/dev/null 2>&1; then
+            echo "League config sync unexpectedly accepted an unknown module."
+            exit 1
+          fi
+
+      - name: Reject unresolved temporary Community asset dependency
+        run: |
+          if node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules shared.community-card --check >/dev/null 2>&1; then
+            echo "Community-card sync unexpectedly succeeded without its temporary PROD asset source."
+            exit 1
+          fi
 
       - name: Verify league-scoped bot target
         run: |
