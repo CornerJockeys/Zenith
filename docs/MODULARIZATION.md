@@ -6,7 +6,7 @@ Turn TM League Setup from a single kitchen-sink repository into a foundation tha
 
 This is **not** another MLE-decentering pass. MLE remains a valid league implementation under `config/leagues/MLE/` and `bot/MLE/`. The modularization work is about dependency direction, optionality, packaging, and distribution boundaries.
 
-`config/module-registry.json` is the initial module map. Config synchronization now consumes module IDs from that registry; named distribution profiles will build on the same IDs.
+`config/module-registry.json` is the module map. Named profiles under `config/profiles/` select modules from that registry, and `scripts/resolve-module-profile.mjs` resolves their transitive dependencies.
 
 ## Current state
 
@@ -19,13 +19,9 @@ The repository already has useful physical boundaries:
 - backend services under `backend/`
 - development/reference material outside active source
 
-The remaining problem is that several pieces are still **implicitly mandatory** because tooling, data paths, CI, and generated artifacts assume the full repository is present.
+The remaining problem is that several pieces are still **implicitly mandatory** because data paths, CI, assets, and packaging still assume the full repository is present.
 
-## Highest-value modularization blockers
-
-### 1. League config synchronization assumed every module existed
-
-This blocker is now substantially reduced.
+## Capability-aware league config synchronization
 
 `scripts/sync-league-config.mjs` accepts an optional module selection:
 
@@ -45,7 +41,7 @@ If `--modules` is omitted, the command keeps the historical full-consumer behavi
 - rejects unknown modules;
 - rejects selected modules whose workspace is not present.
 
-The foundation-only path can therefore validate base league configuration without requiring scrim config or optional output workspaces:
+The foundation-only path can validate base league configuration without requiring scrim config or optional output workspaces:
 
 ```bash
 node scripts/sync-league-config.mjs \
@@ -56,7 +52,55 @@ node scripts/sync-league-config.mjs \
 
 A temporary exception remains for `shared.community-card`: its team logos are still sourced from `prod-plugin/assets`, so selecting Community-card sync without `plugin.prod` fails explicitly instead of silently creating a hidden dependency. That temporary relationship is recorded in `config/module-registry.json` and is removed in the neutral-assets slice.
 
-### 2. Backend data is not yet league-namespaced
+## Named module profiles
+
+Profiles are declared under:
+
+```text
+config/profiles/
+```
+
+Current profiles:
+
+- `foundation` — reusable foundation modules only;
+- `mle-testing` — active MLE modules plus Nadeo development tooling;
+- `mle-production` — active MLE modules without development/reference/runtime material.
+
+Resolve and validate a profile with:
+
+```bash
+node scripts/resolve-module-profile.mjs \
+  --profile mle-testing \
+  --check-paths
+```
+
+The resolver:
+
+- rejects unknown module IDs;
+- resolves transitive `dependsOn` relationships;
+- detects dependency cycles;
+- validates temporary sync dependencies;
+- can verify that selected module paths exist;
+- can emit a CSV module list for downstream tooling.
+
+For example:
+
+```bash
+modules=$(node scripts/resolve-module-profile.mjs \
+  --profile mle-testing \
+  --format csv)
+
+node scripts/sync-league-config.mjs \
+  --league MLE \
+  --modules "$modules" \
+  --check
+```
+
+CI now exercises both direct module selection and named profile resolution.
+
+## Remaining high-value modularization blockers
+
+### 1. Backend data is not yet league-namespaced
 
 `backend/api/src/index.js` imports snapshots such as `backend/data/players.json`, `maps.json`, `club-tags.json`, and `map-records.json` directly.
 
@@ -79,7 +123,7 @@ with the API selecting an explicit league namespace or packaged active league ra
 
 This migration should happen separately because it touches deployed API data paths.
 
-### 3. CI still assumes the complete MLE bot set exists
+### 2. CI still assumes the complete MLE bot set exists
 
 `check-generic-internals.yml` currently requires both:
 
@@ -92,7 +136,7 @@ That is useful today as a repository sanity check, but it conflicts with future 
 
 The CI rule should eventually validate **declared modules**, not hardcoded expected workspaces.
 
-### 4. Presentation asset generation has an implicit PROD -> Community dependency
+### 3. Presentation asset generation has an implicit PROD -> Community dependency
 
 The league sync script currently treats `prod-plugin/assets/teams/<LEAGUE_ID>/` as the source for Community-card team logos.
 
@@ -163,41 +207,25 @@ Runtime data should not be treated as source required to install a module.
 
 Status: complete for the current module inventory.
 
-- added a descriptive module registry;
-- classified current top-level systems;
-- documented dependency direction.
-
 ### Slice 2 — capability-aware config synchronization
 
 Status: implemented for current generated consumers.
 
-- `--modules` selects config-sync consumers;
-- config requirements and validation are conditional;
-- output generation/checking is conditional;
-- selected modules must exist;
-- default behavior preserves the current full MLE repository sync.
-
-Remaining cleanup from this slice is covered by later slices rather than keeping sync coupled to every consumer.
-
 ### Slice 3 — profile validation
 
-Next.
+Status: implemented at the dependency/profile layer.
 
-Introduce named profiles such as:
+- added `foundation`, `mle-testing`, and `mle-production` profiles;
+- added transitive dependency resolution;
+- added path validation and cycle/unknown-module rejection;
+- wired profile validation into config CI;
+- profile output can already feed config sync through `--format csv`.
 
-```text
-foundation
-mle-testing
-mle-production
-```
-
-A profile declares modules; tooling resolves transitive dependencies and rejects missing/conflicting modules.
-
-`mle-testing` is the natural first full profile because it can include development/test tooling while production remains more restrictive.
-
-The profile resolver should ultimately feed the module list directly into the config-sync command rather than duplicating capability logic.
+Packaging itself remains a later slice.
 
 ### Slice 4 — neutral canonical assets
+
+Next.
 
 Remove implicit PROD ownership of assets consumed by other modules.
 
@@ -207,7 +235,7 @@ Move backend snapshots behind an explicit league selection/data adapter without 
 
 ### Slice 6 — profile-aware CI and packaging
 
-CI should test the module graph and selected profiles. Packaging should be able to emit a clean tree containing only the selected foundation + modules + league implementation.
+CI should validate declared profiles rather than hardcoded module presence. Packaging should be able to emit a clean tree containing only the selected foundation + modules + league implementation.
 
 ## Definition of modularized
 
