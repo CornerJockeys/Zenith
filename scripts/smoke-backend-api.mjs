@@ -29,7 +29,7 @@ const port = 8791;
 const origin = `http://127.0.0.1:${port}`;
 const child = spawn(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',
-  ['wrangler@4.125.0', 'dev', '--local', '--port', String(port)],
+  ['--yes', 'wrangler@4.125.0', 'dev', '--local', '--port', String(port)],
   {
     cwd: backendDir,
     stdio: ['ignore', 'pipe', 'pipe'],
