@@ -61,10 +61,15 @@ jobs:
       - name: Verify canonical Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
         env:
-          EXPECTED_LEAGUE_ID: MLE
           HEALTH_URL: https://tm-league-api.mschifanoiii.workers.dev/v1/health
         run: |
           node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+
+          const activeLeague = JSON.parse(await readFile('backend/data/active-league.json', 'utf8'));
+          const expectedLeagueId = String(activeLeague.leagueId ?? '').trim();
+          if (!expectedLeagueId) throw new Error('active-league.json does not define leagueId');
+
           const deadline = Date.now() + 60_000;
           let lastError = null;
           while (Date.now() < deadline) {
@@ -76,9 +81,9 @@ jobs:
                 body.status === 'ok' &&
                 body.service === 'tm-league-api' &&
                 body.apiVersion === 'v1' &&
-                body.leagueId === process.env.EXPECTED_LEAGUE_ID
+                body.leagueId === expectedLeagueId
               ) {
-                console.log(`Verified ${process.env.HEALTH_URL}`);
+                console.log(`Verified ${process.env.HEALTH_URL} for league ${expectedLeagueId}`);
                 process.exit(0);
               }
               lastError = new Error(`HTTP ${response.status}: ${JSON.stringify(body)}`);
@@ -101,10 +106,15 @@ jobs:
       - name: Verify legacy compatibility Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
         env:
-          EXPECTED_LEAGUE_ID: MLE
           HEALTH_URL: https://mle-tm-temp-api.mschifanoiii.workers.dev/v1/health
         run: |
           node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+
+          const activeLeague = JSON.parse(await readFile('backend/data/active-league.json', 'utf8'));
+          const expectedLeagueId = String(activeLeague.leagueId ?? '').trim();
+          if (!expectedLeagueId) throw new Error('active-league.json does not define leagueId');
+
           const deadline = Date.now() + 60_000;
           let lastError = null;
           while (Date.now() < deadline) {
@@ -116,9 +126,9 @@ jobs:
                 body.status === 'ok' &&
                 body.service === 'tm-league-api' &&
                 body.apiVersion === 'v1' &&
-                body.leagueId === process.env.EXPECTED_LEAGUE_ID
+                body.leagueId === expectedLeagueId
               ) {
-                console.log(`Verified ${process.env.HEALTH_URL}`);
+                console.log(`Verified ${process.env.HEALTH_URL} for league ${expectedLeagueId}`);
                 process.exit(0);
               }
               lastError = new Error(`HTTP ${response.status}: ${JSON.stringify(body)}`);
