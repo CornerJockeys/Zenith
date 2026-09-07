@@ -439,9 +439,7 @@ export default {
       return jsonError("method_not_allowed", 405);
     } catch (error) {
       console.error("TM League API error", error);
-      return jsonError("internal_error", 500, {
-        detail: error instanceof Error ? error.message : String(error),
-      });
+      return jsonError("internal_error", 500);
     }
   },
 };
