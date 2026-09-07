@@ -7,6 +7,7 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 - [x] Queue service can form scrims from queued players.
 - [x] Discord check-in exists and activates a scrim when all required players check in.
 - [x] Map selection and room-plan persistence exist.
+- [x] PostgreSQL persists queue, scrim, side-assignment, map-plan, room-plan, eligibility/rating event, and outbox state.
 - [x] Renewable player-context Nadeo auth works headlessly once seeded.
 - [x] GitHub Actions refresh-token rotation/persistence works.
 - [x] Safe Nadeo Club room lifecycle is proven on test Club 144574.
@@ -37,7 +38,7 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 
 - [ ] Continue using the Discord bot to deliver room information until direct plugin join is available.
 - [ ] Deliver join/password information only to players assigned to the popped scrim.
-- [ ] Persist/associate the room assignment with the scrim once a database is available.
+- [x] Persist the room plan/provider assignment with the scrim before live delivery.
 - [ ] Add plugin-facing room-assignment API/event later.
 - [ ] Add a player-facing plugin `Join` popup once the plugin can receive the assigned room/join data.
 - [ ] Ensure plugin join authorization uses canonical Trackmania account identity rather than display names.
@@ -92,7 +93,7 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 - [ ] Capture granular data required beyond what Nadeo exposes, including player/map performance and any needed respawn/checkpoint data.
 - [ ] Define a canonical raw recorder output schema.
 - [ ] Define parser output and verifier output schemas.
-- [ ] Store raw recorder output once a database/archive layer is available.
+- [ ] Store raw recorder output in the permanent verifier/archive layer.
 - [ ] Preserve enough provenance to trace an accepted result back to room, competition/match, players, maps, and recorder source.
 
 ## Elo integration
@@ -117,12 +118,15 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 - [ ] Make map sets modular so report cards do not require hard-coded map assumptions.
 - [ ] Decide which report-card artifacts are generated automatically at scrim completion versus league-match completion.
 
-## Persistence / database work deferred for now
+## Persistence status
 
-- [ ] Add durable storage for queue/scrim/room/competition/match state when the database layer is chosen.
-- [ ] Persist player identity, room IDs, competition IDs, match IDs, selected maps, team/side assignment, ready state, and lifecycle timestamps.
+- [x] Durable PostgreSQL storage exists for queue/scrim/check-in/side/map-plan state.
+- [x] Room-provisioning plans, provider IDs, join links, and lifecycle timestamps can be associated with the scrim.
+- [x] Bot-domain records reference stable player IDs rather than owning canonical roster/profile data.
+- [x] Transactional outbox state exists for downstream API/Discord notifications.
+- [ ] Persist Competition and live-match identifiers once the competitive provider path is selected.
 - [ ] Persist verifier evidence and accepted canonical result.
-- [ ] Persist Elo application state and report-card generation state.
+- [ ] Persist Elo application state strongly enough to guarantee one accepted result cannot be applied twice.
 - [ ] Add reconciliation tooling for ambiguous provider writes or incomplete lifecycle events.
 
 ## Beta-test exit criteria
@@ -142,4 +146,4 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 
 ## Explicitly not required before moving on now
 
-The system does not need the remaining items polished before work shifts to other launch-critical systems. The foundational Nadeo auth and room lifecycle are proven, the queue/check-in/map-plan foundation exists, and the unresolved V1 items above are captured for later beta-driven development.
+The system does not need the remaining items polished before work shifts to other launch-critical systems. The foundational Nadeo auth and room lifecycle are proven, the queue/check-in/map-plan/persistence foundation exists, and the unresolved V1 items above are captured for later beta-driven development.
