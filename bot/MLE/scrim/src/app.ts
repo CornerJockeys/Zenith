@@ -2,12 +2,14 @@ import { Client, GatewayIntentBits } from 'discord.js';
 import { QueueService } from './core/queue-service.js';
 import { InteractionHandler } from './discord/interaction-handler.js';
 import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
+import { TmLeagueApiPlayerProfileProvider } from './integrations/tm-league-api-player-profile.js';
 import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-resolver.js';
 import { PostgresMapHistoryRepository } from './persistence/postgres-map-history-repository.js';
 import { PostgresMatchPlanRepository } from './persistence/postgres-match-plan-repository.js';
 import { PostgresRoomPlanRepository } from './persistence/postgres-room-plan-repository.js';
 import { createPool } from './persistence/pool.js';
 import {
+  PostgresEligibilityRepository,
   PostgresEventOutbox,
   PostgresQueueRepository,
   PostgresScrimRepository,
@@ -24,6 +26,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const pool = createPool(options.databaseUrl);
   const queueRepository = new PostgresQueueRepository(pool);
   const scrimRepository = new PostgresScrimRepository(pool);
+  const eligibilityRepository = new PostgresEligibilityRepository(pool);
   const matchPlanRepository = new PostgresMatchPlanRepository(pool);
   const mapHistoryRepository = new PostgresMapHistoryRepository(pool);
   const roomPlanRepository = new PostgresRoomPlanRepository(pool);
@@ -37,14 +40,25 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     outbox,
   });
   const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl);
-  const interactionHandler = new InteractionHandler({ queueService, playerIdentityResolver });
+  const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
+  const interactionHandler = new InteractionHandler({
+    queueService,
+    playerIdentityResolver,
+    playerProfileProvider,
+    eligibilityRepository,
+  });
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   let checkinSweep: NodeJS.Timeout | null = null;
 
   client.on('interactionCreate', async (interaction) => {
-    if (!interaction.isChatInputCommand()) return;
-    await interactionHandler.handle(interaction);
+    if (interaction.isAutocomplete()) {
+      await interactionHandler.handleAutocomplete(interaction);
+      return;
+    }
+    if (interaction.isChatInputCommand()) {
+      await interactionHandler.handle(interaction);
+    }
   });
 
   client.once('ready', (readyClient) => {
