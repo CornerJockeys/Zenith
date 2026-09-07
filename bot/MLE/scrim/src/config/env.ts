@@ -17,6 +17,26 @@ function required(name: string): string {
   return value;
 }
 
+function discordGuildIds(): string[] {
+  const raw = process.env.DISCORD_GUILD_IDS?.trim() || process.env.DISCORD_GUILD_ID?.trim();
+  if (!raw) {
+    throw new Error('DISCORD_GUILD_IDS or DISCORD_GUILD_ID is required');
+  }
+
+  const guildIds = [...new Set(
+    raw
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )];
+
+  if (guildIds.length === 0) {
+    throw new Error('At least one Discord guild ID is required');
+  }
+
+  return guildIds;
+}
+
 function positiveInteger(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
@@ -30,7 +50,7 @@ function positiveInteger(name: string, fallback: number): number {
 export interface BotEnvironment {
   discordToken: string;
   discordApplicationId: string;
-  discordGuildId: string;
+  discordGuildIds: string[];
   databaseUrl: string;
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
@@ -40,7 +60,7 @@ export function loadBotEnvironment(): BotEnvironment {
   return {
     discordToken: required('DISCORD_TOKEN'),
     discordApplicationId: required('DISCORD_APPLICATION_ID'),
-    discordGuildId: required('DISCORD_GUILD_ID'),
+    discordGuildIds: discordGuildIds(),
     databaseUrl: required('DATABASE_URL'),
     apiBaseUrl: required('TM_LEAGUE_API_BASE_URL'),
     checkinTimeoutMinutes: positiveInteger('CHECKIN_TIMEOUT_MINUTES', 10),
