@@ -25,11 +25,26 @@ const card: EligibilityCardData = {
   staffStampKey: null,
 };
 
+function expectPng(png: Buffer): void {
+  expect(png.length).toBeGreaterThan(1000);
+  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+}
+
 describe('eligibility card renderer', () => {
   it('returns a PNG buffer without requiring a Discord avatar', async () => {
     const png = await renderEligibilityCardPng(card);
+    expectPng(png);
+  });
 
-    expect(png.length).toBeGreaterThan(1000);
-    expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  it('renders safely with long display values', async () => {
+    const png = await renderEligibilityCardPng({
+      ...card,
+      leagueName: 'VeryLongLeagueDisplayName',
+      tmName: 'Very.Long.Trackmania.Name.123',
+      team: 'Extremely Long Team Name',
+      status: 'Temporarily Ineligible',
+    });
+
+    expectPng(png);
   });
 });
