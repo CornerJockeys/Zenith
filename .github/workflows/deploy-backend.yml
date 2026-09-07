@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/**"
+      - "scripts/check-backend-readiness-signals.mjs"
       - "scripts/smoke-backend-api.mjs"
       - "scripts/test-capability-sessions.mjs"
       - "scripts/test-ops-control-store.mjs"
@@ -54,6 +55,10 @@ jobs:
       - name: Run local API contract smoke checks
         timeout-minutes: 2
         run: node scripts/smoke-backend-api.mjs
+
+      - name: Check backend readiness signals
+        timeout-minutes: 2
+        run: node scripts/check-backend-readiness-signals.mjs
 
       - name: Check Cloudflare deployment credentials
         id: cloudflare-auth
