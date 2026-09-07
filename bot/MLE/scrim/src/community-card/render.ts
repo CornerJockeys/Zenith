@@ -154,6 +154,7 @@ export async function renderEligibilityCardPng(
     prepareAvatar(options.avatar),
     loadSharedBackground(),
   ]);
+  console.log('[community-card] sharedBackground loaded:', Boolean(sharedBackground));
 
   const brand = TM_LEAGUE_CONFIG.branding.fallbackText || TM_LEAGUE_CONFIG.league.name;
   const primaryMetric = data.primaryMetric
