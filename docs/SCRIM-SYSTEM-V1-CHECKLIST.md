@@ -1,0 +1,145 @@
+# Scrim System V1 Checklist
+
+Status: shelved after foundational room lifecycle proof; resume when beta testers are available or when downstream systems are ready.
+
+## Proven foundation
+
+- [x] Queue service can form scrims from queued players.
+- [x] Discord check-in exists and activates a scrim when all required players check in.
+- [x] Map selection and room-plan persistence exist.
+- [x] Renewable player-context Nadeo auth works headlessly once seeded.
+- [x] GitHub Actions refresh-token rotation/persistence works.
+- [x] Safe Nadeo Club room lifecycle is proven on test Club 144574.
+- [x] Room create/readback/join/password/edit/deactivate lifecycle is proven.
+- [x] Room naming contract for MLE league matches is settled: `{TEAM_A} vs {TEAM_B} {ROUND} {DIV}` with a 20-character maximum.
+- [x] Shared room-provisioning package exists and can carry maps, script, settings, region, max players, scalable flag, password flag, and provider IDs.
+
+## Peg #1: competition player whitelist
+
+- [ ] Use Competition-management rooms for competitive scrims rather than treating generic Club rooms as the final competitive path.
+- [ ] Prove Nadeo's native Competition whitelist end-to-end using Trackmania account IDs from the queue.
+- [ ] Confirm only players registered to the competition/match can join when the Competition whitelist plugin is enabled.
+- [ ] Confirm behavior for explicitly allowed spectators/referees/admins.
+- [ ] Decide whether a password remains as a second access layer or is unnecessary when the native competition whitelist is active.
+- [ ] Define the bot-side mapping from queue participant identity to competition participant/team registration.
+- [ ] Keep official MLE Club 51617 write-protected until the test-club competition path is proven.
+
+## Competitive vs casual room policy
+
+- [ ] Define explicit room policy presets for `competitive` and `casual` scrims.
+- [ ] Competitive scrims should use Competition rooms/match servers where practical.
+- [ ] Casual scrims may use lighter generic Club rooms if Competition features are unnecessary.
+- [ ] Competitive policy must control script/mode, maps, max players, ready settings, whitelist, and match settings.
+- [ ] Casual policy must not affect production Elo.
+- [ ] Confirm whether passwords are generated, fixed, or omitted per room type.
+
+## Queue players and join delivery
+
+- [ ] Continue using the Discord bot to deliver room information until direct plugin join is available.
+- [ ] Deliver join/password information only to players assigned to the popped scrim.
+- [ ] Persist/associate the room assignment with the scrim once a database is available.
+- [ ] Add plugin-facing room-assignment API/event later.
+- [ ] Add a player-facing plugin `Join` popup once the plugin can receive the assigned room/join data.
+- [ ] Ensure plugin join authorization uses canonical Trackmania account identity rather than display names.
+
+## Ready manager / in-room readiness research
+
+- [ ] Test Nadeo Competition Ready Manager behavior with `S_EnableReadyManager`.
+- [ ] Test automatic readiness behavior with `S_UseAutoReady` and `S_ReadyStartRatio` as appropriate.
+- [ ] Test `S_ReadyMinimumTeamSize` for league-style substitution scenarios.
+- [ ] League test case: register 5 players per team for a 3v3 match, place only 3 per team as active/non-spectator players, and verify whether the match can become ready while the remaining registered players spectate.
+- [ ] Determine whether Ready Manager validates only player count or also correct team/side assignment.
+- [ ] Determine whether a match can start while all required players are present but assigned to the wrong sides.
+- [ ] Keep Discord check-in as the availability gate even if Nadeo Ready Manager becomes the in-room start gate.
+
+## Scrim team-generation / rotating lineup research
+
+- [ ] Test whether one Trackmania account can belong to multiple competition teams in the same competition.
+- [ ] Re-test prior observation that duplicate player membership across multiple teams may be allowed.
+- [ ] Explore per-map lineup teams for scrims, for example:
+  - Map 1 Team A: Player A + Player B
+  - Map 2 Team A: Player A + Player C
+  - Map 3 Team A: Player A + Player D
+- [ ] Determine whether per-map lineup changes can be represented cleanly within one competition flow or require distinct competition matches.
+- [ ] Determine whether players can be directly assigned to Red/Blue sides independently of competition-team membership.
+- [ ] Determine whether server/match-management controls can force player/spectator state and correct side assignment.
+- [ ] Prefer direct side assignment if it is reliable enough to avoid unnecessary per-map duplicate teams.
+
+## League-match substitution behavior
+
+- [ ] Treat league matches separately from scrim rotating-lineup logic.
+- [ ] Register the full eligible roster/sub pool to the competition team when appropriate.
+- [ ] Test whether a team with 5 registered players can satisfy a 3v3 ready condition with only 3 active players.
+- [ ] Confirm the remaining registered players can spectate and later substitute without rebuilding the match.
+- [ ] Confirm substitutions preserve Competition whitelist access.
+
+## Live Match API verifier source
+
+- [ ] Identify the current Nadeo Live Match / Competition result endpoints and payloads.
+- [ ] Record match identifiers required to query the result later.
+- [ ] Confirm the API can independently verify basic result facts such as participants, teams/sides, map, score/result, and match status.
+- [ ] Use Nadeo's result as one verifier source rather than the only source.
+- [ ] Target verifier design:
+  - expected match plan
+  - recorder/plugin output
+  - Nadeo Live Match/Competition result
+  - compare and reconcile before accepting a result
+- [ ] Define failure/review states when those sources disagree.
+
+## Recorder and result pipeline
+
+- [ ] Finish the match recorder for scrim/league use.
+- [ ] Capture granular data required beyond what Nadeo exposes, including player/map performance and any needed respawn/checkpoint data.
+- [ ] Define a canonical raw recorder output schema.
+- [ ] Define parser output and verifier output schemas.
+- [ ] Store raw recorder output once a database/archive layer is available.
+- [ ] Preserve enough provenance to trace an accepted result back to room, competition/match, players, maps, and recorder source.
+
+## Elo integration
+
+- [ ] Feed only verified competitive results into the production Elo pipeline.
+- [ ] Keep casual scrims excluded from production Elo.
+- [ ] Port/reimplement the needed Elo behavior from quarantined legacy/reference code into the canonical architecture rather than coupling V1 back to the legacy bot.
+- [ ] Make Elo processing idempotent so one verified match cannot be applied twice.
+- [ ] Add manual/admin recovery for verifier or Elo failures.
+
+## Scrim points / eligibility
+
+- [ ] Award configured scrim points only after a scrim satisfies the league's validity rules.
+- [ ] Preserve configurable points-per-valid-scrim and required-point threshold.
+- [ ] Ensure casual/competitive policy matches MLE's intended eligibility rules.
+
+## Report card output
+
+- [ ] Feed verified canonical match stats into the report-card generator.
+- [ ] Rework report-card generation to tolerate fewer than the normal number of played games/maps.
+- [ ] Handle players with zero points on a map without generation failure.
+- [ ] Make map sets modular so report cards do not require hard-coded map assumptions.
+- [ ] Decide which report-card artifacts are generated automatically at scrim completion versus league-match completion.
+
+## Persistence / database work deferred for now
+
+- [ ] Add durable storage for queue/scrim/room/competition/match state when the database layer is chosen.
+- [ ] Persist player identity, room IDs, competition IDs, match IDs, selected maps, team/side assignment, ready state, and lifecycle timestamps.
+- [ ] Persist verifier evidence and accepted canonical result.
+- [ ] Persist Elo application state and report-card generation state.
+- [ ] Add reconciliation tooling for ambiguous provider writes or incomplete lifecycle events.
+
+## Beta-test exit criteria
+
+- [ ] Competition whitelist proven with real beta testers.
+- [ ] PC/console players can join the generated competitive room reliably.
+- [ ] Required players can be assigned to correct teams/sides.
+- [ ] Ready Manager behavior is understood and produces a safe match-start gate.
+- [ ] Substitution behavior is proven for league-match-style rosters.
+- [ ] Scrim rotating-lineup strategy is chosen and proven.
+- [ ] Room access can be delivered through Discord; plugin Join popup may remain post-V1 if necessary.
+- [ ] Recorder captures a complete test match.
+- [ ] Nadeo result and recorder output can be compared by the verifier.
+- [ ] One verified competitive scrim can flow through Elo without duplicate processing.
+- [ ] One verified result can feed the report-card pipeline.
+- [ ] Room/match teardown is reliable and leaves no stale active competition room.
+
+## Explicitly not required before moving on now
+
+The system does not need the remaining items polished before work shifts to other launch-critical systems. The foundational Nadeo auth and room lifecycle are proven, the queue/check-in/map-plan foundation exists, and the unresolved V1 items above are captured for later beta-driven development.
