@@ -49,4 +49,14 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('checkin')
     .setDescription('Check in to your current scrim'),
+  new SlashCommandBuilder()
+    .setName('player')
+    .setDescription('View a league player eligibility card')
+    .addStringOption((option) =>
+      option
+        .setName('name')
+        .setDescription('League player name')
+        .setRequired(true)
+        .setAutocomplete(true),
+    ),
 ].map((command) => command.toJSON());
