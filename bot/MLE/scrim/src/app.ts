@@ -1,6 +1,7 @@
 import { Client, GatewayIntentBits } from 'discord.js';
 import { QueueService } from './core/queue-service.js';
 import { InteractionHandler } from './discord/interaction-handler.js';
+import { handleSealReply } from './discord/seal-reply.js';
 import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
 import { TmLeagueApiPlayerProfileProvider } from './integrations/tm-league-api-player-profile.js';
 import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-resolver.js';
@@ -48,7 +49,13 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     eligibilityRepository,
   });
 
-  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const client = new Client({
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+    ],
+  });
   let checkinSweep: NodeJS.Timeout | null = null;
 
   client.on('interactionCreate', async (interaction) => {
@@ -61,7 +68,15 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     }
   });
 
-  client.once('ready', (readyClient) => {
+  client.on('messageCreate', async (message) => {
+    try {
+      await handleSealReply(message);
+    } catch (error) {
+      console.error('Failed to send seal reply:', error);
+    }
+  });
+
+  client.once('clientReady', (readyClient) => {
     console.log(`MLE scrim bot connected as ${readyClient.user.tag}`);
   });
 
