@@ -70,14 +70,21 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function getJson(pathname, expectedStatus = 200) {
-  const response = await fetch(`${origin}${pathname}`, { signal: AbortSignal.timeout(5_000) });
+async function requestJson(pathname, { method = 'GET', expectedStatus = 200 } = {}) {
+  const response = await fetch(`${origin}${pathname}`, {
+    method,
+    signal: AbortSignal.timeout(5_000),
+  });
   const body = await response.json();
   assert(
     response.status === expectedStatus,
-    `${pathname}: expected HTTP ${expectedStatus}, got ${response.status}: ${JSON.stringify(body)}`,
+    `${method} ${pathname}: expected HTTP ${expectedStatus}, got ${response.status}: ${JSON.stringify(body)}`,
   );
   return body;
+}
+
+async function getJson(pathname, expectedStatus = 200) {
+  return requestJson(pathname, { expectedStatus });
 }
 
 function signalWorker(signal) {
@@ -160,11 +167,29 @@ try {
   assert(map.mapUid === sampleMapUid, 'map lookup returned the wrong mapUid');
   assert(map.mapId === sampleMap.mapId, 'map lookup returned the wrong mapId');
 
+  const prodAccess = await getJson(`/v1/prod/access/account/${accountId}`);
+  assert(prodAccess.accountId === samplePlayer.accountId, 'PROD access lookup returned wrong accountId');
+  assert(typeof prodAccess.authorized === 'boolean', 'PROD access must expose boolean authorized');
+  assert(typeof prodAccess.advancedStats === 'boolean', 'PROD access must expose boolean advancedStats');
+  assert(prodAccess.authMode === 'account_allowlist_v1', 'PROD access authMode contract changed unexpectedly');
+
   const missingPlayer = await getJson('/v1/players/account/00000000-0000-0000-0000-000000000000', 404);
   assert(missingPlayer.error === 'player_not_found', 'missing player should return player_not_found');
 
   const missingRoute = await getJson('/v1/definitely-not-a-route', 404);
   assert(missingRoute.error === 'not_found', 'unknown v1 route should return not_found');
+
+  const malformedPath = await getJson('/v1/players/account/%E0%A4%A', 400);
+  assert(
+    malformedPath.error === 'invalid_path_encoding',
+    'malformed percent-encoding should be rejected as a client error',
+  );
+
+  const unsupportedMethod = await requestJson('/v1/health', {
+    method: 'PUT',
+    expectedStatus: 405,
+  });
+  assert(unsupportedMethod.error === 'method_not_allowed', 'unsupported methods should return method_not_allowed');
 
   const legacyHealth = await getJson('/health');
   assert(legacyHealth.status === 'ok', 'legacy /health compatibility route must remain healthy');
