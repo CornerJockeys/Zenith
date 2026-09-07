@@ -1,4 +1,5 @@
 const SCRIM_ARCHIVE_STAGES = new Set(["session", "submission", "result"]);
+const MAX_RUNTIME_ARTIFACT_BYTES = 1_000_000;
 
 function jsonError(error, status = 500, extra = {}) {
   return Response.json(
@@ -43,6 +44,42 @@ function runtimeGitHubHeaders(token) {
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "tm-league-api",
   };
+}
+
+async function readJsonPayload(request) {
+  const contentType = String(request.headers.get("Content-Type") ?? "")
+    .split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+
+  if (contentType !== "application/json") {
+    return { error: jsonError("content_type_must_be_application_json", 415) };
+  }
+
+  const declaredLength = Number(request.headers.get("Content-Length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_RUNTIME_ARTIFACT_BYTES) {
+    return {
+      error: jsonError("runtime_artifact_too_large", 413, {
+        maxBytes: MAX_RUNTIME_ARTIFACT_BYTES,
+      }),
+    };
+  }
+
+  const rawBody = await request.text();
+  const actualBytes = new TextEncoder().encode(rawBody).byteLength;
+  if (actualBytes > MAX_RUNTIME_ARTIFACT_BYTES) {
+    return {
+      error: jsonError("runtime_artifact_too_large", 413, {
+        maxBytes: MAX_RUNTIME_ARTIFACT_BYTES,
+      }),
+    };
+  }
+
+  try {
+    return { payload: JSON.parse(rawBody) };
+  } catch {
+    return { error: jsonError("invalid_json", 400) };
+  }
 }
 
 async function writeRuntimeArtifact(env, path, document) {
@@ -137,11 +174,9 @@ export async function handleRuntimeArchivePost(request, url, env) {
     return jsonError("invalid_scrim_artifact", 400, { artifact });
   }
 
-  let payload;
-  try {
-    payload = await request.json();
-  } catch {
-    return jsonError("invalid_json", 400);
+  const { payload, error } = await readJsonPayload(request);
+  if (error) {
+    return error;
   }
 
   const document = {
