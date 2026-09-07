@@ -35,7 +35,11 @@
       ],
       "dependsOn": [
         "foundation.league-config"
-      ]
+      ],
+      "temporarySyncDependsOn": [
+        "plugin.prod"
+      ],
+      "temporaryDependencyReason": "Community-card team logos are still copied from prod-plugin/assets until neutral canonical league assets are introduced."
     },
     "plugin.ops": {
       "class": "optional",
