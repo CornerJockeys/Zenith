@@ -4,11 +4,13 @@ on:
   push:
     paths:
       - "backend/**"
+      - "scripts/smoke-backend-api.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
   pull_request:
     paths:
       - "backend/**"
+      - "scripts/smoke-backend-api.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
 
@@ -28,6 +30,9 @@ jobs:
       - name: Check Worker entry syntax
         run: node --check backend/api/src/index.js
 
+      - name: Check league data adapter syntax
+        run: node --check backend/api/src/league-data.js
+
       - name: Check runtime archive syntax
         run: node --check backend/api/src/runtime-archive.js
 
@@ -38,3 +43,6 @@ jobs:
       - name: Dry-run generic Worker bundle
         working-directory: backend/api
         run: npx wrangler@4.125.0 deploy --dry-run
+
+      - name: Run local API contract smoke checks
+        run: node scripts/smoke-backend-api.mjs
