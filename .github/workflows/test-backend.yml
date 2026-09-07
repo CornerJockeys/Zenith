@@ -36,6 +36,9 @@ jobs:
       - name: Check runtime archive syntax
         run: node --check backend/api/src/runtime-archive.js
 
+      - name: Check capability session syntax
+        run: node --check backend/api/src/capability-sessions.js
+
       - name: Dry-run legacy compatibility Worker bundle
         working-directory: backend/api
         run: npx wrangler@4.125.0 deploy --dry-run --name mle-tm-temp-api
