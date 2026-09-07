@@ -1,0 +1,49 @@
+name: Check Backend League Data Namespace
+
+on:
+  push:
+    paths:
+      - "backend/api/src/**"
+      - "backend/data/**"
+      - ".github/workflows/check-backend-data-namespace.yml"
+  pull_request:
+    paths:
+      - "backend/api/src/**"
+      - "backend/data/**"
+      - ".github/workflows/check-backend-data-namespace.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Check backend JavaScript syntax
+        run: |
+          node --check backend/api/src/index.js
+          node --check backend/api/src/league-data.js
+          node --check backend/api/src/runtime-archive.js
+
+      - name: Reject implicit global league snapshot imports
+        run: |
+          if grep -R -n -E '\.\./\.\./data/(players|maps|map-records|club-tags|prod-whitelist)\.json' backend/api/src; then
+            echo "Backend API code still imports an implicit global league snapshot."
+            echo "Use backend/api/src/league-data.js and backend/data/leagues/<LEAGUE_ID>/."
+            exit 1
+          fi
+
+      - name: Validate active backend league adapter
+        shell: bash
+        run: |
+          league_id=$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync('backend/data/active-league.json','utf8')); if(!data.leagueId) process.exit(1); process.stdout.write(String(data.leagueId));")
+          test -d "backend/data/leagues/$league_id"
+          for file in players.json maps.json map-records.json club-tags.json prod-whitelist.json; do
+            test -f "backend/data/leagues/$league_id/$file"
+          done

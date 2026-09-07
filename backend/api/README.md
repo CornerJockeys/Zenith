@@ -8,11 +8,31 @@ This directory is the source of truth for the Cloudflare Worker that exposes the
 - Canonical workers.dev URL: `https://tm-league-api.mschifanoiii.workers.dev`
 - Legacy compatibility Worker name: `mle-tm-temp-api`
 - Worker entry point: `src/index.js`
-- Temporary data source: generated repository snapshots under `backend/data/`
+- Temporary data source: generated repository snapshots under `backend/data/leagues/<LEAGUE_ID>/`
 
 Consumer defaults now point at the canonical `tm-league-api` Worker. The deploy workflow still publishes the same backend code to `mle-tm-temp-api` first for a short compatibility window so already-installed clients with a persisted legacy URL remain current. The legacy Worker can be retired after those clients are no longer expected in active use.
 
 Cloudflare is the runtime. The code and configuration in this directory are the canonical copy that should be changed first and then deployed.
+
+## League data selection
+
+Backend snapshots are explicitly league-scoped:
+
+```text
+backend/data/
+├── active-league.json
+└── leagues/
+    └── MLE/
+        ├── players.json
+        ├── maps.json
+        ├── map-records.json
+        ├── club-tags.json
+        └── prod-whitelist.json
+```
+
+`backend/data/active-league.json` selects the packaged league. `src/league-data.js` is the adapter boundary that maps a supported league ID to its snapshots. The API no longer treats one set of root-level files as an implicit global league.
+
+The root-level snapshot files are temporarily retained as compatibility copies while external generation/update jobs are migrated to the namespaced location. Reusable API code must use `league-data.js`, not those compatibility paths.
 
 ## API v1
 
@@ -20,7 +40,7 @@ Cloudflare is the runtime. The code and configuration in this directory are the 
 
 - `GET /v1/health`
 
-The service identifies itself as `tm-league-api` on both Worker deployments. Health responses expose `playerIdentitySchemaVersion` so consumers can distinguish the neutral player-identity contract from the underlying snapshot schema.
+The service identifies itself as `tm-league-api` on both Worker deployments. Health responses expose `leagueId` and `playerIdentitySchemaVersion` so consumers can identify the packaged league and distinguish the neutral player-identity contract from the underlying snapshot schema.
 
 ### Players
 
@@ -83,14 +103,7 @@ New consumers should use `/v1` routes.
 
 ## Temporary storage
 
-The current Worker imports generated JSON snapshots from `backend/data/`. This is intentional for development and beta work and can later be replaced by the permanent database without changing the public API contract.
-
-Current snapshots include:
-
-- `players.json`
-- `maps.json`
-- `map-records.json`
-- `club-tags.json`
+Repository snapshots remain intentional for development and beta work and can later be replaced by the permanent database without changing the public API contract. The active snapshots live under `backend/data/leagues/<LEAGUE_ID>/` and are selected through the league-data adapter.
 
 Runtime scrim artifacts are stored separately under `runtime/scrims/` so writes do not touch the Worker deployment source tree.
 
