@@ -9,7 +9,8 @@
         "config/leagues/README.md",
         "scripts/sync-league-config.mjs",
         "scripts/sync-league-config-impl.mjs",
-        "scripts/resolve-module-profile.mjs"
+        "scripts/resolve-module-profile.mjs",
+        "scripts/package-profile.mjs"
       ],
       "dependsOn": []
     },
