@@ -15,6 +15,9 @@ export const TM_LEAGUE_CONFIG = {
       "matchRooms": "match-rooms.json",
       "scrimRoom": "scrim-room.json"
     },
+    "season": {
+      "current": "S3"
+    },
     "presentation": {
       "defaultRankingRows": 6,
       "demoDivision": "CL",
