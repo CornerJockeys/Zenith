@@ -6,10 +6,12 @@ It intentionally does not duplicate generated MLE data from `backend/data/`. Ros
 
 Current files:
 
-- `league.json` — league identity, shared presentation/demo defaults, scrim queue and eligibility policy, integration selection, and configured leaderboard views.
+- `league.json` — league identity, current season, shared presentation/demo defaults, scrim queue and eligibility policy, integration selection, and configured leaderboard views.
 - `teams.json` — franchise presentation themes and logo filenames.
 - `divisions.json` — division names, aliases, ordering, and presentation colors.
 - `branding.json` — league logo and shared brand presentation colors.
+
+The `season.current` value in `league.json` is the current MLE Trackmania season identifier used as the default season stamp for player cards. Player-specific season-entry history belongs with externally sourced player data instead of static league configuration. A player record in `backend/data/leagues/MLE/players.json` may provide `seasonEntry` (for example `"S1"`); when present, the MLE community-card adapter uses that tracked value instead of the current-season fallback. This lets the player pipeline preserve which season stamp each player has earned without hardcoding season history into the renderer.
 
 The `scrims` block defines queueable divisions, queue size, maps per scrim, optional Casual queue behavior, and MLE eligibility policy. The current MLE Trackmania policy awards **3 points per valid scrim** and requires **30 points** for eligibility, which is 10 valid scrims.
 
