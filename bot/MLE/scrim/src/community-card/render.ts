@@ -150,9 +150,9 @@ export async function renderEligibilityCardPng(
   const primaryMetric = data.primaryMetric
     ? `
       <g>
-        <rect x="95" y="745" width="405" height="200" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
-        <text x="297.5" y="798" text-anchor="middle" font-family="Arial, sans-serif" font-size="27" font-weight="800" fill="#aebbd0">${escapeXml(data.primaryMetric.label)}</text>
-        <text x="297.5" y="885" text-anchor="middle" font-family="Arial, sans-serif" font-size="68" font-weight="900" fill="#ffffff">${escapeXml(formatMetric(data.primaryMetric.value))}</text>
+        <rect x="95" y="755" width="405" height="160" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
+        <text x="297.5" y="800" text-anchor="middle" font-family="Arial, sans-serif" font-size="25" font-weight="800" fill="#aebbd0">${escapeXml(data.primaryMetric.label)}</text>
+        <text x="297.5" y="875" text-anchor="middle" font-family="Arial, sans-serif" font-size="62" font-weight="900" fill="#ffffff">${escapeXml(formatMetric(data.primaryMetric.value))}</text>
       </g>`
     : '';
 
@@ -175,8 +175,8 @@ export async function renderEligibilityCardPng(
     : fallbackPortrait(theme.primary, theme.secondary, theme.accent);
 
   const logo = teamLogo
-    ? `<image href="${teamLogo}" x="625" y="675" width="300" height="270" preserveAspectRatio="xMidYMid meet"/>`
-    : `<text x="775" y="820" text-anchor="middle" font-family="Arial, sans-serif" font-size="38" font-weight="900" fill="${theme.secondary}" opacity="0.74">${escapeXml(data.team || 'FREE AGENT')}</text>`;
+    ? `<image href="${teamLogo}" x="645" y="690" width="260" height="230" preserveAspectRatio="xMidYMid meet"/>`
+    : `<text x="775" y="810" text-anchor="middle" font-family="Arial, sans-serif" font-size="34" font-weight="900" fill="${theme.secondary}" opacity="0.74">${escapeXml(data.team || 'FREE AGENT')}</text>`;
 
   const svg = `
   <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
@@ -220,19 +220,19 @@ export async function renderEligibilityCardPng(
 
     ${primaryMetric}
 
-    <rect x="95" y="960" width="405" height="285" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
+    <rect x="95" y="935" width="405" height="310" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
     <g font-family="Arial, sans-serif" font-weight="800">
-      <text x="125" y="1003" font-size="22" fill="#aebbd0">${escapeXml(data.leagueId)} NAME</text>
-      <text x="470" y="1003" text-anchor="end" font-size="${tableLeagueNameSize}" fill="#ffffff">${escapeXml(data.leagueName)}</text>
-      <text x="125" y="1065" font-size="22" fill="#aebbd0">TM NAME</text>
-      <text x="470" y="1065" text-anchor="end" font-size="${tableTmNameSize}" fill="#ffffff">${escapeXml(data.tmName)}</text>
-      <text x="125" y="1127" font-size="22" fill="#aebbd0">TEAM</text>
-      <text x="470" y="1127" text-anchor="end" font-size="${tableTeamSize}" fill="#ffffff">${escapeXml(data.team || 'FA')}</text>
-      <text x="125" y="1189" font-size="22" fill="#aebbd0">STATUS</text>
-      <text x="470" y="1189" text-anchor="end" font-size="${tableStatusSize}" fill="#ffffff">${escapeXml(data.status)}</text>
+      <text x="125" y="985" font-size="22" fill="#aebbd0">${escapeXml(data.leagueId)} NAME</text>
+      <text x="470" y="985" text-anchor="end" font-size="${tableLeagueNameSize}" fill="#ffffff">${escapeXml(data.leagueName)}</text>
+      <text x="125" y="1055" font-size="22" fill="#aebbd0">TM NAME</text>
+      <text x="470" y="1055" text-anchor="end" font-size="${tableTmNameSize}" fill="#ffffff">${escapeXml(data.tmName)}</text>
+      <text x="125" y="1125" font-size="22" fill="#aebbd0">TEAM</text>
+      <text x="470" y="1125" text-anchor="end" font-size="${tableTeamSize}" fill="#ffffff">${escapeXml(data.team || 'FA')}</text>
+      <text x="125" y="1195" font-size="22" fill="#aebbd0">STATUS</text>
+      <text x="470" y="1195" text-anchor="end" font-size="${tableStatusSize}" fill="#ffffff">${escapeXml(data.status)}</text>
     </g>
 
-    <rect x="565" y="625" width="420" height="365" rx="28" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.94"/>
+    <rect x="590" y="650" width="370" height="320" rx="28" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.94"/>
     ${logo}
 
     <rect x="625" y="1038" width="320" height="132" rx="24" fill="#08111d" stroke="${theme.accent}" stroke-width="3" opacity="0.96"/>
