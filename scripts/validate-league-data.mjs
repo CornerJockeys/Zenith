@@ -132,13 +132,16 @@ collectDuplicates(players.map(([key, player]) => [key, player.tmid]), 'TMID', { 
 collectDuplicates(players.map(([key, player]) => [key, player.discordId]), 'Discord ID');
 
 let rosteredPlayers = 0;
+let activeRosterSlots = 0;
 for (const [accountKey, player] of players) {
   const accountId = clean(player.accountId);
   const tmid = clean(player.tmid);
   const discordId = clean(player.discordId);
   const division = upper(player.division);
   const team = clean(player.team);
+  const rosterSlot = clean(player.rosterSlot);
   const rostered = player.rostered === true;
+  const activeRosterPlayer = rostered && Boolean(rosterSlot);
 
   if (!accountId) fail(`Player record ${accountKey} is missing accountId`);
   else if (accountId !== accountKey) {
@@ -152,15 +155,25 @@ for (const [accountKey, player] of players) {
   if (rostered) {
     rosteredPlayers += 1;
     if (!discordId) fail(`Rostered player ${accountKey} is missing Discord ID`);
-    if (!team || upper(team) === 'FA') fail(`Rostered player ${accountKey} does not have a roster team`);
     if (!division) fail(`Rostered player ${accountKey} is missing division`);
-    if (!clean(player.rosterSlot)) warn(`Rostered player ${accountKey} has no rosterSlot`);
+  }
+
+  if (activeRosterPlayer) {
+    activeRosterSlots += 1;
+    if (!team || upper(team) === 'FA') fail(`Active roster player ${accountKey} does not have a roster team`);
     if (team && upper(team) !== 'FA' && !teamAliases.has(upper(team))) {
-      fail(`Rostered player ${accountKey} references unresolved team ${JSON.stringify(team)}`);
+      fail(`Active roster player ${accountKey} references unresolved team ${JSON.stringify(team)}`);
     }
+  } else if (rostered) {
+    // Some league snapshots retain non-playing staff/status records as rostered without
+    // assigning a competitive roster slot. Preserve them, but make the exception visible.
+    warn(
+      `Rostered non-playing record ${accountKey} has no rosterSlot (team=${JSON.stringify(team || '')})`,
+    );
   }
 }
 if (rosteredPlayers === 0) fail('players.json contains no rostered players');
+if (activeRosterSlots === 0) fail('players.json contains no active roster-slot players');
 
 const clubTeams = clubTagsSnapshot.teams ?? {};
 const clubTeamByName = new Map(
@@ -230,7 +243,7 @@ try {
 console.log(`S3 data validation for ${leagueId}`);
 console.log(`- configured teams: ${Object.keys(configuredTeams).length}`);
 console.log(`- configured divisions: ${divisionKeys.size}`);
-console.log(`- players: ${players.length} (${rosteredPlayers} rostered)`);
+console.log(`- players: ${players.length} (${rosteredPlayers} rostered, ${activeRosterSlots} active roster slots)`);
 console.log(`- maps: ${maps.length}`);
 
 if (warnings.length > 0) {
