@@ -1,19 +1,86 @@
-import type { ChatInputCommandInteraction } from 'discord.js';
+import {
+  AttachmentBuilder,
+  type AutocompleteInteraction,
+  type ChatInputCommandInteraction,
+} from 'discord.js';
+import type { EligibilityRepository } from '../core/contracts.js';
 import type { PlayerIdentityResolver } from '../core/player-identity.js';
+import type { PlayerProfileProvider } from '../core/player-profile.js';
 import { QueueService } from '../core/queue-service.js';
+import { renderEligibilityCardPng } from '../community-card/render.js';
 import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
+import { buildMleEligibilityCard } from '../integrations/mle-community-card.js';
+import { resolveDiscordAvatar } from './avatar.js';
 
 export interface InteractionHandlerDeps {
   queueService: QueueService;
   playerIdentityResolver: PlayerIdentityResolver;
+  playerProfileProvider: PlayerProfileProvider;
+  eligibilityRepository: EligibilityRepository;
 }
 
 export class InteractionHandler {
   constructor(private readonly deps: InteractionHandlerDeps) {}
 
+  async handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    if (interaction.commandName !== 'player') return;
+
+    try {
+      const focused = interaction.options.getFocused();
+      const players = await this.deps.playerProfileProvider.search(focused, 25);
+      await interaction.respond(
+        players.map((player) => ({
+          name: [player.leagueName, player.tmName ? `TM: ${player.tmName}` : null]
+            .filter(Boolean)
+            .join(' · ')
+            .slice(0, 100),
+          value: player.leagueName.slice(0, 100),
+        })),
+      );
+    } catch (error) {
+      console.error('Player autocomplete failed:', error);
+      await interaction.respond([]);
+    }
+  }
+
+  private async handlePlayer(interaction: ChatInputCommandInteraction): Promise<void> {
+    const leagueName = interaction.options.getString('name', true).trim();
+    await interaction.deferReply();
+
+    const profile = await this.deps.playerProfileProvider.getByLeagueName(leagueName);
+    if (!profile) {
+      await interaction.editReply(`No Trackmania league player was found for **${leagueName}**.`);
+      return;
+    }
+
+    const eligibilityPoints = await this.deps.eligibilityRepository.getPoints(
+      TM_LEAGUE_CONFIG.league.id,
+      profile.playerId,
+    );
+    const card = buildMleEligibilityCard(profile, eligibilityPoints);
+    const avatar = await resolveDiscordAvatar(interaction, profile.discordId);
+    const png = await renderEligibilityCardPng(card, { avatar });
+    const safeName = card.leagueName
+      .replace(/[^a-z0-9_-]+/gi, '-')
+      .replace(/^-+|-+$/g, '') || 'player';
+
+    await interaction.editReply({
+      files: [
+        new AttachmentBuilder(png, {
+          name: `${safeName}-eligibility-card.png`,
+        }),
+      ],
+    });
+  }
+
   async handle(interaction: ChatInputCommandInteraction): Promise<void> {
     try {
+      if (interaction.commandName === 'player') {
+        await this.handlePlayer(interaction);
+        return;
+      }
+
       const player = await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
       if (!player) {
         await interaction.reply({
@@ -96,7 +163,10 @@ export class InteractionHandler {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unexpected error';
-      if (interaction.replied || interaction.deferred) {
+      console.error(`Discord command ${interaction.commandName} failed:`, error);
+      if (interaction.deferred) {
+        await interaction.editReply({ content: message, files: [] });
+      } else if (interaction.replied) {
         await interaction.followUp({ content: message, ephemeral: true });
       } else {
         await interaction.reply({ content: message, ephemeral: true });
