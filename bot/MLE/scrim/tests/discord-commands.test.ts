@@ -9,11 +9,19 @@ function queueChoiceValues(): string[] {
 }
 
 describe('Discord command definitions', () => {
-  it('exposes queue and checkin commands', () => {
-    expect(commandDefinitions.map((command) => command.name)).toEqual(['queue', 'checkin']);
+  it('exposes queue, checkin, and player commands', () => {
+    expect(commandDefinitions.map((command) => command.name)).toEqual(['queue', 'checkin', 'player']);
   });
 
   it('uses configured MLE queue keys', () => {
     expect(queueChoiceValues()).toEqual(['AL', 'CL', 'ML', 'Casual']);
+  });
+
+  it('makes player name required and autocomplete-enabled', () => {
+    const player = commandDefinitions.find((command) => command.name === 'player') as any;
+    const name = player?.options?.find((option: any) => option.name === 'name');
+
+    expect(name?.required).toBe(true);
+    expect(name?.autocomplete).toBe(true);
   });
 });
