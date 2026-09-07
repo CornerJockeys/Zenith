@@ -12,10 +12,11 @@ Reusable behavior should still be designed around neutral contracts so league-sp
 
 Internal boundaries:
 
-- `src/core/` — queue, scrim, eligibility, rating, map-selection, match-plan, room-provisioning, and domain contracts. No Discord, SQL, or provider-specific logic.
+- `src/core/` — queue, scrim, eligibility, rating, map-selection, match-plan, room-provisioning, player-profile, and domain contracts. No Discord, SQL, or provider-specific logic.
 - `src/discord/` — Discord command and interaction transport.
+- `src/community-card/` — renderer/runtime types conforming to the shared neutral eligibility-card contract.
 - `src/persistence/` — database repositories and migrations.
-- `src/integrations/` — provider-specific adapters used by this league implementation.
+- `src/integrations/` — provider- and MLE-specific adapters used by this league implementation.
 - `src/generated/` — generated MLE configuration artifacts. Do not edit these by hand.
 - `scripts/` — deployment/development utilities such as migrations and Nadeo auth/room lifecycle probes.
 
@@ -99,6 +100,9 @@ The first command surface is intentionally small:
 - `/queue join queue:<division|Casual>` — resolves the Discord user through the TM League API and joins the configured queue.
 - `/queue leave queue:<division|Casual>` — leaves that queue.
 - `/checkin` — finds the caller's current scrim and records their check-in without requiring a scrim ID.
+- `/player name:<league player>` — autocomplete-searches the TM League API and renders the player's eligibility card as a PNG.
+
+`/player` uses the neutral shared card contract. The MLE adapter maps salary into the optional primary metric, franchise staff into the optional staff badge, and scrim points into generic eligibility points. The renderer attempts to use the linked player's Discord guild/global avatar; if no custom avatar can be resolved, it renders a stylized Trackmania-driver fallback instead of failing the command.
 
 Competitive queue joins are checked against the player's current division when the API supplies one. Casual remains available through the configured Casual queue.
 
@@ -139,4 +143,4 @@ From the repository root, generated league artifacts can also be checked with:
 node scripts/sync-league-config.mjs --league MLE --check
 ```
 
-GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, side and map-plan persistence, map selection, fallback-room matching, Nadeo Live Services request construction, slash-command definitions, and neutral Discord-to-player identity resolution through the TM League API.
+GitHub Actions runs the same migrations and test suite against PostgreSQL 16. The current tests cover generated eligibility policy, queue lifecycle behavior, concurrent Postgres formation, Postgres-backed check-ins/expiry, side and map-plan persistence, map selection, fallback-room matching, Nadeo Live Services request construction, slash-command definitions, neutral Discord-to-player identity resolution through the TM League API, and PNG eligibility-card rendering.
