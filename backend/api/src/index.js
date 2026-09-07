@@ -61,6 +61,7 @@ function getCapabilityReadiness(env) {
     configured: Boolean(
       String(env?.TM_OPS_SESSION_ISSUER_TOKEN ?? "").trim() &&
         String(env?.TM_OPS_SESSION_SIGNING_SECRET ?? "").trim(),
+    ),
     slidingTtlSeconds: 3600,
   };
 }
