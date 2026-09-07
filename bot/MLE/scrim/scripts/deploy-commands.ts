@@ -5,9 +5,12 @@ import { commandDefinitions } from '../src/discord/commands.js';
 const env = loadBotEnvironment();
 const rest = new REST({ version: '10' }).setToken(env.discordToken);
 
-await rest.put(
-  Routes.applicationGuildCommands(env.discordApplicationId, env.discordGuildId),
-  { body: commandDefinitions },
-);
+for (const guildId of env.discordGuildIds) {
+  await rest.put(
+    Routes.applicationGuildCommands(env.discordApplicationId, guildId),
+    { body: commandDefinitions },
+  );
+  console.log(`Deployed ${commandDefinitions.length} guild commands to ${guildId}.`);
+}
 
-console.log(`Deployed ${commandDefinitions.length} guild commands.`);
+console.log(`Deployment complete for ${env.discordGuildIds.length} Discord guild(s).`);
