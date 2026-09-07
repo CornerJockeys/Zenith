@@ -3,7 +3,6 @@ import type { EligibilityCardData } from '../community-card/types.js';
 import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 
-const CURRENT_SEASON_ENTRY = 'S3';
 const STAFF_ROLES = new Set(['GM', 'AGM', 'CAPT']);
 
 function normalizeKey(value: string | null): string {
@@ -41,7 +40,9 @@ export function buildMleEligibilityCard(
   const rawStaffRole = stringAttribute(profile, 'franchiseStaff')?.toUpperCase() ?? null;
   const staffRole = rawStaffRole && STAFF_ROLES.has(rawStaffRole) ? rawStaffRole : null;
   const divisionKey = profile.division ? normalizeKey(profile.division) : null;
-  const seasonKey = normalizeKey(CURRENT_SEASON_ENTRY);
+  const configuredCurrentSeason = TM_LEAGUE_CONFIG.league.season.current.trim() || null;
+  const seasonEntry = stringAttribute(profile, 'seasonEntry') ?? configuredCurrentSeason;
+  const seasonKey = seasonEntry ? normalizeKey(seasonEntry) : null;
 
   return {
     schemaVersion: 2,
@@ -56,7 +57,7 @@ export function buildMleEligibilityCard(
     eligibilityPoints: Math.max(0, Math.trunc(eligibilityPoints)),
     eligibilityPointsRequired: requiredPoints,
     eligibilityLabel: 'SCRIM PTS',
-    seasonEntry: CURRENT_SEASON_ENTRY,
+    seasonEntry,
     primaryMetric: salary === null ? null : { label: 'SALARY', value: salary },
     staffBadge: staffRole
       ? { value: staffRole, topLabel: 'FRANCHISE', bottomLabel: 'STAFF' }
