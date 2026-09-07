@@ -22,6 +22,15 @@ function jsonError(error, status = 500, extra = {}) {
   );
 }
 
+function hasValidPathEncoding(pathname) {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getMapFromSnapshot(mapUid) {
   const map = mapsSnapshot.maps?.[mapUid];
 
@@ -417,6 +426,10 @@ export default {
     const url = new URL(request.url);
 
     try {
+      if (!hasValidPathEncoding(url.pathname)) {
+        return jsonError("invalid_path_encoding", 400);
+      }
+
       if (request.method === "GET") {
         const v1Response = handleV1Get(url);
         if (v1Response) {
