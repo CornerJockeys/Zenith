@@ -25,12 +25,25 @@ if (!samplePlayer) throw new Error('No suitable player exists for API smoke chec
 const [sampleMapUid, sampleMap] = Object.entries(mapsSnapshot.maps ?? {})[0] ?? [];
 if (!sampleMapUid || !sampleMap?.mapId) throw new Error('No suitable map exists for API smoke checks');
 
+const smokeIssuerToken = 'tm-league-smoke-issuer';
+const smokeSigningSecret = 'tm-league-smoke-signing-secret-not-for-production';
 const port = 8791;
 const origin = `http://127.0.0.1:${port}`;
 const detachedProcessGroup = process.platform !== 'win32';
 const child = spawn(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',
-  ['--yes', 'wrangler@4.125.0', 'dev', '--local', '--port', String(port)],
+  [
+    '--yes',
+    'wrangler@4.125.0',
+    'dev',
+    '--local',
+    '--port',
+    String(port),
+    '--var',
+    `TM_OPS_SESSION_ISSUER_TOKEN:${smokeIssuerToken}`,
+    '--var',
+    `TM_OPS_SESSION_SIGNING_SECRET:${smokeSigningSecret}`,
+  ],
   {
     cwd: backendDir,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -70,21 +83,42 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function requestJson(pathname, { method = 'GET', expectedStatus = 200 } = {}) {
+async function requestJson(
+  pathname,
+  { method = 'GET', expectedStatus = 200, headers = {}, body = undefined } = {},
+) {
   const response = await fetch(`${origin}${pathname}`, {
     method,
+    headers,
+    body,
     signal: AbortSignal.timeout(5_000),
   });
-  const body = await response.json();
+  const responseBody = await response.json();
   assert(
     response.status === expectedStatus,
-    `${method} ${pathname}: expected HTTP ${expectedStatus}, got ${response.status}: ${JSON.stringify(body)}`,
+    `${method} ${pathname}: expected HTTP ${expectedStatus}, got ${response.status}: ${JSON.stringify(responseBody)}`,
   );
-  return body;
+  return responseBody;
 }
 
-async function getJson(pathname, expectedStatus = 200) {
-  return requestJson(pathname, { expectedStatus });
+async function getJson(pathname, expectedStatus = 200, headers = {}) {
+  return requestJson(pathname, { expectedStatus, headers });
+}
+
+async function postJson(pathname, value, expectedStatus = 200, headers = {}) {
+  return requestJson(pathname, {
+    method: 'POST',
+    expectedStatus,
+    headers: {
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+    body: JSON.stringify(value),
+  });
+}
+
+function bearer(token) {
+  return { Authorization: `Bearer ${token}` };
 }
 
 function signalWorker(signal) {
@@ -173,6 +207,89 @@ try {
   assert(typeof prodAccess.advancedStats === 'boolean', 'PROD access must expose boolean advancedStats');
   assert(prodAccess.authMode === 'account_allowlist_v1', 'PROD access authMode contract changed unexpectedly');
 
+  const unauthenticatedSession = await getJson('/v1/auth/session', 401);
+  assert(
+    unauthenticatedSession.error === 'invalid_capability',
+    'session inspection must reject requests without a capability',
+  );
+
+  const unauthorizedIssue = await postJson(
+    '/v1/auth/sessions',
+    {
+      discordUserId: samplePlayer.discordId,
+      tmAccountId: samplePlayer.accountId,
+      source: 'prod-plugin',
+      scopes: ['prod.control', 'stats.advanced'],
+    },
+    401,
+  );
+  assert(unauthorizedIssue.error === 'unauthorized', 'session issuance must require trusted issuer auth');
+
+  const issued = await postJson(
+    '/v1/auth/sessions',
+    {
+      discordUserId: samplePlayer.discordId,
+      tmAccountId: samplePlayer.accountId,
+      source: 'prod-plugin',
+      scopes: ['stats.advanced', 'prod.control'],
+    },
+    200,
+    bearer(smokeIssuerToken),
+  );
+  assert(issued.status === 'ok', 'session issuance must return status ok');
+  assert(typeof issued.capability === 'string' && issued.capability.startsWith('tmcap1.'), 'session issuance must return a signed capability');
+  assert(issued.session.leagueId === leagueId, 'issued capability must be bound to active league');
+  assert(issued.session.actor.discordUserId === String(samplePlayer.discordId), 'issued capability must retain Discord actor identity');
+  assert(issued.session.actor.tmAccountId === String(samplePlayer.accountId), 'issued capability must retain TM account identity');
+  assert(issued.session.source === 'prod-plugin', 'issued capability must retain source');
+  assert(issued.session.slidingTtlSeconds === 3600, 'session sliding TTL must be one hour');
+  assert(
+    JSON.stringify(issued.session.scopes) === JSON.stringify(['prod.control', 'stats.advanced']),
+    'issued capability scopes must be normalized without escalation',
+  );
+
+  const inspected = await getJson('/v1/auth/session', 200, bearer(issued.capability));
+  assert(inspected.session.sessionId === issued.session.sessionId, 'session inspection must return same sessionId');
+  assert(inspected.session.expiresAt === issued.session.expiresAt, 'inspection must not silently renew the session');
+
+  const invalidActivity = await postJson(
+    '/v1/auth/session/activity',
+    { activityType: 'background_process_exists' },
+    400,
+    bearer(issued.capability),
+  );
+  assert(invalidActivity.error === 'invalid_activity_type', 'background process existence must not qualify for renewal');
+
+  const renewed = await postJson(
+    '/v1/auth/session/activity',
+    { activityType: 'surface_viewed' },
+    200,
+    bearer(issued.capability),
+  );
+  assert(renewed.session.sessionId === issued.session.sessionId, 'renewal must preserve session identity');
+  assert(
+    JSON.stringify(renewed.session.scopes) === JSON.stringify(issued.session.scopes),
+    'renewal must preserve scopes exactly',
+  );
+  assert(renewed.session.expiresAt >= issued.session.expiresAt, 'qualifying activity must not shorten expiry');
+  assert(typeof renewed.capability === 'string' && renewed.capability.startsWith('tmcap1.'), 'renewal must return a replacement capability');
+
+  const tamperedCapability = `${renewed.capability.slice(0, -1)}${renewed.capability.endsWith('A') ? 'B' : 'A'}`;
+  const tampered = await getJson('/v1/auth/session', 401, bearer(tamperedCapability));
+  assert(tampered.error === 'invalid_capability', 'tampered capabilities must fail signature validation');
+
+  const invalidScopeIssue = await postJson(
+    '/v1/auth/sessions',
+    {
+      discordUserId: samplePlayer.discordId,
+      source: 'prod-plugin',
+      scopes: ['nadeo.anything'],
+    },
+    400,
+    bearer(smokeIssuerToken),
+  );
+  assert(invalidScopeIssue.error === 'invalid_scopes', 'issuer must not mint arbitrary scopes');
+
   const missingPlayer = await getJson('/v1/players/account/00000000-0000-0000-0000-000000000000', 404);
   assert(missingPlayer.error === 'player_not_found', 'missing player should return player_not_found');
 
@@ -199,6 +316,7 @@ try {
   console.log(`- league: ${leagueId}`);
   console.log(`- player: ${samplePlayer.leagueName ?? samplePlayer.mleName} (${samplePlayer.accountId})`);
   console.log(`- map: ${sampleMap.name} (${sampleMapUid})`);
+  console.log(`- capability session: ${issued.session.sessionId}`);
 } finally {
   await stopWorker();
 }

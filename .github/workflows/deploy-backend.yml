@@ -33,6 +33,9 @@ jobs:
       - name: Check runtime archive syntax
         run: node --check backend/api/src/runtime-archive.js
 
+      - name: Check capability session syntax
+        run: node --check backend/api/src/capability-sessions.js
+
       - name: Run local API contract smoke checks
         timeout-minutes: 2
         run: node scripts/smoke-backend-api.mjs

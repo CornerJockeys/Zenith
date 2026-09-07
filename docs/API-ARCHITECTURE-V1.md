@@ -234,9 +234,52 @@ submission.reparse
 match.read
 match.manage
 prod.control
+stats.advanced
 ```
 
 A one-hour sliding window prevents normal one-hour-plus broadcasts from losing authorization mid-match while still allowing abandoned sessions to expire.
+
+### Current capability skeleton
+
+The backend now has a contract-level capability implementation with these routes:
+
+```text
+POST /v1/auth/sessions
+GET  /v1/auth/session
+POST /v1/auth/session/activity
+```
+
+`POST /v1/auth/sessions` is a **trusted-service issuer endpoint**, not a plugin login endpoint. It requires a server-side issuer credential and creates a signed capability containing the league ID, Discord actor identity, optional Trackmania account identity, client/source identity, explicit scopes, session ID, issue time, last qualifying activity time, and expiry.
+
+`GET /v1/auth/session` validates and inspects an existing capability without extending its lifetime.
+
+`POST /v1/auth/session/activity` accepts only qualifying activity categories:
+
+```text
+surface_viewed
+interaction
+authorized_live_context
+```
+
+A successful activity call reissues the same session with the same actor/source/scopes and extends expiry to one hour from that qualifying activity. Background process existence is intentionally not a valid renewal signal.
+
+The implementation also exports a reusable scope-enforcement helper for future protected routes. Arbitrary scopes cannot be minted; scopes are selected from the V1 allowlist.
+
+### Capability safety boundary during bootstrap
+
+The current signed capability layer is **authentication/authorization scaffolding only**. It does not by itself enable Nadeo mutations or convert currently public advanced-stat routes into protected routes.
+
+Before any plugin-originated privileged write is enabled, the control plane still requires:
+
+- real Discord staff authorization at issuance time;
+- persistent audit records;
+- practical session revocation/invalidations;
+- reviewed-plan integrity checks;
+- idempotency/reconciliation for provider mutations.
+
+Before `stats.advanced` is treated as a true security boundary, the advanced-stat data route itself must enforce that scope. The existing account allowlist remains an advisory compatibility gate until that protected-data cutover occurs.
+
+Capability configuration is intentionally fail-closed. If the signing or trusted-issuer secrets are not configured on the Worker, capability-session endpoints return `503 capability_sessions_not_configured` while existing public API routes remain available.
 
 ## Contract/package refinement
 
