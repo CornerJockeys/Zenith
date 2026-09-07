@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "mle-testing",
+  "leagueId": "MLE",
+  "description": "MLE testing/staging profile with active league modules plus Nadeo development tooling. Reference archives and runtime output are intentionally excluded.",
+  "modules": [
+    "foundation.league-config",
+    "backend.api",
+    "shared.room-provisioning",
+    "shared.community-card",
+    "plugin.ops",
+    "plugin.prod",
+    "plugin.community",
+    "overlay.obs",
+    "bot.scrim",
+    "bot.ops",
+    "tools.nadeo"
+  ]
+}
