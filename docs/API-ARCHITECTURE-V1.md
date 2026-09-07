@@ -1,0 +1,267 @@
+# TM League API V1 Architecture
+
+## Purpose
+
+Define the V1 trust and API boundaries used by player-facing plugins, production tooling, Discord bots, backend services, and league operations without coupling clients directly to provider credentials or implementation details.
+
+This document records the architectural rules agreed for S3 readiness. It does **not** require every planned endpoint to exist before S3 launch.
+
+## Core rules
+
+1. **Reads expose league data. Writes express league/domain operations.**
+2. **Openplanet plugins never receive direct Nadeo authority.**
+3. **Provider APIs remain private implementation details.** No generic Nadeo proxy endpoint is permitted.
+4. **Trusted services construct provider requests from validated league state and reviewed plans.**
+5. **Every privileged mutation is authenticated, authorized, auditable, and idempotent.**
+6. **Reviewed plans are immutable for execution purposes.** Provisioning must bind to the reviewed plan revision/hash.
+7. **Operator identity and provider identity are separate audit concepts.**
+8. **Provider credentials and authorization headers are never returned to plugins or written to audit records.**
+9. **Raw evidence is retained; canonical verified state is derived from it.**
+
+## API domains
+
+The current Worker may continue to expose existing `/v1/...` routes. These are logical domains, not a requirement to rename stable public URLs.
+
+```text
+public data
+  players
+  teams
+  maps
+  leaderboards
+  eligibility/status
+
+ops control
+  reviewed plans
+  rooms
+  match operations
+  audit/status
+
+auth
+  short-lived scoped operator sessions/capabilities
+
+submissions
+  recorder submissions
+  replay/manual uploads
+  verification status
+```
+
+## OPS control plane
+
+The OPS plugin and Discord bot are clients of a trusted OPS control plane. The first implementation may physically live beside the OPS bot or current backend, but the contract must not make the Discord bot itself the permanent API boundary.
+
+```text
+Openplanet OPS/PROD ----\
+                        >---- Trusted OPS control service ---- shared/room-provisioning ---- Nadeo
+Discord OPS bot -------/
+```
+
+The control service is responsible for:
+
+- authenticating the operator/session;
+- authorizing the requested league operation;
+- loading and validating the reviewed plan;
+- verifying the reviewed plan revision/hash still matches;
+- recording audit intent before provider mutation;
+- enforcing idempotency/reconciliation;
+- executing the provider operation;
+- returning a sanitized league-operation result.
+
+### Operation-oriented endpoints
+
+Good boundary examples:
+
+```text
+GET  /v1/ops/rooms/plans/:planId
+POST /v1/ops/rooms/plans/:planId/review
+POST /v1/ops/rooms/plans/:planId/provision
+GET  /v1/ops/rooms/:operationId
+POST /v1/ops/rooms/:operationId/deactivate
+```
+
+The exact URLs may evolve before implementation. The invariant is that clients request a **league operation**, not an arbitrary provider HTTP request.
+
+Forbidden pattern:
+
+```text
+POST /nadeo/request
+{
+  "url": "...",
+  "method": "PATCH",
+  "body": { ... }
+}
+```
+
+A generic provider proxy would effectively transfer Nadeo authority to the plugin and is outside the V1 design.
+
+## Plan integrity
+
+A reviewed plan must carry enough immutable identity to detect a time-of-check/time-of-use change.
+
+Conceptual fields:
+
+```text
+planId
+revision
+planHash
+reviewedHash
+reviewedAt
+reviewedBy
+```
+
+Provisioning fails closed if the current plan content does not match the reviewed revision/hash.
+
+## Idempotent mutations
+
+Every privileged mutation must accept or derive an idempotency identity so retries cannot create duplicate provider state after a lost HTTP response.
+
+Conceptual request/result fields:
+
+```text
+operationId
+idempotencyKey
+operationType
+planId
+status
+providerResult
+```
+
+If a retry repeats an already-started/completed operation, the service returns the existing operation/result instead of issuing a second blind provider write.
+
+## Identity and audit model
+
+Three identities are relevant:
+
+### Actor/operator
+
+Who requested the league action?
+
+For MLE, the canonical authorization identity is the Discord staff account because league staff roles and permissions live there. Trackmania account identity is useful corroborating context but does not independently grant staff authority.
+
+### Session/client identity
+
+Which authenticated client/session carried the request?
+
+Examples: `ops-plugin`, `prod`, or `discord`.
+
+### Provider identity
+
+Which automation/service account executed the provider request?
+
+This is recorded as metadata only. Credentials are never logged.
+
+A future audit record should be able to represent:
+
+```text
+operationId
+leagueId
+matchId
+planId
+planRevision
+
+actor:
+  discordUserId
+  tmAccountId
+
+session:
+  sessionId
+  source
+  scopes
+  issuedAt
+  expiresAt
+
+provider:
+  provider
+  providerAccountId
+  clubId
+
+request:
+  operation
+  planHash
+  roomName
+  maps
+  settings
+
+timeline:
+  requestedAt
+  authorizedAt
+  reviewedAt
+  startedAt
+  finishedAt
+
+result:
+  status
+  activityId
+  internalRoomId
+  joinReady
+
+failure:
+  stage
+  errorCode
+  sanitizedMessage
+```
+
+Never audit or return:
+
+- Nadeo refresh/access tokens;
+- `Authorization` headers;
+- passwords or Ubisoft/Nadeo tickets;
+- other reusable provider credentials.
+
+## OPS/PROD capability sessions
+
+Public/plugin deployments should use short-lived scoped sessions/capabilities rather than permanent embedded API keys.
+
+V1 session policy:
+
+- initial sliding lifetime: **60 minutes**;
+- renewal: allowed only while the relevant authorized OPS/PROD surface/context is actively viewed, interacted with, or actively operating in an authorized live match/production context;
+- simply leaving Trackmania/plugin running in the background does not qualify for renewal;
+- expiry remains authoritative on the trusted service;
+- the plugin may send a lightweight activity heartbeat, but cannot choose its own expiry;
+- renewal preserves existing scopes and never silently escalates permissions.
+
+Example scopes:
+
+```text
+room.read
+room.plan
+room.review
+room.provision
+room.deactivate
+submission.read
+submission.review
+submission.reparse
+match.read
+match.manage
+prod.control
+```
+
+A one-hour sliding window prevents normal one-hour-plus broadcasts from losing authorization mid-match while still allowing abandoned sessions to expire.
+
+## Contract/package refinement
+
+The current module graph can treat `backend.api` as both API contract and backend implementation. That is acceptable for current V1 work but should eventually be split.
+
+Likely future boundary:
+
+```text
+shared.api-contract
+  language-neutral schemas/contracts
+
+backend.api
+  implements shared.api-contract
+
+plugins/bots
+  consume shared.api-contract
+```
+
+Do not force this extraction before the V1 contract settles. It is a modularization refinement, not an S3 launch blocker.
+
+## S3 implementation order
+
+1. Lock current public API behavior with smoke/sanity checks against league snapshots.
+2. Verify the deployed S3 API matches the intended release/snapshots.
+3. Add only the minimum privileged operation contracts required for S3.
+4. Add operator-session/auth and audit persistence before enabling plugin-originated privileged writes.
+5. Add reviewed-plan integrity and idempotent provider mutation before official-room writes are exposed through the control API.
+6. Expand submissions/verifier/result contracts without weakening the trust boundaries above.
