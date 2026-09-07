@@ -11,7 +11,9 @@ window.TM_LEAGUE_CONFIG = Object.freeze({
     "files": {
       "teams": "teams.json",
       "divisions": "divisions.json",
-      "branding": "branding.json"
+      "branding": "branding.json",
+      "matchRooms": "match-rooms.json",
+      "scrimRoom": "scrim-room.json"
     },
     "presentation": {
       "defaultRankingRows": 6,
