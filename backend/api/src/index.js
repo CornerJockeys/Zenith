@@ -7,6 +7,7 @@ import {
   prodWhitelistSnapshot,
 } from "./league-data.js";
 import { handleRuntimeArchivePost } from "./runtime-archive.js";
+import { handleCapabilitySessionRequest } from "./capability-sessions.js";
 
 const SERVICE_NAME = "tm-league-api";
 const PLAYER_IDENTITY_SCHEMA_VERSION = 1;
@@ -428,6 +429,16 @@ export default {
     try {
       if (!hasValidPathEncoding(url.pathname)) {
         return jsonError("invalid_path_encoding", 400);
+      }
+
+      const capabilityResponse = await handleCapabilitySessionRequest(
+        request,
+        url,
+        env,
+        ACTIVE_LEAGUE_ID,
+      );
+      if (capabilityResponse) {
+        return capabilityResponse;
       }
 
       if (request.method === "GET") {
