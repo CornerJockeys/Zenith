@@ -53,7 +53,7 @@ async function waitForWorker() {
       throw new Error(`Wrangler exited before becoming ready (code ${child.exitCode})\n${childOutput}`);
     }
     try {
-      const response = await fetch(`${origin}/v1/health`);
+      const response = await fetch(`${origin}/v1/health`, { signal: AbortSignal.timeout(2_000) });
       if (response.ok) return;
       lastError = new Error(`health returned HTTP ${response.status}`);
     } catch (error) {
@@ -69,7 +69,7 @@ function assert(condition, message) {
 }
 
 async function getJson(pathname, expectedStatus = 200) {
-  const response = await fetch(`${origin}${pathname}`);
+  const response = await fetch(`${origin}${pathname}`, { signal: AbortSignal.timeout(5_000) });
   const body = await response.json();
   assert(
     response.status === expectedStatus,
