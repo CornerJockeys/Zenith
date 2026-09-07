@@ -27,7 +27,7 @@ function resolveTeamTheme(team: string | null): TeamTheme {
       return {
         primary: config.colors.homePrimary,
         secondary: config.colors.homeSecondary,
-        accent: config.colors.cardAccent || config.colors.alternateSecondary,
+        accent: config.colors.cardAccent,
       };
     }
   }
@@ -36,7 +36,7 @@ function resolveTeamTheme(team: string | null): TeamTheme {
   return {
     primary: fallback.homePrimary,
     secondary: fallback.homeSecondary,
-    accent: fallback.cardAccent || fallback.alternateSecondary,
+    accent: fallback.cardAccent,
   };
 }
 
@@ -120,7 +120,7 @@ function stamp(
 }
 
 function formatMetric(value: string | number): string {
-  return typeof value === 'number' && Number.isInteger(value) ? String(value) : String(value);
+  return String(value);
 }
 
 export async function renderEligibilityCardPng(
