@@ -73,6 +73,27 @@ async function loadTeamLogo(data: EligibilityCardData): Promise<string | null> {
   }
 }
 
+async function loadSharedBackground(): Promise<string | null> {
+  const root = findCommunityAssetRoot();
+  if (!root) return null;
+
+  const candidates = [
+    path.join(root, 'backgrounds', 'racer-silhouette.png'),
+    path.join(root, 'backgrounds', 'Tempbackground1.png'),
+  ];
+
+  for (const backgroundPath of candidates) {
+    try {
+      const background = await readFile(backgroundPath);
+      return `data:image/png;base64,${background.toString('base64')}`;
+    } catch {
+      // Try the next shared background candidate.
+    }
+  }
+
+  return null;
+}
+
 async function prepareAvatar(avatar: Buffer | null | undefined): Promise<string | null> {
   if (!avatar?.length) return null;
   try {
@@ -128,9 +149,10 @@ export async function renderEligibilityCardPng(
   options: EligibilityCardRenderOptions = {},
 ): Promise<Buffer> {
   const theme = resolveTeamTheme(data.team);
-  const [teamLogo, avatar] = await Promise.all([
+  const [teamLogo, avatar, sharedBackground] = await Promise.all([
     loadTeamLogo(data),
     prepareAvatar(options.avatar),
+    loadSharedBackground(),
   ]);
 
   const brand = TM_LEAGUE_CONFIG.branding.fallbackText || TM_LEAGUE_CONFIG.league.name;
@@ -165,6 +187,14 @@ export async function renderEligibilityCardPng(
     ? `<image href="${teamLogo}" x="625" y="675" width="300" height="270" preserveAspectRatio="xMidYMid meet"/>`
     : `<text x="775" y="820" text-anchor="middle" font-family="Arial, sans-serif" font-size="38" font-weight="900" fill="${theme.secondary}" opacity="0.74">${escapeXml(data.team || 'FREE AGENT')}</text>`;
 
+  const backgroundLayer = sharedBackground
+    ? `
+      <g clip-path="url(#cardInnerClip)">
+        <image href="${sharedBackground}" x="42" y="42" width="996" height="1266" preserveAspectRatio="xMidYMid slice" opacity="0.44"/>
+        <rect x="42" y="42" width="996" height="1266" fill="url(#backgroundWash)"/>
+      </g>`
+    : '';
+
   const svg = `
   <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     <defs>
@@ -172,6 +202,11 @@ export async function renderEligibilityCardPng(
         <stop offset="0" stop-color="${theme.primary}" stop-opacity="0.46"/>
         <stop offset="0.42" stop-color="#111821"/>
         <stop offset="1" stop-color="#07120f"/>
+      </linearGradient>
+      <linearGradient id="backgroundWash" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#050b13" stop-opacity="0.82"/>
+        <stop offset="0.42" stop-color="#050b13" stop-opacity="0.48"/>
+        <stop offset="1" stop-color="#050b13" stop-opacity="0.18"/>
       </linearGradient>
       <linearGradient id="portraitShade" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="#000000" stop-opacity="0.04"/>
@@ -181,11 +216,13 @@ export async function renderEligibilityCardPng(
         <stop offset="0" stop-color="#07111c"/>
         <stop offset="1" stop-color="${theme.primary}" stop-opacity="0.42"/>
       </linearGradient>
+      <clipPath id="cardInnerClip"><rect x="42" y="42" width="996" height="1266" rx="36"/></clipPath>
       <clipPath id="portraitClip"><rect x="85" y="175" width="430" height="560" rx="28"/></clipPath>
     </defs>
 
     <rect width="1080" height="1350" fill="#050b13"/>
     <rect x="15" y="15" width="1050" height="1320" rx="54" fill="url(#cardBg)" stroke="${theme.accent}" stroke-width="12"/>
+    ${backgroundLayer}
     <rect x="42" y="42" width="996" height="1266" rx="36" fill="none" stroke="${theme.secondary}" stroke-width="2" opacity="0.55"/>
 
     <path d="M40 575 L1040 230" stroke="${theme.accent}" stroke-width="14" opacity="0.08"/>
