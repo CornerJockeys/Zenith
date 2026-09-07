@@ -30,6 +30,20 @@ function stringAttribute(profile: LeaguePlayerProfile, key: string): string | nu
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+function normalizeMleStaffRole(value: string | null): string | null {
+  if (!value) return null;
+
+  const normalized = value.trim().toUpperCase();
+  if (STAFF_ROLES.has(normalized)) return normalized;
+
+  // MLE roster exports use division-qualified captain labels such as
+  // "AL Captain", "CL Captain", and "ML Captain". The card presents all
+  // competitive captain variants with the shared CAPT badge.
+  if (normalized === 'CAPTAIN' || normalized.endsWith(' CAPTAIN')) return 'CAPT';
+
+  return null;
+}
+
 export function buildMleEligibilityCard(
   profile: LeaguePlayerProfile,
   eligibilityPoints: number,
@@ -37,8 +51,7 @@ export function buildMleEligibilityCard(
   const requiredPoints = TM_SCRIM_RULES.eligibility.requiredPoints;
   const teamKey = resolveTeamKey(profile.team);
   const salary = numberAttribute(profile, 'salary');
-  const rawStaffRole = stringAttribute(profile, 'franchiseStaff')?.toUpperCase() ?? null;
-  const staffRole = rawStaffRole && STAFF_ROLES.has(rawStaffRole) ? rawStaffRole : null;
+  const staffRole = normalizeMleStaffRole(stringAttribute(profile, 'franchiseStaff'));
   const divisionKey = profile.division ? normalizeKey(profile.division) : null;
   const configuredCurrentSeason = TM_LEAGUE_CONFIG.league.season.current.trim() || null;
   const seasonEntry = stringAttribute(profile, 'seasonEntry') ?? configuredCurrentSeason;
