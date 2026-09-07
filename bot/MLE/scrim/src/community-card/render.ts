@@ -11,6 +11,13 @@ interface TeamTheme {
   accent: string;
 }
 
+interface StampSpec {
+  value: string;
+  bottomLabel: string;
+  stroke: string;
+  topLabel?: string | null;
+}
+
 function escapeXml(value: unknown): string {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -116,13 +123,24 @@ function stamp(
   stroke: string,
   topLabel?: string | null,
 ): string {
+  const valueSize = fitFontSize(value, 39, 30, 4);
+  const topLabelSize = topLabel ? fitFontSize(topLabel, 12, 10, 9) : 12;
+  const bottomLabelSize = fitFontSize(bottomLabel, 15, 11, 9);
+
   return `
     <g transform="translate(${x} 90)">
       <circle cx="67.5" cy="67.5" r="61" fill="#0b1220" stroke="${stroke}" stroke-width="5"/>
-      ${topLabel ? `<text x="67.5" y="31" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="800" fill="${stroke}">${escapeXml(topLabel)}</text>` : ''}
-      <text x="67.5" y="81" text-anchor="middle" font-family="Arial, sans-serif" font-size="39" font-weight="900" fill="#ffffff">${escapeXml(value)}</text>
-      <text x="67.5" y="111" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="800" fill="${stroke}">${escapeXml(bottomLabel)}</text>
+      ${topLabel ? `<text x="67.5" y="31" text-anchor="middle" font-family="Arial, sans-serif" font-size="${topLabelSize}" font-weight="800" letter-spacing="0.4" fill="#d7e0ec">${escapeXml(topLabel)}</text>` : ''}
+      <text x="67.5" y="81" text-anchor="middle" font-family="Arial, sans-serif" font-size="${valueSize}" font-weight="900" fill="#ffffff">${escapeXml(value)}</text>
+      <text x="67.5" y="111" text-anchor="middle" font-family="Arial, sans-serif" font-size="${bottomLabelSize}" font-weight="800" fill="${stroke}">${escapeXml(bottomLabel)}</text>
     </g>`;
+}
+
+function stampPositions(count: number): number[] {
+  if (count >= 3) return [560, 715, 870];
+  if (count === 2) return [620, 805];
+  if (count === 1) return [715];
+  return [];
 }
 
 function formatMetric(value: string | number): string {
@@ -156,15 +174,32 @@ export async function renderEligibilityCardPng(
       </g>`
     : '';
 
-  const staffBadge = data.staffBadge
-    ? stamp(560, data.staffBadge.value, data.staffBadge.bottomLabel || 'STAFF', theme.accent, data.staffBadge.topLabel)
-    : '';
-  const divisionStamp = data.division
-    ? stamp(715, data.division, 'DIVISION', '#158cff')
-    : '';
-  const seasonStamp = data.seasonEntry
-    ? stamp(870, data.seasonEntry, 'SEASON', theme.secondary)
-    : '';
+  const stampSpecs: StampSpec[] = [];
+  if (data.staffBadge) {
+    stampSpecs.push({
+      value: data.staffBadge.value,
+      topLabel: data.staffBadge.topLabel,
+      bottomLabel: data.staffBadge.bottomLabel || 'STAFF',
+      stroke: theme.accent,
+    });
+  }
+  if (data.division) {
+    stampSpecs.push({ value: data.division, bottomLabel: 'DIVISION', stroke: '#158cff' });
+  }
+  if (data.seasonEntry) {
+    stampSpecs.push({ value: data.seasonEntry, bottomLabel: 'SEASON', stroke: theme.secondary });
+  }
+
+  const positions = stampPositions(stampSpecs.length);
+  const stamps = stampSpecs
+    .map((spec, index) => stamp(
+      positions[index] ?? 715,
+      spec.value,
+      spec.bottomLabel,
+      spec.stroke,
+      spec.topLabel,
+    ))
+    .join('');
 
   const portrait = avatar
     ? `
@@ -207,9 +242,7 @@ export async function renderEligibilityCardPng(
     <text x="95" y="112" font-family="Arial, sans-serif" font-size="38" font-weight="900" fill="#ffffff">${escapeXml(brand)}</text>
     <text x="95" y="154" font-family="Arial, sans-serif" font-size="27" font-weight="900" fill="${theme.secondary}">COMMUNITY</text>
 
-    ${staffBadge}
-    ${divisionStamp}
-    ${seasonStamp}
+    ${stamps}
 
     <rect x="84" y="174" width="432" height="562" rx="29" fill="#07111c" stroke="${theme.accent}" stroke-width="3"/>
     ${portrait}
