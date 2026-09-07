@@ -5,6 +5,7 @@ on:
     paths:
       - "config/leagues/**"
       - "config/module-registry.json"
+      - "config/profiles/**"
       - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
@@ -13,12 +14,14 @@ on:
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
+      - "scripts/resolve-module-profile.mjs"
       - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
   pull_request:
     paths:
       - "config/leagues/**"
       - "config/module-registry.json"
+      - "config/profiles/**"
       - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
@@ -27,6 +30,7 @@ on:
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
+      - "scripts/resolve-module-profile.mjs"
       - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
 
@@ -60,6 +64,21 @@ jobs:
 
       - name: Verify selective scrim sync
         run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules bot.scrim --check
+
+      - name: Validate named module profiles
+        run: |
+          node scripts/resolve-module-profile.mjs --profile foundation --check-paths
+          node scripts/resolve-module-profile.mjs --profile mle-testing --check-paths
+          node scripts/resolve-module-profile.mjs --profile mle-production --check-paths
+
+      - name: Verify MLE testing profile config sync
+        shell: bash
+        run: |
+          modules=$(node scripts/resolve-module-profile.mjs --profile mle-testing --format csv)
+          node scripts/sync-league-config.mjs \
+            --league "${{ steps.active.outputs.league_id }}" \
+            --modules "$modules" \
+            --check
 
       - name: Reject unknown module selection
         run: |
