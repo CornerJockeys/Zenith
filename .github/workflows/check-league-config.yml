@@ -14,6 +14,7 @@ on:
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
+      - "scripts/sync-league-config-impl.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
@@ -30,6 +31,7 @@ on:
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
       - "scripts/sync-league-config.mjs"
+      - "scripts/sync-league-config-impl.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
@@ -62,6 +64,12 @@ jobs:
       - name: Verify selective presentation sync
         run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules overlay.obs,plugin.ops --check
 
+      - name: Verify Community asset sync without PROD
+        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules shared.community-card --check
+
+      - name: Verify PROD asset sync from canonical league assets
+        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules plugin.prod --check
+
       - name: Verify selective scrim sync
         run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules bot.scrim --check
 
@@ -84,13 +92,6 @@ jobs:
         run: |
           if node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules does.not.exist --check >/dev/null 2>&1; then
             echo "League config sync unexpectedly accepted an unknown module."
-            exit 1
-          fi
-
-      - name: Reject unresolved temporary Community asset dependency
-        run: |
-          if node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules shared.community-card --check >/dev/null 2>&1; then
-            echo "Community-card sync unexpectedly succeeded without its temporary PROD asset source."
             exit 1
           fi
 
