@@ -1,0 +1,98 @@
+name: Check Profile Packaging
+
+on:
+  push:
+    paths:
+      - "config/module-registry.json"
+      - "config/profiles/**"
+      - "config/leagues/**"
+      - "scripts/package-profile.mjs"
+      - "scripts/resolve-module-profile.mjs"
+      - "scripts/sync-league-config*.mjs"
+      - "backend/**"
+      - "bot/**"
+      - "shared/**"
+      - "ops-plugin/**"
+      - "prod-plugin/**"
+      - "com-plugin/**"
+      - "obs-overlay/**"
+      - "tools/**"
+      - ".github/workflows/check-profile-packaging.yml"
+  pull_request:
+    paths:
+      - "config/module-registry.json"
+      - "config/profiles/**"
+      - "config/leagues/**"
+      - "scripts/package-profile.mjs"
+      - "scripts/resolve-module-profile.mjs"
+      - "scripts/sync-league-config*.mjs"
+      - "backend/**"
+      - "bot/**"
+      - "shared/**"
+      - "ops-plugin/**"
+      - "prod-plugin/**"
+      - "com-plugin/**"
+      - "obs-overlay/**"
+      - "tools/**"
+      - ".github/workflows/check-profile-packaging.yml"
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Package minimal foundation
+        run: node scripts/package-profile.mjs --profile foundation --out dist/ci/foundation
+
+      - name: Verify foundation isolation
+        shell: bash
+        run: |
+          test -f dist/ci/foundation/TMLEAGUESETUP-PACKAGE.json
+          test -f dist/ci/foundation/config/module-registry.json
+          test -f dist/ci/foundation/scripts/package-profile.mjs
+          test ! -e dist/ci/foundation/config/leagues/MLE
+          test ! -e dist/ci/foundation/backend
+          test ! -e dist/ci/foundation/bot
+          test ! -e dist/ci/foundation/prod-plugin
+          test ! -e dist/ci/foundation/reference
+          test ! -e dist/ci/foundation/runtime
+          node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync('dist/ci/foundation/TMLEAGUESETUP-PACKAGE.json')); if(m.leagueId!==null || m.modules.join(',')!=='foundation.league-config') process.exit(1);"
+
+      - name: Package MLE testing profile
+        run: node scripts/package-profile.mjs --profile mle-testing --out dist/ci/mle-testing
+
+      - name: Verify MLE testing package
+        shell: bash
+        run: |
+          test -f dist/ci/mle-testing/config/leagues/MLE/league.json
+          test -f dist/ci/mle-testing/backend/data/leagues/MLE/players.json
+          test -f dist/ci/mle-testing/backend/data/active-league.json
+          test -f dist/ci/mle-testing/bot/MLE/scrim/package.json
+          test -f dist/ci/mle-testing/bot/MLE/ops/package.json
+          test -d dist/ci/mle-testing/tools/nadeo-auth
+          test ! -e dist/ci/mle-testing/reference
+          test ! -e dist/ci/mle-testing/runtime
+          test ! -e dist/ci/mle-testing/backend/data/players.json
+          node --check dist/ci/mle-testing/backend/api/src/index.js
+          node --check dist/ci/mle-testing/backend/api/src/league-data.js
+          node dist/ci/mle-testing/scripts/sync-league-config.mjs --league MLE --check
+
+      - name: Package MLE production profile
+        run: node scripts/package-profile.mjs --profile mle-production --out dist/ci/mle-production
+
+      - name: Verify production excludes development material
+        shell: bash
+        run: |
+          test -f dist/ci/mle-production/config/leagues/MLE/league.json
+          test -f dist/ci/mle-production/backend/data/leagues/MLE/players.json
+          test ! -e dist/ci/mle-production/tools
+          test ! -e dist/ci/mle-production/reference
+          test ! -e dist/ci/mle-production/runtime

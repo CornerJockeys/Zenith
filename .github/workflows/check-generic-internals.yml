@@ -5,6 +5,8 @@ on:
     paths:
       - "README.md"
       - "backend/api/src/**"
+      - "config/module-registry.json"
+      - "config/profiles/**"
       - "scripts/**"
       - "obs-overlay/**"
       - "ops-plugin/**"
@@ -21,6 +23,8 @@ on:
     paths:
       - "README.md"
       - "backend/api/src/**"
+      - "config/module-registry.json"
+      - "config/profiles/**"
       - "scripts/**"
       - "obs-overlay/**"
       - "ops-plugin/**"
@@ -42,17 +46,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Enforce active bot layout
+      - name: Enforce active bot layout and declared profile paths
+        shell: bash
         run: |
           if [ -e bot/scrims ] || [ -e bot/league ] || [ -e bot/ops ]; then
             echo "Retired bot layout found. Active bots must live under bot/<LEAGUE_ID>/<BOT_TYPE>/."
             exit 1
           fi
 
-          if [ ! -d bot/MLE/scrim ] || [ ! -d bot/MLE/ops ]; then
-            echo "Expected MLE bot workspaces are missing."
-            exit 1
-          fi
+          for profile in config/profiles/*.json; do
+            profile_id=$(node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8')); process.stdout.write(String(p.id));" "$profile")
+            node scripts/resolve-module-profile.mjs --profile "$profile_id" --check-paths
+          done
 
       - name: Protect archived scrim-bot provenance boundary
         run: |
@@ -169,6 +174,7 @@ jobs:
       - name: Check backend API JavaScript syntax
         run: |
           node --check backend/api/src/index.js
+          node --check backend/api/src/league-data.js
           node --check backend/api/src/runtime-archive.js
 
       - name: Reject MLE TM as reusable product identity

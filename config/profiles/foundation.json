@@ -2,9 +2,8 @@
   "schemaVersion": 1,
   "id": "foundation",
   "leagueId": null,
-  "description": "Minimal reusable TM League Setup foundation. Backend data is still awaiting league namespacing before this profile is independently distributable.",
+  "description": "Minimal reusable TM League Setup foundation with module/profile tooling and no league implementation or optional runtime module.",
   "modules": [
-    "foundation.league-config",
-    "backend.api"
+    "foundation.league-config"
   ]
 }
