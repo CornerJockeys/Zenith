@@ -11,6 +11,7 @@ import {
   authorizeCapabilityRequest,
   handleCapabilitySessionRequest,
 } from "./capability-sessions.js";
+import { getOpsControlStoreState } from "./ops-control-store.js";
 
 const SERVICE_NAME = "tm-league-api";
 const PLAYER_IDENTITY_SCHEMA_VERSION = 1;
@@ -26,6 +27,26 @@ function jsonError(error, status = 500, extra = {}) {
   );
 }
 
+function jsonNoStore(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function protectedJsonError(error, status = 500, extra = {}) {
+  return jsonNoStore(
+    {
+      status: "error",
+      error,
+      ...extra,
+    },
+    status,
+  );
+}
+
 function hasValidPathEncoding(pathname) {
   try {
     decodeURIComponent(pathname);
@@ -33,6 +54,15 @@ function hasValidPathEncoding(pathname) {
   } catch {
     return false;
   }
+}
+
+function getCapabilityReadiness(env) {
+  return {
+    configured: Boolean(
+      String(env?.TM_OPS_SESSION_ISSUER_TOKEN ?? "").trim() &&
+        String(env?.TM_OPS_SESSION_SIGNING_SECRET ?? "").trim(),
+    slidingTtlSeconds: 3600,
+  };
 }
 
 function getMapFromSnapshot(mapUid) {
@@ -292,15 +322,15 @@ async function handleProtectedProdGet(request, url, env) {
   const division = decodeURIComponent(parts[6]);
   const map = getMapFromSnapshot(mapUid);
   if (!map) {
-    return jsonError("map_not_found", 404, { mapUid });
+    return protectedJsonError("map_not_found", 404, { mapUid });
   }
 
   const leaderboard = getLeaderboardFromSnapshot(mapUid, map.mapId, division);
   if (!leaderboard) {
-    return jsonError("leaderboard_not_found", 404, { mapUid, division });
+    return protectedJsonError("leaderboard_not_found", 404, { mapUid, division });
   }
 
-  return Response.json(leaderboard);
+  return jsonNoStore(leaderboard);
 }
 
 function handlePlayerLookup(parts) {
@@ -369,7 +399,7 @@ function handleMapLookup(parts) {
   return jsonError("not_found", 404);
 }
 
-function handleV1Get(url) {
+function handleV1Get(url, env) {
   const parts = url.pathname.split("/").filter(Boolean);
 
   if (url.pathname === "/v1/health") {
@@ -382,6 +412,10 @@ function handleV1Get(url) {
       playerIdentitySchemaVersion: PLAYER_IDENTITY_SCHEMA_VERSION,
       prodWhitelistSchemaVersion: prodWhitelistSnapshot.schemaVersion ?? null,
       source: playersSnapshot.source ?? "repository-snapshots",
+      readiness: {
+        capabilitySessions: getCapabilityReadiness(env),
+        opsControlPersistence: getOpsControlStoreState(env),
+      },
     });
   }
 
@@ -488,7 +522,7 @@ export default {
           return protectedProdResponse;
         }
 
-        const v1Response = handleV1Get(url);
+        const v1Response = handleV1Get(url, env);
         if (v1Response) {
           return v1Response;
         }
