@@ -84,7 +84,8 @@
       "dependsOn": [
         "foundation.league-config",
         "backend.api",
-        "shared.room-provisioning"
+        "shared.room-provisioning",
+        "shared.community-card"
       ]
     },
     "bot.ops": {
