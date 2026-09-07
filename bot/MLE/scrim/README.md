@@ -106,13 +106,17 @@ The first command surface is intentionally small:
 
 Competitive queue joins are checked against the player's current division when the API supplies one. Casual remains available through the configured Casual queue.
 
-Guild commands can be deployed with:
+The same Discord application can serve multiple guilds/servers at the same time. Put every target guild ID in the comma-separated `DISCORD_GUILD_IDS` environment variable, invite the bot application to each guild, then deploy the guild commands once:
+
+```env
+DISCORD_GUILD_IDS=123456789012345678,987654321098765432
+```
 
 ```bash
 npm run commands:deploy
 ```
 
-This requires `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, and `DISCORD_GUILD_ID` in the environment or `.env`.
+Single-guild deployments may still use `DISCORD_GUILD_ID` as a backwards-compatible fallback. Command deployment requires `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, and at least one configured guild ID. The running bot itself does not need a separate process per guild; one connected process receives interactions from every guild where that Discord application is installed.
 
 Run the bot locally with:
 
