@@ -17,7 +17,7 @@ Internal boundaries:
 - `src/persistence/` — database repositories and migrations.
 - `src/integrations/` — provider-specific adapters used by this league implementation.
 - `src/generated/` — generated MLE configuration artifacts. Do not edit these by hand.
-- `scripts/` — deployment/development utilities such as the migration runner and read-only Nadeo probe.
+- `scripts/` — deployment/development utilities such as migrations and Nadeo auth/room lifecycle probes.
 
 The MLE implementation currently uses the `mle-sprocket` integration, but the bot's core behavior should not require Sprocket-specific data shapes outside that integration boundary.
 
@@ -44,6 +44,7 @@ The schema owns only bot-domain state:
 - versioned side assignments for activated scrims;
 - append-only eligibility point adjustments;
 - versioned rating events and per-player rating deltas;
+- persisted room-provisioning plans and provider identifiers;
 - a transactional event outbox for later API/Discord notifications.
 
 Canonical roster, salary, team, and player-profile data are deliberately **not** owned by this database. Those remain backend/integration concerns and are referenced by stable player IDs.
@@ -62,25 +63,34 @@ The initial selection policy looks at the four participants' verified scrims fro
 
 Selected logical keys and their queue-specific UIDs/names are persisted in `scrim_maps` in the same activation transaction as side assignments. History is derived from verified scrims, so cancelled or unverified planned maps do not count as played.
 
-## Nadeo room provisioning research
+## Nadeo room provisioning status
 
-Room automation is being validated before it is connected to the scrim lifecycle. The current Nadeo client is intentionally read-only and targets `NadeoLiveServices` club endpoints only.
+The Nadeo foundation has moved beyond the original read-only probe. The repository now has three separate pieces:
 
-For the first probe, place a short-lived access token whose audience is `NadeoLiveServices` in `.env` as `NADEO_LIVE_ACCESS_TOKEN`. Do not commit or share the real token. If `NADEO_CLUB_ID` is omitted, the probe lists clubs visible to the authenticated account:
+- a read-only Club probe for safe inspection;
+- renewable player-context authentication that can bootstrap from a genuine player session and rotate refresh tokens;
+- a safe room-lifecycle test that has proven create, readback, join/password handling, edit, and deactivate against a designated test Club.
 
-```bash
-npm run nadeo:probe
-```
+Repository-level GitHub Actions currently rotate the stored player refresh token every six hours as a proving/bridging mechanism. Long-term production ownership should move into the long-running bot/backend so GitHub is not required in the live credential path.
 
-After setting `NADEO_CLUB_ID`, running the same command reads that club and lists its activities. The probe makes GET requests only; room creation/edit/deactivation is not enabled yet.
-
-Room provisioning is designed behind a neutral `RoomProvisioner` contract. `ROOM_PROVISIONING_MODE` is intended to support:
+The shared room-provisioning package remains behind neutral contracts. `ROOM_PROVISIONING_MODE` supports the architectural modes:
 
 - `automatic` — create/configure a Nadeo-hosted room from the persisted scrim plan;
 - `fallback` — claim a pre-created room whose queue and exact logical three-map preset match the scrim plan;
 - `disabled` — do not provision a room.
 
-The checked-in example defaults to `fallback` while automatic writes remain unvalidated. Fallback matching uses logical map keys, so Academy and standard UIDs can represent the same preset without treating them as different maps. Pool ownership/claiming will be persisted before fallback is connected to live Discord traffic so two scrims cannot be assigned the same room concurrently.
+Generic Club-room lifecycle writes are proven on the safe test path. They are not yet the final competitive-room implementation: Competition-management rooms, native whitelist behavior, Ready Manager, substitutions, and side enforcement still need beta-driven validation before competitive automation is considered complete.
+
+Useful development commands include:
+
+```bash
+npm run nadeo:probe
+npm run nadeo:bootstrap-core
+npm run nadeo:bootstrap-auth
+npm run nadeo:test-room
+```
+
+Real Ubisoft/Nadeo credentials and refresh tokens must remain outside tracked repository files and logs.
 
 ## Discord commands
 
