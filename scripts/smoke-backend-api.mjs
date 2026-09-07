@@ -14,6 +14,7 @@ if (!leagueId) throw new Error('backend/data/active-league.json does not define 
 const dataDir = path.join(repoRoot, 'backend', 'data', 'leagues', leagueId);
 const playersSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'players.json'), 'utf8'));
 const mapsSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'maps.json'), 'utf8'));
+const mapRecordsSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'map-records.json'), 'utf8'));
 
 const players = Object.values(playersSnapshot.players ?? {});
 const samplePlayer = players.find(
@@ -24,6 +25,24 @@ if (!samplePlayer) throw new Error('No suitable player exists for API smoke chec
 
 const [sampleMapUid, sampleMap] = Object.entries(mapsSnapshot.maps ?? {})[0] ?? [];
 if (!sampleMapUid || !sampleMap?.mapId) throw new Error('No suitable map exists for API smoke checks');
+
+let advancedSample = null;
+for (const [mapUid, map] of Object.entries(mapsSnapshot.maps ?? {})) {
+  const divisions = mapRecordsSnapshot.maps?.[map?.mapId]?.divisions ?? {};
+  const divisionEntry = Object.entries(divisions).find(
+    ([, records]) => Array.isArray(records) && records.length > 0,
+  );
+  if (divisionEntry) {
+    advancedSample = {
+      mapUid,
+      mapId: map.mapId,
+      division: divisionEntry[0],
+      records: divisionEntry[1],
+    };
+    break;
+  }
+}
+if (!advancedSample) throw new Error('No suitable advanced leaderboard exists for API smoke checks');
 
 const smokeIssuerToken = 'tm-league-smoke-issuer';
 const smokeSigningSecret = 'tm-league-smoke-signing-secret-not-for-production';
@@ -207,6 +226,13 @@ try {
   assert(typeof prodAccess.advancedStats === 'boolean', 'PROD access must expose boolean advancedStats');
   assert(prodAccess.authMode === 'account_allowlist_v1', 'PROD access authMode contract changed unexpectedly');
 
+  const advancedPath = `/v1/prod/advanced/maps/${encodeURIComponent(advancedSample.mapUid)}/leaderboards/${encodeURIComponent(advancedSample.division)}`;
+  const unauthenticatedAdvanced = await getJson(advancedPath, 401);
+  assert(
+    unauthenticatedAdvanced.error === 'invalid_capability',
+    'protected PROD data must reject requests without a capability',
+  );
+
   const unauthenticatedSession = await getJson('/v1/auth/session', 401);
   assert(
     unauthenticatedSession.error === 'invalid_capability',
@@ -224,6 +250,21 @@ try {
     401,
   );
   assert(unauthorizedIssue.error === 'unauthorized', 'session issuance must require trusted issuer auth');
+
+  const controlOnly = await postJson(
+    '/v1/auth/sessions',
+    {
+      discordUserId: samplePlayer.discordId,
+      tmAccountId: samplePlayer.accountId,
+      source: 'prod-plugin',
+      scopes: ['prod.control'],
+    },
+    200,
+    bearer(smokeIssuerToken),
+  );
+  const insufficientAdvanced = await getJson(advancedPath, 403, bearer(controlOnly.capability));
+  assert(insufficientAdvanced.error === 'insufficient_scope', 'protected PROD data must enforce stats.advanced');
+  assert(insufficientAdvanced.requiredScope === 'stats.advanced', 'scope failure must identify stats.advanced');
 
   const issued = await postJson(
     '/v1/auth/sessions',
@@ -246,6 +287,19 @@ try {
   assert(
     JSON.stringify(issued.session.scopes) === JSON.stringify(['prod.control', 'stats.advanced']),
     'issued capability scopes must be normalized without escalation',
+  );
+
+  const protectedAdvanced = await getJson(advancedPath, 200, bearer(issued.capability));
+  assert(protectedAdvanced.mapUid === advancedSample.mapUid, 'protected PROD data returned wrong mapUid');
+  assert(protectedAdvanced.division === String(advancedSample.division).toUpperCase(), 'protected PROD data returned wrong division');
+  assert(Array.isArray(protectedAdvanced.records) && protectedAdvanced.records.length > 0, 'protected PROD data must return leaderboard records');
+
+  const publicAdvancedCompatibility = await getJson(
+    `/v1/maps/${encodeURIComponent(advancedSample.mapUid)}/leaderboards/${encodeURIComponent(advancedSample.division)}`,
+  );
+  assert(
+    JSON.stringify(protectedAdvanced) === JSON.stringify(publicAdvancedCompatibility),
+    'protected PROD migration route must preserve the existing leaderboard response contract',
   );
 
   const inspected = await getJson('/v1/auth/session', 200, bearer(issued.capability));
@@ -316,6 +370,7 @@ try {
   console.log(`- league: ${leagueId}`);
   console.log(`- player: ${samplePlayer.leagueName ?? samplePlayer.mleName} (${samplePlayer.accountId})`);
   console.log(`- map: ${sampleMap.name} (${sampleMapUid})`);
+  console.log(`- protected PROD map: ${advancedSample.mapUid} ${advancedSample.division}`);
   console.log(`- capability session: ${issued.session.sessionId}`);
 } finally {
   await stopWorker();
