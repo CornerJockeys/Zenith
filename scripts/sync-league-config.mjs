@@ -31,11 +31,13 @@ if (communitySelected) {
   const delegatedModules = requestedModules.filter((moduleId) => moduleId !== 'shared.community-card');
   if (delegatedModules.length === 0) delegatedModules.push('foundation.league-config');
 
+  const delegatedArgs = [...originalArgs];
   if (explicitModules) {
-    process.argv[modulesArgIndex + 1] = delegatedModules.join(',');
+    delegatedArgs[modulesArgIndex + 1] = delegatedModules.join(',');
   } else {
-    process.argv.push('--modules', delegatedModules.join(','));
+    delegatedArgs.push('--modules', delegatedModules.join(','));
   }
+  process.argv = [process.argv[0], process.argv[1], ...delegatedArgs];
 }
 
 await import('./sync-league-config-impl.mjs');
