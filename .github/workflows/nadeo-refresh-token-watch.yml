@@ -1,11 +1,9 @@
 name: Nadeo Refresh Token Watch
 
 on:
-  schedule:
-    # Rotate four times per day. This is intentionally far inside the reported
-    # refresh-token lifetime so the test proves that a rotated player session can
-    # survive repeated headless renewal rather than waiting until the last moment.
-    - cron: "17 */6 * * *"
+  # Temporarily manual-only while GitHub Actions usage is being reduced and the
+  # Cloudflare-based refresh scheduler is prepared. Re-add the schedule at cutover
+  # only if this workflow is intentionally restored as the active scheduler.
   workflow_dispatch:
 
 permissions:
