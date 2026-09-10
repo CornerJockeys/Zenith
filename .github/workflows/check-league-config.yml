@@ -1,23 +1,6 @@
 name: Check League Config Sync
 
 on:
-  push:
-    paths:
-      - "config/leagues/**"
-      - "config/module-registry.json"
-      - "config/profiles/**"
-      - "prod-plugin/data/active-league.json"
-      - "prod-plugin/data/leagues/**"
-      - "prod-plugin/assets/teams/**"
-      - "obs-overlay/js/**"
-      - "bot/*/scrim/src/generated/**"
-      - "ops-plugin/data/league-config.generated.json"
-      - "shared/community-card/assets/teams/**"
-      - "scripts/sync-league-config.mjs"
-      - "scripts/sync-league-config-impl.mjs"
-      - "scripts/resolve-module-profile.mjs"
-      - "docs/MODULARIZATION.md"
-      - ".github/workflows/check-league-config.yml"
   pull_request:
     paths:
       - "config/leagues/**"
@@ -26,7 +9,7 @@ on:
       - "prod-plugin/data/active-league.json"
       - "prod-plugin/data/leagues/**"
       - "prod-plugin/assets/teams/**"
-      - "obs-overlay/js/**"
+      - "obs-overlay/js/league-config.generated.js"
       - "bot/*/scrim/src/generated/**"
       - "ops-plugin/data/league-config.generated.json"
       - "shared/community-card/assets/teams/**"
@@ -35,6 +18,11 @@ on:
       - "scripts/resolve-module-profile.mjs"
       - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:

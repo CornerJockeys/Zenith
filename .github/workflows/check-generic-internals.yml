@@ -2,6 +2,8 @@ name: Check Generic Internals
 
 on:
   push:
+    branches:
+      - main
     paths:
       - "README.md"
       - "backend/api/src/**"
@@ -37,6 +39,10 @@ on:
       - "com-plugin/README.md"
       - "shared/community-card/**"
       - ".github/workflows/check-generic-internals.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   stale-symbols:

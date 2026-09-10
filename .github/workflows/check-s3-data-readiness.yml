@@ -2,6 +2,8 @@ name: Check S3 Data Readiness
 
 on:
   push:
+    branches:
+      - main
     paths:
       - "config/leagues/**"
       - "backend/data/leagues/**"
@@ -14,6 +16,10 @@ on:
       - "scripts/validate-league-data.mjs"
       - ".github/workflows/check-s3-data-readiness.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate-mle:

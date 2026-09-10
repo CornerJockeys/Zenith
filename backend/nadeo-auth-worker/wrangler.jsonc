@@ -1,0 +1,13 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "tm-league-nadeo-auth",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-25"
+
+  // Activation is intentionally staged. Before deploying this Worker:
+  // 1. create a Cloudflare KV namespace for the rotating refresh-token chain;
+  // 2. bind it as NADEO_AUTH_STORE;
+  // 3. set NADEO_REFRESH_TOKEN_BOOTSTRAP as a Worker secret using the current token;
+  // 4. add a cron trigger such as "17 */6 * * *";
+  // 5. verify one successful rotation, then remove the scheduled GitHub Action.
+}

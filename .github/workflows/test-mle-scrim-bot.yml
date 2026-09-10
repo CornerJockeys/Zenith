@@ -1,14 +1,15 @@
 name: Test MLE Scrim Bot
 
 on:
-  push:
-    paths:
-      - "bot/MLE/scrim/**"
-      - ".github/workflows/test-mle-scrim-bot.yml"
   pull_request:
     paths:
       - "bot/MLE/scrim/**"
       - ".github/workflows/test-mle-scrim-bot.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:

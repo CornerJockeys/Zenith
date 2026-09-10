@@ -2,6 +2,8 @@ name: Check Backend League Data Namespace
 
 on:
   push:
+    branches:
+      - main
     paths:
       - "backend/api/src/**"
       - "backend/data/**"
@@ -11,6 +13,10 @@ on:
       - "backend/api/src/**"
       - "backend/data/**"
       - ".github/workflows/check-backend-data-namespace.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:

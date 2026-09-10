@@ -1,23 +1,6 @@
 name: Check Profile Packaging
 
 on:
-  push:
-    paths:
-      - "config/module-registry.json"
-      - "config/profiles/**"
-      - "config/leagues/**"
-      - "scripts/package-profile.mjs"
-      - "scripts/resolve-module-profile.mjs"
-      - "scripts/sync-league-config*.mjs"
-      - "backend/**"
-      - "bot/**"
-      - "shared/**"
-      - "ops-plugin/**"
-      - "prod-plugin/**"
-      - "com-plugin/**"
-      - "obs-overlay/**"
-      - "tools/**"
-      - ".github/workflows/check-profile-packaging.yml"
   pull_request:
     paths:
       - "config/module-registry.json"
@@ -26,15 +9,12 @@ on:
       - "scripts/package-profile.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "scripts/sync-league-config*.mjs"
-      - "backend/**"
-      - "bot/**"
-      - "shared/**"
-      - "ops-plugin/**"
-      - "prod-plugin/**"
-      - "com-plugin/**"
-      - "obs-overlay/**"
-      - "tools/**"
       - ".github/workflows/check-profile-packaging.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   package:
