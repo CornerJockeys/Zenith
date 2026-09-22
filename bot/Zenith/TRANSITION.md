@@ -1,0 +1,1 @@
+This workspace is the Zenith successor to the inherited league bot workspace. Generic queue, room-provisioning, persistence, and operations code is being retained; league-specific generated scrim rules and presentation adapters remain uncommissioned until Zenith defines those inputs.
