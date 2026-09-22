@@ -1,1 +1,0 @@
-Current state: league identity is active; teams, divisions, and imported backend datasets are intentionally empty. Optional competition modules are not part of the active Zenith profiles until their Zenith-specific inputs are defined.

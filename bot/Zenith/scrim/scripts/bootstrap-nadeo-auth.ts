@@ -29,7 +29,7 @@ function requireAbsoluteOutsideRepo(name: string, configuredPath: string): strin
   const resolved = path.resolve(configuredPath);
   const relative = path.relative(repoRoot(), resolved);
   if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
-    throw new Error(`${name} must point outside the tmleaguesetup repository`);
+    throw new Error(`${name} must point outside the repository`);
   }
   return resolved;
 }
