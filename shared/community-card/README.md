@@ -6,38 +6,30 @@ This directory is intentionally outside `com-plugin/` and `bot/` so Openplanet a
 
 ## Current scope
 
-The current card is an **eligibility card** used for player lookup/status display, especially a league-scoped Discord `/player` command. It is not yet the long-term collectible/career player-card system.
+The current card contract is an eligibility/profile display surface used by league-scoped consumers. It is not the long-term collectible/career player-card system.
 
 ## Shared contract
 
-`player-card.schema.json` defines the reusable payload. The shared fields use neutral identity and eligibility names such as `leagueName`, `eligibilityPoints`, and `eligibilityPointsRequired`.
+`player-card.schema.json` defines the reusable payload. Shared fields use neutral identity and eligibility names such as `leagueName`, `eligibilityPoints`, and `eligibilityPointsRequired`.
 
-League-specific concepts are mapped at the adapter boundary. For example, the current MLE implementation may map:
-
-- MLE name -> `leagueName`;
-- scrim points -> `eligibilityPoints`;
-- salary -> `primaryMetric` with label `SALARY`;
-- franchise staff -> `staffBadge`;
-- MLE season/division/team assets -> the neutral asset keys.
-
-The shared renderer should not consume MLE compatibility fields directly.
+League implementations may map their own roster, eligibility, metric, staff, season, division, and team concepts into those neutral fields at an adapter boundary. The shared renderer should never require compatibility fields or vocabulary from a particular league.
 
 ## Consumers
 
 - `com-plugin/` — future in-game Community eligibility/profile views.
-- `bot/<LEAGUE_ID>/scrim/` — league-scoped Discord `/player` eligibility-card generation and eligibility-point integration.
+- `bot/<LEAGUE_ID>/scrim/` — league-scoped Discord player/profile presentation when that module is enabled.
 
 ## Ownership
 
-- The league scrim bot owns scrim/eligibility point updates when that league uses scrims for eligibility.
+- A league scrim bot may own scrim/eligibility point updates when that league uses scrims for eligibility.
 - The backend/profile layer owns canonical player identity, roster/status data, team affiliation, and league-defined profile metrics.
 - League adapters normalize those values into the shared card contract.
 - Renderers consume normalized card data; they do not recalculate league stats or rules.
 
 ## Visual direction
 
-Eligibility-card frames are league/team specific. The player's league implementation selects the frame/treatment used by the renderer.
+Eligibility-card frames and presentation treatments are league/team specific. The league implementation selects the frame/treatment used by the renderer.
 
-The current eligibility card has no rarity system and no medal/card-tier system. Those concepts belong to the future collectible/career card system and should not leak into this renderer yet.
+The current eligibility card has no rarity system and no medal/card-tier system. Those concepts belong to a future collectible/career card system and should not leak into this renderer.
 
 The modular layout supports a team frame/background, optional portrait, team logo, optional division/season/staff badges, optional primary-metric block, player identity/status table, and eligibility-points block.
