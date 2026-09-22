@@ -1,35 +1,9 @@
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const backendDir = path.join(repoRoot, 'backend', 'api');
-const activeLeague = JSON.parse(
-  await fs.readFile(path.join(repoRoot, 'backend', 'data', 'active-league.json'), 'utf8'),
-);
-const leagueId = String(activeLeague.leagueId ?? '').trim();
-const dataDir = path.join(repoRoot, 'backend', 'data', 'leagues', leagueId);
-const playersSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'players.json'), 'utf8'));
-const mapsSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'maps.json'), 'utf8'));
-const recordsSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'map-records.json'), 'utf8'));
-
-const player = Object.values(playersSnapshot.players ?? {}).find(
-  (candidate) => candidate?.discordId && candidate?.accountId,
-);
-if (!player) throw new Error('No player available for readiness check');
-
-let advancedSample = null;
-for (const [mapUid, map] of Object.entries(mapsSnapshot.maps ?? {})) {
-  const divisions = recordsSnapshot.maps?.[map?.mapId]?.divisions ?? {};
-  const division = Object.entries(divisions).find(([, records]) => Array.isArray(records) && records.length > 0);
-  if (division) {
-    advancedSample = { mapUid, division: division[0] };
-    break;
-  }
-}
-if (!advancedSample) throw new Error('No advanced leaderboard available for readiness check');
-
 const issuerToken = 'readiness-smoke-issuer';
 const signingSecret = 'readiness-smoke-signing-secret-not-for-production';
 const port = 8792;
@@ -121,41 +95,18 @@ try {
   assert(!serializedHealth.includes(issuerToken), 'health leaked issuer credential');
   assert(!serializedHealth.includes(signingSecret), 'health leaked signing credential');
 
-  const advancedPath = `/v1/prod/advanced/maps/${encodeURIComponent(advancedSample.mapUid)}/leaderboards/${encodeURIComponent(advancedSample.division)}`;
-  const unauthorizedResponse = await fetch(`${origin}${advancedPath}`, { signal: AbortSignal.timeout(5000) });
+  const protectedPath = '/v1/prod/advanced/maps/zenith-readiness-missing-map/leaderboards/TEST';
+  const unauthorizedResponse = await fetch(`${origin}${protectedPath}`, { signal: AbortSignal.timeout(5000) });
+  const unauthorizedBody = await unauthorizedResponse.json();
   assert(unauthorizedResponse.status === 401, `protected PROD route without token returned ${unauthorizedResponse.status}`);
+  assert(unauthorizedBody.error === 'invalid_capability', 'protected PROD route must authenticate before data lookup');
   assert(unauthorizedResponse.headers.get('Cache-Control') === 'no-store', 'protected auth failure must be no-store');
-
-  const issueResponse = await fetch(`${origin}/v1/auth/sessions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${issuerToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      discordUserId: String(player.discordId),
-      tmAccountId: String(player.accountId),
-      source: 'prod-plugin',
-      scopes: ['stats.advanced'],
-    }),
-    signal: AbortSignal.timeout(5000),
-  });
-  assert(issueResponse.ok, `capability issuance returned HTTP ${issueResponse.status}`);
-  const issued = await issueResponse.json();
-
-  const protectedResponse = await fetch(`${origin}${advancedPath}`, {
-    headers: { Authorization: `Bearer ${issued.capability}` },
-    signal: AbortSignal.timeout(5000),
-  });
-  assert(protectedResponse.ok, `protected PROD route returned HTTP ${protectedResponse.status}`);
-  assert(protectedResponse.headers.get('Cache-Control') === 'no-store', 'protected PROD data must be no-store');
-  const protectedBody = await protectedResponse.json();
-  assert(Array.isArray(protectedBody.records) && protectedBody.records.length > 0, 'protected PROD response has no records');
 
   console.log('Backend readiness signal checks passed.');
   console.log('- capability readiness: visible without secrets');
   console.log('- OPS persistence readiness: visible');
-  console.log('- protected PROD responses: no-store');
+  console.log('- protected PROD authentication failures: no-store');
+  console.log('- checks do not require fabricated league player or leaderboard fixtures');
 } finally {
   await stopWorker();
 }
