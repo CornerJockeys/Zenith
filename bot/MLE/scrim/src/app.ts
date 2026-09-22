@@ -77,7 +77,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   });
 
   client.once('clientReady', (readyClient) => {
-    console.log(`MLE scrim bot connected as ${readyClient.user.tag}`);
+    console.log(`${TM_LEAGUE_CONFIG.league.name} scrim bot connected as ${readyClient.user.tag}`);
   });
 
   const sweepExpiredCheckins = async () => {
