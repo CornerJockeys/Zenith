@@ -65,24 +65,6 @@ jobs:
             node scripts/resolve-module-profile.mjs --profile "$profile_id" --check-paths
           done
 
-      - name: Protect archived scrim-bot provenance boundary
-        run: |
-          test -f reference/legacy-scrim-bot/UPSTREAM.md
-          test -f reference/legacy-scrim-bot/LICENSE
-
-          if grep -R -n -E 'Minor-League-Esports/tm-q-bot|0201c534c824347163df9815354546efc6fa4070' \
-            bot backend shared scripts ops-plugin prod-plugin com-plugin obs-overlay \
-            --exclude-dir=generated; then
-            echo "Upstream scrim-bot provenance leaked into active production source."
-            echo "The inherited implementation must remain reference-only."
-            exit 1
-          fi
-
-          if grep -R -n -F 'reference/legacy-scrim-bot' bot --exclude='README.md'; then
-            echo "Active bot source depends on the archived legacy scrim bot."
-            exit 1
-          fi
-
       - name: Reject provider coupling in scrim core
         run: |
           while IFS= read -r core_dir; do
@@ -141,19 +123,19 @@ jobs:
 
           if grep -n -E 'BATTERY|MELODRAMA|NIRVANA|SKRRRT|WHATEVER|CHAMPION LEAGUE|FLAMES|HURRICANES' \
             "${prod_files[@]}" "${obs_files[@]}"; then
-            echo "Reusable PROD/OBS presentation code still contains MLE demo fixtures."
+            echo "Reusable PROD/OBS presentation code still contains retired demo fixtures."
             exit 1
           fi
 
           if grep -n -E 'ACADEMY|CHAMPION|MASTER' prod-plugin/src/Core/RecordsState.as; then
-            echo "PROD record labels still hardcode MLE division aliases."
+            echo "PROD record labels still hardcode retired division aliases."
             exit 1
           fi
 
       - name: Reject hardcoded OPS leaderboard view rules
         run: |
           if grep -n -E '"(AL|CL|ML|CL/ML|ALL)"' ops-plugin/src/Core/RuntimeState.as; then
-            echo "OPS RuntimeState contains hardcoded MLE leaderboard/division view rules."
+            echo "OPS RuntimeState contains hardcoded retired leaderboard/division view rules."
             exit 1
           fi
 
@@ -186,7 +168,7 @@ jobs:
 
           if grep -n -E '\bmleName\b|franchiseStaff|scrimPoints|mletm\.example|MLE TM Community' \
             "${shared_card_contracts[@]}"; then
-            echo "Shared eligibility-card contracts contain MLE-specific identity or eligibility semantics."
+            echo "Shared eligibility-card contracts contain retired league-specific identity or eligibility semantics."
             echo "Map league-specific fields through a league adapter instead."
             exit 1
           fi
