@@ -1,17 +1,13 @@
-import {
-  AttachmentBuilder,
-  type AutocompleteInteraction,
-  type ChatInputCommandInteraction,
+import type {
+  AutocompleteInteraction,
+  ChatInputCommandInteraction,
 } from 'discord.js';
 import type { EligibilityRepository } from '../core/contracts.js';
 import type { PlayerIdentityResolver } from '../core/player-identity.js';
 import type { PlayerProfileProvider } from '../core/player-profile.js';
 import { QueueService } from '../core/queue-service.js';
-import { renderEligibilityCardPng } from '../community-card/render.js';
 import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
-import { buildMleEligibilityCard } from '../integrations/mle-community-card.js';
-import { resolveDiscordAvatar } from './avatar.js';
 
 export interface InteractionHandlerDeps {
   queueService: QueueService;
@@ -50,7 +46,7 @@ export class InteractionHandler {
 
     const profile = await this.deps.playerProfileProvider.getByLeagueName(leagueName);
     if (!profile) {
-      await interaction.editReply(`No Trackmania league player was found for **${leagueName}**.`);
+      await interaction.editReply(`No Zenith Trackmania player was found for **${leagueName}**.`);
       return;
     }
 
@@ -58,20 +54,18 @@ export class InteractionHandler {
       TM_LEAGUE_CONFIG.league.id,
       profile.playerId,
     );
-    const card = buildMleEligibilityCard(profile, eligibilityPoints);
-    const avatar = await resolveDiscordAvatar(interaction, profile.discordId);
-    const png = await renderEligibilityCardPng(card, { avatar });
-    const safeName = card.leagueName
-      .replace(/[^a-z0-9_-]+/gi, '-')
-      .replace(/^-+|-+$/g, '') || 'player';
 
-    await interaction.editReply({
-      files: [
-        new AttachmentBuilder(png, {
-          name: `${safeName}-eligibility-card.png`,
-        }),
-      ],
-    });
+    const details = [
+      `**${profile.leagueName}**`,
+      profile.tmName ? `Trackmania: ${profile.tmName}` : null,
+      profile.team ? `Team: ${profile.team}` : null,
+      profile.division ? `Division: ${profile.division}` : null,
+      `Scrim points: ${Math.max(0, Math.trunc(eligibilityPoints))}`,
+      '',
+      'Zenith player-card presentation is not configured yet.',
+    ].filter((value): value is string => value !== null);
+
+    await interaction.editReply(details.join('\n'));
   }
 
   async handle(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -84,13 +78,21 @@ export class InteractionHandler {
       const player = await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
       if (!player) {
         await interaction.reply({
-          content: 'I could not find a Trackmania league profile linked to your Discord account.',
+          content: 'I could not find a Zenith Trackmania profile linked to your Discord account.',
           ephemeral: true,
         });
         return;
       }
 
       if (interaction.commandName === 'queue') {
+        if (!TM_SCRIM_RULES.enabled) {
+          await interaction.reply({
+            content: 'Zenith scrim queues are not configured yet.',
+            ephemeral: true,
+          });
+          return;
+        }
+
         const action = interaction.options.getSubcommand(true);
         const queueKey = interaction.options.getString('queue', true);
 
@@ -148,6 +150,14 @@ export class InteractionHandler {
       }
 
       if (interaction.commandName === 'checkin') {
+        if (!TM_SCRIM_RULES.enabled) {
+          await interaction.reply({
+            content: 'Zenith scrim queues are not configured yet.',
+            ephemeral: true,
+          });
+          return;
+        }
+
         const scrim = await this.deps.queueService.checkInCurrent(
           TM_LEAGUE_CONFIG.league.id,
           player.playerId,
