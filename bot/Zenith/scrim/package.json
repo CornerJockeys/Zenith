@@ -1,30 +1,26 @@
 {
-  "name": "@tm-league/mle-scrim-bot",
+  "name": "@zenith/scrim-bot",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
     "dev": "tsx src/index.ts",
-    "start": "node dist/src/index.js",
-    "commands:deploy": "tsx scripts/deploy-commands.ts",
-    "nadeo:probe": "tsx scripts/probe-nadeo-club.ts",
-    "nadeo:bootstrap-core": "tsx scripts/bootstrap-nadeo-core.ts",
-    "nadeo:bootstrap-auth": "tsx scripts/bootstrap-nadeo-auth.ts",
-    "nadeo:test-room": "tsx scripts/test-nadeo-room-lifecycle.ts",
-    "db:up": "docker compose up -d --wait postgres",
-    "db:down": "docker compose down",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:nadeo-room-lifecycle": "tsx scripts/test-nadeo-room-lifecycle.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "discord:register": "tsx scripts/register-commands.ts"
   },
   "dependencies": {
     "@tm-league/room-provisioning": "file:../../../shared/room-provisioning",
     "discord.js": "^14.22.1",
     "pg": "^8.16.3",
-    "sharp": "^0.35.4"
+    "sharp": "^0.34.3"
   },
   "devDependencies": {
-    "@types/node": "^24.3.0",
+    "@types/node": "^24.3.1",
     "@types/pg": "^8.15.5",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
