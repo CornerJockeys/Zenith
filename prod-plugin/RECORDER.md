@@ -34,7 +34,7 @@ Each player-round attempts to retain:
 
 Team assignment is frozen at round open. If MLFeed later reports a different valid team for that player, the original team is retained and `capture.teamChangedDuringRound` is flagged.
 
-League concepts such as TMID, MLE name, franchise, division, match number, or playoff round are intentionally not recorder responsibilities. Those are joined downstream by the active league adapter/data layer.
+League concepts such as league-facing display name, franchise/team, division, match number, or playoff round are intentionally not recorder responsibilities. Those are joined downstream by the active league adapter/data layer.
 
 ## Player result data
 
@@ -50,7 +50,7 @@ Each player-round retains factual race data including:
 - theoretical race time
 - latency estimate
 
-The recorder does **not** infer crashes or mistakes. For the current playoff build, respawns are the only verified mistake-like event.
+The recorder does **not** infer crashes or mistakes. Respawns are the only verified mistake-like event currently captured by this contract.
 
 ## Speed / position telemetry
 
@@ -60,7 +60,7 @@ When enabled, PROD samples each participating player's `CSmScriptPlayer` at the 
 [raceTimeMs, speedKph, x, y, z]
 ```
 
-Telemetry is accumulated in memory and flushed to disk only on the gameplay persistence events above. It is **archive-only** for the current Google Sheets workflow; the Sheet ingestion payload should omit the high-frequency `telemetry.samples` array.
+Telemetry is accumulated in memory and flushed to disk only on the gameplay persistence events above. It is archive-only for workflows that do not need high-frequency samples; downstream ingestion may omit `telemetry.samples` where appropriate.
 
 A telemetry failure must never invalidate otherwise valid checkpoint/result/respawn data.
 
@@ -96,18 +96,18 @@ Unusual rounds are retained instead of silently dropped. Each round reports:
 
 - participating players
 - captured players
-- expected league players (current default 6)
+- configured expected league players
 - players with account IDs
 - players with telemetry available
 - whether a round result was observed
 - `complete`
 
-`complete` is currently an ingestion-safety signal based on seeing a round result and capturing the configured expected player count. Downstream systems may apply stricter validation.
+`complete` is an ingestion-safety signal based on seeing a round result and capturing the configured expected player count. Downstream systems may apply stricter validation.
 
 ## Not in 0.1.8 yet
 
-- Google Apps Script delivery / retry queue
-- Google Sheet parser
+- permanent delivery / retry queue
+- downstream parser/ingestion integration
 - automatic rehydration of an interrupted `current-round.json` after plugin restart
 - replay/API verification
 - crash inference

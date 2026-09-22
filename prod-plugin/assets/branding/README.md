@@ -1,7 +1,9 @@
 # League Branding Assets
 
-Branding assets are namespaced by league so multiple league implementations can coexist under the same parent folder.
+Bundled PROD branding assets are namespaced by league ID:
 
-- `MLE/` — MLE-specific league branding.
+```text
+branding/<LEAGUE_ID>/
+```
 
-Add future leagues as sibling folders rather than placing league-specific files directly in `branding/`.
+Zenith branding should be added under `branding/Zenith/` only after the canonical Zenith brand assets are defined. League-specific files should not be placed directly in `branding/`.

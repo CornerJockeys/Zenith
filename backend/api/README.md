@@ -1,28 +1,26 @@
 # TM League API
 
-This directory is the source of truth for the Cloudflare Worker that exposes the Trackmania league backend API.
+This directory is the source of truth for the Cloudflare Worker that exposes Zenith's Trackmania league backend API while retaining reusable TM League API contracts.
 
 ## Runtime
 
-- Canonical Cloudflare Worker name: `tm-league-api`
-- Canonical workers.dev URL: `https://tm-league-api.mschifanoiii.workers.dev`
-- Legacy compatibility Worker name: `mle-tm-temp-api`
-- Worker entry point: `src/index.js`
-- Temporary data source: generated repository snapshots under `backend/data/leagues/<LEAGUE_ID>/`
+- Worker name: `tm-league-api`
+- Worker URL: `https://tm-league-api.mschifanoiii.workers.dev`
+- Entry point: `src/index.js`
+- Active league: selected by `backend/data/active-league.json`
+- Snapshot source: `backend/data/leagues/<LEAGUE_ID>/`
 
-Consumer defaults now point at the canonical `tm-league-api` Worker. The deploy workflow still publishes the same backend code to `mle-tm-temp-api` first for a short compatibility window so already-installed clients with a persisted legacy URL remain current. The legacy Worker can be retired after those clients are no longer expected in active use.
-
-Cloudflare is the runtime. The code and configuration in this directory are the canonical copy that should be changed first and then deployed.
+Cloudflare is the runtime. Changes should be made here first and deployed through `.github/workflows/deploy-backend.yml`.
 
 ## League data selection
 
-Backend snapshots are explicitly league-scoped:
+Zenith currently uses:
 
 ```text
 backend/data/
 ├── active-league.json
 └── leagues/
-    └── MLE/
+    └── Zenith/
         ├── players.json
         ├── maps.json
         ├── map-records.json
@@ -30,9 +28,9 @@ backend/data/
         └── prod-whitelist.json
 ```
 
-`backend/data/active-league.json` selects the packaged league. `src/league-data.js` is the adapter boundary that maps a supported league ID to its snapshots. The API no longer treats one set of root-level files as an implicit global league.
+`backend/api/src/league-data.js` is the adapter boundary. Reusable API code consumes that adapter rather than importing league snapshot files directly.
 
-The root-level snapshot files are temporarily retained as compatibility copies while external generation/update jobs are migrated to the namespaced location. Reusable API code must use `league-data.js`, not those compatibility paths.
+The initial Zenith snapshots are intentionally empty until authoritative Zenith roster, map, club-tag, record, and production-access sources are connected.
 
 ## API v1
 
@@ -40,7 +38,7 @@ The root-level snapshot files are temporarily retained as compatibility copies w
 
 - `GET /v1/health`
 
-The service identifies itself as `tm-league-api` on both Worker deployments. Health responses expose `leagueId` and `playerIdentitySchemaVersion` so consumers can identify the packaged league and distinguish the neutral player-identity contract from the underlying snapshot schema.
+Health responses expose `leagueId` and `playerIdentitySchemaVersion` so consumers can verify the packaged league and identity contract.
 
 ### Players
 
@@ -50,11 +48,9 @@ The service identifies itself as `tm-league-api` on both Worker deployments. Hea
 - `GET /v1/players/name/:leagueName`
 - `GET /v1/players/search?q=<query>&limit=<1-25>`
 
-Trackmania account ID remains the canonical Trackmania identity. Discord ID is the canonical Discord identity used for bot/player resolution. Discord usernames are not used for identity matching.
+Trackmania account ID remains the canonical Trackmania identity. Discord ID is the canonical Discord identity used for bot/player resolution. Discord usernames are presentation metadata only.
 
-`leagueName` is the reusable league-facing player name exposed by the API. During the MLE compatibility window, snapshots that only contain `mleName` are normalized into `leagueName`, and responses continue to include `mleName` when MLE supplied it. New generic consumers should use `leagueName`; MLE-specific adapters may continue to read `mleName` where their downstream schema still requires it.
-
-The `/v1/players/name/:leagueName` route keeps the same URL shape used by existing callers; only the field semantics are generalized.
+`leagueName` is the reusable league-facing name. The API still accepts the legacy `mleName` snapshot field as a compatibility fallback in existing generic code paths; new Zenith data and new consumers should use `leagueName`.
 
 ### Teams
 
@@ -65,33 +61,31 @@ The `/v1/players/name/:leagueName` route keeps the same URL shape used by existi
 - `GET /v1/maps/:mapUid`
 - `GET /v1/maps/:mapUid/leaderboards/:division`
 
-Leaderboard records expose `leagueName` using the same compatibility normalization as player records.
+Leaderboard records expose `leagueName` through the same identity normalization.
 
 ## Temporary scrim runtime archive
 
-During development, the scrim bot can persist lifecycle artifacts through the Worker:
+During development, trusted bot processes can persist lifecycle artifacts through the Worker:
 
 - `POST /v1/runtime/scrims/:scrimUid/session`
 - `POST /v1/runtime/scrims/:scrimUid/submission`
 - `POST /v1/runtime/scrims/:scrimUid/result`
 
-The Worker wraps the submitted payload and writes it to `runtime/scrims/<scrimUid>/<artifact>.json`. This is temporary storage until the permanent database is ready.
+The Worker writes wrapped payloads to `runtime/scrims/<scrimUid>/<artifact>.json` in `CornerJockeys/Zenith` on `main`.
 
-The endpoint uses these Worker bindings/secrets:
+Required bindings/secrets:
 
-- `TM_LEAGUE_API_WRITE_TOKEN`: shared bearer token used by trusted bot processes.
-- `GITHUB_RUNTIME_TOKEN`: fine-grained GitHub token with Contents read/write access to the configured runtime repository.
-- `TM_RUNTIME_REPOSITORY_OWNER`: runtime archive repository owner.
-- `TM_RUNTIME_REPOSITORY_REPO`: runtime archive repository name.
-- `TM_RUNTIME_REPOSITORY_BRANCH`: runtime archive repository branch.
+- `TM_LEAGUE_API_WRITE_TOKEN`
+- `GITHUB_RUNTIME_TOKEN`
+- `TM_RUNTIME_REPOSITORY_OWNER`
+- `TM_RUNTIME_REPOSITORY_REPO`
+- `TM_RUNTIME_REPOSITORY_BRANCH`
 
-The three `TM_RUNTIME_REPOSITORY_*` values are non-secret deployment configuration and are defined in `wrangler.jsonc` as `CornerJockeys/tmleaguesetup` on `main`. Runtime archive writes do not have an MLE repository fallback. If any required binding is absent, the write endpoint returns `runtime_archive_not_configured` rather than writing to an implicit destination.
-
-`TM_LEAGUE_API_WRITE_TOKEN` and `GITHUB_RUNTIME_TOKEN` are Cloudflare secrets and must never be committed to the repository or included in a plugin.
+The repository values are non-secret deployment configuration in `wrangler.jsonc`. Tokens are Cloudflare secrets and must never be committed or bundled into a plugin.
 
 ## Temporary compatibility routes
 
-The previous unversioned routes remain available for the current plugin/leaderboard implementation while consumers migrate to `/v1`:
+Previous unversioned routes remain available while consumers migrate to `/v1`:
 
 - `GET /health`
 - `GET /teams`
@@ -101,20 +95,6 @@ The previous unversioned routes remain available for the current plugin/leaderbo
 
 New consumers should use `/v1` routes.
 
-## Temporary storage
-
-Repository snapshots remain intentional for development and beta work and can later be replaced by the permanent database without changing the public API contract. The active snapshots live under `backend/data/leagues/<LEAGUE_ID>/` and are selected through the league-data adapter.
-
-Runtime scrim artifacts are stored separately under `runtime/scrims/` so writes do not touch the Worker deployment source tree.
-
 ## Next backend slices
 
-Planned consumers and extensions include:
-
-1. Discord player fallback resolution by Discord ID.
-2. Scrim/match creation contracts.
-3. Replay submission and manual Discord upload flow.
-4. Verification orchestration, including Nadeo Live Match evidence.
-5. Replay parser integration.
-6. Recorder submissions.
-7. Admin tooling.
+Planned work includes Discord player fallback resolution, scrim/match contracts, replay submission, verification orchestration, replay parsing, recorder submissions, and admin tooling.

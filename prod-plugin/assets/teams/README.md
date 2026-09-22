@@ -1,7 +1,9 @@
 # League Team Assets
 
-Team presentation assets are namespaced by league.
+Bundled team presentation assets are namespaced by league ID:
 
-- `MLE/` — current MLE franchise logos.
+```text
+teams/<LEAGUE_ID>/
+```
 
-Future leagues should use sibling folders such as `teams/<League>/` rather than placing league-specific assets directly in `teams/`.
+Zenith team logos should be generated/copied here from canonical league-owned assets only after Zenith teams are defined. Do not treat this consumer folder as the source of truth.

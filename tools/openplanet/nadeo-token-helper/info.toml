@@ -1,8 +1,8 @@
 [meta]
-name = "MLE Club Room Probe"
+name = "TM League Club Room Probe"
 author = "Corners"
 category = "Developer"
-version = "0.2.0"
+version = "0.3.0"
 
 [script]
 dependencies = [ "NadeoServices" ]

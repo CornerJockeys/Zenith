@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "zenith-bootstrap",
+  "leagueId": "Zenith",
+  "description": "Zenith bootstrap profile containing only the reusable league-config foundation until Zenith-specific runtime data and rules are defined.",
+  "modules": [
+    "foundation.league-config"
+  ]
+}

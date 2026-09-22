@@ -1,4 +1,4 @@
-name: Check Profile Packaging
+name: Check Zenith Profile Packaging
 
 on:
   pull_request:
@@ -6,6 +6,10 @@ on:
       - "config/module-registry.json"
       - "config/profiles/**"
       - "config/leagues/**"
+      - "backend/**"
+      - "shared/room-provisioning/**"
+      - "tools/nadeo-auth/**"
+      - "tools/openplanet/**"
       - "scripts/package-profile.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "scripts/sync-league-config*.mjs"
@@ -38,7 +42,7 @@ jobs:
           test -f dist/ci/foundation/TMLEAGUESETUP-PACKAGE.json
           test -f dist/ci/foundation/config/module-registry.json
           test -f dist/ci/foundation/scripts/package-profile.mjs
-          test ! -e dist/ci/foundation/config/leagues/MLE
+          test ! -e dist/ci/foundation/config/leagues/Zenith
           test ! -e dist/ci/foundation/backend
           test ! -e dist/ci/foundation/bot
           test ! -e dist/ci/foundation/prod-plugin
@@ -46,33 +50,39 @@ jobs:
           test ! -e dist/ci/foundation/runtime
           node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync('dist/ci/foundation/TMLEAGUESETUP-PACKAGE.json')); if(m.leagueId!==null || m.modules.join(',')!=='foundation.league-config') process.exit(1);"
 
-      - name: Package MLE testing profile
-        run: node scripts/package-profile.mjs --profile mle-testing --out dist/ci/mle-testing
+      - name: Package Zenith testing profile
+        run: node scripts/package-profile.mjs --profile zenith-testing --out dist/ci/zenith-testing
 
-      - name: Verify MLE testing package
+      - name: Verify Zenith testing package
         shell: bash
         run: |
-          test -f dist/ci/mle-testing/config/leagues/MLE/league.json
-          test -f dist/ci/mle-testing/backend/data/leagues/MLE/players.json
-          test -f dist/ci/mle-testing/backend/data/active-league.json
-          test -f dist/ci/mle-testing/bot/MLE/scrim/package.json
-          test -f dist/ci/mle-testing/bot/MLE/ops/package.json
-          test -d dist/ci/mle-testing/tools/nadeo-auth
-          test ! -e dist/ci/mle-testing/reference
-          test ! -e dist/ci/mle-testing/runtime
-          test ! -e dist/ci/mle-testing/backend/data/players.json
-          node --check dist/ci/mle-testing/backend/api/src/index.js
-          node --check dist/ci/mle-testing/backend/api/src/league-data.js
-          node dist/ci/mle-testing/scripts/sync-league-config.mjs --league MLE --check
+          test -f dist/ci/zenith-testing/config/leagues/Zenith/league.json
+          test -f dist/ci/zenith-testing/backend/data/leagues/Zenith/players.json
+          test -f dist/ci/zenith-testing/backend/data/active-league.json
+          test -d dist/ci/zenith-testing/shared/room-provisioning
+          test -d dist/ci/zenith-testing/tools/nadeo-auth
+          test ! -e dist/ci/zenith-testing/bot
+          test ! -e dist/ci/zenith-testing/prod-plugin
+          test ! -e dist/ci/zenith-testing/reference
+          test ! -e dist/ci/zenith-testing/runtime
+          test ! -e dist/ci/zenith-testing/backend/data/players.json
+          node --check dist/ci/zenith-testing/backend/api/src/index.js
+          node --check dist/ci/zenith-testing/backend/api/src/league-data.js
+          node dist/ci/zenith-testing/scripts/sync-league-config.mjs --league Zenith --check --modules foundation.league-config,backend.api,shared.room-provisioning,tools.nadeo
 
-      - name: Package MLE production profile
-        run: node scripts/package-profile.mjs --profile mle-production --out dist/ci/mle-production
+      - name: Package Zenith production profile
+        run: node scripts/package-profile.mjs --profile zenith-production --out dist/ci/zenith-production
 
-      - name: Verify production excludes development material
+      - name: Verify Zenith production package
         shell: bash
         run: |
-          test -f dist/ci/mle-production/config/leagues/MLE/league.json
-          test -f dist/ci/mle-production/backend/data/leagues/MLE/players.json
-          test ! -e dist/ci/mle-production/tools
-          test ! -e dist/ci/mle-production/reference
-          test ! -e dist/ci/mle-production/runtime
+          test -f dist/ci/zenith-production/config/leagues/Zenith/league.json
+          test -f dist/ci/zenith-production/backend/data/leagues/Zenith/players.json
+          test -f dist/ci/zenith-production/backend/data/active-league.json
+          test -d dist/ci/zenith-production/shared/room-provisioning
+          test ! -e dist/ci/zenith-production/tools
+          test ! -e dist/ci/zenith-production/bot
+          test ! -e dist/ci/zenith-production/prod-plugin
+          test ! -e dist/ci/zenith-production/reference
+          test ! -e dist/ci/zenith-production/runtime
+          node --check dist/ci/zenith-production/backend/api/src/league-data.js

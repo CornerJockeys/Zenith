@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "zenith-production",
+  "leagueId": "Zenith",
+  "description": "Zenith production foundation and backend API. League-specific competition modules remain disabled until their canonical Zenith rules and assets are configured.",
+  "modules": [
+    "foundation.league-config",
+    "backend.api",
+    "shared.room-provisioning"
+  ]
+}

@@ -1,4 +1,4 @@
-name: Check League Config Sync
+name: Check Zenith League Config
 
 on:
   pull_request:
@@ -6,17 +6,10 @@ on:
       - "config/leagues/**"
       - "config/module-registry.json"
       - "config/profiles/**"
-      - "prod-plugin/data/active-league.json"
-      - "prod-plugin/data/leagues/**"
-      - "prod-plugin/assets/teams/**"
-      - "obs-overlay/js/league-config.generated.js"
-      - "bot/*/scrim/src/generated/**"
-      - "ops-plugin/data/league-config.generated.json"
-      - "shared/community-card/assets/teams/**"
+      - "backend/data/active-league.json"
       - "scripts/sync-league-config.mjs"
       - "scripts/sync-league-config-impl.mjs"
       - "scripts/resolve-module-profile.mjs"
-      - "docs/MODULARIZATION.md"
       - ".github/workflows/check-league-config.yml"
   workflow_dispatch:
 
@@ -37,55 +30,37 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Resolve packaged active league
-        id: active
+      - name: Verify active league is Zenith
         run: |
-          league_id=$(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync('prod-plugin/data/active-league.json','utf8')); if(!data.leagueId) process.exit(1); process.stdout.write(String(data.leagueId));")
-          echo "league_id=$league_id" >> "$GITHUB_OUTPUT"
-
-      - name: Verify historical full-consumer sync
-        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --check
-
-      - name: Verify foundation-only sync
-        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules foundation.league-config --check
-
-      - name: Verify selective presentation sync
-        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules overlay.obs,plugin.ops --check
-
-      - name: Verify Community asset sync without PROD
-        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules shared.community-card --check
-
-      - name: Verify PROD asset sync from canonical league assets
-        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules plugin.prod --check
-
-      - name: Verify selective scrim sync
-        run: node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules bot.scrim --check
+          node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync('backend/data/active-league.json','utf8')); if(data.leagueId!=='Zenith') { console.error('Expected Zenith active league'); process.exit(1); }"
 
       - name: Validate named module profiles
         run: |
           node scripts/resolve-module-profile.mjs --profile foundation --check-paths
-          node scripts/resolve-module-profile.mjs --profile mle-testing --check-paths
-          node scripts/resolve-module-profile.mjs --profile mle-production --check-paths
+          node scripts/resolve-module-profile.mjs --profile zenith-testing --check-paths
+          node scripts/resolve-module-profile.mjs --profile zenith-production --check-paths
 
-      - name: Verify MLE testing profile config sync
+      - name: Verify Zenith production profile config
         shell: bash
         run: |
-          modules=$(node scripts/resolve-module-profile.mjs --profile mle-testing --format csv)
-          node scripts/sync-league-config.mjs \
-            --league "${{ steps.active.outputs.league_id }}" \
-            --modules "$modules" \
-            --check
+          modules=$(node scripts/resolve-module-profile.mjs --profile zenith-production --format csv)
+          node scripts/sync-league-config.mjs --league Zenith --modules "$modules" --check
+
+      - name: Verify Zenith testing profile config
+        shell: bash
+        run: |
+          modules=$(node scripts/resolve-module-profile.mjs --profile zenith-testing --format csv)
+          node scripts/sync-league-config.mjs --league Zenith --modules "$modules" --check
+
+      - name: Verify foundation-only sync
+        run: node scripts/sync-league-config.mjs --league Zenith --modules foundation.league-config --check
 
       - name: Reject unknown module selection
         run: |
-          if node scripts/sync-league-config.mjs --league "${{ steps.active.outputs.league_id }}" --modules does.not.exist --check >/dev/null 2>&1; then
+          if node scripts/sync-league-config.mjs --league Zenith --modules does.not.exist --check >/dev/null 2>&1; then
             echo "League config sync unexpectedly accepted an unknown module."
             exit 1
           fi
-
-      - name: Verify league-scoped bot target
-        run: |
-          test -d "bot/${{ steps.active.outputs.league_id }}/scrim/src/generated"
 
       - name: Require explicit league target
         run: |
@@ -93,10 +68,3 @@ jobs:
             echo "League config sync unexpectedly succeeded without --league <id>."
             exit 1
           fi
-
-      - name: Check OBS JavaScript syntax
-        run: |
-          node --check obs-overlay/js/league-config.generated.js
-          node --check obs-overlay/js/state.js
-          node --check obs-overlay/js/overlay.js
-          node --check obs-overlay/js/control.js

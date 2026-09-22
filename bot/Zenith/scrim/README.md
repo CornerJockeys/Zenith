@@ -1,0 +1,83 @@
+# Zenith Scrim Bot
+
+This directory is the Zenith scrim-bot workspace.
+
+The reusable queue, persistence, player-resolution, map-selection, and room-provisioning code has been retained from the TM League Setup foundation. Zenith-specific competitive behavior is intentionally **not commissioned yet**. The bot must not inherit another league's divisions, maps, room settings, eligibility rules, integrations, or presentation assets merely to make the workspace appear complete.
+
+## Current state
+
+- package identity: `@zenith/scrim-bot`;
+- league identity: `Zenith`;
+- queue/check-in behavior: disabled by generated configuration;
+- divisions and teams: not configured;
+- scrim map pool: not configured;
+- Nadeo Club/room policy: not configured;
+- external league integration: disabled;
+- eligibility thresholds: not configured;
+- player-card presentation: not configured; `/player` currently returns neutral text profile information.
+
+Attempts to use `/queue` or `/checkin` while the scrim module is disabled return a clear unavailable message rather than falling back to inherited rules.
+
+## Repository boundary
+
+`bot/<LEAGUE_ID>/<BOT_TYPE>/` is the deployment boundary for league-specific bot instances. Reusable behavior should remain neutral so Zenith policy enters through canonical configuration or adapters instead of being embedded in the queue, persistence, identity, or room-provisioning core.
+
+Internal boundaries:
+
+- `src/core/` — queue, scrim, eligibility, map-selection, match-plan, room-provisioning, player-profile, and domain contracts. No Discord transport, SQL, or league-provider assumptions.
+- `src/discord/` — Discord command and interaction transport.
+- `src/community-card/` — neutral renderer/runtime types retained for future Zenith presentation work.
+- `src/persistence/` — database repositories and migrations.
+- `src/integrations/` — external-system adapters.
+- `src/generated/` — transitional Zenith configuration placeholders. These remain disabled until canonical Zenith inputs are defined.
+- `scripts/` — deployment/development utilities such as migrations and Nadeo authentication probes.
+
+## Database
+
+The bot uses PostgreSQL through `DATABASE_URL`. The checked-in `compose.yaml` provides a local PostgreSQL 16 instance named `zenith_scrim`.
+
+The database owns bot-domain state such as queue entries, scrim sessions, participants, planned maps, side assignments, eligibility adjustments, room plans, and the event outbox. Canonical Zenith roster, player identity, team, and league-policy data belong to the backend/configuration layer instead.
+
+## Local development
+
+Install dependencies and run migrations with:
+
+```bash
+npm install
+npm run db:migrate
+```
+
+Available development commands are defined in `package.json`, including:
+
+```bash
+npm run dev
+npm run build
+npm test
+npm run discord:register
+npm run test:nadeo-room-lifecycle
+```
+
+The live Nadeo room lifecycle script currently exits without writes while Zenith room configuration is disabled.
+
+## Commissioning the scrim system
+
+Before adding `bot.scrim` to an active Zenith profile, define the required Zenith-owned inputs under `config/leagues/Zenith/`:
+
+- queue/division policy;
+- scrim size and eligibility policy;
+- logical map pool and Trackmania variants;
+- Nadeo Club and room naming/policy;
+- integration mode/provider, if one is needed;
+- presentation/card behavior, if enabled.
+
+Then regenerate the bot artifacts with the league-config sync tooling and validate the bot as a Zenith implementation. Do not edit generated placeholders to recreate another league's behavior.
+
+## Discord surface
+
+The retained command surface includes `/queue`, `/checkin`, and `/player`. Until commissioning is complete:
+
+- `/queue` and `/checkin` are disabled;
+- `/player` can resolve a Zenith profile from the API and returns neutral text information;
+- no salary, franchise-staff, legacy eligibility, or other league-specific presentation assumptions are applied.
+
+Real Discord, Ubisoft, Nadeo, database, and refresh-token credentials must remain outside tracked repository files and logs.

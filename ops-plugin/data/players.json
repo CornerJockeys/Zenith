@@ -1,17 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-08-22T07:20:00Z",
-  "players": {
-    "971ea404-8900-4748-9acc-6c57b02ae2a5": {
-      "tmid": "T0159",
-      "mleName": "Corners",
-      "tmName": "Corners-",
-      "team": "Jets",
-      "rosterSlot": "D",
-      "salary": 5,
-      "league": "ACADEMY",
-      "division": "AL",
-      "rostered": true
-    }
-  }
+  "generatedAt": null,
+  "source": "Zenith",
+  "players": {}
 }

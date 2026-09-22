@@ -4,7 +4,7 @@
 
 Define the V1 trust and API boundaries used by player-facing plugins, production tooling, Discord bots, backend services, and league operations without coupling clients directly to provider credentials or implementation details.
 
-This document records the architectural rules agreed for S3 readiness. It does **not** require every planned endpoint to exist before S3 launch.
+This document records the inherited V1 readiness rules and remains the architectural baseline for Zenith. It does **not** require every planned endpoint to exist before the corresponding Zenith module is commissioned.
 
 ## Core rules
 
@@ -135,7 +135,7 @@ Three identities are relevant:
 
 Who requested the league action?
 
-For MLE, the canonical authorization identity is the Discord staff account because league staff roles and permissions live there. Trackmania account identity is useful corroborating context but does not independently grant staff authority.
+The selected league adapter determines the canonical authorization identity. In a Discord-driven operations model, Discord staff identity can be the actor key when staff roles and permissions are owned there; Trackmania account identity is corroborating context unless the selected league explicitly grants authority through it.
 
 ### Session/client identity
 
@@ -271,7 +271,7 @@ The current signed capability layer is **authentication/authorization scaffoldin
 
 Before any plugin-originated privileged write is enabled, the control plane still requires:
 
-- real Discord staff authorization at issuance time;
+- real league staff authorization at issuance time;
 - persistent audit records;
 - practical session revocation/invalidations;
 - reviewed-plan integrity checks;
@@ -298,13 +298,13 @@ plugins/bots
   consume shared.api-contract
 ```
 
-Do not force this extraction before the V1 contract settles. It is a modularization refinement, not an S3 launch blocker.
+Do not force this extraction before the V1 contract settles. It is a modularization refinement, not a launch blocker.
 
-## S3 implementation order
+## V1 implementation order
 
 1. Lock current public API behavior with smoke/sanity checks against league snapshots.
-2. Verify the deployed S3 API matches the intended release/snapshots.
-3. Add only the minimum privileged operation contracts required for S3.
+2. Verify the deployed API matches the intended release and selected league snapshots.
+3. Add only the minimum privileged operation contracts required by commissioned Zenith modules.
 4. Add operator-session/auth and audit persistence before enabling plugin-originated privileged writes.
-5. Add reviewed-plan integrity and idempotent provider mutation before official-room writes are exposed through the control API.
+5. Add reviewed-plan integrity and idempotent provider mutation before production-room writes are exposed through the control API.
 6. Expand submissions/verifier/result contracts without weakening the trust boundaries above.
