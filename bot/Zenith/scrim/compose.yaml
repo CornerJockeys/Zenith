@@ -1,19 +1,20 @@
 services:
   postgres:
     image: postgres:16-alpine
+    container_name: zenith-scrim-postgres
     environment:
-      POSTGRES_DB: tm_league_mle_scrim
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: zenith_scrim
     ports:
-      - "55432:5432"
+      - "54329:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d tm_league_mle_scrim"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
+      test: ["CMD-SHELL", "pg_isready -U postgres -d zenith_scrim"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     volumes:
-      - mle_scrim_postgres:/var/lib/postgresql/data
+      - zenith_scrim_pgdata:/var/lib/postgresql/data
 
 volumes:
-  mle_scrim_postgres:
+  zenith_scrim_pgdata:
