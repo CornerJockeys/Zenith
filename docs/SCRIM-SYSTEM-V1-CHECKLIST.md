@@ -12,7 +12,7 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 - [x] GitHub Actions refresh-token rotation/persistence works.
 - [x] Safe Nadeo Club room lifecycle is proven on test Club 144574.
 - [x] Room create/readback/join/password/edit/deactivate lifecycle is proven.
-- [x] Room naming contract for MLE league matches is settled: `{TEAM_A} vs {TEAM_B} {ROUND} {DIV}` with a 20-character maximum.
+- [x] Room naming contract for league matches is settled: `{TEAM_A} vs {TEAM_B} {ROUND} {DIV}` with a 20-character maximum.
 - [x] Shared room-provisioning package exists and can carry maps, script, settings, region, max players, scalable flag, password flag, and provider IDs.
 
 ## Peg #1: competition player whitelist
@@ -23,7 +23,7 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 - [ ] Confirm behavior for explicitly allowed spectators/referees/admins.
 - [ ] Decide whether a password remains as a second access layer or is unnecessary when the native competition whitelist is active.
 - [ ] Define the bot-side mapping from queue participant identity to competition participant/team registration.
-- [ ] Keep official MLE Club 51617 write-protected until the test-club competition path is proven.
+- [ ] Keep any Zenith production Club write-protected until the test-club competition path is proven.
 
 ## Competitive vs casual room policy
 
@@ -108,15 +108,15 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 
 - [ ] Award configured scrim points only after a scrim satisfies the league's validity rules.
 - [ ] Preserve configurable points-per-valid-scrim and required-point threshold.
-- [ ] Ensure casual/competitive policy matches MLE's intended eligibility rules.
+- [ ] Ensure casual/competitive policy matches the selected league's configured eligibility rules.
 
 ## Report card output
 
-- [ ] Feed verified canonical match stats into the report-card generator.
-- [ ] Rework report-card generation to tolerate fewer than the normal number of played games/maps.
+- [ ] Feed verified canonical match stats into any commissioned report-card/output system.
+- [ ] Make report-card generation tolerate fewer than the normal number of played games/maps.
 - [ ] Handle players with zero points on a map without generation failure.
 - [ ] Make map sets modular so report cards do not require hard-coded map assumptions.
-- [ ] Decide which report-card artifacts are generated automatically at scrim completion versus league-match completion.
+- [ ] Decide which output artifacts are generated automatically at scrim completion versus league-match completion.
 
 ## Persistence status
 
@@ -141,7 +141,7 @@ Status: shelved after foundational room lifecycle proof; resume when beta tester
 - [ ] Recorder captures a complete test match.
 - [ ] Nadeo result and recorder output can be compared by the verifier.
 - [ ] One verified competitive scrim can flow through Elo without duplicate processing.
-- [ ] One verified result can feed the report-card pipeline.
+- [ ] One verified result can feed the commissioned output/reporting pipeline.
 - [ ] Room/match teardown is reliable and leaves no stale active competition room.
 
 ## Explicitly not required before moving on now
