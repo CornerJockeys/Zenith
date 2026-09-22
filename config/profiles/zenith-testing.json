@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "zenith-testing",
+  "leagueId": "Zenith",
+  "description": "Zenith testing profile with the production foundation/backend plus Nadeo development tooling.",
+  "modules": [
+    "foundation.league-config",
+    "backend.api",
+    "shared.room-provisioning",
+    "tools.nadeo"
+  ]
+}
