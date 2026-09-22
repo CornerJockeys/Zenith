@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "Zenith",
+  "name": "Zenith",
+  "game": "Trackmania",
+  "assetNamespace": "Zenith",
+  "files": {
+    "teams": "teams.json",
+    "divisions": "divisions.json",
+    "branding": "branding.json"
+  }
+}
