@@ -1,39 +1,42 @@
-# Nadeo Auth Worker
+# Zenith Nadeo Auth Worker
 
-This Worker is the staged replacement for the scheduled GitHub Actions refresh-token watcher.
+This Worker owns Zenith's rotating Nadeo refresh-token chain. The scheduler runs on Cloudflare and stores mutable auth state in KV instead of treating GitHub Actions as production runtime state.
 
-## Why this exists
+## Production resources
 
-The Nadeo refresh-token chain is production runtime state, not CI state. The Worker keeps the scheduler on Cloudflare and stores the rotating refresh token in a small mutable KV namespace instead of rewriting a GitHub repository secret every six hours.
+- Worker: `zenith-nadeo-auth`
+- KV binding: `NADEO_AUTH_STORE`
+- KV namespace ID: `e8c41e81b3ec46839b44b3c000da3397`
+- Nadeo account: `ZenithDLTM`
+- Nadeo account ID: `d789d7d0-adf8-4fbd-8449-48aa47e61e1d`
+- Zenith Club ID: `146241`
 
-D1 is not required for this worker.
+The IDs above are public deployment identifiers. Credentials, passwords, access tokens, and refresh tokens must never be committed.
 
 ## Storage contract
-
-Bind a Cloudflare KV namespace as `NADEO_AUTH_STORE`.
 
 The Worker stores the current rotating player refresh token at:
 
 `nadeo:player:refresh-token`
 
-On first activation, if KV is empty, the Worker can bootstrap from the `NADEO_REFRESH_TOKEN_BOOTSTRAP` Worker secret. After the first successful refresh, the rotated token is written to KV and subsequent runs use KV as the source of truth.
+On first activation, if KV is empty, the Worker bootstraps from the `NADEO_REFRESH_TOKEN_BOOTSTRAP` Worker secret. After the first successful refresh, the rotated token is written to KV and subsequent runs use KV as the source of truth.
 
 The bootstrap secret is never logged.
 
-## Cutover checklist
+## Remaining cutover steps
 
-1. Create a dedicated Cloudflare KV namespace for Nadeo auth state.
-2. Add the namespace to `wrangler.jsonc` as binding `NADEO_AUTH_STORE`.
-3. Copy the current `NADEO_REFRESH_TOKEN` value into the Worker secret `NADEO_REFRESH_TOKEN_BOOTSTRAP`.
-4. Deploy the worker without a cron trigger and verify deployment succeeds.
-5. Add a cron trigger equivalent to the existing schedule, currently `17 */6 * * *`.
-6. Verify one scheduled rotation succeeds and that KV now contains the rotated token.
-7. Disable the scheduled trigger in `.github/workflows/nadeo-refresh-token-watch.yml` while retaining `workflow_dispatch` temporarily as rollback tooling.
-8. After the Worker has completed multiple successful rotations, remove the GitHub scheduled refresher and its secret-rotation token.
+1. Deploy `zenith-nadeo-auth` with the checked-in KV binding.
+2. Set `NADEO_REFRESH_TOKEN_BOOTSTRAP` directly as a Cloudflare Worker secret using ZenithDLTM's current refresh token.
+3. Manually invoke/verify one successful rotation and confirm KV now contains the rotated token.
+4. Add a cron trigger equivalent to `17 */6 * * *`.
+5. Disable the scheduled trigger in `.github/workflows/nadeo-refresh-token-watch.yml` so only the Cloudflare Worker owns the rotating token chain.
+6. After multiple successful rotations, remove the old GitHub scheduled refresher and any GitHub secret-rotation credential that existed only for it.
+
+Do not enable both schedulers against the same rotating token chain. Concurrent refresh attempts can invalidate one another.
 
 ## Failure behavior
 
-The worker fails closed when:
+The Worker fails closed when:
 
 - `NADEO_AUTH_STORE` is not bound;
 - neither KV nor the bootstrap secret contains a refresh token;
@@ -42,5 +45,3 @@ The worker fails closed when:
 - the refresh response omits either token;
 - a returned token is already expired; or
 - the access token explicitly reports an audience other than `NadeoLiveServices`.
-
-The existing GitHub scheduled workflow remains active until the Cloudflare path is proven. Do not enable both schedulers against the same rotating token chain after cutover; concurrent refresh attempts could invalidate one another.
