@@ -82,7 +82,7 @@ void GenerateTokenFile() {
         output["accountId"] = accountId;
         output["accessToken"] = accessToken;
         output["refreshToken"] = refreshToken;
-        output["generatedAt"] = int64(Time::Stamp);
+        output["generatedAt"] = Time::Stamp;
 
         const string outputPath = IO::FromStorageFolder(OUTPUT_FILE);
         Json::ToFile(outputPath, output);
