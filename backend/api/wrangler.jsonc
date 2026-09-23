@@ -1,8 +1,17 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "tm-league-api",
+  "name": "zenith-api",
   "main": "src/index.js",
   "compatibility_date": "2026-08-25",
+  "account_id": "248dcba7c000a1097b9f0fa8943ce025",
+  "d1_databases": [
+    {
+      "binding": "OPS_CONTROL_DB",
+      "database_name": "zenith-prod",
+      "database_id": "0e35ab80-1de9-4535-8130-e6ba344a7632",
+      "migrations_dir": "migrations"
+    }
+  ],
   "vars": {
     "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
     "TM_RUNTIME_REPOSITORY_REPO": "Zenith",
