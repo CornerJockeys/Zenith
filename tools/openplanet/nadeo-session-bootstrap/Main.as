@@ -100,7 +100,7 @@ void GenerateTokenFile() {
 }
 
 void RenderInterface() {
-    UI::SetNextWindowSize(650, 0, UI::Cond::FirstUseEver);
+    UI::SetNextWindowSize(vec2(650, 300), UI::Cond::FirstUseEver);
     if (!UI::Begin("Zenith Nadeo Session Bootstrap")) {
         UI::End();
         return;
