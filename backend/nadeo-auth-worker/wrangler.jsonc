@@ -10,6 +10,9 @@
       "id": "e8c41e81b3ec46839b44b3c000da3397"
     }
   ],
+  "triggers": {
+    "crons": []
+  },
   "vars": {
     "NADEO_AUTH_USER_AGENT": "Zenith Trackmania League/nadeo-auth-worker"
   }
@@ -18,6 +21,6 @@
   // 1. deploy this Worker with the KV binding above;
   // 2. set NADEO_REFRESH_TOKEN_BOOTSTRAP as a Worker secret using ZenithDLTM's current token;
   // 3. manually verify one successful rotation and confirm KV contains the rotated token;
-  // 4. add a cron trigger such as "17 */6 * * *";
+  // 4. replace the empty cron list above with a schedule such as "17 */6 * * *";
   // 5. disable the GitHub refresh-token scheduler so only one process owns the token chain.
 }
