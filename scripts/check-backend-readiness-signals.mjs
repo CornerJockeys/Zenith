@@ -89,7 +89,7 @@ try {
   assert(healthResponse.ok, `health returned HTTP ${healthResponse.status}`);
   assert(health.readiness?.capabilitySessions?.configured === true, 'health must report local capability secrets configured');
   assert(health.readiness?.capabilitySessions?.slidingTtlSeconds === 3600, 'health must report one-hour sliding TTL');
-  assert(health.readiness?.opsControlPersistence?.configured === false, 'health must report persistence unbound in local smoke');
+  assert(health.readiness?.opsControlPersistence?.configured === true, 'health must report the configured local D1 persistence binding');
   assert(health.readiness?.opsControlPersistence?.binding === 'OPS_CONTROL_DB', 'health must name expected persistence binding');
   const serializedHealth = JSON.stringify(health);
   assert(!serializedHealth.includes(issuerToken), 'health leaked issuer credential');
@@ -104,7 +104,7 @@ try {
 
   console.log('Backend readiness signal checks passed.');
   console.log('- capability readiness: visible without secrets');
-  console.log('- OPS persistence readiness: visible');
+  console.log('- OPS persistence readiness: configured through the local D1 binding');
   console.log('- protected PROD authentication failures: no-store');
   console.log('- checks do not require fabricated league player or leaderboard fixtures');
 } finally {
