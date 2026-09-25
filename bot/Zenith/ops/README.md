@@ -30,15 +30,16 @@ Self-registration remains available to players. Registering another player, unre
 
 When the highest currently assigned TMID is unregistered, the sequence safely rewinds so that tail TMIDs can be reused. Staff can also explicitly set the next value with `/player tmid set-next`; the backend refuses values that would collide with an active TMID. This allows test registrations to be cleaned up and the production sequence to be reset, for example back to `TM1` when no player records remain.
 
-The Discord destination, registered-player role, staff authorization guild, and player-management role IDs are configured under `discord.playerRegistration` in `config/leagues/Zenith/platform.json`.
+The backend API URL, Discord destination, registered-player role, staff authorization guild, and player-management role IDs are configured in `config/leagues/Zenith/platform.json`.
 
 The bot authenticates player-record writes with the dedicated `ZENITH_BOT_SERVICE_TOKEN`. That credential is intentionally separate from `TM_OPS_SESSION_ISSUER_TOKEN`; the Discord bot does not receive authority to mint OPS capability sessions.
 
 Runtime environment:
 
 - `DISCORD_TOKEN` - Discord bot login credential; store as a Codespaces/runtime secret.
-- `ZENITH_API_BASE_URL` - non-secret Zenith API URL.
 - `ZENITH_BOT_SERVICE_TOKEN` - bot-to-backend credential; the same value must be available to the bot runtime and the `zenith-api` Worker.
+
+The non-secret API base URL is read from `backend.apiBaseUrl` in `config/leagues/Zenith/platform.json`, so `ZENITH_API_BASE_URL` is not required at runtime.
 
 Discord application and guild IDs are read from `config/leagues/Zenith/platform.json` during command deployment. `npm run deploy:commands` deploys the command set to every configured guild ID, so `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` environment variables are not required.
 
