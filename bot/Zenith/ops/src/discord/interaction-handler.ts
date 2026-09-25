@@ -49,6 +49,12 @@ function friendlyApiError(error: PlayerRegistryApiError): string {
         : 'That Trackmania account is already registered.';
     case 'player_not_found':
       return 'No registered player was found.';
+    case 'invalid_next_tmid':
+      return 'The next TMID must be a positive whole number.';
+    case 'next_tmid_conflicts_with_active_players':
+      return error.minimumNextTmidNumber
+        ? `The next TMID cannot be set that low while higher TMIDs are still active. The minimum safe value is TM${error.minimumNextTmidNumber}.`
+        : 'The next TMID cannot be set that low while higher TMIDs are still active.';
     case 'player_registration_not_configured':
       return 'Player record changes are not configured on the backend yet.';
     case 'player_registry_unavailable':
@@ -66,42 +72,35 @@ export class InteractionHandler {
   async handle(interaction: ChatInputCommandInteraction): Promise<void> {
     if (interaction.commandName !== 'player') return;
 
+    const group = interaction.options.getSubcommandGroup(false);
     const subcommand = interaction.options.getSubcommand();
-    if (subcommand === 'register') {
-      await this.handleRegister(interaction);
+
+    if (group === 'register') {
+      await this.handleRegister(interaction, subcommand === 'self' ? 'self' : 'other');
       return;
     }
-    if (subcommand === 'unregister') {
-      await this.handleUnregister(interaction);
+    if (group === 'unregister') {
+      await this.handleUnregister(interaction, subcommand === 'self' ? 'self' : 'other');
       return;
     }
-    if (subcommand === 'show') {
+    if (group === 'tmid' && subcommand === 'set-next') {
+      await this.handleSetNextTmid(interaction);
+      return;
+    }
+    if (!group && subcommand === 'show') {
       await this.handleShow(interaction);
     }
   }
 
-  private async handleRegister(interaction: ChatInputCommandInteraction): Promise<void> {
+  private async handleRegister(
+    interaction: ChatInputCommandInteraction,
+    targetMode: 'self' | 'other',
+  ): Promise<void> {
     await interaction.deferReply({ ephemeral: true });
 
-    const who = interaction.options.getString('who', true);
     const tmioLink = interaction.options.getString('tmio', true);
-    const selectedUser = interaction.options.getUser('user');
-    const manualDiscordId = interaction.options.getString('discord_id')?.trim() ?? '';
-    const manualDiscordName = interaction.options.getString('discord_name')?.trim() ?? '';
 
-    if (who !== 'self' && who !== 'other') {
-      await interaction.editReply('Choose whether you are registering yourself or someone else.');
-      return;
-    }
-
-    if (who === 'self') {
-      if (selectedUser || manualDiscordId || manualDiscordName) {
-        await interaction.editReply(
-          'You selected **Myself**. Remove the `user`, `discord_id`, and `discord_name` options and try again.',
-        );
-        return;
-      }
-
+    if (targetMode === 'self') {
       await this.registerPlayer(interaction, {
         discordId: interaction.user.id,
         discordName: discordDisplayName(interaction.user),
@@ -117,9 +116,13 @@ export class InteractionHandler {
       return;
     }
 
+    const selectedUser = interaction.options.getUser('user');
+    const manualDiscordId = interaction.options.getString('discord_id')?.trim() ?? '';
+    const manualDiscordName = interaction.options.getString('discord_name')?.trim() ?? '';
+
     if (selectedUser && (manualDiscordId || manualDiscordName)) {
       await interaction.editReply(
-        'When registering **Someone else**, use either the `user` option or the manual `discord_id` + `discord_name` fields, not both.',
+        'Use either the `user` option or the manual `discord_id` + `discord_name` fields, not both.',
       );
       return;
     }
@@ -133,7 +136,7 @@ export class InteractionHandler {
 
     if (!selectedUser && !manualDiscordId) {
       await interaction.editReply(
-        'You selected **Someone else**. Select their Discord `user`, or provide both `discord_id` and `discord_name`.',
+        'Select their Discord `user`, or provide both `discord_id` and `discord_name`.',
       );
       return;
     }
@@ -174,28 +177,16 @@ export class InteractionHandler {
     }
   }
 
-  private async handleUnregister(interaction: ChatInputCommandInteraction): Promise<void> {
+  private async handleUnregister(
+    interaction: ChatInputCommandInteraction,
+    targetMode: 'self' | 'other',
+  ): Promise<void> {
     await interaction.deferReply({ ephemeral: true });
-
-    const who = interaction.options.getString('who', true);
-    const selectedUser = interaction.options.getUser('user');
-    const tmid = interaction.options.getString('tmid')?.trim() ?? '';
-
-    if (who !== 'self' && who !== 'other') {
-      await interaction.editReply('Choose whether you are unregistering yourself or someone else.');
-      return;
-    }
 
     let player: PlayerRecord | null = null;
 
     try {
-      if (who === 'self') {
-        if (selectedUser || tmid) {
-          await interaction.editReply(
-            'You selected **Myself**. Remove the `user` and `tmid` options and try again.',
-          );
-          return;
-        }
+      if (targetMode === 'self') {
         player = await this.playerRegistry.getByDiscordId(interaction.user.id);
       } else {
         if (!canManageOtherPlayers(interaction)) {
@@ -204,14 +195,16 @@ export class InteractionHandler {
           );
           return;
         }
+
+        const selectedUser = interaction.options.getUser('user');
+        const tmid = interaction.options.getString('tmid')?.trim() ?? '';
+
         if (selectedUser && tmid) {
           await interaction.editReply('Choose either `user` or `tmid`, not both.');
           return;
         }
         if (!selectedUser && !tmid) {
-          await interaction.editReply(
-            'You selected **Someone else**. Select their Discord `user` or provide their `tmid`.',
-          );
+          await interaction.editReply('Select their Discord `user` or provide their `tmid`.');
           return;
         }
         player = tmid
@@ -229,8 +222,11 @@ export class InteractionHandler {
         tmid: player.tmid,
       });
 
+      const nextTmidLine = Number.isSafeInteger(result.nextTmidNumber)
+        ? `\nNext assignable TMID: **TM${result.nextTmidNumber}**.`
+        : '';
       await interaction.editReply(
-        `Player unregistered. **${result.player.tmid}** is retired and will not be reassigned.\n\n${formatPlayer(result.player)}`,
+        `Player unregistered.${nextTmidLine}\n\n${formatPlayer(result.player)}`,
       );
     } catch (error) {
       if (error instanceof PlayerRegistryApiError) {
@@ -239,6 +235,34 @@ export class InteractionHandler {
       }
       console.error('Unexpected player unregister error', error);
       await interaction.editReply('Player unregister failed unexpectedly.');
+    }
+  }
+
+  private async handleSetNextTmid(interaction: ChatInputCommandInteraction): Promise<void> {
+    await interaction.deferReply({ ephemeral: true });
+
+    if (!canManageOtherPlayers(interaction)) {
+      await interaction.editReply(
+        'Changing TMID assignment currently requires Manage Server or Administrator permission.',
+      );
+      return;
+    }
+
+    const nextTmidNumber = interaction.options.getInteger('number', true);
+
+    try {
+      const result = await this.playerRegistry.setNextTmid({
+        actorDiscordId: interaction.user.id,
+        nextTmidNumber,
+      });
+      await interaction.editReply(`Next TMID set to **TM${result.nextTmidNumber}**.`);
+    } catch (error) {
+      if (error instanceof PlayerRegistryApiError) {
+        await interaction.editReply(friendlyApiError(error));
+        return;
+      }
+      console.error('Unexpected TMID sequence update error', error);
+      await interaction.editReply('TMID sequence update failed unexpectedly.');
     }
   }
 

@@ -29,6 +29,11 @@ function normalizeDiscordName(value) {
   return name.length >= 1 && name.length <= 100 ? name : "";
 }
 
+export function normalizeNextTmidNumber(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 1 ? number : null;
+}
+
 export function parseTmioPlayerLink(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return null;
@@ -168,7 +173,7 @@ async function getPlayerByTmid(db, leagueId, tmidNumber) {
     .first();
 }
 
-async function reserveTmidNumber(db, leagueId) {
+async function ensureTmidSequence(db, leagueId) {
   await db
     .prepare(
       `INSERT INTO player_tmid_sequences (league_id, next_tmid_number)
@@ -177,6 +182,25 @@ async function reserveTmidNumber(db, leagueId) {
     )
     .bind(leagueId)
     .run();
+}
+
+async function readNextTmidNumber(db, leagueId) {
+  await ensureTmidSequence(db, leagueId);
+  const row = await db
+    .prepare(
+      `SELECT next_tmid_number
+       FROM player_tmid_sequences
+       WHERE league_id = ?`,
+    )
+    .bind(leagueId)
+    .first();
+  const value = normalizeNextTmidNumber(row?.next_tmid_number);
+  if (!value) throw new Error("Invalid TMID sequence state");
+  return value;
+}
+
+async function reserveTmidNumber(db, leagueId) {
+  await ensureTmidSequence(db, leagueId);
 
   const row = await db
     .prepare(
@@ -188,11 +212,86 @@ async function reserveTmidNumber(db, leagueId) {
     .bind(leagueId)
     .first();
 
-  const value = Number(row?.tmid_number);
-  if (!Number.isSafeInteger(value) || value < 1) {
+  const value = normalizeNextTmidNumber(row?.tmid_number);
+  if (!value) {
     throw new Error("Unable to reserve TMID");
   }
   return value;
+}
+
+async function releaseTailTmid(db, leagueId, tmidNumber) {
+  const nextTmidNumber = await readNextTmidNumber(db, leagueId);
+  if (nextTmidNumber !== tmidNumber + 1) return nextTmidNumber;
+
+  const blocking = await db
+    .prepare(
+      `SELECT 1 AS present
+       FROM player_records
+       WHERE league_id = ? AND tmid_number >= ?
+       LIMIT 1`,
+    )
+    .bind(leagueId, tmidNumber)
+    .first();
+  if (blocking) return nextTmidNumber;
+
+  const updated = await db
+    .prepare(
+      `UPDATE player_tmid_sequences
+       SET next_tmid_number = ?
+       WHERE league_id = ? AND next_tmid_number = ?
+       RETURNING next_tmid_number`,
+    )
+    .bind(tmidNumber, leagueId, nextTmidNumber)
+    .first();
+
+  return normalizeNextTmidNumber(updated?.next_tmid_number) ?? nextTmidNumber;
+}
+
+async function readHighestActiveTmidNumber(db, leagueId) {
+  const row = await db
+    .prepare(
+      `SELECT MAX(tmid_number) AS highest_tmid_number
+       FROM player_records
+       WHERE league_id = ?`,
+    )
+    .bind(leagueId)
+    .first();
+  const value = Number(row?.highest_tmid_number ?? 0);
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+async function setNextTmidNumber(request, env, leagueId) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const requested = normalizeNextTmidNumber(body.value?.nextTmidNumber);
+  if (!requested) return jsonError("invalid_next_tmid", 400);
+
+  const db = requireDb(env);
+  const highestActive = await readHighestActiveTmidNumber(db, leagueId);
+  const minimumNextTmidNumber = highestActive + 1;
+  if (requested < minimumNextTmidNumber) {
+    return jsonError("next_tmid_conflicts_with_active_players", 409, {
+      minimumNextTmidNumber,
+      highestActiveTmid: highestActive > 0 ? `TM${highestActive}` : null,
+    });
+  }
+
+  await ensureTmidSequence(db, leagueId);
+  await db
+    .prepare(
+      `UPDATE player_tmid_sequences
+       SET next_tmid_number = ?
+       WHERE league_id = ?`,
+    )
+    .bind(requested, leagueId)
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    nextTmidNumber: requested,
+    nextTmid: `TM${requested}`,
+  });
 }
 
 async function readJsonBody(request) {
@@ -319,10 +418,14 @@ async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
     .bind(leagueId, tmidNumber)
     .run();
 
+  const nextTmidNumber = await releaseTailTmid(db, leagueId, tmidNumber);
+
   return jsonNoStore({
     status: "ok",
     deleted: true,
     player: publicPlayer(existing),
+    nextTmidNumber,
+    nextTmid: `TM${nextTmidNumber}`,
   });
 }
 
@@ -378,6 +481,12 @@ export async function handlePlayerRecordRequest(
       authorization.actorDiscordId,
       fetchImpl,
     );
+  }
+
+  if (request.method === "PUT" && parts.length === 3 && parts[2] === "tmid-sequence") {
+    const authorization = await authorizeMutation(request, env);
+    if (!authorization.ok) return authorization.response;
+    return setNextTmidNumber(request, env, leagueId);
   }
 
   if (request.method === "DELETE" && parts.length === 4 && parts[2] === "tmid") {

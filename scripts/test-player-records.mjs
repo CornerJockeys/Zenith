@@ -1,4 +1,5 @@
 import {
+  normalizeNextTmidNumber,
   parseTmioPlayerLink,
   resolveTmioProfile,
 } from '../backend/api/src/player-records.js';
@@ -6,6 +7,12 @@ import {
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
+
+assert(normalizeNextTmidNumber(1) === 1, 'TM1 sequence value was rejected');
+assert(normalizeNextTmidNumber('15') === 15, 'numeric TMID sequence string was rejected');
+assert(normalizeNextTmidNumber(0) === null, 'zero TMID sequence value was accepted');
+assert(normalizeNextTmidNumber(-1) === null, 'negative TMID sequence value was accepted');
+assert(normalizeNextTmidNumber(1.5) === null, 'fractional TMID sequence value was accepted');
 
 const accountId = '585f60a0-137d-4be0-927c-fb93eff77391';
 const parsed = parseTmioPlayerLink(`https://trackmania.io/#/player/${accountId}`);
@@ -54,4 +61,4 @@ assert(
   'TMIO account mismatch was accepted',
 );
 
-console.log('Player record TMIO tests passed.');
+console.log('Player record and TMID sequence tests passed.');

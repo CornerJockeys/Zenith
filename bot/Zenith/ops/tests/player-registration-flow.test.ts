@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PermissionsBitField } from 'discord.js';
+import { commandDefinitions } from '../src/discord/commands.js';
 import { InteractionHandler } from '../src/discord/interaction-handler.js';
 import type {
   PlayerRecord,
@@ -32,23 +33,31 @@ const playerRecord: PlayerRecord = {
 };
 
 function interaction(options: {
-  subcommand: 'register' | 'unregister';
-  who: 'self' | 'other';
+  group?: 'register' | 'unregister' | 'tmid' | null;
+  subcommand: 'self' | 'other' | 'set-next' | 'show';
   selectedUser?: typeof otherUser | null;
   tmio?: string;
   tmid?: string;
   manualDiscordId?: string;
   manualDiscordName?: string;
+  nextTmidNumber?: number;
   canManageOthers?: boolean;
 }) {
   let reply = '';
   const valueMap: Record<string, string | null> = {
-    who: options.who,
     tmio: options.tmio ?? null,
     tmid: options.tmid ?? null,
     discord_id: options.manualDiscordId ?? null,
     discord_name: options.manualDiscordName ?? null,
   };
+  const getUser = vi.fn((name: string) =>
+    name === 'user' ? options.selectedUser ?? null : null,
+  );
+  const getString = vi.fn((name: string, required?: boolean) => {
+    const value = valueMap[name] ?? null;
+    if (required && value == null) throw new Error(`${name} is required`);
+    return value;
+  });
 
   return {
     mock: {
@@ -58,13 +67,15 @@ function interaction(options: {
         options.canManageOthers ? PermissionsBitField.Flags.ManageGuild : 0n,
       ),
       options: {
+        getSubcommandGroup: () => options.group ?? null,
         getSubcommand: () => options.subcommand,
-        getString: (name: string, required?: boolean) => {
-          const value = valueMap[name] ?? null;
+        getString,
+        getUser,
+        getInteger: (name: string, required?: boolean) => {
+          const value = name === 'number' ? options.nextTmidNumber ?? null : null;
           if (required && value == null) throw new Error(`${name} is required`);
           return value;
         },
-        getUser: (name: string) => (name === 'user' ? options.selectedUser ?? null : null),
       },
       deferReply: vi.fn(async () => undefined),
       editReply: vi.fn(async (message: string) => {
@@ -73,26 +84,66 @@ function interaction(options: {
       }),
     },
     reply: () => reply,
+    getUser,
+    getString,
   };
 }
 
 function registry(overrides: Partial<PlayerRegistryApi> = {}) {
   return {
     register: vi.fn(async () => ({ created: true, player: playerRecord })),
-    unregister: vi.fn(async () => ({ deleted: true, player: playerRecord })),
+    unregister: vi.fn(async () => ({
+      deleted: true,
+      player: playerRecord,
+      nextTmidNumber: 1,
+    })),
+    setNextTmid: vi.fn(async (input: { nextTmidNumber: number }) => ({
+      nextTmidNumber: input.nextTmidNumber,
+    })),
     getByDiscordId: vi.fn(async () => playerRecord),
     getByTmid: vi.fn(async () => playerRecord),
     ...overrides,
   } as unknown as PlayerRegistryApi;
 }
 
+describe('player command shape', () => {
+  it('shows only relevant options for self and other unregister flows', () => {
+    const playerCommand = commandDefinitions[0] as any;
+    const unregisterGroup = playerCommand.options.find(
+      (option: any) => option.name === 'unregister',
+    );
+    const self = unregisterGroup.options.find((option: any) => option.name === 'self');
+    const other = unregisterGroup.options.find((option: any) => option.name === 'other');
+
+    expect(self.options ?? []).toEqual([]);
+    expect(other.options.map((option: any) => option.name)).toEqual(['user', 'tmid']);
+  });
+
+  it('shows only TMIO for self registration', () => {
+    const playerCommand = commandDefinitions[0] as any;
+    const registerGroup = playerCommand.options.find(
+      (option: any) => option.name === 'register',
+    );
+    const self = registerGroup.options.find((option: any) => option.name === 'self');
+    const other = registerGroup.options.find((option: any) => option.name === 'other');
+
+    expect(self.options.map((option: any) => option.name)).toEqual(['tmio']);
+    expect(other.options.map((option: any) => option.name)).toEqual([
+      'tmio',
+      'user',
+      'discord_id',
+      'discord_name',
+    ]);
+  });
+});
+
 describe('player registration targeting', () => {
-  it('does not silently register the invoker when Someone else has no target', async () => {
+  it('does not silently register the invoker when other has no target', async () => {
     const api = registry();
     const handler = new InteractionHandler(api);
     const testInteraction = interaction({
-      subcommand: 'register',
-      who: 'other',
+      group: 'register',
+      subcommand: 'other',
       tmio: playerRecord.tmioLink,
       canManageOthers: true,
     });
@@ -103,12 +154,12 @@ describe('player registration targeting', () => {
     expect(testInteraction.reply()).toContain('Select their Discord `user`');
   });
 
-  it('registers the selected Discord user when Someone else is chosen', async () => {
+  it('registers the selected Discord user when other is chosen', async () => {
     const api = registry();
     const handler = new InteractionHandler(api);
     const testInteraction = interaction({
-      subcommand: 'register',
-      who: 'other',
+      group: 'register',
+      subcommand: 'other',
       selectedUser: otherUser,
       tmio: playerRecord.tmioLink,
       canManageOthers: true,
@@ -124,37 +175,42 @@ describe('player registration targeting', () => {
     });
   });
 
-  it('rejects another Discord identity when Myself is chosen', async () => {
+  it('unregisters self without reading user or TMID options', async () => {
     const api = registry();
     const handler = new InteractionHandler(api);
     const testInteraction = interaction({
-      subcommand: 'register',
-      who: 'self',
-      selectedUser: otherUser,
-      tmio: playerRecord.tmioLink,
+      group: 'unregister',
+      subcommand: 'self',
     });
 
     await handler.handle(testInteraction.mock as never);
 
-    expect(api.register).not.toHaveBeenCalled();
-    expect(testInteraction.reply()).toContain('You selected **Myself**');
-  });
-
-  it('unregisters the invoking player when Myself is chosen', async () => {
-    const api = registry();
-    const handler = new InteractionHandler(api);
-    const testInteraction = interaction({
-      subcommand: 'unregister',
-      who: 'self',
-    });
-
-    await handler.handle(testInteraction.mock as never);
-
+    expect(testInteraction.getUser).not.toHaveBeenCalled();
+    expect(testInteraction.getString).not.toHaveBeenCalled();
     expect(api.getByDiscordId).toHaveBeenCalledWith(invoker.id);
     expect(api.unregister).toHaveBeenCalledWith({
       actorDiscordId: invoker.id,
       tmid: playerRecord.tmid,
     });
-    expect(testInteraction.reply()).toContain('is retired and will not be reassigned');
+    expect(testInteraction.reply()).toContain('Next assignable TMID: **TM1**');
+  });
+
+  it('lets staff set the next TMID number', async () => {
+    const api = registry();
+    const handler = new InteractionHandler(api);
+    const testInteraction = interaction({
+      group: 'tmid',
+      subcommand: 'set-next',
+      nextTmidNumber: 1,
+      canManageOthers: true,
+    });
+
+    await handler.handle(testInteraction.mock as never);
+
+    expect(api.setNextTmid).toHaveBeenCalledWith({
+      actorDiscordId: invoker.id,
+      nextTmidNumber: 1,
+    });
+    expect(testInteraction.reply()).toContain('Next TMID set to **TM1**');
   });
 });
