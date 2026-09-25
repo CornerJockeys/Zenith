@@ -1,5 +1,10 @@
 import { SlashCommandBuilder } from 'discord.js';
 
+const registrationTargetChoices = [
+  { name: 'Myself', value: 'self' },
+  { name: 'Someone else', value: 'other' },
+] as const;
+
 export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('player')
@@ -10,6 +15,13 @@ export const commandDefinitions = [
         .setDescription('Register a Trackmania player')
         .addStringOption((option) =>
           option
+            .setName('who')
+            .setDescription('Are you registering yourself or someone else?')
+            .setRequired(true)
+            .addChoices(...registrationTargetChoices),
+        )
+        .addStringOption((option) =>
+          option
             .setName('tmio')
             .setDescription('Trackmania.io player profile link')
             .setRequired(true),
@@ -17,7 +29,7 @@ export const commandDefinitions = [
         .addUserOption((option) =>
           option
             .setName('user')
-            .setDescription('Discord user to register; omit to register yourself'),
+            .setDescription('Discord user when registering someone else'),
         )
         .addStringOption((option) =>
           option
@@ -28,6 +40,28 @@ export const commandDefinitions = [
           option
             .setName('discord_name')
             .setDescription('Discord name when discord_id is entered manually'),
+        ),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('unregister')
+        .setDescription('Remove a Zenith player registration')
+        .addStringOption((option) =>
+          option
+            .setName('who')
+            .setDescription('Are you unregistering yourself or someone else?')
+            .setRequired(true)
+            .addChoices(...registrationTargetChoices),
+        )
+        .addUserOption((option) =>
+          option
+            .setName('user')
+            .setDescription('Discord user when unregistering someone else'),
+        )
+        .addStringOption((option) =>
+          option
+            .setName('tmid')
+            .setDescription('Zenith TMID when unregistering someone else, for example TM12'),
         ),
     )
     .addSubcommand((subcommand) =>
