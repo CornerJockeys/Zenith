@@ -1,8 +1,33 @@
 # TM League Ops Bot
 
-Operations/staff Discord bot for replay submission handling, manual uploads, verification status, parser/reparse actions, admin commands, backend-facing workflows, and league match room operations.
+Operations/staff Discord bot for replay submission handling, manual uploads, verification status, parser/reparse actions, admin commands, backend-facing workflows, league match room operations, and player registration.
 
 This directory is intentionally separate from player-facing scrim queue logic. League-specific adapters and configuration belong behind the generic ops workflow rather than in the bot's product identity.
+
+## Player registry
+
+The first live OPS surface is the D1-backed player registry.
+
+- `/player register tmio:<link>` registers the invoking Discord user.
+- `/player register tmio:<link> user:<Discord user>` registers another Discord user.
+- `/player register tmio:<link> discord_id:<id> discord_name:<name>` supports manual staff entry when a user cannot be selected directly.
+- `/player show` looks up the invoking user.
+- `/player show user:<Discord user>` looks up a selected Discord user.
+- `/player show tmid:<TMID>` looks up a Zenith TMID such as `TM12`.
+
+For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns the next league TMID, and persists the record in D1. The Discord bot never accepts a manually entered Trackmania account ID or Trackmania name.
+
+Registering another person currently requires Discord `Manage Server` or `Administrator`. This is a temporary bootstrap guard until Zenith staff permissions are stored in the backend.
+
+Runtime environment:
+
+- `DISCORD_TOKEN`
+- `DISCORD_APPLICATION_ID` (command deployment)
+- `DISCORD_GUILD_ID` (optional; recommended for guild-scoped testing)
+- `ZENITH_API_BASE_URL`
+- `TM_OPS_SESSION_ISSUER_TOKEN`
+
+Do not commit any of those secrets.
 
 ## League match rooms
 
@@ -15,8 +40,6 @@ Current lifecycle:
 Exceptional states are `failed` and `fallback`.
 
 The planner consumes neutral match descriptors containing league, stage, round, optional division, resolved teams, and map keys. Playoff rooms are not plannable until both participants are resolved. Duplicate match IDs, missing maps, and room names that exceed league policy fail review rather than reaching the provider.
-
-MLE provider and workflow policy lives in `config/leagues/MLE/match-rooms.json`.
 
 Planned Discord surface:
 
