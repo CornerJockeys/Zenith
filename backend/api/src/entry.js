@@ -2,6 +2,8 @@ import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
 import { handlePlayerRecordRequest } from "./player-records.js";
 
+const TM_ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function jsonError(error, status = 500) {
   return Response.json(
     { status: "error", error },
@@ -21,6 +23,25 @@ function constantTimeEqual(left, right) {
     difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
   }
   return difference === 0;
+}
+
+function shouldTryPlayerRegistry(request, url) {
+  if (request.method !== "GET") return true;
+
+  const match = url.pathname.match(/^\/v1\/players\/account\/([^/]+)$/);
+  if (!match) return true;
+
+  let accountId;
+  try {
+    accountId = decodeURIComponent(match[1]);
+  } catch {
+    return false;
+  }
+
+  // Existing snapshot lookup routes accept any path value and return a normal
+  // player_not_found response. Only intercept syntactically valid TM account
+  // UUIDs so the compatibility behavior remains unchanged.
+  return TM_ACCOUNT_ID_PATTERN.test(accountId);
 }
 
 async function authorizePlayerRegistration(request, env) {
@@ -47,23 +68,25 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    try {
-      const playerResponse = await handlePlayerRecordRequest(
-        request,
-        url,
-        env,
-        ACTIVE_LEAGUE_ID,
-        authorizePlayerRegistration,
-      );
-      if (playerResponse) return playerResponse;
-    } catch (error) {
-      console.error("TM League player registry error", error);
+    if (shouldTryPlayerRegistry(request, url)) {
+      try {
+        const playerResponse = await handlePlayerRecordRequest(
+          request,
+          url,
+          env,
+          ACTIVE_LEAGUE_ID,
+          authorizePlayerRegistration,
+        );
+        if (playerResponse) return playerResponse;
+      } catch (error) {
+        console.error("TM League player registry error", error);
 
-      // Local/dev environments may not have D1 migrations applied yet. Preserve
-      // the repository-snapshot read routes in that case, but never silently
-      // fall back for a registration mutation.
-      if (request.method !== "GET") {
-        return jsonError("player_registry_unavailable", 503);
+        // Local/dev environments may not have D1 migrations applied yet. Preserve
+        // the repository-snapshot read routes in that case, but never silently
+        // fall back for a registration mutation.
+        if (request.method !== "GET") {
+          return jsonError("player_registry_unavailable", 503);
+        }
       }
     }
 
