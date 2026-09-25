@@ -8,23 +8,24 @@ This directory is intentionally separate from player-facing scrim queue logic. L
 
 The first live OPS surface is the D1-backed player registry.
 
-- `/player register who:Myself tmio:<link>` registers the invoking Discord user.
-- `/player register who:Someone else tmio:<link> user:<Discord user>` registers another Discord user.
-- `/player register who:Someone else tmio:<link> discord_id:<id> discord_name:<name>` supports manual staff entry when a user cannot be selected directly.
-- `/player unregister who:Myself` removes the invoking user's registration.
-- `/player unregister who:Someone else user:<Discord user>` removes another player's registration.
-- `/player unregister who:Someone else tmid:<TMID>` removes another player by Zenith TMID.
+- `/player register self tmio:<link>` registers the invoking Discord user.
+- `/player register other tmio:<link> user:<Discord user>` registers another Discord user.
+- `/player register other tmio:<link> discord_id:<id> discord_name:<name>` supports manual staff entry when a user cannot be selected directly.
+- `/player unregister self` removes the invoking user's registration and exposes no unrelated user/TMID fields.
+- `/player unregister other user:<Discord user>` removes another player's registration.
+- `/player unregister other tmid:<TMID>` removes another player by Zenith TMID.
+- `/player tmid set-next number:<number>` sets the next TMID number that will be assigned.
 - `/player show` looks up the invoking user.
 - `/player show user:<Discord user>` looks up a selected Discord user.
 - `/player show tmid:<TMID>` looks up a Zenith TMID such as `TM12`.
 
-Registration now requires an explicit `who` choice before any write occurs. Choosing **Someone else** never falls back to the invoking Discord user; a target Discord user or a complete manual Discord identity must be supplied.
+Registration and unregistration are split into `self` and `other` subcommands so Discord only shows fields relevant to the selected path. The `other` path never falls back to the invoking Discord user.
 
 For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns the next league TMID, and persists the record in D1. The Discord bot never accepts a manually entered Trackmania account ID or Trackmania name.
 
-Unregistering removes the active player record but does not rewind the TMID sequence. A removed TMID is retired and is not reassigned to a later player.
+When the highest currently assigned TMID is unregistered, the sequence safely rewinds so that tail TMIDs can be reused. Staff can also explicitly set the next value with `/player tmid set-next`; the backend refuses values that would collide with an active TMID. This allows test registrations to be cleaned up and the production sequence to be reset, for example back to `TM1` when no player records remain.
 
-Registering or unregistering another person currently requires Discord `Manage Server` or `Administrator`. This is a temporary bootstrap guard until Zenith staff permissions are stored in the backend.
+Registering or unregistering another person, and changing the TMID sequence, currently requires Discord `Manage Server` or `Administrator`. This is a temporary bootstrap guard until Zenith staff permissions are stored in the backend.
 
 The bot authenticates player-record writes with the dedicated `ZENITH_BOT_SERVICE_TOKEN`. That credential is intentionally separate from `TM_OPS_SESSION_ISSUER_TOKEN`; the Discord bot does not receive authority to mint OPS capability sessions.
 
