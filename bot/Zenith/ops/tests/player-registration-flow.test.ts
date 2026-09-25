@@ -29,9 +29,14 @@ const playerRecord: PlayerRecord = {
   createdAt: 1,
   updatedAt: 1,
 };
+const selfRecord: PlayerRecord = {
+  ...playerRecord,
+  discordName: 'Invoker Display',
+  discordId: invoker.id,
+};
 
 function interaction(options: {
-  group?: 'register' | 'unregister' | 'tmid' | null;
+  group?: 'register' | 'unregister' | 'nickname' | 'tmid' | null;
   subcommand: 'self' | 'other' | 'set-next' | 'show';
   selectedUser?: typeof otherUser | null;
   tmio?: string;
@@ -113,11 +118,18 @@ function events() {
       posted: true,
       memberPresent: true,
       roleUpdated: true,
+      nicknameUpdated: true,
     })),
     onUnregistered: vi.fn(async () => ({
       posted: true,
       memberPresent: true,
       roleUpdated: true,
+      nicknameUpdated: false,
+    })),
+    syncNickname: vi.fn(async () => ({
+      memberPresent: true,
+      nicknameUpdated: true,
+      nickname: playerRecord.tmName,
     })),
   } satisfies PlayerRegistrationEvents;
 }
@@ -163,6 +175,15 @@ describe('player command shape', () => {
       'tmid_number',
     ]);
   });
+
+  it('keeps nickname self simple and gives staff user/TMID targeting for others', () => {
+    const playerCommand = commandDefinitions[0] as any;
+    const nicknameGroup = playerCommand.options.find((option: any) => option.name === 'nickname');
+    const self = nicknameGroup.options.find((option: any) => option.name === 'self');
+    const other = nicknameGroup.options.find((option: any) => option.name === 'other');
+    expect(self.options ?? []).toEqual([]);
+    expect(other.options.map((option: any) => option.name)).toEqual(['user', 'tmid']);
+  });
 });
 
 describe('player registration permissions and TMIDs', () => {
@@ -203,6 +224,7 @@ describe('player registration permissions and TMIDs', () => {
       tmidNumber: 42,
     });
     expect(audit.onRegistered).toHaveBeenCalledWith(playerRecord, invoker.id, true);
+    expect(test.reply()).toContain('Discord nickname synced');
   });
 
   it('uses sequence assignment when Next TMID is selected', async () => {
@@ -249,5 +271,80 @@ describe('player registration permissions and TMIDs', () => {
     });
     expect(audit.onUnregistered).toHaveBeenCalledWith(playerRecord, invoker.id);
     expect(test.reply()).toContain('public unregistration record was posted');
+  });
+});
+
+describe('player nickname synchronization', () => {
+  it('lets a registered player refresh their own Trackmania name and nickname', async () => {
+    const refreshed = { ...selfRecord, tmName: 'Fresh TM Name' };
+    const api = registry({
+      getByDiscordId: vi.fn(async () => selfRecord),
+      register: vi.fn(async () => ({ created: false, player: refreshed })),
+    });
+    const audit = events();
+    audit.syncNickname.mockResolvedValue({
+      memberPresent: true,
+      nicknameUpdated: true,
+      nickname: refreshed.tmName,
+    });
+    const { handler: subject, isManager } = handler(api, audit, false);
+    const test = interaction({ group: 'nickname', subcommand: 'self' });
+
+    await subject.handle(test.mock as never);
+
+    expect(isManager).not.toHaveBeenCalled();
+    expect(api.register).toHaveBeenCalledWith({
+      actorDiscordId: invoker.id,
+      discordId: invoker.id,
+      discordName: invoker.globalName,
+      tmioLink: selfRecord.tmioLink,
+    });
+    expect(audit.syncNickname).toHaveBeenCalledWith(refreshed);
+    expect(test.reply()).toContain('Fresh TM Name');
+  });
+
+  it('requires staff authority to sync another player nickname', async () => {
+    const api = registry();
+    const { handler: subject } = handler(api, events(), false);
+    const test = interaction({
+      group: 'nickname',
+      subcommand: 'other',
+      selectedUser: otherUser,
+    });
+
+    await subject.handle(test.mock as never);
+
+    expect(api.getByDiscordId).not.toHaveBeenCalled();
+    expect(test.reply()).toContain('Admin or Dev Team role in the Zenith staff server');
+  });
+
+  it('lets staff refresh another registered player and sync their nickname', async () => {
+    const refreshed = { ...playerRecord, tmName: 'Updated Driver' };
+    const api = registry({
+      register: vi.fn(async () => ({ created: false, player: refreshed })),
+    });
+    const audit = events();
+    audit.syncNickname.mockResolvedValue({
+      memberPresent: true,
+      nicknameUpdated: true,
+      nickname: refreshed.tmName,
+    });
+    const { handler: subject } = handler(api, audit, true);
+    const test = interaction({
+      group: 'nickname',
+      subcommand: 'other',
+      selectedUser: otherUser,
+    });
+
+    await subject.handle(test.mock as never);
+
+    expect(api.register).toHaveBeenCalledWith({
+      actorDiscordId: invoker.id,
+      discordId: otherUser.id,
+      discordName: otherUser.globalName,
+      tmioLink: playerRecord.tmioLink,
+    });
+    expect(audit.syncNickname).toHaveBeenCalledWith(refreshed);
+    expect(test.reply()).toContain('Updated Driver');
   });
 });
