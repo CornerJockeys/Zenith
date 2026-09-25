@@ -1,6 +1,9 @@
 {
   "schemaVersion": 1,
   "leagueId": "Zenith",
+  "backend": {
+    "apiBaseUrl": "https://zenith-api.zenithtrackmania.workers.dev"
+  },
   "nadeo": {
     "accountId": "d789d7d0-adf8-4fbd-8449-48aa47e61e1d",
     "clubId": 146241
