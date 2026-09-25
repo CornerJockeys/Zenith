@@ -11,6 +11,22 @@ export interface OpsBotAppOptions {
   playerRegistration: PlayerRegistrationDiscordConfig;
 }
 
+async function isConfiguredPlayerManager(
+  client: Client,
+  config: PlayerRegistrationDiscordConfig,
+  discordUserId: string,
+): Promise<boolean> {
+  const guild =
+    client.guilds.cache.get(config.managerGuildId) ??
+    (await client.guilds.fetch(config.managerGuildId).catch(() => null));
+  if (!guild) return false;
+
+  const member = await guild.members.fetch(discordUserId).catch(() => null);
+  if (!member) return false;
+
+  return config.managerRoleIds.some((roleId) => member.roles.cache.has(roleId));
+}
+
 export function createOpsBotApp(options: OpsBotAppOptions) {
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
@@ -19,7 +35,8 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
     options.playerRegistration,
   );
   const interactionHandler = new PlayerInteractionHandler(playerRegistry, {
-    managerRoleIds: options.playerRegistration.managerRoleIds,
+    isManager: (discordUserId) =>
+      isConfiguredPlayerManager(client, options.playerRegistration, discordUserId),
     registrationEvents: registrationAudit,
   });
 
