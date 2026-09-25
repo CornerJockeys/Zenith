@@ -11,6 +11,13 @@ export interface PlayerRecord {
   updatedAt: number;
 }
 
+export interface BackendHealth {
+  status: string;
+  service?: string;
+  leagueId?: string;
+  playerIdentitySchemaVersion?: number;
+}
+
 interface ApiErrorBody {
   status?: string;
   error?: string;
@@ -63,6 +70,15 @@ export class PlayerRegistryApi {
       Accept: 'application/json',
       'X-Discord-Actor-Id': actorDiscordId,
     };
+  }
+
+  async health(): Promise<BackendHealth> {
+    const response = await fetch(`${this.baseUrl}/v1/health`, {
+      headers: { Accept: 'application/json' },
+    });
+    const body = await this.readResponse(response);
+    if (!response.ok) this.throwApiError(response, body);
+    return body as BackendHealth;
   }
 
   async register(input: {
