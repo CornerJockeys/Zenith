@@ -7,9 +7,14 @@
   },
   "discord": {
     "applicationId": "1551850500184612884",
-    "guildIds":[
+    "guildIds": [
       "1545701594312474645",
       "1551670368463495249"
-    ]
+    ],
+    "playerRegistration": {
+      "logGuildId": "1551670368463495249",
+      "logChannelId": "1552990446412894339",
+      "managerRoleIds": []
+    }
   }
 }
