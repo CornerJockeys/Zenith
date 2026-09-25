@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PermissionsBitField } from 'discord.js';
 import { commandDefinitions } from '../src/discord/commands.js';
 import { PlayerInteractionHandler } from '../src/discord/player-interaction-handler.js';
 import type { PlayerRegistrationEvents } from '../src/discord/player-registration-audit.js';
@@ -8,7 +7,6 @@ import type {
   PlayerRegistryApi,
 } from '../src/integrations/player-registry-api.js';
 
-const DEV_ROLE_ID = '333333333333333333';
 const invoker = {
   id: '111111111111111111',
   username: 'Invoker',
@@ -43,9 +41,6 @@ function interaction(options: {
   nextTmidNumber?: number;
   manualDiscordId?: string;
   manualDiscordName?: string;
-  administrator?: boolean;
-  manageGuild?: boolean;
-  roleIds?: string[];
 }) {
   let reply = '';
   const getUser = vi.fn((name: string) =>
@@ -63,16 +58,11 @@ function interaction(options: {
     if (required && value == null) throw new Error(`${name} is required`);
     return value;
   });
-  const permissionBits =
-    (options.administrator ? PermissionsBitField.Flags.Administrator : 0n) |
-    (options.manageGuild ? PermissionsBitField.Flags.ManageGuild : 0n);
 
   return {
     mock: {
       commandName: 'player',
       user: invoker,
-      member: { roles: options.roleIds ?? [] },
-      memberPermissions: new PermissionsBitField(permissionBits),
       options: {
         getSubcommandGroup: () => options.group ?? null,
         getSubcommand: () => options.subcommand,
@@ -132,13 +122,19 @@ function events() {
   } satisfies PlayerRegistrationEvents;
 }
 
-function handler(api: PlayerRegistryApi, registrationEvents = events()) {
+function handler(
+  api: PlayerRegistryApi,
+  registrationEvents = events(),
+  manager = true,
+) {
+  const isManager = vi.fn(async () => manager);
   return {
     handler: new PlayerInteractionHandler(api, {
-      managerRoleIds: [DEV_ROLE_ID],
+      isManager,
       registrationEvents,
     }),
     registrationEvents,
+    isManager,
   };
 }
 
@@ -170,26 +166,26 @@ describe('player command shape', () => {
 });
 
 describe('player registration permissions and TMIDs', () => {
-  it('does not treat Manage Server as player-management authority', async () => {
+  it('blocks registering others when the staff-server role check fails', async () => {
     const api = registry();
-    const { handler: subject } = handler(api);
+    const { handler: subject, isManager } = handler(api, events(), false);
     const test = interaction({
       group: 'register',
       subcommand: 'other',
       tmio: playerRecord.tmioLink,
       assignment: 'next',
       selectedUser: otherUser,
-      manageGuild: true,
     });
     await subject.handle(test.mock as never);
+    expect(isManager).toHaveBeenCalledWith(invoker.id);
     expect(api.register).not.toHaveBeenCalled();
-    expect(test.reply()).toContain('Administrator permission or an approved Dev Team role');
+    expect(test.reply()).toContain('Admin or Dev Team role in the Zenith staff server');
   });
 
-  it('lets a configured Dev Team role register another player with a specific TMID', async () => {
+  it('lets an authorized staff member register another player with a specific TMID', async () => {
     const api = registry();
     const audit = events();
-    const { handler: subject } = handler(api, audit);
+    const { handler: subject } = handler(api, audit, true);
     const test = interaction({
       group: 'register',
       subcommand: 'other',
@@ -197,7 +193,6 @@ describe('player registration permissions and TMIDs', () => {
       assignment: 'specific',
       tmidNumber: 42,
       selectedUser: otherUser,
-      roleIds: [DEV_ROLE_ID],
     });
     await subject.handle(test.mock as never);
     expect(api.register).toHaveBeenCalledWith({
@@ -219,7 +214,6 @@ describe('player registration permissions and TMIDs', () => {
       tmio: playerRecord.tmioLink,
       assignment: 'next',
       selectedUser: otherUser,
-      administrator: true,
     });
     await subject.handle(test.mock as never);
     expect(api.register).toHaveBeenCalledWith({
@@ -232,22 +226,21 @@ describe('player registration permissions and TMIDs', () => {
 
   it('blocks ordinary players from unregistering themselves', async () => {
     const api = registry();
-    const { handler: subject } = handler(api);
+    const { handler: subject } = handler(api, events(), false);
     const test = interaction({ group: 'unregister', subcommand: 'self' });
     await subject.handle(test.mock as never);
     expect(api.unregister).not.toHaveBeenCalled();
-    expect(test.reply()).toContain('Administrator permission or an approved Dev Team role');
+    expect(test.reply()).toContain('Admin or Dev Team role in the Zenith staff server');
   });
 
-  it('lets a manager unregister and emits a public audit event', async () => {
+  it('lets authorized staff unregister and emits a public audit event', async () => {
     const api = registry();
     const audit = events();
-    const { handler: subject } = handler(api, audit);
+    const { handler: subject } = handler(api, audit, true);
     const test = interaction({
       group: 'unregister',
       subcommand: 'other',
       selectedUser: otherUser,
-      administrator: true,
     });
     await subject.handle(test.mock as never);
     expect(api.unregister).toHaveBeenCalledWith({
