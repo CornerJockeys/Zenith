@@ -15,6 +15,7 @@ interface ApiErrorBody {
   status?: string;
   error?: string;
   player?: PlayerRecord;
+  minimumNextTmidNumber?: number;
 }
 
 export class PlayerRegistryApiError extends Error {
@@ -22,6 +23,7 @@ export class PlayerRegistryApiError extends Error {
     public readonly code: string,
     public readonly status: number,
     public readonly player?: PlayerRecord,
+    public readonly minimumNextTmidNumber?: number,
   ) {
     super(code);
   }
@@ -51,7 +53,16 @@ export class PlayerRegistryApi {
       String(parsed.error ?? `http_${response.status}`),
       response.status,
       parsed.player,
+      parsed.minimumNextTmidNumber,
     );
+  }
+
+  private mutationHeaders(actorDiscordId: string): Record<string, string> {
+    return {
+      Authorization: `Bearer ${this.serviceToken}`,
+      Accept: 'application/json',
+      'X-Discord-Actor-Id': actorDiscordId,
+    };
   }
 
   async register(input: {
@@ -63,9 +74,8 @@ export class PlayerRegistryApi {
     const response = await fetch(`${this.baseUrl}/v1/players`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${this.serviceToken}`,
+        ...this.mutationHeaders(input.actorDiscordId),
         'Content-Type': 'application/json',
-        'X-Discord-Actor-Id': input.actorDiscordId,
       },
       body: JSON.stringify({
         discordId: input.discordId,
@@ -81,21 +91,34 @@ export class PlayerRegistryApi {
   async unregister(input: {
     actorDiscordId: string;
     tmid: string;
-  }): Promise<{ deleted: boolean; player: PlayerRecord }> {
+  }): Promise<{ deleted: boolean; player: PlayerRecord; nextTmidNumber?: number }> {
     const response = await fetch(
       `${this.baseUrl}/v1/players/tmid/${encodeURIComponent(input.tmid)}`,
       {
         method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${this.serviceToken}`,
-          Accept: 'application/json',
-          'X-Discord-Actor-Id': input.actorDiscordId,
-        },
+        headers: this.mutationHeaders(input.actorDiscordId),
       },
     );
     const body = await this.readResponse(response);
     if (!response.ok) this.throwApiError(response, body);
-    return body as { deleted: boolean; player: PlayerRecord };
+    return body as { deleted: boolean; player: PlayerRecord; nextTmidNumber?: number };
+  }
+
+  async setNextTmid(input: {
+    actorDiscordId: string;
+    nextTmidNumber: number;
+  }): Promise<{ nextTmidNumber: number }> {
+    const response = await fetch(`${this.baseUrl}/v1/players/tmid-sequence`, {
+      method: 'PUT',
+      headers: {
+        ...this.mutationHeaders(input.actorDiscordId),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ nextTmidNumber: input.nextTmidNumber }),
+    });
+    const body = await this.readResponse(response);
+    if (!response.ok) this.throwApiError(response, body);
+    return body as { nextTmidNumber: number };
   }
 
   async getByDiscordId(discordId: string): Promise<PlayerRecord | null> {
