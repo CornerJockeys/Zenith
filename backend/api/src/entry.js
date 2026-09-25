@@ -1,6 +1,7 @@
 import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
 import { handlePlayerRecordRequest } from "./player-records.js";
+import { handleTicketRecordRequest } from "./ticket-records.js";
 
 const TM_ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -67,6 +68,22 @@ async function authorizePlayerRegistration(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/v1/tickets" || url.pathname.startsWith("/v1/tickets/")) {
+      try {
+        const ticketResponse = await handleTicketRecordRequest(
+          request,
+          url,
+          env,
+          ACTIVE_LEAGUE_ID,
+          authorizePlayerRegistration,
+        );
+        if (ticketResponse) return ticketResponse;
+      } catch (error) {
+        console.error("TM League ticket registry error", error);
+        return jsonError("ticket_registry_unavailable", 503);
+      }
+    }
 
     if (shouldTryPlayerRegistry(request, url)) {
       try {

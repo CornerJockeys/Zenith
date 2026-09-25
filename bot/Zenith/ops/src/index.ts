@@ -1,6 +1,7 @@
 import { createOpsBotApp } from './app.js';
 import {
   loadPlayerRegistrationDiscordConfig,
+  loadTicketingDiscordConfig,
   loadZenithApiBaseUrl,
 } from './config/platform.js';
 
@@ -15,6 +16,7 @@ const app = createOpsBotApp({
   apiBaseUrl: await loadZenithApiBaseUrl(),
   serviceToken: requiredEnv('ZENITH_BOT_SERVICE_TOKEN'),
   playerRegistration: await loadPlayerRegistrationDiscordConfig(),
+  ticketing: await loadTicketingDiscordConfig(),
 });
 
 const shutdown = async (signal: string) => {
