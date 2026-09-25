@@ -1,5 +1,6 @@
 import {
   Client,
+  PermissionFlagsBits,
   type Guild,
   type GuildMember,
   type TextChannel,
@@ -22,6 +23,18 @@ export interface PlayerNicknameSyncResult {
   warning?: string;
 }
 
+export interface PlayerDiscordStatus {
+  leagueGuildAvailable: boolean;
+  logChannelAvailable: boolean;
+  registeredRoleAvailable: boolean;
+  staffGuildAvailable: boolean;
+  managerRolesAvailable: number;
+  managerRolesConfigured: number;
+  canManageRoles: boolean;
+  canManageNicknames: boolean;
+  registeredRoleManageable: boolean;
+}
+
 export interface PlayerRegistrationEvents {
   onRegistered(
     player: PlayerRecord,
@@ -33,6 +46,7 @@ export interface PlayerRegistrationEvents {
     actorDiscordId: string,
   ): Promise<PlayerRegistrationAuditResult>;
   syncNickname(player: PlayerRecord): Promise<PlayerNicknameSyncResult>;
+  status(): Promise<PlayerDiscordStatus>;
 }
 
 function errorCode(error: unknown): number | string | undefined {
@@ -78,6 +92,49 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
       if (code === 10007 || code === 10013 || code === 404) return null;
       throw error;
     }
+  }
+
+  async status(): Promise<PlayerDiscordStatus> {
+    const leagueGuild =
+      this.client.guilds.cache.get(this.config.logGuildId) ??
+      (await this.client.guilds.fetch(this.config.logGuildId).catch(() => null));
+    const staffGuild =
+      this.client.guilds.cache.get(this.config.managerGuildId) ??
+      (await this.client.guilds.fetch(this.config.managerGuildId).catch(() => null));
+
+    const channel = leagueGuild
+      ? await leagueGuild.channels.fetch(this.config.logChannelId).catch(() => null)
+      : null;
+    const role = leagueGuild
+      ? await leagueGuild.roles.fetch(this.config.registeredRoleId).catch(() => null)
+      : null;
+    const me = leagueGuild
+      ? leagueGuild.members.me ?? (await leagueGuild.members.fetchMe().catch(() => null))
+      : null;
+
+    let managerRolesAvailable = 0;
+    if (staffGuild) {
+      const roles = await Promise.all(
+        this.config.managerRoleIds.map((roleId) =>
+          staffGuild.roles.fetch(roleId).catch(() => null),
+        ),
+      );
+      managerRolesAvailable = roles.filter(Boolean).length;
+    }
+
+    return {
+      leagueGuildAvailable: Boolean(leagueGuild),
+      logChannelAvailable: Boolean(channel?.isTextBased() && 'send' in channel),
+      registeredRoleAvailable: Boolean(role),
+      staffGuildAvailable: Boolean(staffGuild),
+      managerRolesAvailable,
+      managerRolesConfigured: this.config.managerRoleIds.length,
+      canManageRoles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)),
+      canManageNicknames: Boolean(me?.permissions.has(PermissionFlagsBits.ManageNicknames)),
+      registeredRoleManageable: Boolean(
+        me && role && me.roles.highest.comparePositionTo(role) > 0,
+      ),
+    };
   }
 
   private async syncMemberNickname(
@@ -232,7 +289,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
         )}).`;
       }
     } else {
-      warning = 'Player is not currently in the league server; there was no Discord role to remove.';
+      warning = 'Player is not currently in the registration server; there was no Discord role to remove.';
     }
 
     const playerLine = member
