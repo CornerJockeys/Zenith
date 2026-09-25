@@ -306,6 +306,26 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
   return jsonNoStore({ status: "ok", created: true, player: publicPlayer(inserted) }, 201);
 }
 
+async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
+  const db = requireDb(env);
+  const existing = await getPlayerByTmid(db, leagueId, tmidNumber);
+  if (!existing) return jsonError("player_not_found", 404);
+
+  await db
+    .prepare(
+      `DELETE FROM player_records
+       WHERE league_id = ? AND tmid_number = ?`,
+    )
+    .bind(leagueId, tmidNumber)
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    deleted: true,
+    player: publicPlayer(existing),
+  });
+}
+
 async function searchPlayers(db, leagueId, query, limit) {
   const normalized = String(query ?? "").trim();
   const safeLimit = Math.max(1, Math.min(Number(limit) || 25, 25));
@@ -342,14 +362,14 @@ export async function handlePlayerRecordRequest(
   url,
   env,
   leagueId,
-  authorizeRegistration,
+  authorizeMutation,
   fetchImpl = fetch,
 ) {
   const parts = url.pathname.split("/").filter(Boolean);
   if (parts[0] !== "v1" || parts[1] !== "players") return null;
 
   if (request.method === "POST" && parts.length === 2) {
-    const authorization = await authorizeRegistration(request, env);
+    const authorization = await authorizeMutation(request, env);
     if (!authorization.ok) return authorization.response;
     return registerPlayer(
       request,
@@ -358,6 +378,22 @@ export async function handlePlayerRecordRequest(
       authorization.actorDiscordId,
       fetchImpl,
     );
+  }
+
+  if (request.method === "DELETE" && parts.length === 4 && parts[2] === "tmid") {
+    const authorization = await authorizeMutation(request, env);
+    if (!authorization.ok) return authorization.response;
+
+    let lookupValue;
+    try {
+      lookupValue = decodeURIComponent(parts[3]);
+    } catch {
+      return jsonError("invalid_path_encoding", 400);
+    }
+
+    const tmidNumber = parseTmid(lookupValue);
+    if (!tmidNumber) return jsonError("invalid_tmid", 400);
+    return unregisterPlayerByTmid(env, leagueId, tmidNumber);
   }
 
   if (request.method !== "GET") return null;
@@ -377,7 +413,12 @@ export async function handlePlayerRecordRequest(
   if (parts.length !== 4) return null;
 
   const lookupType = parts[2];
-  const lookupValue = decodeURIComponent(parts[3]);
+  let lookupValue;
+  try {
+    lookupValue = decodeURIComponent(parts[3]);
+  } catch {
+    return jsonError("invalid_path_encoding", 400);
+  }
   let row = null;
 
   if (lookupType === "discord") {
