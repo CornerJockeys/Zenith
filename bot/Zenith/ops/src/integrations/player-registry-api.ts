@@ -32,7 +32,7 @@ export class PlayerRegistryApi {
 
   constructor(
     baseUrl: string,
-    private readonly issuerToken: string,
+    private readonly serviceToken: string,
   ) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
   }
@@ -63,7 +63,7 @@ export class PlayerRegistryApi {
     const response = await fetch(`${this.baseUrl}/v1/players`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${this.issuerToken}`,
+        Authorization: `Bearer ${this.serviceToken}`,
         'Content-Type': 'application/json',
         'X-Discord-Actor-Id': input.actorDiscordId,
       },
