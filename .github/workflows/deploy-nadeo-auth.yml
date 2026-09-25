@@ -1,0 +1,46 @@
+name: Deploy Zenith Nadeo Auth
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/nadeo-auth-worker/**"
+      - ".github/workflows/deploy-nadeo-auth.yml"
+
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Check Worker syntax
+        run: node --check backend/nadeo-auth-worker/src/index.js
+
+      - name: Check Cloudflare deployment credential
+        id: cloudflare-auth
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN as a repository secret."
+          fi
+
+      - name: Deploy Zenith Nadeo auth Worker
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        working-directory: backend/nadeo-auth-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler@4.125.0 deploy

@@ -1,13 +1,26 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "tm-league-nadeo-auth",
+  "name": "zenith-nadeo-auth",
   "main": "src/index.js",
-  "compatibility_date": "2026-08-25"
+  "compatibility_date": "2026-08-25",
+  "account_id": "248dcba7c000a1097b9f0fa8943ce025",
+  "kv_namespaces": [
+    {
+      "binding": "NADEO_AUTH_STORE",
+      "id": "e8c41e81b3ec46839b44b3c000da3397"
+    }
+  ],
+  "triggers": {
+    "crons": []
+  },
+  "vars": {
+    "NADEO_AUTH_USER_AGENT": "Zenith Trackmania League/nadeo-auth-worker"
+  }
 
-  // Activation is intentionally staged. Before deploying this Worker:
-  // 1. create a Cloudflare KV namespace for the rotating refresh-token chain;
-  // 2. bind it as NADEO_AUTH_STORE;
-  // 3. set NADEO_REFRESH_TOKEN_BOOTSTRAP as a Worker secret using the current token;
-  // 4. add a cron trigger such as "17 */6 * * *";
-  // 5. verify one successful rotation, then remove the scheduled GitHub Action.
+  // Activation remains intentionally staged. Before enabling the cron trigger:
+  // 1. deploy this Worker with the KV binding above;
+  // 2. set NADEO_REFRESH_TOKEN_BOOTSTRAP as a Worker secret using ZenithDLTM's current token;
+  // 3. manually verify one successful rotation and confirm KV contains the rotated token;
+  // 4. replace the empty cron list above with a schedule such as "17 */6 * * *";
+  // 5. disable the GitHub refresh-token scheduler so only one process owns the token chain.
 }
