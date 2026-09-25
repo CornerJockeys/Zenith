@@ -219,6 +219,18 @@ async function reserveTmidNumber(db, leagueId) {
   return value;
 }
 
+async function advanceTmidSequencePast(db, leagueId, tmidNumber) {
+  await ensureTmidSequence(db, leagueId);
+  await db
+    .prepare(
+      `UPDATE player_tmid_sequences
+       SET next_tmid_number = MAX(next_tmid_number, ?)
+       WHERE league_id = ?`,
+    )
+    .bind(tmidNumber + 1, leagueId)
+    .run();
+}
+
 async function releaseTailTmid(db, leagueId, tmidNumber) {
   const nextTmidNumber = await readNextTmidNumber(db, leagueId);
   if (nextTmidNumber !== tmidNumber + 1) return nextTmidNumber;
@@ -318,8 +330,15 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
 
   const discordId = normalizeDiscordId(body.value?.discordId);
   const discordName = normalizeDiscordName(body.value?.discordName);
+  const requestedTmidNumber =
+    body.value?.tmidNumber == null
+      ? null
+      : normalizeNextTmidNumber(body.value.tmidNumber);
   if (!discordId) return jsonError("invalid_discord_id", 400);
   if (!discordName) return jsonError("invalid_discord_name", 400);
+  if (body.value?.tmidNumber != null && !requestedTmidNumber) {
+    return jsonError("invalid_tmid", 400);
+  }
 
   const tmio = await resolveTmioProfile(body.value?.tmioLink, fetchImpl, env);
   if (!tmio.ok) return jsonError(tmio.error, tmio.status ?? 400);
@@ -334,6 +353,15 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
       existingAccount &&
       Number(existingDiscord.tmid_number) === Number(existingAccount.tmid_number)
     ) {
+      if (
+        requestedTmidNumber &&
+        requestedTmidNumber !== Number(existingDiscord.tmid_number)
+      ) {
+        return jsonError("player_tmid_mismatch", 409, {
+          player: publicPlayer(existingDiscord),
+        });
+      }
+
       const now = Math.floor(Date.now() / 1000);
       await db
         .prepare(
@@ -366,7 +394,16 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
     });
   }
 
-  const tmidNumber = await reserveTmidNumber(db, leagueId);
+  if (requestedTmidNumber) {
+    const existingTmid = await getPlayerByTmid(db, leagueId, requestedTmidNumber);
+    if (existingTmid) {
+      return jsonError("tmid_already_registered", 409, {
+        player: publicPlayer(existingTmid),
+      });
+    }
+  }
+
+  const tmidNumber = requestedTmidNumber ?? (await reserveTmidNumber(db, leagueId));
   const now = Math.floor(Date.now() / 1000);
 
   try {
@@ -396,9 +433,14 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
       leagueId,
       discordId,
       accountId: tmio.profile.accountId,
+      tmidNumber,
       message: error instanceof Error ? error.message : String(error),
     });
     return jsonError("player_registration_conflict", 409);
+  }
+
+  if (requestedTmidNumber) {
+    await advanceTmidSequencePast(db, leagueId, requestedTmidNumber);
   }
 
   const inserted = await getPlayerByTmid(db, leagueId, tmidNumber);

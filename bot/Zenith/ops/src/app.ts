@@ -1,17 +1,44 @@
 import { Client, GatewayIntentBits } from 'discord.js';
-import { InteractionHandler } from './discord/interaction-handler.js';
+import type { PlayerRegistrationDiscordConfig } from './config/platform.js';
+import { PlayerInteractionHandler } from './discord/player-interaction-handler.js';
+import { DiscordPlayerRegistrationAudit } from './discord/player-registration-audit.js';
 import { PlayerRegistryApi } from './integrations/player-registry-api.js';
 
 export interface OpsBotAppOptions {
   discordToken: string;
   apiBaseUrl: string;
   serviceToken: string;
+  playerRegistration: PlayerRegistrationDiscordConfig;
+}
+
+async function isConfiguredPlayerManager(
+  client: Client,
+  config: PlayerRegistrationDiscordConfig,
+  discordUserId: string,
+): Promise<boolean> {
+  const guild =
+    client.guilds.cache.get(config.managerGuildId) ??
+    (await client.guilds.fetch(config.managerGuildId).catch(() => null));
+  if (!guild) return false;
+
+  const member = await guild.members.fetch(discordUserId).catch(() => null);
+  if (!member) return false;
+
+  return config.managerRoleIds.some((roleId) => member.roles.cache.has(roleId));
 }
 
 export function createOpsBotApp(options: OpsBotAppOptions) {
-  const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
-  const interactionHandler = new InteractionHandler(playerRegistry);
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
+  const registrationAudit = new DiscordPlayerRegistrationAudit(
+    client,
+    options.playerRegistration,
+  );
+  const interactionHandler = new PlayerInteractionHandler(playerRegistry, {
+    isManager: (discordUserId) =>
+      isConfiguredPlayerManager(client, options.playerRegistration, discordUserId),
+    registrationEvents: registrationAudit,
+  });
 
   client.on('interactionCreate', async (interaction) => {
     if (!interaction.isChatInputCommand()) return;

@@ -70,6 +70,7 @@ export class PlayerRegistryApi {
     discordId: string;
     discordName: string;
     tmioLink: string;
+    tmidNumber?: number;
   }): Promise<{ created: boolean; player: PlayerRecord }> {
     const response = await fetch(`${this.baseUrl}/v1/players`, {
       method: 'POST',
@@ -81,6 +82,7 @@ export class PlayerRegistryApi {
         discordId: input.discordId,
         discordName: input.discordName,
         tmioLink: input.tmioLink,
+        ...(input.tmidNumber == null ? {} : { tmidNumber: input.tmidNumber }),
       }),
     });
     const body = await this.readResponse(response);

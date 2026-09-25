@@ -1,15 +1,28 @@
 {
   "schemaVersion": 1,
   "leagueId": "Zenith",
+  "backend": {
+    "apiBaseUrl": "https://zenith-api.zenithtrackmania.workers.dev"
+  },
   "nadeo": {
     "accountId": "d789d7d0-adf8-4fbd-8449-48aa47e61e1d",
     "clubId": 146241
   },
   "discord": {
     "applicationId": "1551850500184612884",
-    "guildIds":[
+    "guildIds": [
       "1545701594312474645",
       "1551670368463495249"
-    ]
+    ],
+    "playerRegistration": {
+      "logGuildId": "1551670368463495249",
+      "logChannelId": "1552990446412894339",
+      "registeredRoleId": "1552991795913433248",
+      "managerGuildId": "1545701594312474645",
+      "managerRoleIds": [
+        "1545702118541754419",
+        "1551753994848968714"
+      ]
+    }
   }
 }
