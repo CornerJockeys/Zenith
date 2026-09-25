@@ -1,4 +1,5 @@
 import { createOpsBotApp } from './app.js';
+import { loadPlayerRegistrationDiscordConfig } from './config/platform.js';
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -10,6 +11,7 @@ const app = createOpsBotApp({
   discordToken: requiredEnv('DISCORD_TOKEN'),
   apiBaseUrl: requiredEnv('ZENITH_API_BASE_URL'),
   serviceToken: requiredEnv('ZENITH_BOT_SERVICE_TOKEN'),
+  playerRegistration: await loadPlayerRegistrationDiscordConfig(),
 });
 
 const shutdown = async (signal: string) => {
