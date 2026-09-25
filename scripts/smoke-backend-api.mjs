@@ -17,6 +17,7 @@ const playersSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'players
 const smokeIssuerToken = 'tm-league-smoke-issuer';
 const smokeSigningSecret = 'tm-league-smoke-signing-secret-not-for-production';
 const smokeBotServiceToken = 'zenith-smoke-bot-service-token-not-for-production';
+const smokeDiscordId = '123456789012345678';
 const port = 8791;
 const origin = `http://127.0.0.1:${port}`;
 const detachedProcessGroup = process.platform !== 'win32';
@@ -125,6 +126,14 @@ async function postJson(pathname, value, expectedStatus = 200, headers = {}) {
   });
 }
 
+async function deleteJson(pathname, expectedStatus = 200, headers = {}) {
+  return requestJson(pathname, {
+    method: 'DELETE',
+    expectedStatus,
+    headers,
+  });
+}
+
 try {
   await waitForWorker();
 
@@ -178,19 +187,45 @@ try {
   const issuerCannotRegister = await postJson(
     '/v1/players',
     {
-      discordId: '123456789012345678',
+      discordId: smokeDiscordId,
       discordName: 'Smoke Player',
       tmioLink: 'https://trackmania.io/#/player/00000000-0000-4000-8000-000000000000',
     },
     401,
     {
       Authorization: `Bearer ${smokeIssuerToken}`,
-      'X-Discord-Actor-Id': '123456789012345678',
+      'X-Discord-Actor-Id': smokeDiscordId,
     },
   );
   assert(
     issuerCannotRegister.error === 'unauthorized',
     'OPS session issuer credential must not authorize player registration',
+  );
+
+  const issuerCannotUnregister = await deleteJson(
+    '/v1/players/tmid/TM999999',
+    401,
+    {
+      Authorization: `Bearer ${smokeIssuerToken}`,
+      'X-Discord-Actor-Id': smokeDiscordId,
+    },
+  );
+  assert(
+    issuerCannotUnregister.error === 'unauthorized',
+    'OPS session issuer credential must not authorize player unregistration',
+  );
+
+  const missingUnregister = await deleteJson(
+    '/v1/players/tmid/TM999999',
+    404,
+    {
+      Authorization: `Bearer ${smokeBotServiceToken}`,
+      'X-Discord-Actor-Id': smokeDiscordId,
+    },
+  );
+  assert(
+    missingUnregister.error === 'player_not_found',
+    'authorized player unregistration should return player_not_found for an unknown TMID',
   );
 
   const missingRoute = await getJson('/v1/definitely-not-a-route', 404);
@@ -211,6 +246,7 @@ try {
   console.log(`Backend API smoke checks passed for ${leagueId}.`);
   console.log(`- player fixtures present: ${Object.keys(playersSnapshot.players ?? {}).length}`);
   console.log('- bot service credential is isolated from OPS session issuance');
+  console.log('- player unregister route requires bot service authentication');
   console.log('- empty league datasets are valid until authoritative Zenith imports are configured');
 } finally {
   await stopWorker();
