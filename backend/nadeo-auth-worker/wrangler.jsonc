@@ -17,10 +17,9 @@
     "NADEO_AUTH_USER_AGENT": "Zenith Trackmania League/nadeo-auth-worker"
   }
 
-  // Activation remains intentionally staged. Before enabling the cron trigger:
-  // 1. deploy this Worker with the KV binding above;
-  // 2. set NADEO_REFRESH_TOKEN_BOOTSTRAP as a Worker secret using ZenithDLTM's current token;
-  // 3. manually verify one successful rotation and confirm KV contains the rotated token;
-  // 4. replace the empty cron list above with a schedule such as "17 */6 * * *";
-  // 5. disable the GitHub refresh-token scheduler so only one process owns the token chain.
+  // Production ownership: Cloudflare owns the rotating refresh-token chain.
+  // The schedule runs every six hours at minute 17 UTC and persists the next
+  // refresh token to NADEO_AUTH_STORE under nadeo:player:refresh-token.
+  // The legacy GitHub refresh workflow remains manual-only and must not be
+  // scheduled concurrently with this Worker.
 }
