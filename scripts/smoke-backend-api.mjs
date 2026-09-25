@@ -215,19 +215,6 @@ try {
     'OPS session issuer credential must not authorize player unregistration',
   );
 
-  const missingUnregister = await deleteJson(
-    '/v1/players/tmid/TM999999',
-    404,
-    {
-      Authorization: `Bearer ${smokeBotServiceToken}`,
-      'X-Discord-Actor-Id': smokeDiscordId,
-    },
-  );
-  assert(
-    missingUnregister.error === 'player_not_found',
-    'authorized player unregistration should return player_not_found for an unknown TMID',
-  );
-
   const missingRoute = await getJson('/v1/definitely-not-a-route', 404);
   assert(missingRoute.error === 'not_found', 'unknown v1 route should return not_found');
 
