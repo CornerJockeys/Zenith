@@ -80,6 +80,17 @@ function events() {
       nicknameUpdated: true,
       nickname: playerRecord.tmName,
     })),
+    status: vi.fn(async () => ({
+      leagueGuildAvailable: true,
+      logChannelAvailable: true,
+      registeredRoleAvailable: true,
+      staffGuildAvailable: true,
+      managerRolesAvailable: 2,
+      managerRolesConfigured: 2,
+      canManageRoles: true,
+      canManageNicknames: true,
+      registeredRoleManageable: true,
+    })),
   } as unknown as PlayerRegistrationEvents;
 }
 
