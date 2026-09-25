@@ -13,26 +13,38 @@ This Worker owns Zenith's rotating Nadeo refresh-token chain. The scheduler runs
 
 The IDs above are public deployment identifiers. Credentials, passwords, access tokens, and refresh tokens must never be committed.
 
+## Production state
+
+The Cloudflare Worker is the active owner of the rotating refresh-token chain.
+
+- Schedule: `17 */6 * * *`
+- Rotation cadence: every six hours at minute 17 UTC
+- Stored KV key: `nadeo:player:refresh-token`
+- Legacy GitHub refresh workflow: manual-only; it must not be scheduled concurrently with the Cloudflare Worker
+
+The initial bootstrap rotation has been verified and KV contains the active rotating refresh token. The temporary HTTP bootstrap endpoint is not part of the production Worker.
+
 ## Storage contract
 
-The Worker stores the current rotating player refresh token at:
+The Worker reads the current refresh token from:
 
 `nadeo:player:refresh-token`
 
-On first activation, if KV is empty, the Worker bootstraps from the `NADEO_REFRESH_TOKEN_BOOTSTRAP` Worker secret. After the first successful refresh, the rotated token is written to KV and subsequent runs use KV as the source of truth.
+After each successful Nadeo refresh, the returned refresh token replaces the previous value at the same KV key. The Worker never logs refresh-token values.
 
-The bootstrap secret is never logged.
+`NADEO_REFRESH_TOKEN_BOOTSTRAP` is only a fallback for an empty KV store during an explicit recovery/bootstrap operation. It is not required during normal production operation once KV contains the current token.
 
-## Remaining cutover steps
+## Recovery
 
-1. Deploy `zenith-nadeo-auth` with the checked-in KV binding.
-2. Set `NADEO_REFRESH_TOKEN_BOOTSTRAP` directly as a Cloudflare Worker secret using ZenithDLTM's current refresh token.
-3. Manually invoke/verify one successful rotation and confirm KV now contains the rotated token.
-4. Add a cron trigger equivalent to `17 */6 * * *`.
-5. Disable the scheduled trigger in `.github/workflows/nadeo-refresh-token-watch.yml` so only the Cloudflare Worker owns the rotating token chain.
-6. After multiple successful rotations, remove the old GitHub scheduled refresher and any GitHub secret-rotation credential that existed only for it.
+If the KV token chain is ever lost or intentionally reset:
 
-Do not enable both schedulers against the same rotating token chain. Concurrent refresh attempts can invalidate one another.
+1. Disable the Cloudflare cron before attempting recovery.
+2. Obtain a fresh `NadeoLiveServices` refresh token for the ZenithDLTM account using the approved bootstrap process.
+3. Set `NADEO_REFRESH_TOKEN_BOOTSTRAP` directly as a Cloudflare Worker secret.
+4. Perform one controlled rotation and confirm KV contains the new `nadeo:player:refresh-token` value.
+5. Remove the temporary bootstrap secret and restore the Cloudflare cron.
+
+Do not run the Cloudflare scheduler and the legacy GitHub refresher against the same rotating token chain at the same time. Concurrent refresh attempts can invalidate one another.
 
 ## Failure behavior
 
