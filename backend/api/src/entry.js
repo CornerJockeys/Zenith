@@ -45,7 +45,7 @@ function shouldTryPlayerRegistry(request, url) {
 }
 
 async function authorizePlayerRegistration(request, env) {
-  const expected = String(env?.TM_OPS_SESSION_ISSUER_TOKEN ?? "").trim();
+  const expected = String(env?.ZENITH_BOT_SERVICE_TOKEN ?? "").trim();
   if (!expected) {
     return { ok: false, response: jsonError("player_registration_not_configured", 503) };
   }

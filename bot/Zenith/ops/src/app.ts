@@ -5,11 +5,11 @@ import { PlayerRegistryApi } from './integrations/player-registry-api.js';
 export interface OpsBotAppOptions {
   discordToken: string;
   apiBaseUrl: string;
-  issuerToken: string;
+  serviceToken: string;
 }
 
 export function createOpsBotApp(options: OpsBotAppOptions) {
-  const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.issuerToken);
+  const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
   const interactionHandler = new InteractionHandler(playerRegistry);
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 

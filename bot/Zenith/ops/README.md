@@ -19,15 +19,19 @@ For registration, the bot supplies Discord identity data to the backend. The bac
 
 Registering another person currently requires Discord `Manage Server` or `Administrator`. This is a temporary bootstrap guard until Zenith staff permissions are stored in the backend.
 
+The bot authenticates registration writes with the dedicated `ZENITH_BOT_SERVICE_TOKEN`. That credential is intentionally separate from `TM_OPS_SESSION_ISSUER_TOKEN`; the Discord bot does not receive authority to mint OPS capability sessions.
+
 Runtime environment:
 
-- `DISCORD_TOKEN`
-- `DISCORD_APPLICATION_ID` (command deployment)
-- `DISCORD_GUILD_ID` (optional; recommended for guild-scoped testing)
-- `ZENITH_API_BASE_URL`
-- `TM_OPS_SESSION_ISSUER_TOKEN`
+- `DISCORD_TOKEN` - Discord bot login credential; store as a Codespaces/runtime secret.
+- `ZENITH_API_BASE_URL` - non-secret Zenith API URL.
+- `ZENITH_BOT_SERVICE_TOKEN` - bot-to-backend credential; the same value must be available to the bot runtime and the `zenith-api` Worker.
 
-Do not commit any of those secrets.
+Discord application and guild IDs are read from `config/leagues/Zenith/platform.json` during command deployment. `npm run deploy:commands` deploys the command set to every configured guild ID, so `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` environment variables are not required.
+
+The backend deployment workflow synchronizes the repository Actions secret `ZENITH_BOT_SERVICE_TOKEN` into the Cloudflare `zenith-api` Worker without exposing the value in repository files.
+
+Do not commit Discord tokens or service tokens.
 
 ## League match rooms
 

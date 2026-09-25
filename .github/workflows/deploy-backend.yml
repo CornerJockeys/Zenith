@@ -10,7 +10,9 @@ on:
       - "scripts/smoke-backend-api.mjs"
       - "scripts/test-capability-sessions.mjs"
       - "scripts/test-ops-control-store.mjs"
+      - "scripts/test-player-records.mjs"
       - "scripts/validate-ops-control-migration.mjs"
+      - "scripts/validate-player-registry-migration.mjs"
       - ".github/workflows/deploy-backend.yml"
 
   workflow_dispatch:
@@ -29,7 +31,13 @@ jobs:
           node-version: "24"
 
       - name: Check Worker entry syntax
+        run: node --check backend/api/src/entry.js
+
+      - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
+
+      - name: Check player registry syntax
+        run: node --check backend/api/src/player-records.js
 
       - name: Check league data adapter syntax
         run: node --check backend/api/src/league-data.js
@@ -49,8 +57,14 @@ jobs:
       - name: Validate OPS control migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-ops-control-migration.mjs
 
+      - name: Validate player registry migration
+        run: node --disable-warning=ExperimentalWarning scripts/validate-player-registry-migration.mjs
+
       - name: Test OPS control store contract
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
+
+      - name: Test TMIO player identity resolution
+        run: node scripts/test-player-records.mjs
 
       - name: Run local API contract smoke checks
         timeout-minutes: 2
@@ -72,12 +86,30 @@ jobs:
             echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN as a repository secret."
           fi
 
+      - name: Require Zenith bot service credential
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        env:
+          ZENITH_BOT_SERVICE_TOKEN: ${{ secrets.ZENITH_BOT_SERVICE_TOKEN }}
+        run: |
+          if [ -z "$ZENITH_BOT_SERVICE_TOKEN" ]; then
+            echo "::error::ZENITH_BOT_SERVICE_TOKEN must be configured as a repository Actions secret."
+            exit 1
+          fi
+
       - name: Apply Zenith D1 migrations
         if: steps.cloudflare-auth.outputs.configured == 'true'
         working-directory: backend/api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler@4.125.0 d1 migrations apply zenith-prod --remote
+
+      - name: Sync Zenith bot service credential
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZENITH_BOT_SERVICE_TOKEN: ${{ secrets.ZENITH_BOT_SERVICE_TOKEN }}
+        run: printf '%s' "$ZENITH_BOT_SERVICE_TOKEN" | npx wrangler@4.125.0 secret put ZENITH_BOT_SERVICE_TOKEN
 
       - name: Deploy Zenith API Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'

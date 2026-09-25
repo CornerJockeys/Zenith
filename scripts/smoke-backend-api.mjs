@@ -16,6 +16,7 @@ const playersSnapshot = JSON.parse(await fs.readFile(path.join(dataDir, 'players
 
 const smokeIssuerToken = 'tm-league-smoke-issuer';
 const smokeSigningSecret = 'tm-league-smoke-signing-secret-not-for-production';
+const smokeBotServiceToken = 'zenith-smoke-bot-service-token-not-for-production';
 const port = 8791;
 const origin = `http://127.0.0.1:${port}`;
 const detachedProcessGroup = process.platform !== 'win32';
@@ -32,6 +33,8 @@ const child = spawn(
     `TM_OPS_SESSION_ISSUER_TOKEN:${smokeIssuerToken}`,
     '--var',
     `TM_OPS_SESSION_SIGNING_SECRET:${smokeSigningSecret}`,
+    '--var',
+    `ZENITH_BOT_SERVICE_TOKEN:${smokeBotServiceToken}`,
   ],
   {
     cwd: backendDir,
@@ -172,6 +175,24 @@ try {
   );
   assert(unauthorizedIssue.error === 'unauthorized', 'session issuance must require trusted issuer auth');
 
+  const issuerCannotRegister = await postJson(
+    '/v1/players',
+    {
+      discordId: '123456789012345678',
+      discordName: 'Smoke Player',
+      tmioLink: 'https://trackmania.io/#/player/00000000-0000-4000-8000-000000000000',
+    },
+    401,
+    {
+      Authorization: `Bearer ${smokeIssuerToken}`,
+      'X-Discord-Actor-Id': '123456789012345678',
+    },
+  );
+  assert(
+    issuerCannotRegister.error === 'unauthorized',
+    'OPS session issuer credential must not authorize player registration',
+  );
+
   const missingRoute = await getJson('/v1/definitely-not-a-route', 404);
   assert(missingRoute.error === 'not_found', 'unknown v1 route should return not_found');
 
@@ -189,6 +210,7 @@ try {
 
   console.log(`Backend API smoke checks passed for ${leagueId}.`);
   console.log(`- player fixtures present: ${Object.keys(playersSnapshot.players ?? {}).length}`);
+  console.log('- bot service credential is isolated from OPS session issuance');
   console.log('- empty league datasets are valid until authoritative Zenith imports are configured');
 } finally {
   await stopWorker();
