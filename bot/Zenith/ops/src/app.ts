@@ -67,7 +67,15 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
         return;
       }
       if (interaction.isStringSelectMenu()) {
-        await prefixHandler.handleHelpSelection(interaction);
+        await prefixHandler.handleStringSelection(interaction);
+        return;
+      }
+      if (interaction.isUserSelectMenu()) {
+        await prefixHandler.handleUserSelection(interaction);
+        return;
+      }
+      if (interaction.isModalSubmit()) {
+        await prefixHandler.handleModalSubmit(interaction);
       }
     } catch (error) {
       console.error('OPS interaction failed', error);
