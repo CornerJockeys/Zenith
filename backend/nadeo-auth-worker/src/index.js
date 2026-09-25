@@ -113,7 +113,58 @@ export async function rotateNadeoRefreshToken(env, fetchImpl = fetch) {
   };
 }
 
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (
+      request.method !== "POST" ||
+      url.pathname !== "/internal/bootstrap/rotate"
+    ) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    const expectedToken = trimSecret(env?.NADEO_BOOTSTRAP_TRIGGER_TOKEN);
+
+    if (!expectedToken) {
+      return jsonResponse(
+        { error: "bootstrap_trigger_not_configured" },
+        503,
+      );
+    }
+
+    const authorization = request.headers.get("Authorization") ?? "";
+
+    if (authorization !== `Bearer ${expectedToken}`) {
+      return jsonResponse({ error: "unauthorized" }, 401);
+    }
+
+    try {
+      const result = await rotateNadeoRefreshToken(env);
+
+      return jsonResponse({
+        rotated: result.rotated,
+        refreshedAt: result.refreshedAt,
+      });
+    } catch (error) {
+      console.error("nadeo.bootstrap.refresh.failed", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+
+      return jsonResponse({ error: "rotation_failed" }, 500);
+    }
+  },
+
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(
       rotateNadeoRefreshToken(env)
