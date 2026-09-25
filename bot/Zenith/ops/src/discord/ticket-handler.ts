@@ -11,7 +11,6 @@ import {
   StringSelectMenuInteraction,
   ThreadAutoArchiveDuration,
   type Guild,
-  type GuildMember,
   type Message,
   type TextChannel,
 } from 'discord.js';
@@ -39,10 +38,11 @@ function safeThreadNamePart(value: string): string {
 }
 
 function hasCustomId(message: Message, customId: string): boolean {
-  return message.components.some((row) =>
-    row.components.some((component) =>
-      'customId' in component && component.customId === customId,
-    ),
+  const rows = message.components as unknown as Array<{
+    components?: Array<{ customId?: string }>;
+  }>;
+  return rows.some((row) =>
+    row.components?.some((component) => component.customId === customId),
   );
 }
 
@@ -481,7 +481,7 @@ export class TicketHandler {
         allowedMentions: { parse: [] },
       });
 
-      const transcriptUrl = logMessage.attachments.first()?.url ?? logMessage.url;
+      const transcriptUrl = logMessage.url;
       await logMessage.edit({ components: [this.transcriptLinkRow(transcriptUrl)] });
 
       await this.api.close({
