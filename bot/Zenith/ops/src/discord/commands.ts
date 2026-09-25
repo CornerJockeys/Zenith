@@ -91,6 +91,31 @@ export const commandDefinitions = [
     )
     .addSubcommandGroup((group) =>
       group
+        .setName('nickname')
+        .setDescription('Sync Discord nicknames to Trackmania names')
+        .addSubcommand((subcommand) =>
+          subcommand
+            .setName('self')
+            .setDescription('Refresh your Trackmania name and sync your Discord nickname'),
+        )
+        .addSubcommand((subcommand) =>
+          subcommand
+            .setName('other')
+            .setDescription('Refresh and sync another player nickname')
+            .addUserOption((option) =>
+              option
+                .setName('user')
+                .setDescription('Discord user to sync'),
+            )
+            .addStringOption((option) =>
+              option
+                .setName('tmid')
+                .setDescription('Zenith TMID, for example TM12'),
+            ),
+        ),
+    )
+    .addSubcommandGroup((group) =>
+      group
         .setName('tmid')
         .setDescription('Manage Zenith TMID assignment')
         .addSubcommand((subcommand) =>
