@@ -1,0 +1,72 @@
+import baseWorker from "./index.js";
+import { ACTIVE_LEAGUE_ID } from "./league-data.js";
+import { handlePlayerRecordRequest } from "./player-records.js";
+
+function jsonError(error, status = 500) {
+  return Response.json(
+    { status: "error", error },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+function getBearerToken(request) {
+  const authorization = request.headers.get("Authorization") ?? "";
+  return authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+}
+
+function constantTimeEqual(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+async function authorizePlayerRegistration(request, env) {
+  const expected = String(env?.TM_OPS_SESSION_ISSUER_TOKEN ?? "").trim();
+  if (!expected) {
+    return { ok: false, response: jsonError("player_registration_not_configured", 503) };
+  }
+
+  if (!constantTimeEqual(getBearerToken(request), expected)) {
+    return { ok: false, response: jsonError("unauthorized", 401) };
+  }
+
+  const actorDiscordId = String(
+    request.headers.get("X-Discord-Actor-Id") ?? "",
+  ).trim();
+  if (!/^\d{5,32}$/.test(actorDiscordId)) {
+    return { ok: false, response: jsonError("invalid_actor_discord_id", 400) };
+  }
+
+  return { ok: true, actorDiscordId };
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    try {
+      const playerResponse = await handlePlayerRecordRequest(
+        request,
+        url,
+        env,
+        ACTIVE_LEAGUE_ID,
+        authorizePlayerRegistration,
+      );
+      if (playerResponse) return playerResponse;
+    } catch (error) {
+      console.error("TM League player registry error", error);
+
+      // Local/dev environments may not have D1 migrations applied yet. Preserve
+      // the repository-snapshot read routes in that case, but never silently
+      // fall back for a registration mutation.
+      if (request.method !== "GET") {
+        return jsonError("player_registry_unavailable", 503);
+      }
+    }
+
+    return baseWorker.fetch(request, env, ctx);
+  },
+};
