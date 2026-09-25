@@ -9,7 +9,7 @@ function requiredEnv(name: string): string {
 const app = createOpsBotApp({
   discordToken: requiredEnv('DISCORD_TOKEN'),
   apiBaseUrl: requiredEnv('ZENITH_API_BASE_URL'),
-  issuerToken: requiredEnv('TM_OPS_SESSION_ISSUER_TOKEN'),
+  serviceToken: requiredEnv('ZENITH_BOT_SERVICE_TOKEN'),
 });
 
 const shutdown = async (signal: string) => {
