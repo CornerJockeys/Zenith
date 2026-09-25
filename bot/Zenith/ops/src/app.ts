@@ -2,6 +2,7 @@ import { Client, GatewayIntentBits } from 'discord.js';
 import type { PlayerRegistrationDiscordConfig } from './config/platform.js';
 import { PlayerInteractionHandler } from './discord/player-interaction-handler.js';
 import { DiscordPlayerRegistrationAudit } from './discord/player-registration-audit.js';
+import { StaffPrefixHandler } from './discord/staff-prefix-handler.js';
 import { PlayerRegistryApi } from './integrations/player-registry-api.js';
 
 export interface OpsBotAppOptions {
@@ -28,24 +29,49 @@ async function isConfiguredPlayerManager(
 }
 
 export function createOpsBotApp(options: OpsBotAppOptions) {
-  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const client = new Client({
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+    ],
+  });
   const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
   const registrationAudit = new DiscordPlayerRegistrationAudit(
     client,
     options.playerRegistration,
   );
+  const managerCheck = (discordUserId: string) =>
+    isConfiguredPlayerManager(client, options.playerRegistration, discordUserId);
   const interactionHandler = new PlayerInteractionHandler(playerRegistry, {
-    isManager: (discordUserId) =>
-      isConfiguredPlayerManager(client, options.playerRegistration, discordUserId),
+    isManager: managerCheck,
+    registrationEvents: registrationAudit,
+  });
+  const prefixHandler = new StaffPrefixHandler(client, playerRegistry, {
+    isManager: managerCheck,
     registrationEvents: registrationAudit,
   });
 
-  client.on('interactionCreate', async (interaction) => {
-    if (!interaction.isChatInputCommand()) return;
+  client.on('messageCreate', async (message) => {
     try {
-      await interactionHandler.handle(interaction);
+      await prefixHandler.handleMessage(message);
+    } catch (error) {
+      console.error('OPS message command failed', error);
+    }
+  });
+
+  client.on('interactionCreate', async (interaction) => {
+    try {
+      if (interaction.isChatInputCommand()) {
+        await interactionHandler.handle(interaction);
+        return;
+      }
+      if (interaction.isStringSelectMenu()) {
+        await prefixHandler.handleHelpSelection(interaction);
+      }
     } catch (error) {
       console.error('OPS interaction failed', error);
+      if (!interaction.isRepliable()) return;
       if (interaction.deferred || interaction.replied) {
         await interaction.editReply('The command failed unexpectedly.').catch(() => undefined);
       } else {
