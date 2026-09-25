@@ -1,17 +1,27 @@
 import { Client, GatewayIntentBits } from 'discord.js';
-import { InteractionHandler } from './discord/interaction-handler.js';
+import type { PlayerRegistrationDiscordConfig } from './config/platform.js';
+import { PlayerInteractionHandler } from './discord/player-interaction-handler.js';
+import { DiscordPlayerRegistrationAudit } from './discord/player-registration-audit.js';
 import { PlayerRegistryApi } from './integrations/player-registry-api.js';
 
 export interface OpsBotAppOptions {
   discordToken: string;
   apiBaseUrl: string;
   serviceToken: string;
+  playerRegistration: PlayerRegistrationDiscordConfig;
 }
 
 export function createOpsBotApp(options: OpsBotAppOptions) {
-  const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
-  const interactionHandler = new InteractionHandler(playerRegistry);
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
+  const registrationAudit = new DiscordPlayerRegistrationAudit(
+    client,
+    options.playerRegistration,
+  );
+  const interactionHandler = new PlayerInteractionHandler(playerRegistry, {
+    managerRoleIds: options.playerRegistration.managerRoleIds,
+    registrationEvents: registrationAudit,
+  });
 
   client.on('interactionCreate', async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
