@@ -78,6 +78,26 @@ export class PlayerRegistryApi {
     return body as { created: boolean; player: PlayerRecord };
   }
 
+  async unregister(input: {
+    actorDiscordId: string;
+    tmid: string;
+  }): Promise<{ deleted: boolean; player: PlayerRecord }> {
+    const response = await fetch(
+      `${this.baseUrl}/v1/players/tmid/${encodeURIComponent(input.tmid)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${this.serviceToken}`,
+          Accept: 'application/json',
+          'X-Discord-Actor-Id': input.actorDiscordId,
+        },
+      },
+    );
+    const body = await this.readResponse(response);
+    if (!response.ok) this.throwApiError(response, body);
+    return body as { deleted: boolean; player: PlayerRecord };
+  }
+
   async getByDiscordId(discordId: string): Promise<PlayerRecord | null> {
     return this.get(`/v1/players/discord/${encodeURIComponent(discordId)}`);
   }
