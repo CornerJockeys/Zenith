@@ -74,6 +74,7 @@ export class PlayerInteractionHandler {
 
     if (group === 'register') return this.handleRegister(interaction, subcommand === 'self');
     if (group === 'unregister') return this.handleUnregister(interaction, subcommand === 'self');
+    if (group === 'nickname') return this.handleNickname(interaction, subcommand === 'self');
     if (group === 'tmid' && subcommand === 'set-next') return this.handleSetNextTmid(interaction);
     if (!group && subcommand === 'show') return this.handleShow(interaction);
   }
@@ -154,10 +155,11 @@ export class PlayerInteractionHandler {
         try {
           const audit = await this.registrationEvents.onRegistered(result.player, interaction.user.id, result.created);
           if (result.created && audit.posted) discordNote = '\n\nA public registration record was posted.';
+          if (audit.nicknameUpdated) discordNote += `\nDiscord nickname synced to **${result.player.tmName}**.`;
           if (audit.warning) discordNote += `\n${audit.warning}`;
         } catch (error) {
           console.error('Player registration Discord audit failed', error);
-          discordNote = '\n\nThe player record was saved, but the public registration message or Discord role update failed.';
+          discordNote = '\n\nThe player record was saved, but the public registration message, Discord role, or nickname update failed.';
         }
       }
 
@@ -169,6 +171,76 @@ export class PlayerInteractionHandler {
       }
       console.error('Unexpected player registration error', error);
       await interaction.editReply('Player registration failed unexpectedly.');
+    }
+  }
+
+  private async handleNickname(
+    interaction: ChatInputCommandInteraction,
+    self: boolean,
+  ): Promise<void> {
+    await interaction.deferReply({ ephemeral: true });
+
+    if (!self && !(await this.isManager(interaction))) {
+      await interaction.editReply('Updating another player’s nickname requires the Admin or Dev Team role in the Zenith staff server.');
+      return;
+    }
+
+    try {
+      let player: PlayerRecord | null;
+      let refreshedDiscordName: string;
+
+      if (self) {
+        player = await this.playerRegistry.getByDiscordId(interaction.user.id);
+        refreshedDiscordName = discordDisplayName(interaction.user);
+      } else {
+        const selectedUser = interaction.options.getUser('user');
+        const tmid = interaction.options.getString('tmid')?.trim() ?? '';
+        if (selectedUser && tmid) {
+          await interaction.editReply('Choose either `user` or `tmid`, not both.');
+          return;
+        }
+        if (!selectedUser && !tmid) {
+          await interaction.editReply('Select their Discord `user` or provide their `tmid`.');
+          return;
+        }
+        player = tmid
+          ? await this.playerRegistry.getByTmid(tmid)
+          : await this.playerRegistry.getByDiscordId(selectedUser!.id);
+        refreshedDiscordName = selectedUser ? discordDisplayName(selectedUser) : player?.discordName ?? '';
+      }
+
+      if (!player) {
+        await interaction.editReply('No registered player was found.');
+        return;
+      }
+
+      const refreshed = await this.playerRegistry.register({
+        actorDiscordId: interaction.user.id,
+        discordId: player.discordId,
+        discordName: refreshedDiscordName || player.discordName,
+        tmioLink: player.tmioLink,
+      });
+
+      if (!this.registrationEvents) {
+        await interaction.editReply(`Trackmania name refreshed to **${refreshed.player.tmName}**, but Discord nickname sync is not configured.`);
+        return;
+      }
+
+      const nickname = await this.registrationEvents.syncNickname(refreshed.player);
+      if (!nickname.nicknameUpdated) {
+        await interaction.editReply(`Trackmania name refreshed to **${refreshed.player.tmName}**, but the Discord nickname was not updated.\n${nickname.warning ?? 'Nickname sync failed.'}`);
+        return;
+      }
+
+      const note = nickname.warning ? `\n${nickname.warning}` : '';
+      await interaction.editReply(`Discord nickname synced to **${nickname.nickname}** from the current Trackmania name.${note}`);
+    } catch (error) {
+      if (error instanceof PlayerRegistryApiError) {
+        await interaction.editReply(friendlyApiError(error));
+        return;
+      }
+      console.error('Unexpected player nickname sync error', error);
+      await interaction.editReply('Player nickname sync failed unexpectedly.');
     }
   }
 
