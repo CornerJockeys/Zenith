@@ -8,32 +8,31 @@ This directory is intentionally separate from player-facing scrim queue logic. L
 
 The first live OPS surface is the D1-backed player registry.
 
+Public player actions remain Discord slash commands:
+
 - `/player register self tmio:<link>` registers the invoking Discord user using the next TMID.
-- `/player register other tmio:<link> tmid_assignment:Next TMID user:<Discord user>` registers another Discord user with the next sequence value.
-- `/player register other tmio:<link> tmid_assignment:Specific TMID tmid_number:<number> user:<Discord user>` lets authorized staff assign a specific available TMID.
-- Manual staff entry can use `discord_id:<id> discord_name:<name>` instead of selecting a Discord user.
-- `/player unregister self` removes the invoking user's registration and exposes no unrelated user/TMID fields.
-- `/player unregister other user:<Discord user>` removes another player's registration.
-- `/player unregister other tmid:<TMID>` removes another player by Zenith TMID.
-- `/player nickname self` refreshes the invoking player's current Trackmania name from Trackmania.io and syncs their league-server Discord nickname to it.
-- `/player nickname other user:<Discord user>` refreshes and syncs another registered player's nickname.
-- `/player nickname other tmid:<TMID>` does the same by Zenith TMID.
-- `/player tmid set-next number:<number>` sets the next TMID number that will be assigned.
+- `/player nickname self` refreshes the invoking player's Trackmania name from Trackmania.io and syncs their league-server Discord nickname.
 - `/player show` looks up the invoking user.
 - `/player show user:<Discord user>` looks up a selected Discord user.
 - `/player show tmid:<TMID>` looks up a Zenith TMID such as `TM12`.
 
-Registration and unregistration are split into `self` and `other` subcommands so Discord only shows fields relevant to the selected path. The `other` path never falls back to the invoking Discord user.
+Restricted staff actions are not registered with Discord as slash commands. They use the `z.` message prefix instead:
+
+- `z.register <@user|discord-id> <tmio-link> [next|TM<number>]` registers another player using the next TMID or a specific available TMID.
+- `z.unregister [@user|discord-id|TM<number>]` unregisters the invoking staff member when no target is supplied, or another registered player when a target is supplied.
+- `z.nickname <@user|discord-id|TM<number>>` refreshes another player's current Trackmania name and syncs the league-server nickname.
+- `z.tmid set-next <number>` changes the next automatically assignable TMID.
+- `z.help` shows only restricted commands the invoking user can actually access.
+
+`z.help` uses a Discord select menu and groups commands into the standard Zenith categories: `LO`, `Admissions`, `Scrims`, `Dev`, and `Media`. Empty or inaccessible categories are not shown. The current restricted player-management commands live under `Admissions`, while TMID sequence control lives under `Dev`. New restricted commands should be added to the same command registry with a category and access predicate so help automatically stays permission-aware.
 
 For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns or validates the requested league TMID, and persists the record in D1. A specific TMID cannot replace an active player's TMID. If a specific TMID is at or beyond the current sequence, the sequence advances past it; lower unused values can be backfilled without moving the sequence backward.
 
 Successful new registrations and all unregistrations are written to the configured public registration log channel. New registrations ping the player when they are a member of the configured registration guild. The bot also adds the configured registered-player role and changes the member's league-server nickname to the Trackmania display name during registration. If the player is not in that guild, the database operation still succeeds and the public log falls back to the stored Discord name and ID with a note that no role or nickname change occurred.
 
-The nickname sync command re-queries Trackmania.io first, refreshes the stored Trackmania display name, and then applies that name as the member's nickname in the league server. A player may sync their own nickname. Updating another player's nickname requires the same staff-server Admin or Dev Team authorization used for other player-management commands. Discord nicknames are limited to 32 characters, so longer Trackmania names are shortened for Discord only.
+Self-registration and self-nickname refresh remain public. Restricted player-management commands currently require membership in the configured staff guild plus one of the configured manager roles. Zenith currently authorizes the Admin and Dev Team roles from the staff server; permissions or roles in the public league server do not grant these operations.
 
-Self-registration remains available to players. Registering another player, unregistering either self or another player, and changing the TMID sequence require membership in the configured staff guild plus one of the configured manager roles. Zenith currently authorizes the Admin and Dev Team roles from the staff server; permissions or roles in the public league server do not grant these operations.
-
-When the highest currently assigned TMID is unregistered, the sequence safely rewinds so that tail TMIDs can be reused. Staff can also explicitly set the next value with `/player tmid set-next`; the backend refuses values that would collide with an active TMID. This allows test registrations to be cleaned up and the production sequence to be reset, for example back to `TM1` when no player records remain.
+When the highest currently assigned TMID is unregistered, the sequence safely rewinds so that tail TMIDs can be reused. Staff can also explicitly set the next value with `z.tmid set-next`; the backend refuses values that would collide with an active TMID.
 
 The backend API URL, Discord destination, registered-player role, staff authorization guild, and player-management role IDs are configured in `config/leagues/Zenith/platform.json`.
 
@@ -41,14 +40,16 @@ The bot authenticates player-record writes with the dedicated `ZENITH_BOT_SERVIC
 
 Runtime environment:
 
-- `DISCORD_TOKEN` - Discord bot login credential; store as a Codespaces/runtime secret.
+- `DISCORD_TOKEN` - Discord bot login credential; store as a Codespaces/runtime secret or local environment variable.
 - `ZENITH_BOT_SERVICE_TOKEN` - bot-to-backend credential; the same value must be available to the bot runtime and the `zenith-api` Worker.
 
 The non-secret API base URL is read from `backend.apiBaseUrl` in `config/leagues/Zenith/platform.json`, so `ZENITH_API_BASE_URL` is not required at runtime.
 
-Discord application and guild IDs are read from `config/leagues/Zenith/platform.json` during command deployment. `npm run deploy:commands` deploys the command set to every configured guild ID, so `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` environment variables are not required.
+Discord application and guild IDs are read from `config/leagues/Zenith/platform.json` during command deployment. `npm run deploy:commands` replaces the guild slash-command set with only the public command definitions.
 
-The bot requires Discord permission to manage roles for registration role assignment and Manage Nicknames to sync player nicknames. Its highest role must also remain above the members it needs to rename and above the registered-player role it manages.
+The bot requires Discord permission to manage roles for registration role assignment and Manage Nicknames to sync player nicknames. Its highest role must remain above the members it needs to rename and above the registered-player role it manages.
+
+The `z.` command system requires the Discord **Message Content Intent** because restricted commands are normal guild messages rather than interactions. Enable Message Content Intent for the Zenith application under Discord Developer Portal -> Bot -> Privileged Gateway Intents. The runtime also enables the `GuildMessages` and `MessageContent` gateway intents.
 
 The backend deployment workflow synchronizes the repository Actions secret `ZENITH_BOT_SERVICE_TOKEN` into the Cloudflare `zenith-api` Worker without exposing the value in repository files.
 
