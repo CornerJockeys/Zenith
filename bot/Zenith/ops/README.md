@@ -15,6 +15,9 @@ The first live OPS surface is the D1-backed player registry.
 - `/player unregister self` removes the invoking user's registration and exposes no unrelated user/TMID fields.
 - `/player unregister other user:<Discord user>` removes another player's registration.
 - `/player unregister other tmid:<TMID>` removes another player by Zenith TMID.
+- `/player nickname self` refreshes the invoking player's current Trackmania name from Trackmania.io and syncs their league-server Discord nickname to it.
+- `/player nickname other user:<Discord user>` refreshes and syncs another registered player's nickname.
+- `/player nickname other tmid:<TMID>` does the same by Zenith TMID.
 - `/player tmid set-next number:<number>` sets the next TMID number that will be assigned.
 - `/player show` looks up the invoking user.
 - `/player show user:<Discord user>` looks up a selected Discord user.
@@ -24,7 +27,9 @@ Registration and unregistration are split into `self` and `other` subcommands so
 
 For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns or validates the requested league TMID, and persists the record in D1. A specific TMID cannot replace an active player's TMID. If a specific TMID is at or beyond the current sequence, the sequence advances past it; lower unused values can be backfilled without moving the sequence backward.
 
-Successful new registrations and all unregistrations are written to the configured public registration log channel. New registrations ping the player when they are a member of the configured registration guild. The bot also adds the configured registered-player role on registration and removes it on unregistration. If the player is not in that guild, the database operation still succeeds and the public log falls back to the stored Discord name and ID with a note that no role change occurred.
+Successful new registrations and all unregistrations are written to the configured public registration log channel. New registrations ping the player when they are a member of the configured registration guild. The bot also adds the configured registered-player role and changes the member's league-server nickname to the Trackmania display name during registration. If the player is not in that guild, the database operation still succeeds and the public log falls back to the stored Discord name and ID with a note that no role or nickname change occurred.
+
+The nickname sync command re-queries Trackmania.io first, refreshes the stored Trackmania display name, and then applies that name as the member's nickname in the league server. A player may sync their own nickname. Updating another player's nickname requires the same staff-server Admin or Dev Team authorization used for other player-management commands. Discord nicknames are limited to 32 characters, so longer Trackmania names are shortened for Discord only.
 
 Self-registration remains available to players. Registering another player, unregistering either self or another player, and changing the TMID sequence require membership in the configured staff guild plus one of the configured manager roles. Zenith currently authorizes the Admin and Dev Team roles from the staff server; permissions or roles in the public league server do not grant these operations.
 
@@ -42,6 +47,8 @@ Runtime environment:
 The non-secret API base URL is read from `backend.apiBaseUrl` in `config/leagues/Zenith/platform.json`, so `ZENITH_API_BASE_URL` is not required at runtime.
 
 Discord application and guild IDs are read from `config/leagues/Zenith/platform.json` during command deployment. `npm run deploy:commands` deploys the command set to every configured guild ID, so `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` environment variables are not required.
+
+The bot requires Discord permission to manage roles for registration role assignment and Manage Nicknames to sync player nicknames. Its highest role must also remain above the members it needs to rename and above the registered-player role it manages.
 
 The backend deployment workflow synchronizes the repository Actions secret `ZENITH_BOT_SERVICE_TOKEN` into the Cloudflare `zenith-api` Worker without exposing the value in repository files.
 
