@@ -1,5 +1,10 @@
 import { SlashCommandBuilder } from 'discord.js';
 
+const tmidAssignmentChoices = [
+  { name: 'Next TMID', value: 'next' },
+  { name: 'Specific TMID', value: 'specific' },
+] as const;
+
 export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('player')
@@ -29,6 +34,13 @@ export const commandDefinitions = [
                 .setDescription('Trackmania.io player profile link')
                 .setRequired(true),
             )
+            .addStringOption((option) =>
+              option
+                .setName('tmid_assignment')
+                .setDescription('Use the next TMID or assign a specific one')
+                .setRequired(true)
+                .addChoices(...tmidAssignmentChoices),
+            )
             .addUserOption((option) =>
               option
                 .setName('user')
@@ -43,6 +55,12 @@ export const commandDefinitions = [
               option
                 .setName('discord_name')
                 .setDescription('Discord name when discord_id is entered manually'),
+            )
+            .addIntegerOption((option) =>
+              option
+                .setName('tmid_number')
+                .setDescription('Numeric TMID to assign when Specific TMID is selected')
+                .setMinValue(1),
             ),
         ),
     )
