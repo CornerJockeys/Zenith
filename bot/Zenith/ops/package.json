@@ -5,13 +5,18 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "dev": "tsx src/index.ts",
+    "deploy:commands": "tsx scripts/deploy-commands.ts",
     "test": "vitest run"
   },
   "dependencies": {
-    "@tm-league/room-provisioning": "file:../../../shared/room-provisioning"
+    "@tm-league/room-provisioning": "file:../../../shared/room-provisioning",
+    "discord.js": "^14.22.1"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
+    "tsx": "^4.20.5",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
   }
