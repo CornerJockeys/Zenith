@@ -1,0 +1,38 @@
+name: Test Zenith OPS Bot
+
+on:
+  pull_request:
+    paths:
+      - "bot/Zenith/ops/**"
+      - "shared/room-provisioning/**"
+      - ".github/workflows/test-ops-bot.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install OPS bot dependencies
+        working-directory: bot/Zenith/ops
+        run: npm install --no-audit --no-fund
+
+      - name: Build OPS bot
+        working-directory: bot/Zenith/ops
+        run: npm run build
+
+      - name: Run OPS bot tests
+        working-directory: bot/Zenith/ops
+        run: npm test -- --passWithNoTests
