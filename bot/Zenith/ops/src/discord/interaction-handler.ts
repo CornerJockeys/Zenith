@@ -47,14 +47,16 @@ function friendlyApiError(error: PlayerRegistryApiError): string {
       return error.player
         ? `That Trackmania account is already registered as ${error.player.tmid}.\n${formatPlayer(error.player)}`
         : 'That Trackmania account is already registered.';
+    case 'player_not_found':
+      return 'No registered player was found.';
     case 'player_registration_not_configured':
-      return 'Player registration is not configured on the backend yet.';
+      return 'Player record changes are not configured on the backend yet.';
     case 'player_registry_unavailable':
       return 'The player registry is temporarily unavailable.';
     case 'unauthorized':
-      return 'The OPS bot is not authorized to register players.';
+      return 'The OPS bot is not authorized to modify player records.';
     default:
-      return `Registration failed (${error.code}).`;
+      return `Player operation failed (${error.code}).`;
   }
 }
 
@@ -69,6 +71,10 @@ export class InteractionHandler {
       await this.handleRegister(interaction);
       return;
     }
+    if (subcommand === 'unregister') {
+      await this.handleUnregister(interaction);
+      return;
+    }
     if (subcommand === 'show') {
       await this.handleShow(interaction);
     }
@@ -77,14 +83,43 @@ export class InteractionHandler {
   private async handleRegister(interaction: ChatInputCommandInteraction): Promise<void> {
     await interaction.deferReply({ ephemeral: true });
 
+    const who = interaction.options.getString('who', true);
     const tmioLink = interaction.options.getString('tmio', true);
     const selectedUser = interaction.options.getUser('user');
     const manualDiscordId = interaction.options.getString('discord_id')?.trim() ?? '';
     const manualDiscordName = interaction.options.getString('discord_name')?.trim() ?? '';
 
+    if (who !== 'self' && who !== 'other') {
+      await interaction.editReply('Choose whether you are registering yourself or someone else.');
+      return;
+    }
+
+    if (who === 'self') {
+      if (selectedUser || manualDiscordId || manualDiscordName) {
+        await interaction.editReply(
+          'You selected **Myself**. Remove the `user`, `discord_id`, and `discord_name` options and try again.',
+        );
+        return;
+      }
+
+      await this.registerPlayer(interaction, {
+        discordId: interaction.user.id,
+        discordName: discordDisplayName(interaction.user),
+        tmioLink,
+      });
+      return;
+    }
+
+    if (!canManageOtherPlayers(interaction)) {
+      await interaction.editReply(
+        'Registering another player currently requires Manage Server or Administrator permission.',
+      );
+      return;
+    }
+
     if (selectedUser && (manualDiscordId || manualDiscordName)) {
       await interaction.editReply(
-        'Use either the `user` option or the manual `discord_id` + `discord_name` fields, not both.',
+        'When registering **Someone else**, use either the `user` option or the manual `discord_id` + `discord_name` fields, not both.',
       );
       return;
     }
@@ -96,35 +131,34 @@ export class InteractionHandler {
       return;
     }
 
-    let discordId: string;
-    let discordName: string;
-
-    if (manualDiscordId) {
-      if (!/^\d{5,32}$/.test(manualDiscordId)) {
-        await interaction.editReply('The supplied Discord ID is not valid.');
-        return;
-      }
-      discordId = manualDiscordId;
-      discordName = manualDiscordName;
-    } else {
-      const target = selectedUser ?? interaction.user;
-      discordId = target.id;
-      discordName = discordDisplayName(target);
-    }
-
-    if (discordId !== interaction.user.id && !canManageOtherPlayers(interaction)) {
+    if (!selectedUser && !manualDiscordId) {
       await interaction.editReply(
-        'You can register yourself. Registering another player currently requires Manage Server or Administrator permission.',
+        'You selected **Someone else**. Select their Discord `user`, or provide both `discord_id` and `discord_name`.',
       );
       return;
     }
 
+    if (manualDiscordId && !/^\d{5,32}$/.test(manualDiscordId)) {
+      await interaction.editReply('The supplied Discord ID is not valid.');
+      return;
+    }
+
+    const discordId = selectedUser?.id ?? manualDiscordId;
+    const discordName = selectedUser
+      ? discordDisplayName(selectedUser)
+      : manualDiscordName;
+
+    await this.registerPlayer(interaction, { discordId, discordName, tmioLink });
+  }
+
+  private async registerPlayer(
+    interaction: ChatInputCommandInteraction,
+    target: { discordId: string; discordName: string; tmioLink: string },
+  ): Promise<void> {
     try {
       const result = await this.playerRegistry.register({
         actorDiscordId: interaction.user.id,
-        discordId,
-        discordName,
-        tmioLink,
+        ...target,
       });
 
       await interaction.editReply(
@@ -137,6 +171,74 @@ export class InteractionHandler {
       }
       console.error('Unexpected player registration error', error);
       await interaction.editReply('Player registration failed unexpectedly.');
+    }
+  }
+
+  private async handleUnregister(interaction: ChatInputCommandInteraction): Promise<void> {
+    await interaction.deferReply({ ephemeral: true });
+
+    const who = interaction.options.getString('who', true);
+    const selectedUser = interaction.options.getUser('user');
+    const tmid = interaction.options.getString('tmid')?.trim() ?? '';
+
+    if (who !== 'self' && who !== 'other') {
+      await interaction.editReply('Choose whether you are unregistering yourself or someone else.');
+      return;
+    }
+
+    let player: PlayerRecord | null = null;
+
+    try {
+      if (who === 'self') {
+        if (selectedUser || tmid) {
+          await interaction.editReply(
+            'You selected **Myself**. Remove the `user` and `tmid` options and try again.',
+          );
+          return;
+        }
+        player = await this.playerRegistry.getByDiscordId(interaction.user.id);
+      } else {
+        if (!canManageOtherPlayers(interaction)) {
+          await interaction.editReply(
+            'Unregistering another player currently requires Manage Server or Administrator permission.',
+          );
+          return;
+        }
+        if (selectedUser && tmid) {
+          await interaction.editReply('Choose either `user` or `tmid`, not both.');
+          return;
+        }
+        if (!selectedUser && !tmid) {
+          await interaction.editReply(
+            'You selected **Someone else**. Select their Discord `user` or provide their `tmid`.',
+          );
+          return;
+        }
+        player = tmid
+          ? await this.playerRegistry.getByTmid(tmid)
+          : await this.playerRegistry.getByDiscordId(selectedUser!.id);
+      }
+
+      if (!player) {
+        await interaction.editReply('No registered player was found.');
+        return;
+      }
+
+      const result = await this.playerRegistry.unregister({
+        actorDiscordId: interaction.user.id,
+        tmid: player.tmid,
+      });
+
+      await interaction.editReply(
+        `Player unregistered. **${result.player.tmid}** is retired and will not be reassigned.\n\n${formatPlayer(result.player)}`,
+      );
+    } catch (error) {
+      if (error instanceof PlayerRegistryApiError) {
+        await interaction.editReply(friendlyApiError(error));
+        return;
+      }
+      console.error('Unexpected player unregister error', error);
+      await interaction.editReply('Player unregister failed unexpectedly.');
     }
   }
 
