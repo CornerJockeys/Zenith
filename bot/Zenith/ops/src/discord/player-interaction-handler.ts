@@ -1,4 +1,4 @@
-import { ChatInputCommandInteraction, PermissionsBitField, type User } from 'discord.js';
+import { ChatInputCommandInteraction, type User } from 'discord.js';
 import type { PlayerRegistrationEvents } from './player-registration-audit.js';
 import {
   PlayerRegistryApi,
@@ -8,18 +8,6 @@ import {
 
 function discordDisplayName(user: User): string {
   return user.globalName?.trim() || user.username;
-}
-
-function hasManagerRole(
-  interaction: ChatInputCommandInteraction,
-  roleIds: readonly string[],
-): boolean {
-  if (!interaction.member || roleIds.length === 0) return false;
-  const roles = (interaction.member as unknown as {
-    roles?: string[] | { cache?: { has(roleId: string): boolean } };
-  }).roles;
-  if (Array.isArray(roles)) return roleIds.some((roleId) => roles.includes(roleId));
-  return roleIds.some((roleId) => roles?.cache?.has(roleId) === true);
 }
 
 function formatPlayer(player: PlayerRecord): string {
@@ -59,27 +47,24 @@ function friendlyApiError(error: PlayerRegistryApiError): string {
 }
 
 export interface PlayerInteractionHandlerOptions {
-  managerRoleIds?: string[];
+  isManager?: (discordUserId: string) => Promise<boolean>;
   registrationEvents?: PlayerRegistrationEvents;
 }
 
 export class PlayerInteractionHandler {
-  private readonly managerRoleIds: string[];
+  private readonly isManagerCheck: (discordUserId: string) => Promise<boolean>;
   private readonly registrationEvents?: PlayerRegistrationEvents;
 
   constructor(
     private readonly playerRegistry: PlayerRegistryApi,
     options: PlayerInteractionHandlerOptions = {},
   ) {
-    this.managerRoleIds = options.managerRoleIds ?? [];
+    this.isManagerCheck = options.isManager ?? (async () => false);
     this.registrationEvents = options.registrationEvents;
   }
 
-  private isManager(interaction: ChatInputCommandInteraction): boolean {
-    return Boolean(
-      interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator) ||
-        hasManagerRole(interaction, this.managerRoleIds),
-    );
+  private isManager(interaction: ChatInputCommandInteraction): Promise<boolean> {
+    return this.isManagerCheck(interaction.user.id);
   }
 
   async handle(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -108,8 +93,8 @@ export class PlayerInteractionHandler {
       });
     }
 
-    if (!this.isManager(interaction)) {
-      await interaction.editReply('Registering another player requires Administrator permission or an approved Dev Team role.');
+    if (!(await this.isManager(interaction))) {
+      await interaction.editReply('Registering another player requires the Admin or Dev Team role in the Zenith staff server.');
       return;
     }
 
@@ -193,8 +178,8 @@ export class PlayerInteractionHandler {
   ): Promise<void> {
     await interaction.deferReply({ ephemeral: true });
 
-    if (!this.isManager(interaction)) {
-      await interaction.editReply('Unregistering a player requires Administrator permission or an approved Dev Team role.');
+    if (!(await this.isManager(interaction))) {
+      await interaction.editReply('Unregistering a player requires the Admin or Dev Team role in the Zenith staff server.');
       return;
     }
 
@@ -250,8 +235,8 @@ export class PlayerInteractionHandler {
 
   private async handleSetNextTmid(interaction: ChatInputCommandInteraction): Promise<void> {
     await interaction.deferReply({ ephemeral: true });
-    if (!this.isManager(interaction)) {
-      await interaction.editReply('Changing TMID assignment requires Administrator permission or an approved Dev Team role.');
+    if (!(await this.isManager(interaction))) {
+      await interaction.editReply('Changing TMID assignment requires the Admin or Dev Team role in the Zenith staff server.');
       return;
     }
 
