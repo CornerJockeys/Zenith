@@ -674,7 +674,7 @@ export class StaffPrefixHandler {
       );
   }
 
-  private targetTmidModal(command: Exclude<GuidedCommand, 'register' | 'tmid' | 'access'>, ownerId: string) {
+  private targetTmidModal(command: GuidedCommand, ownerId: string) {
     return new ModalBuilder()
       .setCustomId(this.uiId(command, 'tmid-target', ownerId))
       .setTitle(`Zenith ${command}`)
