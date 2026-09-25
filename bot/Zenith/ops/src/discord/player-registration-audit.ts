@@ -11,6 +11,14 @@ export interface PlayerRegistrationAuditResult {
   posted: boolean;
   memberPresent: boolean;
   roleUpdated: boolean;
+  nicknameUpdated: boolean;
+  warning?: string;
+}
+
+export interface PlayerNicknameSyncResult {
+  memberPresent: boolean;
+  nicknameUpdated: boolean;
+  nickname: string;
   warning?: string;
 }
 
@@ -24,11 +32,20 @@ export interface PlayerRegistrationEvents {
     player: PlayerRecord,
     actorDiscordId: string,
   ): Promise<PlayerRegistrationAuditResult>;
+  syncNickname(player: PlayerRecord): Promise<PlayerNicknameSyncResult>;
 }
 
 function errorCode(error: unknown): number | string | undefined {
   return (error as { code?: number | string; status?: number })?.code ??
     (error as { status?: number })?.status;
+}
+
+function discordNickname(tmName: string): string {
+  return Array.from(tmName.trim()).slice(0, 32).join('');
+}
+
+function appendWarning(current: string, next: string): string {
+  return current ? `${current} ${next}` : next;
 }
 
 export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents {
@@ -63,6 +80,60 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
     }
   }
 
+  private async syncMemberNickname(
+    member: GuildMember,
+    player: PlayerRecord,
+  ): Promise<PlayerNicknameSyncResult> {
+    const nickname = discordNickname(player.tmName);
+    if (!nickname) {
+      return {
+        memberPresent: true,
+        nicknameUpdated: false,
+        nickname,
+        warning: 'Trackmania returned an empty display name, so the Discord nickname was not changed.',
+      };
+    }
+
+    try {
+      if (member.nickname !== nickname) {
+        await member.setNickname(nickname, `Zenith Trackmania name sync ${player.tmid}`);
+      }
+      const truncated = nickname !== player.tmName.trim();
+      return {
+        memberPresent: true,
+        nicknameUpdated: true,
+        nickname,
+        ...(truncated
+          ? { warning: 'The Trackmania name exceeded Discord’s 32-character nickname limit and was shortened.' }
+          : {}),
+      };
+    } catch (error) {
+      return {
+        memberPresent: true,
+        nicknameUpdated: false,
+        nickname,
+        warning: `Discord nickname could not be updated (${String(
+          (error as Error)?.message ?? error,
+        )}).`,
+      };
+    }
+  }
+
+  async syncNickname(player: PlayerRecord): Promise<PlayerNicknameSyncResult> {
+    const guild = this.guild();
+    const member = await this.member(guild, player.discordId);
+    const nickname = discordNickname(player.tmName);
+    if (!member) {
+      return {
+        memberPresent: false,
+        nicknameUpdated: false,
+        nickname,
+        warning: 'Player is not currently in the league server, so their Discord nickname could not be updated.',
+      };
+    }
+    return this.syncMemberNickname(member, player);
+  }
+
   async onRegistered(
     player: PlayerRecord,
     actorDiscordId: string,
@@ -72,6 +143,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
     const channel = await this.logChannel(guild);
     const member = await this.member(guild, player.discordId);
     let roleUpdated = false;
+    let nicknameUpdated = false;
     let warning = '';
 
     if (member) {
@@ -84,12 +156,21 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
         }
         roleUpdated = true;
       } catch (error) {
-        warning = `Registration succeeded, but the registered-player role could not be assigned (${String(
-          (error as Error)?.message ?? error,
-        )}).`;
+        warning = appendWarning(
+          warning,
+          `Registration succeeded, but the registered-player role could not be assigned (${String(
+            (error as Error)?.message ?? error,
+          )}).`,
+        );
+      }
+
+      const nicknameResult = await this.syncMemberNickname(member, player);
+      nicknameUpdated = nicknameResult.nicknameUpdated;
+      if (nicknameResult.warning) {
+        warning = appendWarning(warning, nicknameResult.warning);
       }
     } else {
-      warning = 'Player is not currently in the registration server, so no Discord role was assigned.';
+      warning = 'Player is not currently in the league server, so no Discord role or nickname was updated.';
     }
 
     if (announce) {
@@ -104,7 +185,9 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
         `TMIO: ${player.tmioLink}`,
         `TM Account ID: \`${player.tmAccountId}\``,
         `Registered by: <@${actorDiscordId}>`,
-        warning ? `Note: ${warning}` : 'Registration role assigned.',
+        warning
+          ? `Note: ${warning}`
+          : 'Registration role assigned and Discord nickname synced to the Trackmania name.',
       ].join('\n');
 
       await channel.send({
@@ -119,6 +202,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
       posted: announce,
       memberPresent: Boolean(member),
       roleUpdated,
+      nicknameUpdated,
       ...(warning ? { warning } : {}),
     };
   }
@@ -148,7 +232,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
         )}).`;
       }
     } else {
-      warning = 'Player is not currently in the registration server; there was no Discord role to remove.';
+      warning = 'Player is not currently in the league server; there was no Discord role to remove.';
     }
 
     const playerLine = member
@@ -172,6 +256,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
       posted: true,
       memberPresent: Boolean(member),
       roleUpdated,
+      nicknameUpdated: false,
       ...(warning ? { warning } : {}),
     };
   }
