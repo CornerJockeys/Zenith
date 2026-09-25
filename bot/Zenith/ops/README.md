@@ -26,11 +26,11 @@ For registration, the bot supplies Discord identity data to the backend. The bac
 
 Successful new registrations and all unregistrations are written to the configured public registration log channel. New registrations ping the player when they are a member of the configured registration guild. The bot also adds the configured registered-player role on registration and removes it on unregistration. If the player is not in that guild, the database operation still succeeds and the public log falls back to the stored Discord name and ID with a note that no role change occurred.
 
-Self-registration remains available to players. Registering another player, unregistering either self or another player, and changing the TMID sequence require Discord `Administrator` or one of the configured `managerRoleIds` (intended for the Zenith Dev Team). `Manage Server` by itself is not sufficient.
+Self-registration remains available to players. Registering another player, unregistering either self or another player, and changing the TMID sequence require membership in the configured staff guild plus one of the configured manager roles. Zenith currently authorizes the Admin and Dev Team roles from the staff server; permissions or roles in the public league server do not grant these operations.
 
 When the highest currently assigned TMID is unregistered, the sequence safely rewinds so that tail TMIDs can be reused. Staff can also explicitly set the next value with `/player tmid set-next`; the backend refuses values that would collide with an active TMID. This allows test registrations to be cleaned up and the production sequence to be reset, for example back to `TM1` when no player records remain.
 
-The Discord destination, registered-player role, and player-management role IDs are configured under `discord.playerRegistration` in `config/leagues/Zenith/platform.json`.
+The Discord destination, registered-player role, staff authorization guild, and player-management role IDs are configured under `discord.playerRegistration` in `config/leagues/Zenith/platform.json`.
 
 The bot authenticates player-record writes with the dedicated `ZENITH_BOT_SERVICE_TOKEN`. That credential is intentionally separate from `TM_OPS_SESSION_ISSUER_TOKEN`; the Discord bot does not receive authority to mint OPS capability sessions.
 
