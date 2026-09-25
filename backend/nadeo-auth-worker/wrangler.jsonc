@@ -11,7 +11,7 @@
     }
   ],
   "triggers": {
-    "crons": []
+    "crons": ["17 */6 * * *"]
   },
   "vars": {
     "NADEO_AUTH_USER_AGENT": "Zenith Trackmania League/nadeo-auth-worker"
