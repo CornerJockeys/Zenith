@@ -8,7 +8,9 @@ on:
       - "scripts/smoke-backend-api.mjs"
       - "scripts/test-capability-sessions.mjs"
       - "scripts/test-ops-control-store.mjs"
+      - "scripts/test-player-records.mjs"
       - "scripts/validate-ops-control-migration.mjs"
+      - "scripts/validate-player-registry-migration.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
   workflow_dispatch:
@@ -31,7 +33,13 @@ jobs:
           node-version: "24"
 
       - name: Check Worker entry syntax
+        run: node --check backend/api/src/entry.js
+
+      - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
+
+      - name: Check player registry syntax
+        run: node --check backend/api/src/player-records.js
 
       - name: Check Nadeo auth Worker syntax
         run: node --check backend/nadeo-auth-worker/src/index.js
@@ -54,8 +62,14 @@ jobs:
       - name: Validate OPS control migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-ops-control-migration.mjs
 
+      - name: Validate player registry migration
+        run: node --disable-warning=ExperimentalWarning scripts/validate-player-registry-migration.mjs
+
       - name: Test OPS control store contract
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
+
+      - name: Test TMIO player identity resolution
+        run: node scripts/test-player-records.mjs
 
       - name: Dry-run Worker bundle
         working-directory: backend/api
