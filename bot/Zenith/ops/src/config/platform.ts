@@ -10,9 +10,28 @@ export interface PlayerRegistrationDiscordConfig {
 }
 
 interface PlatformConfigFile {
+  backend?: {
+    apiBaseUrl?: string;
+  };
   discord?: {
     playerRegistration?: Partial<PlayerRegistrationDiscordConfig>;
   };
+}
+
+function platformPath(): string {
+  return path.resolve(
+    process.cwd(),
+    '../../../config/leagues/Zenith/platform.json',
+  );
+}
+
+async function readPlatformConfig(): Promise<{
+  platform: PlatformConfigFile;
+  path: string;
+}> {
+  const resolvedPath = platformPath();
+  const platform = JSON.parse(await readFile(resolvedPath, 'utf8')) as PlatformConfigFile;
+  return { platform, path: resolvedPath };
 }
 
 function snowflake(value: unknown, name: string): string {
@@ -23,22 +42,37 @@ function snowflake(value: unknown, name: string): string {
   return normalized;
 }
 
+function httpsUrl(value: unknown, name: string): string {
+  const normalized = String(value ?? '').trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new Error(`Invalid ${name} in Zenith platform config`);
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error(`Invalid ${name} in Zenith platform config`);
+  }
+  return normalized.replace(/\/$/, '');
+}
+
+export async function loadZenithApiBaseUrl(): Promise<string> {
+  const { platform } = await readPlatformConfig();
+  return httpsUrl(platform.backend?.apiBaseUrl, 'backend.apiBaseUrl');
+}
+
 export async function loadPlayerRegistrationDiscordConfig(): Promise<PlayerRegistrationDiscordConfig> {
-  const platformPath = path.resolve(
-    process.cwd(),
-    '../../../config/leagues/Zenith/platform.json',
-  );
-  const platform = JSON.parse(await readFile(platformPath, 'utf8')) as PlatformConfigFile;
+  const { platform, path: resolvedPath } = await readPlatformConfig();
   const config = platform.discord?.playerRegistration;
   if (!config) {
-    throw new Error(`Missing discord.playerRegistration in ${platformPath}`);
+    throw new Error(`Missing discord.playerRegistration in ${resolvedPath}`);
   }
 
   const managerRoleIds = Array.isArray(config.managerRoleIds)
     ? config.managerRoleIds.map((roleId) => snowflake(roleId, 'managerRoleIds entry'))
     : [];
   if (managerRoleIds.length === 0) {
-    throw new Error(`At least one playerRegistration.managerRoleIds entry is required in ${platformPath}`);
+    throw new Error(`At least one playerRegistration.managerRoleIds entry is required in ${resolvedPath}`);
   }
 
   return {
