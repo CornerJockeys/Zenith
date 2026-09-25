@@ -15,7 +15,11 @@
       "logGuildId": "1551670368463495249",
       "logChannelId": "1552990446412894339",
       "registeredRoleId": "1552991795913433248",
-      "managerRoleIds": []
+      "managerGuildId": "1545701594312474645",
+      "managerRoleIds": [
+        "1545702118541754419",
+        "1551753994848968714"
+      ]
     }
   }
 }
