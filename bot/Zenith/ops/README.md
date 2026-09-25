@@ -18,17 +18,25 @@ Public player actions remain Discord slash commands:
 
 Restricted staff actions are not registered with Discord as slash commands. They use the `z.` message prefix instead:
 
-- `z.register <@user|discord-id> <tmio-link> [next|TM<number>]` registers another player using the next TMID or a specific available TMID.
-- `z.unregister [@user|discord-id|TM<number>]` unregisters the invoking staff member when no target is supplied, or another registered player when a target is supplied.
-- `z.nickname <@user|discord-id|TM<number>>` refreshes another player's current Trackmania name and syncs the league-server nickname.
-- `z.tmid set-next <number>` changes the next automatically assignable TMID.
+- `z.register` opens guided registration with a server user picker or manual Discord ID fallback, TMID assignment choice, and Trackmania.io input.
+- `z.unregister` opens a guided target picker for self, Discord user, or TMID.
+- `z.nickname` opens a guided nickname-refresh target picker.
+- `z.sync` refreshes the backend player record and repairs the registered-player role plus Trackmania nickname in one pass.
+- `z.player` opens an internal player-record lookup.
+- `z.tmid` opens TMID management; `z.tmid set-next <number>` remains available as direct syntax.
+- `z.access` shows which Zenith categories and commands a staff member can currently use.
+- `z.status` checks bot readiness, backend/player-registry reachability, Discord guild/channel/role availability, role hierarchy, and required bot permissions.
 - `z.help` shows only restricted commands the invoking user can actually access.
 
-`z.help` uses a Discord select menu and groups commands into the standard Zenith categories: `LO`, `Admissions`, `Scrims`, `Dev`, and `Media`. Empty or inaccessible categories are not shown. The current restricted player-management commands live under `Admissions`, while TMID sequence control lives under `Dev`. New restricted commands should be added to the same command registry with a category and access predicate so help automatically stays permission-aware.
+Most restricted commands support both styles: run the bare command for dropdowns/user selectors/modals, or use the direct typed syntax shown by `z.help` when that is faster. Guided registration can select a user from the server where the command is invoked or accept a manual Discord ID for someone who is not in that server.
+
+`z.help` uses a Discord select menu and groups commands into the standard Zenith categories: `LO`, `Admissions`, `Scrims`, `Dev`, and `Media`. Empty or inaccessible categories are not shown. Current player-management commands live under `Admissions`; TMID, access diagnostics, and status live under `Dev`. New restricted commands should be added to the same command registry with a category and access predicate so help automatically stays permission-aware.
 
 For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns or validates the requested league TMID, and persists the record in D1. A specific TMID cannot replace an active player's TMID. If a specific TMID is at or beyond the current sequence, the sequence advances past it; lower unused values can be backfilled without moving the sequence backward.
 
 Successful new registrations and all unregistrations are written to the configured public registration log channel. New registrations ping the player when they are a member of the configured registration guild. The bot also adds the configured registered-player role and changes the member's league-server nickname to the Trackmania display name during registration. If the player is not in that guild, the database operation still succeeds and the public log falls back to the stored Discord name and ID with a note that no role or nickname change occurred.
+
+`z.sync` does not create a new public registration announcement. It refreshes the existing record from Trackmania.io and then re-applies the Discord registration role/nickname state, making it the recovery command when the database and Discord drift apart.
 
 Self-registration and self-nickname refresh remain public. Restricted player-management commands currently require membership in the configured staff guild plus one of the configured manager roles. Zenith currently authorizes the Admin and Dev Team roles from the staff server; permissions or roles in the public league server do not grant these operations.
 
