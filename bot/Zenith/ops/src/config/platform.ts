@@ -5,6 +5,7 @@ export interface PlayerRegistrationDiscordConfig {
   logGuildId: string;
   logChannelId: string;
   registeredRoleId: string;
+  managerGuildId: string;
   managerRoleIds: string[];
 }
 
@@ -36,6 +37,9 @@ export async function loadPlayerRegistrationDiscordConfig(): Promise<PlayerRegis
   const managerRoleIds = Array.isArray(config.managerRoleIds)
     ? config.managerRoleIds.map((roleId) => snowflake(roleId, 'managerRoleIds entry'))
     : [];
+  if (managerRoleIds.length === 0) {
+    throw new Error(`At least one playerRegistration.managerRoleIds entry is required in ${platformPath}`);
+  }
 
   return {
     logGuildId: snowflake(config.logGuildId, 'playerRegistration.logGuildId'),
@@ -43,6 +47,10 @@ export async function loadPlayerRegistrationDiscordConfig(): Promise<PlayerRegis
     registeredRoleId: snowflake(
       config.registeredRoleId,
       'playerRegistration.registeredRoleId',
+    ),
+    managerGuildId: snowflake(
+      config.managerGuildId,
+      'playerRegistration.managerGuildId',
     ),
     managerRoleIds,
   };
