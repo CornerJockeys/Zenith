@@ -379,8 +379,12 @@ CREATE INDEX IF NOT EXISTS idx_quarantine_attempts_case
 ALTER TABLE tickets ADD COLUMN opener_tmid_number INTEGER;
 ALTER TABLE tickets ADD COLUMN closed_by_tmid_number INTEGER;
 ALTER TABLE ops_audit_events ADD COLUMN actor_tmid_number INTEGER;
+ALTER TABLE ops_sessions ADD COLUMN tmid_number INTEGER;
 
 CREATE INDEX IF NOT EXISTS idx_tickets_opener_tmid
   ON tickets (league_id, opener_tmid_number, status);
 CREATE INDEX IF NOT EXISTS idx_ops_audit_actor_tmid
   ON ops_audit_events (league_id, actor_tmid_number, event_at);
+
+CREATE INDEX IF NOT EXISTS idx_ops_sessions_tmid
+  ON ops_sessions (league_id, tmid_number, expires_at);
