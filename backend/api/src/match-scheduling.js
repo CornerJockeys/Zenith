@@ -605,6 +605,7 @@ export async function forceScheduleMatch(
   }
 
   const now = Math.floor(Date.now() / 1000);
+  const overrideToken = `override:${crypto.randomUUID()}`;
   await db.batch([
     db
       .prepare(
@@ -612,10 +613,19 @@ export async function forceScheduleMatch(
          SET status = 'scheduled',
              scheduled_start_at = ?,
              scheduled_by_discord_user_id = ?,
+             schedule_version = schedule_version + 1,
+             schedule_commit_token = ?,
              updated_at = ?
          WHERE league_id = ? AND match_id = ?`,
       )
-      .bind(scheduledStartAt, actorDiscordUserId, now, leagueId, matchId),
+      .bind(
+        scheduledStartAt,
+        actorDiscordUserId,
+        overrideToken,
+        now,
+        leagueId,
+        matchId,
+      ),
     db
       .prepare(
         `UPDATE match_schedule_proposals
