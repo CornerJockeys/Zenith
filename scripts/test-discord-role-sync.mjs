@@ -96,10 +96,19 @@ sqlite.prepare(
 
 sqlite.prepare(
   `INSERT INTO franchises (
-    league_id, franchise_key, display_name, short_name, status,
+    league_id, franchise_key, display_name, short_name, discord_role_id, status,
     created_by_tmid_number, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
-).run('Zenith', 'summit', 'Summit', 'SUM', 7, now, now);
+  ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+).run(
+  'Zenith',
+  'summit',
+  'Summit',
+  'SUM',
+  '1551850500184612200',
+  7,
+  now,
+  now,
+);
 
 sqlite.prepare(
   `INSERT INTO franchises (
@@ -172,7 +181,6 @@ const env = {
 const calls = [];
 const originalFetch = globalThis.fetch;
 const teamRoleId = '1551850500184612200';
-const createdTeamRoleId = '1551850500184612201';
 let franchiseMemberNick = 'Role Test';
 const franchiseMemberRoles = new Set();
 
@@ -201,20 +209,6 @@ globalThis.fetch = async (url, init = {}) => {
 
   }
 
-  if (
-    method === 'POST' &&
-    requestUrl.endsWith(`/guilds/${FRANCHISE_SYNC_GUILD_ID}/roles`)
-  ) {
-    const payload = JSON.parse(body ?? '{}');
-    if (payload.name === 'Caldera') {
-      return Response.json({
-        id: createdTeamRoleId,
-        name: 'Caldera',
-        permissions: '0',
-      }, { status: 201 });
-    }
-    return Response.json({ message: 'unexpected role create' }, { status: 400 });
-  }
 
   if (
     method === 'GET' &&
@@ -303,16 +297,22 @@ try {
     'new League Member mapping was not added during migration',
   );
 
-  const createdRole = await ensureFranchiseDiscordRole(
+  const unconfiguredRole = await ensureFranchiseDiscordRole(
     env,
     db,
     'Zenith',
     'caldera',
   );
-  assert(createdRole.created, 'Caldera Discord role was not created');
   assert(
-    createdRole.roleId === createdTeamRoleId,
-    'created Caldera Discord role ID was not stored',
+    unconfiguredRole.unconfigured === true,
+    'unconfigured franchise role mapping was not reported',
+  );
+  assert(
+    !calls.some((call) =>
+      call.method === 'POST' &&
+      call.url.endsWith(`/guilds/${FRANCHISE_SYNC_GUILD_ID}/roles`)
+    ),
+    'franchise sync attempted to create a Discord role',
   );
 
   await syncFranchiseAssignmentRoles(
@@ -346,7 +346,7 @@ try {
   ).get('Zenith', 'summit');
   assert(
     linkedRole?.discord_role_id === teamRoleId,
-    'existing Discord franchise role was not adopted',
+    'configured Discord franchise role mapping was not preserved',
   );
 
   const callsBeforeExpiry = calls.length;
@@ -424,7 +424,8 @@ try {
   console.log('- League Member add/remove: verified');
   console.log('- role mapping migration: verified');
   console.log('- franchise position role add/remove: verified');
-  console.log('- franchise team role create/adopt: verified');
+  console.log('- franchise role auto-creation disabled: verified');
+  console.log('- explicit franchise role mapping: verified');
   console.log('- franchise team role sync: verified');
   console.log('- franchise nickname apply/restore: verified');
   console.log('- temporary assignment expiry: verified');
