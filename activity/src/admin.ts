@@ -301,6 +301,12 @@ export function mountAdminPanel(
           <div class="config-list">
             ${runtimeSettingsMarkup(presentation)}
           </div>
+          <div class="admin-actions">
+            <button type="button" class="action secondary" id="resync-discord-roles">
+              Resync Discord Roles
+            </button>
+          </div>
+          <p class="hint">Resync reapplies roles required by current D1 state. Changing a role mapping also migrates active users from the old role to the new role automatically.</p>
         </section>
 
         <section class="admin-section">
@@ -443,6 +449,29 @@ export function mountAdminPanel(
         </section>
       `;
 
+
+      panel.querySelector<HTMLButtonElement>('#resync-discord-roles')?.addEventListener(
+        'click',
+        async (event) => {
+          const button = event.currentTarget as HTMLButtonElement;
+          button.disabled = true;
+          button.textContent = 'Resyncing…';
+          try {
+            const result = await api<{ targets: number; added: number }>(
+              '/api/activity/admin/role-sync',
+              { method: 'POST' },
+            );
+            window.alert(
+              `Discord role resync completed for ${result.targets} role assignments.`,
+            );
+          } catch (error) {
+            window.alert(error instanceof Error ? error.message : String(error));
+          } finally {
+            button.disabled = false;
+            button.textContent = 'Resync Discord Roles';
+          }
+        },
+      );
 
       panel.querySelectorAll<HTMLElement>('[data-setting-key]').forEach((row) => {
         const key = row.dataset.settingKey;
