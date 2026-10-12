@@ -5,6 +5,11 @@ import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
 import { mountTeamsPanel } from './teams';
+import {
+  requireSecondClick,
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
 import './style.css';
 
 type StaffAssignment = {
@@ -204,36 +209,32 @@ async function refreshContext(): Promise<void> {
 function wireRegistrationControls(): void {
   const register = document.querySelector<HTMLButtonElement>('#register-season');
   register?.addEventListener('click', async () => {
-    register.disabled = true;
-    register.textContent = 'Registering…';
-    try {
-      await api('/api/activity/registration', { method: 'PUT' });
-      await refreshContext();
-      renderView('registration');
-    } catch (error) {
-      register.disabled = false;
-      register.textContent = 'Register to Play';
-      window.alert(error instanceof Error ? error.message : String(error));
-    }
+    await runButtonAction(
+      register,
+      'Registering…',
+      async () => {
+        await api('/api/activity/registration', { method: 'PUT' });
+        await refreshContext();
+        renderView('registration');
+      },
+      { scope: register },
+    );
   });
 
   const withdraw = document.querySelector<HTMLButtonElement>('#withdraw-season');
   withdraw?.addEventListener('click', async () => {
-    if (!window.confirm('Withdraw from this season? You will remain a Zenith member.')) {
-      return;
-    }
+    if (!requireSecondClick(withdraw, 'Click again to withdraw')) return;
 
-    withdraw.disabled = true;
-    withdraw.textContent = 'Withdrawing…';
-    try {
-      await api('/api/activity/registration', { method: 'DELETE' });
-      await refreshContext();
-      renderView('registration');
-    } catch (error) {
-      withdraw.disabled = false;
-      withdraw.textContent = 'Withdraw from Season';
-      window.alert(error instanceof Error ? error.message : String(error));
-    }
+    await runButtonAction(
+      withdraw,
+      'Withdrawing…',
+      async () => {
+        await api('/api/activity/registration', { method: 'DELETE' });
+        await refreshContext();
+        renderView('registration');
+      },
+      { scope: withdraw },
+    );
   });
 }
 
@@ -353,24 +354,31 @@ async function loadStaffInbox(): Promise<void> {
         const match = tmid.match(/^TM([1-9]\d*)$/);
         const reason = String(values.get('reason') ?? '').trim();
         if (!match || !reason) {
-          window.alert('Enter a valid TMID and reason.');
+          showActionMessage(form, 'Enter a valid TMID and reason.', 'error');
           return;
         }
 
-        if (!window.confirm(`Apply quarantine to ${tmid}?`)) return;
-
-        try {
-          await api('/api/activity/security/quarantine', {
-            method: 'POST',
-            body: JSON.stringify({
-              tmidNumber: Number(match[1]),
-              reason,
-            }),
-          });
-          await loadStaffInbox();
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : String(error));
+        const submitter = event.submitter as HTMLButtonElement | null;
+        if (!submitter) return;
+        if (!requireSecondClick(submitter, `Click again to quarantine ${tmid}`)) {
+          return;
         }
+
+        await runButtonAction(
+          submitter,
+          'Quarantining…',
+          async () => {
+            await api('/api/activity/security/quarantine', {
+              method: 'POST',
+              body: JSON.stringify({
+                tmidNumber: Number(match[1]),
+                reason,
+              }),
+            });
+            await loadStaffInbox();
+          },
+          { scope: form },
+        );
       },
     );
 
@@ -413,14 +421,21 @@ async function loadStaffInbox(): Promise<void> {
         const action = button.dataset.inboxAction;
         if (!itemId || !action) return;
 
-        button.disabled = true;
-        try {
-          await runInboxAction(itemId, action);
-          await loadStaffInbox();
-        } catch (error) {
-          button.disabled = false;
-          window.alert(error instanceof Error ? error.message : String(error));
-        }
+        await runButtonAction(
+          button,
+          action === 'claim'
+            ? 'Claiming…'
+            : action === 'waiting'
+              ? 'Saving…'
+              : action === 'escalate'
+                ? 'Escalating…'
+                : 'Resolving…',
+          async () => {
+            await runInboxAction(itemId, action);
+            await loadStaffInbox();
+          },
+          { scope: item ?? button },
+        );
       });
     });
   } catch (error) {
@@ -434,17 +449,16 @@ async function loadStaffInbox(): Promise<void> {
 function wireBootstrapAdmin(): void {
   const button = document.querySelector<HTMLButtonElement>('#bootstrap-admin');
   button?.addEventListener('click', async () => {
-    button.disabled = true;
-    button.textContent = 'Claiming…';
-    try {
-      await api('/api/activity/admin/bootstrap', { method: 'POST' });
-      await refreshContext();
-      renderShell();
-    } catch (error) {
-      button.disabled = false;
-      button.textContent = 'Claim League Admin';
-      window.alert(error instanceof Error ? error.message : String(error));
-    }
+    await runButtonAction(
+      button,
+      'Claiming…',
+      async () => {
+        await api('/api/activity/admin/bootstrap', { method: 'POST' });
+        await refreshContext();
+        renderShell();
+      },
+      { scope: button },
+    );
   });
 }
 
