@@ -41,9 +41,17 @@ type ApplicationQuestion = {
   displayOrder: number;
 };
 
+type RuntimeSettingDefinition = {
+  label: string;
+  type: string;
+  defaultValue: unknown;
+};
+
 type LeaguePresentationConfig = {
   labels: Record<string, string>;
   applicationQuestions: ApplicationQuestion[];
+  settings: Record<string, unknown>;
+  settingDefinitions: Record<string, RuntimeSettingDefinition>;
 };
 
 type AdminConfig = {
@@ -160,6 +168,27 @@ function mapAssignmentCard(assignment: SeasonMap): string {
 }
 
 
+function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
+  return Object.entries(config.settingDefinitions).map(([key, definition]) => {
+    const value = config.settings[key] ?? definition.defaultValue ?? '';
+    return `
+      <label class="config-row" data-setting-key="${escapeHtml(key)}">
+        <span>
+          <strong>${escapeHtml(definition.label)}</strong>
+          <small>${escapeHtml(key)}</small>
+        </span>
+        <input
+          type="text"
+          value="${escapeHtml(String(value ?? ''))}"
+          placeholder="Not configured"
+          data-setting-value
+        />
+        <button type="button" class="mini-action resolve" data-save-setting>Save</button>
+      </label>
+    `;
+  }).join('');
+}
+
 function labelEditorMarkup(labels: Record<string, string>): string {
   return configurableLabelKeys.map(([key, description]) => `
     <label class="config-row" data-label-key="${escapeHtml(key)}">
@@ -247,6 +276,18 @@ export function mountAdminPanel(
 
       panel.innerHTML = `
         <h2>Admin</h2>
+
+        <section class="admin-section">
+          <div class="admin-section-heading">
+            <div>
+              <h3>Discord mappings</h3>
+              <p>Runtime Discord role IDs are configuration. Leaving a mapping blank disables workflows that require it rather than guessing.</p>
+            </div>
+          </div>
+          <div class="config-list">
+            ${runtimeSettingsMarkup(presentation)}
+          </div>
+        </section>
 
         <section class="admin-section">
           <div class="admin-section-heading">
@@ -353,6 +394,24 @@ export function mountAdminPanel(
         </section>
       `;
 
+
+      panel.querySelectorAll<HTMLElement>('[data-setting-key]').forEach((row) => {
+        const key = row.dataset.settingKey;
+        if (!key) return;
+
+        row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener('click', async () => {
+          const value = row.querySelector<HTMLInputElement>('[data-setting-value]')?.value.trim() ?? '';
+          try {
+            await api(`/api/activity/admin/settings/${encodeURIComponent(key)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ value }),
+            });
+            await load();
+          } catch (error) {
+            window.alert(error instanceof Error ? error.message : String(error));
+          }
+        });
+      });
 
       panel.querySelectorAll<HTMLElement>('[data-label-key]').forEach((row) => {
         const key = row.dataset.labelKey;
