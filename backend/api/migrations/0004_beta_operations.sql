@@ -73,12 +73,50 @@ CREATE TABLE IF NOT EXISTS season_maps (
 CREATE INDEX IF NOT EXISTS idx_season_maps_round
   ON season_maps (league_id, season_id, round_key, slot_order);
 
+CREATE TABLE IF NOT EXISTS league_labels (
+  league_id TEXT NOT NULL,
+  label_key TEXT NOT NULL,
+  label_value TEXT NOT NULL,
+  updated_by_tmid_number INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (league_id, label_key),
+  FOREIGN KEY (league_id, updated_by_tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  CHECK (length(league_id) > 0),
+  CHECK (length(label_key) > 0),
+  CHECK (length(label_value) > 0)
+);
+
+CREATE TABLE IF NOT EXISTS application_questions (
+  league_id TEXT NOT NULL,
+  question_key TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  input_type TEXT NOT NULL DEFAULT 'text'
+    CHECK (input_type IN ('text', 'textarea', 'number', 'yes_no')),
+  required INTEGER NOT NULL DEFAULT 1 CHECK (required IN (0, 1)),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  display_order INTEGER NOT NULL DEFAULT 0,
+  updated_by_tmid_number INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (league_id, question_key),
+  FOREIGN KEY (league_id, updated_by_tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  CHECK (length(league_id) > 0),
+  CHECK (length(question_key) > 0),
+  CHECK (length(prompt) > 0),
+  CHECK (display_order >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_application_questions_active
+  ON application_questions (league_id, enabled, display_order, question_key);
+
 CREATE TABLE IF NOT EXISTS applications (
   application_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
   discord_user_id TEXT NOT NULL,
   age_years INTEGER,
   answers_json TEXT,
+  question_schema_json TEXT,
   status TEXT NOT NULL CHECK (
     status IN (
       'draft',
