@@ -128,7 +128,7 @@ function departmentCard(
           <input type="checkbox" name="temporary" data-staff-temp />
           Temp
         </label>
-        <label>
+        <label data-temp-end-field hidden>
           Ends
           <input type="datetime-local" name="endsAt" data-staff-temp-end disabled />
         </label>
@@ -306,6 +306,7 @@ export function wireStaffAdmin(
     const is2ic = card.querySelector<HTMLInputElement>('[data-staff-2ic]');
     const temp = card.querySelector<HTMLInputElement>('[data-staff-temp]');
     const tempEnd = card.querySelector<HTMLInputElement>('[data-staff-temp-end]');
+    const tempEndField = card.querySelector<HTMLElement>('[data-temp-end-field]');
 
     const sync2ic = () => {
       if (!is2ic || !position) return;
@@ -316,9 +317,13 @@ export function wireStaffAdmin(
     sync2ic();
 
     temp?.addEventListener('change', () => {
-      if (!tempEnd) return;
-      tempEnd.disabled = !temp.checked;
-      if (!temp.checked) tempEnd.value = '';
+      if (tempEnd) {
+        tempEnd.disabled = !temp.checked;
+        if (!temp.checked) tempEnd.value = '';
+      }
+      if (tempEndField) {
+        tempEndField.hidden = !temp.checked;
+      }
     });
 
     card.querySelector<HTMLFormElement>('[data-assign-department-staff]')?.addEventListener(
