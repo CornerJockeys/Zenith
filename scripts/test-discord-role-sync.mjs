@@ -9,11 +9,14 @@ import {
   syncLeagueMemberRole,
   syncStaffAssignmentRoles,
 } from '../backend/api/src/discord-role-sync.js';
+import {
+  FRANCHISE_SYNC_GUILD_ID,
+} from '../backend/api/src/discord-platform.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -90,10 +93,10 @@ sqlite.prepare(
 
 sqlite.prepare(
   `INSERT INTO franchises (
-    league_id, franchise_key, display_name, status,
+    league_id, franchise_key, display_name, short_name, status,
     created_by_tmid_number, created_at, updated_at
-  ) VALUES (?, ?, ?, 'active', ?, ?, ?)`,
-).run('Zenith', 'summit', 'Summit', 7, now, now);
+  ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+).run('Zenith', 'summit', 'Summit', 'SUM', 7, now, now);
 
 const settings = [
   ['discord.role.league_member', '1551850500184612102'],
@@ -158,11 +161,74 @@ const env = {
 
 const calls = [];
 const originalFetch = globalThis.fetch;
+const teamRoleId = '1551850500184612200';
+let franchiseMemberNick = 'Role Test';
+const franchiseMemberRoles = new Set();
+
 globalThis.fetch = async (url, init = {}) => {
+  const requestUrl = String(url);
+  const method = String(init.method ?? 'GET');
+  const body = init.body == null ? null : String(init.body);
+
   calls.push({
-    url: String(url),
-    method: String(init.method ?? 'GET'),
+    url: requestUrl,
+    method,
+    body,
   });
+
+  if (
+    method === 'GET' &&
+    requestUrl.endsWith(`/guilds/${FRANCHISE_SYNC_GUILD_ID}/roles`)
+  ) {
+    return Response.json([
+      {
+        id: teamRoleId,
+        name: 'Summit',
+        permissions: '0',
+      },
+    ]);
+  }
+
+  if (
+    method === 'GET' &&
+    requestUrl.includes(
+      `/guilds/${FRANCHISE_SYNC_GUILD_ID}/members/100000000000000007`,
+    )
+  ) {
+    return Response.json({
+      nick: franchiseMemberNick,
+      roles: [...franchiseMemberRoles],
+      user: {
+        id: '100000000000000007',
+        username: 'Role Test',
+        global_name: 'Role Test',
+      },
+    });
+  }
+
+  if (
+    requestUrl.includes(
+      `/guilds/${FRANCHISE_SYNC_GUILD_ID}/members/100000000000000007/roles/`,
+    )
+  ) {
+    const roleId = requestUrl.split('/').at(-1);
+    if (method === 'PUT') franchiseMemberRoles.add(roleId);
+    if (method === 'DELETE') franchiseMemberRoles.delete(roleId);
+    return new Response(null, { status: 204 });
+  }
+
+  if (
+    method === 'PATCH' &&
+    requestUrl.endsWith(
+      `/guilds/${FRANCHISE_SYNC_GUILD_ID}/members/100000000000000007`,
+    )
+  ) {
+    const payload = JSON.parse(body ?? '{}');
+    franchiseMemberNick =
+      payload.nick == null ? 'Role Test' : String(payload.nick);
+    return Response.json({ nick: payload.nick });
+  }
+
   return new Response(null, { status: 204 });
 };
 
@@ -223,6 +289,25 @@ try {
       call.url.includes('/roles/1551850500184612105')
     ),
     'franchise GM role was not added',
+  );
+
+  assert(
+    franchiseMemberRoles.has(teamRoleId),
+    'franchise team role was not added',
+  );
+  assert(
+    franchiseMemberNick === 'SUM | Role Test',
+    'franchise nickname prefix was not applied',
+  );
+
+  const linkedRole = sqlite.prepare(
+    `SELECT discord_role_id
+     FROM franchises
+     WHERE league_id = ? AND franchise_key = ?`,
+  ).get('Zenith', 'summit');
+  assert(
+    linkedRole?.discord_role_id === teamRoleId,
+    'existing Discord franchise role was not adopted',
   );
 
   const callsBeforeExpiry = calls.length;
@@ -287,10 +372,21 @@ try {
     'Temp role was not removed after final temporary assignment expired',
   );
 
+  assert(
+    !franchiseMemberRoles.has(teamRoleId),
+    'franchise team role was not removed after final affiliation ended',
+  );
+  assert(
+    franchiseMemberNick === 'Role Test',
+    'original nickname was not restored after final affiliation ended',
+  );
+
   console.log('Discord role synchronization contract checks passed.');
   console.log('- League Member add/remove: verified');
   console.log('- role mapping migration: verified');
   console.log('- franchise position role add/remove: verified');
+  console.log('- franchise team role sync: verified');
+  console.log('- franchise nickname apply/restore: verified');
   console.log('- temporary assignment expiry: verified');
   console.log('- shared Temp role retention: verified');
 } finally {
