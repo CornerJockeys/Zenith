@@ -13,10 +13,11 @@ CREATE TABLE IF NOT EXISTS seasons (
   ends_at INTEGER,
   registration_opens_at INTEGER,
   registration_closes_at INTEGER,
-  created_by_discord_user_id TEXT NOT NULL,
+  created_by_tmid_number INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (league_id, season_id),
+  FOREIGN KEY (league_id, created_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(league_id) > 0),
   CHECK (length(season_id) > 0),
   CHECK (length(name) > 0),
@@ -36,11 +37,12 @@ CREATE TABLE IF NOT EXISTS league_maps (
   map_uid TEXT,
   name TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'retired')),
-  created_by_discord_user_id TEXT NOT NULL,
+  created_by_tmid_number INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (league_id, map_id),
   UNIQUE (league_id, map_uid),
+  FOREIGN KEY (league_id, created_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(league_id) > 0),
   CHECK (length(map_id) > 0),
   CHECK (length(name) > 0),
@@ -57,12 +59,13 @@ CREATE TABLE IF NOT EXISTS season_maps (
   round_key TEXT NOT NULL DEFAULT '',
   slot_order INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed')),
-  assigned_by_discord_user_id TEXT NOT NULL,
+  assigned_by_tmid_number INTEGER NOT NULL,
   assigned_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (league_id, season_id, map_id, round_key),
   FOREIGN KEY (league_id, season_id) REFERENCES seasons(league_id, season_id),
   FOREIGN KEY (league_id, map_id) REFERENCES league_maps(league_id, map_id),
+  FOREIGN KEY (league_id, assigned_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (slot_order >= 0),
   CHECK (assigned_at <= updated_at)
 );
@@ -318,6 +321,7 @@ CREATE INDEX IF NOT EXISTS idx_schedule_proposals_match
   ON match_schedule_proposals (league_id, match_id, status, created_at);
 
 CREATE TABLE IF NOT EXISTS match_schedule_acknowledgements (
+  league_id TEXT NOT NULL,
   proposal_id TEXT NOT NULL,
   team_key TEXT NOT NULL,
   tmid_number INTEGER NOT NULL,
@@ -325,7 +329,7 @@ CREATE TABLE IF NOT EXISTS match_schedule_acknowledgements (
   responded_at INTEGER NOT NULL,
   PRIMARY KEY (proposal_id, team_key),
   FOREIGN KEY (proposal_id) REFERENCES match_schedule_proposals(proposal_id),
-  FOREIGN KEY (tmid_number) REFERENCES player_records(tmid_number),
+  FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(team_key) > 0),
   CHECK (tmid_number >= 1)
 );
