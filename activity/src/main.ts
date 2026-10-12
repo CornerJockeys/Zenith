@@ -1,6 +1,7 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
+import { mountApplicationPanel } from './application';
 import './style.css';
 
 type StaffAssignment = {
@@ -358,6 +359,8 @@ function renderView(viewId: string): void {
         </div>
       ` : ''}
     `;
+  } else if (view.id === 'apply') {
+    body = '<p>Loading your application…</p>';
   } else if (view.id === 'registration') {
     body = registrationMarkup();
   } else if (view.id === 'staff-inbox') {
@@ -370,6 +373,9 @@ function renderView(viewId: string): void {
 
   panel.innerHTML = `<h2>${escapeHtml(view.label)}</h2>${body}`;
 
+  if (view.id === 'apply') {
+    mountApplicationPanel(panel, api);
+  }
   if (view.id === 'registration') {
     wireRegistrationControls();
   }
