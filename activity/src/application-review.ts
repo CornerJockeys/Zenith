@@ -1,3 +1,9 @@
+import {
+  requireSecondClick,
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -124,28 +130,36 @@ export function mountApplicationReview(
             panel.querySelector<HTMLTextAreaElement>('#application-review-note')?.value.trim() ?? '';
 
           if (action !== 'accept' && !note) {
-            window.alert('Enter a review note.');
+            showActionMessage(button, 'Enter a review note.', 'error');
             return;
           }
 
-          if (action === 'accept' && !window.confirm('Accept this application and create/link the permanent Zenith TMID?')) {
+          if (
+            action === 'accept' &&
+            !requireSecondClick(button, 'Click again to accept')
+          ) {
             return;
           }
 
-          button.disabled = true;
-          try {
-            await api(
-              `/api/activity/staff/applications/${encodeURIComponent(applicationId)}`,
-              {
-                method: 'POST',
-                body: JSON.stringify({ action, note }),
-              },
-            );
-            await back();
-          } catch (error) {
-            button.disabled = false;
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          await runButtonAction(
+            button,
+            action === 'accept'
+              ? 'Accepting…'
+              : action === 'changes_requested'
+                ? 'Requesting…'
+                : 'Declining…',
+            async () => {
+              await api(
+                `/api/activity/staff/applications/${encodeURIComponent(applicationId)}`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({ action, note }),
+                },
+              );
+              await back();
+            },
+            { scope: button },
+          );
         });
       });
     } catch (error) {
