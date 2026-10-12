@@ -128,7 +128,7 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 function availableViews(): BetaView[] {
   return allViews.filter((view) => {
     if (view.adminOnly && !context?.staff.isAdmin) return false;
-    if (view.staffOnly && !context?.staff.isStaff) return false;
+    if (view.staffOnly && !context?.staff.isStaff && !context?.staff.isAdmin) return false;
     return true;
   });
 }
