@@ -24,21 +24,26 @@ export async function getActiveStaffAssignments(
 ) {
   const result = await db
     .prepare(
-      `SELECT assignment_id, department, position, is_2ic, scope_type, scope_key,
-              is_temporary, starts_at, ends_at
-       FROM staff_assignments
-       WHERE league_id = ?
-         AND discord_user_id = ?
-         AND status = 'active'
-         AND starts_at <= ?
-         AND (ends_at IS NULL OR ends_at > ?)
-       ORDER BY department, position, starts_at`,
+      `SELECT sa.assignment_id, sa.tmid_number, sa.department, sa.position,
+              sa.is_2ic, sa.scope_type, sa.scope_key, sa.is_temporary,
+              sa.starts_at, sa.ends_at
+       FROM staff_assignments sa
+       INNER JOIN player_records p
+         ON p.league_id = sa.league_id
+        AND p.tmid_number = sa.tmid_number
+       WHERE sa.league_id = ?
+         AND p.discord_user_id = ?
+         AND sa.status = 'active'
+         AND sa.starts_at <= ?
+         AND (sa.ends_at IS NULL OR sa.ends_at > ?)
+       ORDER BY sa.department, sa.position, sa.starts_at`,
     )
     .bind(leagueId, discordUserId, now, now)
     .all();
 
   return (result?.results ?? []).map((row) => ({
     assignmentId: String(row.assignment_id),
+    tmidNumber: Number(row.tmid_number),
     department: String(row.department),
     position: String(row.position),
     is2ic: Number(row.is_2ic) === 1,
@@ -53,17 +58,20 @@ export async function getActiveStaffAssignments(
 export async function hasLeagueAdminAuthority(db, leagueId, discordUserId) {
   const row = await db
     .prepare(
-      `SELECT 1 AS authorized
-       FROM league_admins
-       WHERE league_id = ?
-         AND discord_user_id = ?
-         AND status = 'active'
+      `SELECT la.tmid_number
+       FROM league_admins la
+       INNER JOIN player_records p
+         ON p.league_id = la.league_id
+        AND p.tmid_number = la.tmid_number
+       WHERE la.league_id = ?
+         AND p.discord_user_id = ?
+         AND la.status = 'active'
        LIMIT 1`,
     )
     .bind(leagueId, discordUserId)
     .first();
 
-  return Boolean(row?.authorized);
+  return Boolean(row?.tmid_number);
 }
 
 export function canAccessDepartmentItem(
