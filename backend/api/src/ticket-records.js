@@ -1,3 +1,5 @@
+import { getPlayerIdentityByDiscord } from "./player-identity.js";
+
 const MAX_TICKET_BODY_BYTES = 16 * 1024;
 
 function jsonNoStore(body, status = 200) {
@@ -67,6 +69,10 @@ function publicTicket(row) {
     ticketNumber: Number(row.ticket_number),
     guildId: String(row.discord_guild_id),
     openerDiscordId: String(row.opener_discord_user_id),
+    openerTmid:
+      row.opener_tmid_number == null ? null : `TM${Number(row.opener_tmid_number)}`,
+    openerTmidNumber:
+      row.opener_tmid_number == null ? null : Number(row.opener_tmid_number),
     tag: String(row.tag),
     parentChannelId: String(row.parent_channel_id),
     threadId: row.thread_id == null ? null : String(row.thread_id),
@@ -76,6 +82,10 @@ function publicTicket(row) {
     closedAt: row.closed_at == null ? null : Number(row.closed_at),
     closedByDiscordId:
       row.closed_by_discord_user_id == null ? null : String(row.closed_by_discord_user_id),
+    closedByTmid:
+      row.closed_by_tmid_number == null ? null : `TM${Number(row.closed_by_tmid_number)}`,
+    closedByTmidNumber:
+      row.closed_by_tmid_number == null ? null : Number(row.closed_by_tmid_number),
     transcriptChannelId:
       row.transcript_channel_id == null ? null : String(row.transcript_channel_id),
     transcriptMessageId:
@@ -152,6 +162,7 @@ async function createTicket(request, env, leagueId, actorDiscordId) {
   }
 
   const db = requireDb(env);
+  const openerIdentity = await getPlayerIdentityByDiscord(db, leagueId, openerDiscordId);
   const existing = await getActiveTicketForOpener(db, leagueId, openerDiscordId);
   if (existing) {
     return jsonError("ticket_already_open", 409, { ticket: publicTicket(existing) });
@@ -164,14 +175,15 @@ async function createTicket(request, env, leagueId, actorDiscordId) {
       .prepare(
         `INSERT INTO tickets (
           league_id, ticket_number, discord_guild_id, opener_discord_user_id,
-          tag, parent_channel_id, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'creating', ?)`,
+          opener_tmid_number, tag, parent_channel_id, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'creating', ?)`,
       )
       .bind(
         leagueId,
         ticketNumber,
         guildId,
         openerDiscordId,
+        openerIdentity?.tmidNumber ?? null,
         tag,
         parentChannelId,
         now,
@@ -262,7 +274,10 @@ async function closeTicket(request, env, leagueId, ticketNumber, actorDiscordId)
   if (!transcriptUrl) return jsonError("invalid_transcript_url", 400);
 
   const db = requireDb(env);
-  const ticket = await getTicket(db, leagueId, ticketNumber);
+  const [ticket, closerIdentity] = await Promise.all([
+    getTicket(db, leagueId, ticketNumber),
+    getPlayerIdentityByDiscord(db, leagueId, actorDiscordId),
+  ]);
   if (!ticket) return jsonError("ticket_not_found", 404);
   if (ticket.status === "closed") {
     return jsonNoStore({ status: "ok", ticket: publicTicket(ticket) });
@@ -275,13 +290,19 @@ async function closeTicket(request, env, leagueId, ticketNumber, actorDiscordId)
   await db
     .prepare(
       `UPDATE tickets
-       SET status = 'closed', closed_at = ?, closed_by_discord_user_id = ?,
-           transcript_channel_id = ?, transcript_message_id = ?, transcript_url = ?
+       SET status = 'closed',
+           closed_at = ?,
+           closed_by_discord_user_id = ?,
+           closed_by_tmid_number = ?,
+           transcript_channel_id = ?,
+           transcript_message_id = ?,
+           transcript_url = ?
        WHERE league_id = ? AND ticket_number = ? AND status = 'open'`,
     )
     .bind(
       now,
       actorDiscordId,
+      closerIdentity?.tmidNumber ?? null,
       transcriptChannelId,
       transcriptMessageId,
       transcriptUrl,
