@@ -212,7 +212,7 @@ export function wireStaffAdmin(
     'submit',
     async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
+      const form = event.currentTarget as HTMLFormElement;
       const values = new FormData(form);
       const tmidNumber = parseTmid(values.get('tmid'));
       if (!tmidNumber) {
@@ -258,7 +258,7 @@ export function wireStaffAdmin(
     'submit',
     async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
+      const form = event.currentTarget as HTMLFormElement;
       const values = new FormData(form);
 
       try {
@@ -304,7 +304,7 @@ export function wireStaffAdmin(
       'submit',
       async (event) => {
         event.preventDefault();
-        const form = event.currentTarget;
+        const form = event.currentTarget as HTMLFormElement;
         const values = new FormData(form);
         const tmidNumber = parseTmid(values.get('tmid'));
         if (!tmidNumber) {
