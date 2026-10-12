@@ -1,4 +1,8 @@
 import {
+  getMyQuarantineState,
+  submitQuarantineRecoveryAttempt,
+} from "./quarantine.js";
+import {
   closeTicketFromButton,
   createTicketFromSelection,
   ticketComponentKind,
@@ -193,6 +197,91 @@ async function handlePlayerCommand(interaction, env, leagueId) {
   return interactionMessage("That player action is not supported yet.");
 }
 
+async function handleQuarantineCommand(interaction, env, leagueId) {
+  const actor = actorUser(interaction);
+  if (!actor?.id) {
+    return interactionMessage("Discord could not identify your account.");
+  }
+
+  const command = subcommand(interaction);
+  if (!command) return interactionMessage("Choose a quarantine action.");
+
+  const db = requireDb(env);
+
+  if (command.name === "status") {
+    const response = await getMyQuarantineState(
+      db,
+      leagueId,
+      String(actor.id),
+    );
+    const body = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      return interactionMessage("Zenith could not read your quarantine status.");
+    }
+    if (!body?.quarantined) {
+      return interactionMessage("You do not have an active Zenith quarantine case.");
+    }
+    if (body?.case?.identityVerified) {
+      return interactionMessage(
+        "Your identity check has passed. A Zenith staff member must manually clear the quarantine.",
+      );
+    }
+    return interactionMessage(
+      "Your account is quarantined and is waiting for identity verification. Use /quarantine verify with your Trackmania account ID.",
+    );
+  }
+
+  if (command.name === "verify") {
+    const accountId = String(optionValue(command, "account_id") ?? "").trim();
+
+    const recoveryRequest = new Request(
+      "https://zenith.internal/api/activity/quarantine/recovery",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId }),
+      },
+    );
+
+    const response = await submitQuarantineRecoveryAttempt(
+      recoveryRequest,
+      db,
+      leagueId,
+      String(actor.id),
+    );
+    const body = await response.json().catch(() => ({}));
+
+    if (response.status === 429) {
+      return interactionMessage(
+        "Too many failed verification attempts. Try again later or contact Zenith staff.",
+      );
+    }
+    if (!response.ok) {
+      const error = String(body?.error ?? "");
+      if (error === "no_active_quarantine_case") {
+        return interactionMessage("You do not have an active Zenith quarantine case.");
+      }
+      if (error === "invalid_tm_account_id") {
+        return interactionMessage("That Trackmania account ID is not valid.");
+      }
+      return interactionMessage("Zenith could not complete the identity check.");
+    }
+
+    if (body?.matched) {
+      return interactionMessage(
+        "Identity check passed. Your quarantine remains active until Zenith staff manually clears it.",
+      );
+    }
+
+    return interactionMessage(
+      "Identity check failed. The quarantine remains active.",
+    );
+  }
+
+  return interactionMessage("That quarantine action is not supported.");
+}
+
 export async function handleDiscordInteraction(request, env, leagueId, ctx) {
   const rawBody = await verifyDiscordRequest(request, env?.DISCORD_PUBLIC_KEY);
   if (!rawBody) {
@@ -265,6 +354,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
     switch (interaction?.data?.name) {
       case "player":
         return handlePlayerCommand(interaction, env, leagueId);
+      case "quarantine":
+        return handleQuarantineCommand(interaction, env, leagueId);
       default:
         return interactionMessage("That Zenith command is not wired yet.");
     }
