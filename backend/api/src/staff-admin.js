@@ -3,6 +3,7 @@ import {
   getPlayerIdentityByTmid,
 } from "./player-identity.js";
 import {
+  reconcileDepartmentRoleChange,
   syncLeagueAdminRole,
   syncStaffAssignmentRoles,
 } from "./discord-role-sync.js";
@@ -217,6 +218,7 @@ export async function getStaffAdminConfig(db, leagueId) {
 
 export async function upsertStaffDepartment(
   request,
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -237,6 +239,19 @@ export async function upsertStaffDepartment(
   if (discordRoleId && !/^\d{10,25}$/.test(discordRoleId)) {
     return jsonError("invalid_discord_role_id", 400);
   }
+
+  const previous = await db
+    .prepare(
+      `SELECT discord_role_id
+       FROM staff_departments
+       WHERE league_id = ? AND department_key = ?`,
+    )
+    .bind(leagueId, departmentKey)
+    .first();
+
+  const previousRoleId = String(
+    previous?.discord_role_id ?? "",
+  ).trim();
 
   const now = Math.floor(Date.now() / 1000);
   await db
@@ -261,6 +276,15 @@ export async function upsertStaffDepartment(
       now,
     )
     .run();
+
+  await reconcileDepartmentRoleChange(
+    env,
+    db,
+    leagueId,
+    departmentKey,
+    previousRoleId,
+    discordRoleId,
+  );
 
   const row = await db
     .prepare(
