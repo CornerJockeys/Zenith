@@ -1,5 +1,9 @@
 PRAGMA foreign_keys = ON;
 
+ALTER TABLE player_records ADD COLUMN membership_status TEXT NOT NULL DEFAULT 'active'
+  CHECK (membership_status IN ('active', 'inactive', 'departed', 'banned'));
+
+
 CREATE TABLE IF NOT EXISTS seasons (
   league_id TEXT NOT NULL,
   season_id TEXT NOT NULL,
@@ -84,7 +88,8 @@ CREATE TABLE IF NOT EXISTS applications (
     )
   ),
   submitted_at INTEGER,
-  reviewed_by_discord_user_id TEXT,
+  accepted_tmid_number INTEGER,
+  reviewed_by_tmid_number INTEGER,
   reviewed_at INTEGER,
   review_note TEXT,
   eligibility_hold_until INTEGER,
@@ -95,6 +100,8 @@ CREATE TABLE IF NOT EXISTS applications (
   CHECK (length(league_id) > 0),
   CHECK (length(discord_user_id) > 0),
   CHECK (age_years IS NULL OR (age_years >= 0 AND age_years <= 120)),
+  FOREIGN KEY (league_id, accepted_tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, reviewed_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (created_at <= updated_at)
 );
 
@@ -125,7 +132,7 @@ CREATE INDEX IF NOT EXISTS idx_season_registrations_status
 CREATE TABLE IF NOT EXISTS staff_assignments (
   assignment_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
-  discord_user_id TEXT NOT NULL,
+  tmid_number INTEGER NOT NULL,
   department TEXT NOT NULL,
   position TEXT NOT NULL CHECK (position IN ('member', 'lead', 'head')),
   is_2ic INTEGER NOT NULL DEFAULT 0 CHECK (is_2ic IN (0, 1)),
@@ -135,23 +142,26 @@ CREATE TABLE IF NOT EXISTS staff_assignments (
   starts_at INTEGER NOT NULL,
   ends_at INTEGER,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'ended', 'revoked')),
-  granted_by_discord_user_id TEXT NOT NULL,
-  reviewed_by_discord_user_id TEXT,
+  granted_by_tmid_number INTEGER NOT NULL,
+  reviewed_by_tmid_number INTEGER,
   reason TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   CHECK (length(assignment_id) > 0),
   CHECK (length(league_id) > 0),
-  CHECK (length(discord_user_id) > 0),
+  CHECK (tmid_number >= 1),
   CHECK (length(department) > 0),
   CHECK (NOT is_2ic OR position = 'lead'),
   CHECK (scope_type = 'league' OR length(scope_key) > 0),
   CHECK (NOT is_temporary OR ends_at IS NOT NULL),
+  FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, granted_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, reviewed_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (created_at <= updated_at)
 );
 
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_actor
-  ON staff_assignments (league_id, discord_user_id, status);
+  ON staff_assignments (league_id, tmid_number, status);
 
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_department
   ON staff_assignments (league_id, department, position, status);
@@ -159,45 +169,50 @@ CREATE INDEX IF NOT EXISTS idx_staff_assignments_department
 CREATE TABLE IF NOT EXISTS franchise_staff_assignments (
   assignment_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
-  discord_user_id TEXT NOT NULL,
+  tmid_number INTEGER NOT NULL,
   franchise_key TEXT NOT NULL,
   position TEXT NOT NULL CHECK (position IN ('captain', 'agm', 'gm')),
   is_temporary INTEGER NOT NULL DEFAULT 0 CHECK (is_temporary IN (0, 1)),
   starts_at INTEGER NOT NULL,
   ends_at INTEGER,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'ended', 'revoked')),
-  granted_by_discord_user_id TEXT NOT NULL,
+  granted_by_tmid_number INTEGER NOT NULL,
   reason TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   CHECK (length(assignment_id) > 0),
   CHECK (length(league_id) > 0),
-  CHECK (length(discord_user_id) > 0),
+  CHECK (tmid_number >= 1),
   CHECK (length(franchise_key) > 0),
   CHECK (NOT is_temporary OR ends_at IS NOT NULL),
+  FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, granted_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (created_at <= updated_at)
 );
 
 CREATE INDEX IF NOT EXISTS idx_franchise_staff_actor
-  ON franchise_staff_assignments (league_id, discord_user_id, status);
+  ON franchise_staff_assignments (league_id, tmid_number, status);
 
 CREATE INDEX IF NOT EXISTS idx_franchise_staff_team
   ON franchise_staff_assignments (league_id, franchise_key, position, status);
 
 CREATE TABLE IF NOT EXISTS league_admins (
   league_id TEXT NOT NULL,
-  discord_user_id TEXT NOT NULL,
+  tmid_number INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
-  granted_by_discord_user_id TEXT NOT NULL,
+  granted_by_tmid_number INTEGER NOT NULL,
   reason TEXT,
   granted_at INTEGER NOT NULL,
   revoked_at INTEGER,
-  revoked_by_discord_user_id TEXT,
+  revoked_by_tmid_number INTEGER,
   updated_at INTEGER NOT NULL,
-  PRIMARY KEY (league_id, discord_user_id),
+  PRIMARY KEY (league_id, tmid_number),
+  FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, granted_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, revoked_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(league_id) > 0),
-  CHECK (length(discord_user_id) > 0),
-  CHECK (length(granted_by_discord_user_id) > 0),
+  CHECK (tmid_number >= 1),
+  CHECK (granted_by_tmid_number >= 1),
   CHECK (granted_at <= updated_at)
 );
 
@@ -217,11 +232,11 @@ CREATE TABLE IF NOT EXISTS staff_inbox_items (
   title TEXT NOT NULL,
   summary TEXT NOT NULL,
   actions_json TEXT,
-  claimed_by_discord_user_id TEXT,
+  claimed_by_tmid_number INTEGER,
   claimed_at INTEGER,
   waiting_reason TEXT,
   resolution_note TEXT,
-  resolved_by_discord_user_id TEXT,
+  resolved_by_tmid_number INTEGER,
   resolved_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -230,6 +245,8 @@ CREATE TABLE IF NOT EXISTS staff_inbox_items (
   CHECK (length(owner_department) > 0),
   CHECK (length(title) > 0),
   CHECK (length(summary) > 0),
+  FOREIGN KEY (league_id, claimed_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, resolved_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (created_at <= updated_at)
 );
 
@@ -252,7 +269,7 @@ CREATE TABLE IF NOT EXISTS matches (
     status IN ('unscheduled', 'proposal_open', 'scheduled', 'played', 'cancelled')
   ),
   scheduled_start_at INTEGER,
-  scheduled_by_discord_user_id TEXT,
+  scheduled_by_tmid_number INTEGER,
   schedule_version INTEGER NOT NULL DEFAULT 0 CHECK (schedule_version >= 0),
   schedule_commit_token TEXT,
   discord_thread_id TEXT,
@@ -260,6 +277,7 @@ CREATE TABLE IF NOT EXISTS matches (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (league_id, match_id),
   FOREIGN KEY (league_id, season_id) REFERENCES seasons(league_id, season_id),
+  FOREIGN KEY (league_id, scheduled_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(match_id) > 0),
   CHECK (length(round_key) > 0),
   CHECK (length(home_team_key) > 0),
@@ -279,7 +297,7 @@ CREATE TABLE IF NOT EXISTS match_schedule_proposals (
   league_id TEXT NOT NULL,
   match_id TEXT NOT NULL,
   proposed_start_at INTEGER NOT NULL,
-  proposed_by_discord_user_id TEXT NOT NULL,
+  proposed_by_tmid_number INTEGER NOT NULL,
   proposer_team_key TEXT NOT NULL,
   base_schedule_version INTEGER NOT NULL DEFAULT 0 CHECK (base_schedule_version >= 0),
   status TEXT NOT NULL DEFAULT 'open' CHECK (
@@ -287,9 +305,11 @@ CREATE TABLE IF NOT EXISTS match_schedule_proposals (
   ),
   created_at INTEGER NOT NULL,
   resolved_at INTEGER,
-  resolved_by_discord_user_id TEXT,
+  resolved_by_tmid_number INTEGER,
   resolution_note TEXT,
   FOREIGN KEY (league_id, match_id) REFERENCES matches(league_id, match_id),
+  FOREIGN KEY (league_id, proposed_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, resolved_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(proposal_id) > 0),
   CHECK (length(proposer_team_key) > 0)
 );
@@ -300,37 +320,43 @@ CREATE INDEX IF NOT EXISTS idx_schedule_proposals_match
 CREATE TABLE IF NOT EXISTS match_schedule_acknowledgements (
   proposal_id TEXT NOT NULL,
   team_key TEXT NOT NULL,
-  discord_user_id TEXT NOT NULL,
+  tmid_number INTEGER NOT NULL,
   response TEXT NOT NULL CHECK (response IN ('accepted', 'rejected')),
   responded_at INTEGER NOT NULL,
   PRIMARY KEY (proposal_id, team_key),
   FOREIGN KEY (proposal_id) REFERENCES match_schedule_proposals(proposal_id),
+  FOREIGN KEY (tmid_number) REFERENCES player_records(tmid_number),
   CHECK (length(team_key) > 0),
-  CHECK (length(discord_user_id) > 0)
+  CHECK (tmid_number >= 1)
 );
 
 CREATE TABLE IF NOT EXISTS quarantine_cases (
   case_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
+  tmid_number INTEGER NOT NULL,
   discord_user_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'identity_verified', 'cleared', 'cancelled')),
   trigger_type TEXT NOT NULL DEFAULT 'manual' CHECK (trigger_type IN ('manual', 'automated')),
-  opened_by_discord_user_id TEXT NOT NULL,
+  opened_by_tmid_number INTEGER NOT NULL,
   reason TEXT,
   opened_at INTEGER NOT NULL,
   identity_verified_at INTEGER,
   cleared_at INTEGER,
-  cleared_by_discord_user_id TEXT,
+  cleared_by_tmid_number INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, opened_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, cleared_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(case_id) > 0),
   CHECK (length(league_id) > 0),
+  CHECK (tmid_number >= 1),
   CHECK (length(discord_user_id) > 0),
   CHECK (created_at <= updated_at)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_quarantine_one_open_case
-  ON quarantine_cases (league_id, discord_user_id)
+  ON quarantine_cases (league_id, tmid_number)
   WHERE status IN ('open', 'identity_verified');
 
 CREATE TABLE IF NOT EXISTS quarantine_recovery_attempts (
@@ -344,3 +370,13 @@ CREATE TABLE IF NOT EXISTS quarantine_recovery_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_quarantine_attempts_case
   ON quarantine_recovery_attempts (case_id, attempted_at);
+
+
+ALTER TABLE tickets ADD COLUMN opener_tmid_number INTEGER;
+ALTER TABLE tickets ADD COLUMN closed_by_tmid_number INTEGER;
+ALTER TABLE ops_audit_events ADD COLUMN actor_tmid_number INTEGER;
+
+CREATE INDEX IF NOT EXISTS idx_tickets_opener_tmid
+  ON tickets (league_id, opener_tmid_number, status);
+CREATE INDEX IF NOT EXISTS idx_ops_audit_actor_tmid
+  ON ops_audit_events (league_id, actor_tmid_number, event_at);
