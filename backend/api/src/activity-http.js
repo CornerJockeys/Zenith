@@ -217,6 +217,65 @@ function registrationWindowState(season, now) {
   return "open";
 }
 
+async function listActiveSeasonRegistrations(db, leagueId) {
+  const activeSeason = await getActiveSeason(db, leagueId);
+  if (!activeSeason) {
+    return jsonNoStore({
+      activeSeason: null,
+      registrations: [],
+    });
+  }
+
+  const result = await db
+    .prepare(
+      `SELECT sr.tmid_number, sr.status, sr.registered_at, sr.updated_at,
+              p.tm_name,
+              srm.franchise_key,
+              f.display_name AS franchise_name,
+              f.short_name AS franchise_short_name
+       FROM season_registrations sr
+       INNER JOIN player_records p
+         ON p.league_id = sr.league_id
+        AND p.tmid_number = sr.tmid_number
+       LEFT JOIN season_roster_memberships srm
+         ON srm.league_id = sr.league_id
+        AND srm.season_id = sr.season_id
+        AND srm.tmid_number = sr.tmid_number
+        AND srm.status = 'active'
+       LEFT JOIN franchises f
+         ON f.league_id = srm.league_id
+        AND f.franchise_key = srm.franchise_key
+       WHERE sr.league_id = ?
+         AND sr.season_id = ?
+         AND sr.status = 'active'
+       ORDER BY COALESCE(NULLIF(p.tm_name, ''), printf('TM%d', sr.tmid_number))
+                COLLATE NOCASE,
+                sr.tmid_number`,
+    )
+    .bind(leagueId, activeSeason.seasonId)
+    .all();
+
+  return jsonNoStore({
+    activeSeason,
+    registrations: (result?.results ?? []).map((row) => ({
+      tmid: `TM${Number(row.tmid_number)}`,
+      tmidNumber: Number(row.tmid_number),
+      tmName: String(row.tm_name ?? ""),
+      status: String(row.status),
+      registeredAt: Number(row.registered_at),
+      updatedAt: Number(row.updated_at),
+      franchiseKey:
+        row.franchise_key == null ? null : String(row.franchise_key),
+      franchiseName:
+        row.franchise_name == null ? null : String(row.franchise_name),
+      franchiseShortName:
+        row.franchise_short_name == null
+          ? null
+          : String(row.franchise_short_name),
+    })),
+  });
+}
+
 async function appendAudit(db, {
   leagueId,
   eventType,
@@ -1227,6 +1286,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "GET") return methodNotAllowed();
     return getAdminConfig(requireDb(env), leagueId);
+  }
+
+  if (url.pathname === "/api/activity/admin/registrations") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return listActiveSeasonRegistrations(requireDb(env), leagueId);
   }
 
   if (url.pathname === "/api/activity/admin/seasons") {
