@@ -4,6 +4,7 @@ import {
   hasLeagueAdminAuthority,
   visibleDepartments,
 } from "./staff-access.js";
+import { requireTmidForDiscord } from "./player-identity.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -39,17 +40,17 @@ function publicItem(row) {
     title: String(row.title),
     summary: String(row.summary),
     actions: parseActions(row.actions_json),
-    claimedByDiscordUserId:
-      row.claimed_by_discord_user_id == null
+    claimedByTmidNumber:
+      row.claimed_by_tmid_number == null
         ? null
-        : String(row.claimed_by_discord_user_id),
+        : String(row.claimed_by_tmid_number),
     claimedAt: row.claimed_at == null ? null : Number(row.claimed_at),
     waitingReason: row.waiting_reason == null ? null : String(row.waiting_reason),
     resolutionNote: row.resolution_note == null ? null : String(row.resolution_note),
-    resolvedByDiscordUserId:
-      row.resolved_by_discord_user_id == null
+    resolvedByTmidNumber:
+      row.resolved_by_tmid_number == null
         ? null
-        : String(row.resolved_by_discord_user_id),
+        : String(row.resolved_by_tmid_number),
     resolvedAt: row.resolved_at == null ? null : Number(row.resolved_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -69,15 +70,23 @@ async function getItem(db, leagueId, itemId) {
 
 async function appendAudit(
   db,
-  { leagueId, eventType, actorDiscordUserId, request = null, result = null },
+  {
+    leagueId,
+    eventType,
+    actorDiscordUserId = null,
+    actorTmidNumber = null,
+    request = null,
+    result = null,
+  },
 ) {
   const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
       `INSERT INTO ops_audit_events (
-        event_id, league_id, event_type, event_at, actor_discord_user_id,
+        event_id, league_id, event_type, event_at,
+        actor_discord_user_id, actor_tmid_number,
         source, request_json, result_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       crypto.randomUUID(),
@@ -85,6 +94,7 @@ async function appendAudit(
       eventType,
       now,
       actorDiscordUserId,
+      actorTmidNumber,
       "activity",
       request == null ? null : JSON.stringify(request),
       result == null ? null : JSON.stringify(result),
@@ -219,13 +229,18 @@ export async function updateStaffInboxItem(
   itemId,
   action,
 ) {
-  const authorization = await authorizeItem(
-    db,
-    leagueId,
-    actorDiscordId,
-    itemId,
-  );
+  const [authorization, identity] = await Promise.all([
+    authorizeItem(
+      db,
+      leagueId,
+      actorDiscordId,
+      itemId,
+    ),
+    requireTmidForDiscord(db, leagueId, actorDiscordId),
+  ]);
   if (!authorization.ok) return authorization.response;
+  if (!identity.ok) return jsonError("zenith_identity_required", 403);
+  const actorTmidNumber = identity.tmidNumber;
 
   if (authorization.row.status === "resolved" && action !== "reopen") {
     return jsonError("staff_inbox_item_resolved", 409);
@@ -244,13 +259,13 @@ export async function updateStaffInboxItem(
       .prepare(
         `UPDATE staff_inbox_items
          SET status = 'claimed',
-             claimed_by_discord_user_id = ?,
+             claimed_by_tmid_number = ?,
              claimed_at = ?,
              waiting_reason = NULL,
              updated_at = ?
          WHERE league_id = ? AND item_id = ?`,
       )
-      .bind(actorDiscordId, now, now, leagueId, itemId)
+      .bind(actorTmidNumber, now, now, leagueId, itemId)
       .run();
   } else if (action === "waiting") {
     const reason = textField(body.reason, { required: true, max: 500 });
@@ -289,14 +304,14 @@ export async function updateStaffInboxItem(
         `UPDATE staff_inbox_items
          SET status = 'resolved',
              resolution_note = ?,
-             resolved_by_discord_user_id = ?,
+             resolved_by_tmid_number = ?,
              resolved_at = ?,
              updated_at = ?
          WHERE league_id = ? AND item_id = ?`,
       )
       .bind(
         resolutionNote,
-        actorDiscordId,
+        actorTmidNumber,
         now,
         now,
         leagueId,
@@ -313,6 +328,7 @@ export async function updateStaffInboxItem(
     leagueId,
     eventType: `staff.inbox.${action}`,
     actorDiscordUserId: actorDiscordId,
+    actorTmidNumber,
     request: { itemId, action },
     result: updated ? publicItem(updated) : null,
   });
