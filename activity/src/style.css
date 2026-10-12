@@ -552,3 +552,50 @@ h1 {
     justify-content: flex-start;
   }
 }
+
+.application-form {
+  display: grid;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.form-field {
+  display: grid;
+  gap: 7px;
+  color: #cbd5e1;
+  font-size: 0.9rem;
+}
+
+.form-field input,
+.form-field textarea,
+.form-field select {
+  width: 100%;
+  border: 1px solid #374151;
+  border-radius: 9px;
+  padding: 10px 11px;
+  background: #0b1220;
+  color: #f3f4f6;
+}
+
+.form-field textarea {
+  resize: vertical;
+  min-height: 120px;
+}
+
+.application-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.status-card {
+  max-width: 680px;
+  border: 1px solid #273244;
+  border-radius: 14px;
+  padding: 18px;
+  background: #0b1220;
+}
+
+.status-card.success {
+  border-color: #4b5563;
+}
