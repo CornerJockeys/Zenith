@@ -325,7 +325,14 @@ async function readJsonBody(request) {
   }
 }
 
-export async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl = fetch) {
+export async function registerPlayer(
+  request,
+  env,
+  leagueId,
+  actorDiscordId,
+  fetchImpl = fetch,
+  { activateMembership = true } = {},
+) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
@@ -370,7 +377,10 @@ export async function registerPlayer(request, env, leagueId, actorDiscordId, fet
            SET discord_name = ?,
                tm_name = ?,
                tmio_url = ?,
-               membership_status = 'active',
+               membership_status = CASE
+                 WHEN ? = 1 THEN 'active'
+                 ELSE membership_status
+               END,
                updated_at = ?
            WHERE league_id = ? AND tmid_number = ?`,
         )
@@ -378,6 +388,7 @@ export async function registerPlayer(request, env, leagueId, actorDiscordId, fet
           discordName,
           tmio.profile.tmName,
           tmio.profile.tmioLink,
+          activateMembership ? 1 : 0,
           now,
           leagueId,
           existingDiscord.tmid_number,
@@ -417,8 +428,8 @@ export async function registerPlayer(request, env, leagueId, actorDiscordId, fet
         `INSERT INTO player_records (
           league_id, tmid_number, discord_user_id, discord_name,
           tm_name, tmio_url, tm_account_id, created_by_discord_user_id,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          membership_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         leagueId,
@@ -429,6 +440,7 @@ export async function registerPlayer(request, env, leagueId, actorDiscordId, fet
         tmio.profile.tmioLink,
         tmio.profile.accountId,
         actorDiscordId,
+        activateMembership ? "active" : "inactive",
         now,
         now,
       )
