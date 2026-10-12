@@ -156,6 +156,34 @@ CREATE INDEX IF NOT EXISTS idx_staff_assignments_actor
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_department
   ON staff_assignments (league_id, department, position, status);
 
+CREATE TABLE IF NOT EXISTS franchise_staff_assignments (
+  assignment_id TEXT PRIMARY KEY,
+  league_id TEXT NOT NULL,
+  discord_user_id TEXT NOT NULL,
+  franchise_key TEXT NOT NULL,
+  position TEXT NOT NULL CHECK (position IN ('captain', 'agm', 'gm')),
+  is_temporary INTEGER NOT NULL DEFAULT 0 CHECK (is_temporary IN (0, 1)),
+  starts_at INTEGER NOT NULL,
+  ends_at INTEGER,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'ended', 'revoked')),
+  granted_by_discord_user_id TEXT NOT NULL,
+  reason TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  CHECK (length(assignment_id) > 0),
+  CHECK (length(league_id) > 0),
+  CHECK (length(discord_user_id) > 0),
+  CHECK (length(franchise_key) > 0),
+  CHECK (NOT is_temporary OR ends_at IS NOT NULL),
+  CHECK (created_at <= updated_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_franchise_staff_actor
+  ON franchise_staff_assignments (league_id, discord_user_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_franchise_staff_team
+  ON franchise_staff_assignments (league_id, franchise_key, position, status);
+
 CREATE TABLE IF NOT EXISTS league_admins (
   league_id TEXT NOT NULL,
   discord_user_id TEXT NOT NULL,
