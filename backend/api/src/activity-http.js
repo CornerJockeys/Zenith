@@ -1120,7 +1120,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
   }
 
   const matchDay = url.pathname.match(
-    /^\\/api\\/activity\\/matches\\/([^/]+)\\/match-day$/,
+    /^\/api\/activity\/matches\/([^/]+)\/match-day$/,
   );
   if (matchDay) {
     const auth = await activityPrincipal(request, env);
@@ -1131,7 +1131,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
   }
 
   const checkin = url.pathname.match(
-    /^\\/api\\/activity\\/matches\\/([^/]+)\\/checkin$/,
+    /^\/api\/activity\/matches\/([^/]+)\/checkin$/,
   );
   if (checkin) {
     const auth = await activityPrincipal(request, env);
@@ -1142,7 +1142,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
   }
 
   const matchNcp = url.pathname.match(
-    /^\\/api\\/activity\\/matches\\/([^/]+)\\/ncp$/,
+    /^\/api\/activity\/matches\/([^/]+)\/ncp$/,
   );
   if (matchNcp) {
     const auth = await activityPrincipal(request, env);
@@ -1153,7 +1153,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
   }
 
   const matchNcpResponse = url.pathname.match(
-    /^\\/api\\/activity\\/matches\\/([^/]+)\\/ncp\\/respond$/,
+    /^\/api\/activity\/matches\/([^/]+)\/ncp\/respond$/,
   );
   if (matchNcpResponse) {
     const auth = await activityPrincipal(request, env);
