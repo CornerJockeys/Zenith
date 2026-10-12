@@ -30,28 +30,38 @@ async function discordRequest(env, path, init = {}) {
     ...(init.headers ?? {}),
   };
 
-  const response = await fetch(`${DISCORD_API_BASE}${path}`, {
-    ...init,
-    headers,
-  });
-  const body = await response.text();
+  try {
+    const response = await fetch(`${DISCORD_API_BASE}${path}`, {
+      ...init,
+      headers,
+    });
+    const body = await response.text();
 
-  let json = null;
-  if (body) {
-    try {
-      json = JSON.parse(body);
-    } catch {
-      json = null;
+    let json = null;
+    if (body) {
+      try {
+        json = JSON.parse(body);
+      } catch {
+        json = null;
+      }
     }
-  }
 
-  return {
-    ok: response.ok,
-    status: response.status,
-    body,
-    json,
-    configurationError: false,
-  };
+    return {
+      ok: response.ok,
+      status: response.status,
+      body,
+      json,
+      configurationError: false,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      body: error instanceof Error ? error.message : String(error),
+      json: null,
+      configurationError: false,
+    };
+  }
 }
 
 async function recordFailure(
