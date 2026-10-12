@@ -365,6 +365,44 @@ CREATE INDEX IF NOT EXISTS idx_staff_inbox_queue
 CREATE INDEX IF NOT EXISTS idx_staff_inbox_entity
   ON staff_inbox_items (league_id, entity_type, entity_id);
 
+CREATE TABLE IF NOT EXISTS season_roster_memberships (
+  membership_id TEXT PRIMARY KEY,
+  league_id TEXT NOT NULL,
+  season_id TEXT NOT NULL,
+  franchise_key TEXT NOT NULL,
+  tmid_number INTEGER NOT NULL,
+  role_key TEXT NOT NULL DEFAULT 'player',
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'ended')),
+  joined_at INTEGER NOT NULL,
+  left_at INTEGER,
+  assigned_by_tmid_number INTEGER NOT NULL,
+  reason TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (league_id, season_id)
+    REFERENCES seasons(league_id, season_id),
+  FOREIGN KEY (league_id, franchise_key)
+    REFERENCES franchises(league_id, franchise_key),
+  FOREIGN KEY (league_id, tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, assigned_by_tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  CHECK (length(membership_id) > 0),
+  CHECK (length(role_key) > 0),
+  CHECK (tmid_number >= 1),
+  CHECK (joined_at <= updated_at)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_roster_one_active_team_per_season
+  ON season_roster_memberships (league_id, season_id, tmid_number)
+  WHERE status = 'active';
+
+CREATE INDEX IF NOT EXISTS idx_roster_franchise
+  ON season_roster_memberships (
+    league_id, season_id, franchise_key, status, joined_at
+  );
+
 CREATE TABLE IF NOT EXISTS matches (
   league_id TEXT NOT NULL,
   match_id TEXT NOT NULL,
