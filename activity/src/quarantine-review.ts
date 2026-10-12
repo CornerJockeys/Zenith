@@ -1,3 +1,9 @@
+import {
+  requireSecondClick,
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -118,27 +124,35 @@ export function mountQuarantineReview(
 
       panel.querySelector<HTMLButtonElement>('#clear-quarantine')?.addEventListener(
         'click',
-        async () => {
+        async (event) => {
+          const button = event.currentTarget as HTMLButtonElement;
           const reason =
             panel.querySelector<HTMLTextAreaElement>('#quarantine-clear-reason')?.value.trim() ?? '';
+
           if (!reason) {
-            window.alert('Enter a clearance note.');
+            showActionMessage(button, 'Enter a clearance note.', 'error');
             return;
           }
-          if (!window.confirm(`Clear quarantine for ${item.tmid}?`)) return;
 
-          try {
-            await api(
-              `/api/activity/security/quarantine/${encodeURIComponent(caseId)}/clear`,
-              {
-                method: 'POST',
-                body: JSON.stringify({ reason }),
-              },
-            );
-            await back();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
+          if (!requireSecondClick(button, `Click again to clear ${item.tmid}`)) {
+            return;
           }
+
+          await runButtonAction(
+            button,
+            'Clearing…',
+            async () => {
+              await api(
+                `/api/activity/security/quarantine/${encodeURIComponent(caseId)}/clear`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({ reason }),
+                },
+              );
+              await back();
+            },
+            { scope: button },
+          );
         },
       );
     } catch (error) {
