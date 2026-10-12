@@ -818,3 +818,15 @@ button[aria-busy="true"] {
 .staff-override-form {
   margin-top: 4px;
 }
+
+.queue-action-editor {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  border-top: 1px solid #273244;
+  padding-top: 12px;
+}
+
+.queue-action-editor[hidden] {
+  display: none;
+}
