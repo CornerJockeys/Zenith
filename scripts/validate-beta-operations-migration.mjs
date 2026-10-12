@@ -22,6 +22,8 @@ const requiredTables = [
   'seasons',
   'league_maps',
   'season_maps',
+  'league_labels',
+  'application_questions',
   'applications',
   'season_registrations',
   'staff_assignments',
