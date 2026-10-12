@@ -2,6 +2,7 @@ import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
 import { mountApplicationPanel } from './application';
+import { mountApplicationReview } from './application-review';
 import './style.css';
 
 type StaffAssignment = {
@@ -55,9 +56,11 @@ type StaffInboxItem = {
   minimumPosition: string;
   urgency: 'low' | 'normal' | 'high' | 'critical';
   status: 'open' | 'claimed' | 'waiting' | 'escalated' | 'resolved';
+  entityType: string | null;
+  entityId: string | null;
   title: string;
   summary: string;
-  claimedByTmidNumber: string | null;
+  claimedByTmidNumber: number | null;
   waitingReason: string | null;
   createdAt: number;
 };
@@ -230,6 +233,9 @@ function inboxItemMarkup(item: StaffInboxItem): string {
       <div class="queue-footer">
         <span>${formatAge(item.createdAt)}</span>
         <div class="queue-actions">
+          ${item.entityType === 'application' && item.entityId
+            ? `<button type="button" class="mini-action resolve" data-review-application="${escapeHtml(item.entityId)}">Review</button>`
+            : ''}
           <button type="button" class="mini-action" data-inbox-action="claim">Claim</button>
           <button type="button" class="mini-action" data-inbox-action="waiting">Waiting</button>
           <button type="button" class="mini-action" data-inbox-action="escalate">Escalate</button>
@@ -282,6 +288,22 @@ async function loadStaffInbox(): Promise<void> {
         ${response.items.map(inboxItemMarkup).join('')}
       </div>
     `;
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-review-application]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const applicationId = button.dataset.reviewApplication;
+        if (!applicationId) return;
+
+        mountApplicationReview(
+          panel,
+          api,
+          applicationId,
+          async () => {
+            await loadStaffInbox();
+          },
+        );
+      });
+    });
 
     panel.querySelectorAll<HTMLButtonElement>('[data-inbox-action]').forEach((button) => {
       button.addEventListener('click', async () => {
