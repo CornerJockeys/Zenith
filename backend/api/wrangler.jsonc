@@ -27,5 +27,10 @@
     "TM_RUNTIME_REPOSITORY_REPO": "Zenith",
     "TM_RUNTIME_REPOSITORY_BRANCH": "main",
     "TMIO_USER_AGENT": "Zenith Trackmania League/player-registration"
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
   }
 }
