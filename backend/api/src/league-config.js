@@ -1,3 +1,31 @@
+export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "discord.role.quarantine": {
+    label: "Quarantine role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.league_member": {
+    label: "League Member role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.franchise.gm": {
+    label: "Franchise GM role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.franchise.agm": {
+    label: "Franchise AGM role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.franchise.captain": {
+    label: "Franchise Captain role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+});
+
 export const DEFAULT_LABELS = Object.freeze({
   "franchise.position.gm": "GM",
   "franchise.position.agm": "AGM",
@@ -77,6 +105,99 @@ async function readJsonBody(request) {
   }
 }
 
+export async function getLeagueSettings(db, leagueId) {
+  const result = await db
+    .prepare(
+      `SELECT setting_key, setting_json
+       FROM league_settings
+       WHERE league_id = ?`,
+    )
+    .bind(leagueId)
+    .all();
+
+  const settings = {};
+  for (const [key, definition] of Object.entries(KNOWN_RUNTIME_SETTINGS)) {
+    settings[key] = definition.defaultValue;
+  }
+
+  for (const row of result?.results ?? []) {
+    try {
+      settings[String(row.setting_key)] = JSON.parse(String(row.setting_json));
+    } catch {
+      settings[String(row.setting_key)] = null;
+    }
+  }
+
+  return settings;
+}
+
+export async function getLeagueSetting(db, leagueId, settingKey) {
+  const settings = await getLeagueSettings(db, leagueId);
+  return settings[settingKey] ?? null;
+}
+
+function validateRuntimeSetting(key, value) {
+  const definition = KNOWN_RUNTIME_SETTINGS[key];
+  if (!definition) return { ok: false, error: "unknown_setting_key" };
+
+  if (definition.type === "discord_role_id") {
+    const normalized = String(value ?? "").trim();
+    if (normalized && !/^\d{10,25}$/.test(normalized)) {
+      return { ok: false, error: "invalid_discord_role_id" };
+    }
+    return { ok: true, value: normalized };
+  }
+
+  return { ok: true, value };
+}
+
+export async function upsertLeagueSetting(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+  settingKey,
+) {
+  const key = normalizeLabelKey(settingKey);
+  if (!key || !KNOWN_RUNTIME_SETTINGS[key]) {
+    return jsonError("unknown_setting_key", 404);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const validation = validateRuntimeSetting(key, body.value?.value);
+  if (!validation.ok) {
+    return jsonError(validation.error, 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO league_settings (
+        league_id, setting_key, setting_json, updated_by_tmid_number, updated_at
+      ) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(league_id, setting_key) DO UPDATE SET
+        setting_json = excluded.setting_json,
+        updated_by_tmid_number = excluded.updated_by_tmid_number,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      leagueId,
+      key,
+      JSON.stringify(validation.value),
+      actorTmidNumber,
+      now,
+    )
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    settingKey: key,
+    value: validation.value,
+  });
+}
+
 export async function getLeagueLabels(db, leagueId) {
   const result = await db
     .prepare(
@@ -133,14 +254,17 @@ export async function getPublicLeagueConfig(db, leagueId) {
 }
 
 export async function getAdminLeagueConfig(db, leagueId) {
-  const [labels, applicationQuestions] = await Promise.all([
+  const [labels, applicationQuestions, settings] = await Promise.all([
     getLeagueLabels(db, leagueId),
     getApplicationQuestions(db, leagueId),
+    getLeagueSettings(db, leagueId),
   ]);
 
   return {
     labels,
     applicationQuestions,
+    settings,
+    settingDefinitions: KNOWN_RUNTIME_SETTINGS,
   };
 }
 
