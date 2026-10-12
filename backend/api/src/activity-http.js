@@ -553,7 +553,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return activateSeason(
       requireDb(env),
       leagueId,
-      auth.principal.userId,
+      auth.tmidNumber,
       seasonId,
     );
   }
@@ -577,7 +577,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       request,
       requireDb(env),
       leagueId,
-      auth.principal.userId,
+      auth.tmidNumber,
       seasonId,
     );
   }
@@ -615,7 +615,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
         request,
         requireDb(env),
         leagueId,
-        auth.principal.userId,
+        auth.tmidNumber,
         seasonId,
         mapId,
       );
@@ -625,7 +625,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return removeSeasonMap(
         requireDb(env),
         leagueId,
-        auth.principal.userId,
+        auth.tmidNumber,
         seasonId,
         mapId,
         String(url.searchParams.get("round") ?? ""),
