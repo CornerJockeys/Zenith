@@ -77,8 +77,13 @@ const allViews: BetaView[] = [
   { id: 'admin', label: 'Admin', adminOnly: true },
 ];
 
-const app = document.querySelector<HTMLElement>('#app');
-if (!app) throw new Error('Missing #app root');
+function requireApp(): HTMLElement {
+  const value = document.querySelector<HTMLElement>('#app');
+  if (!value) throw new Error('Missing #app root');
+  return value;
+}
+
+const app = requireApp();
 
 const clientId = String(import.meta.env.VITE_DISCORD_CLIENT_ID ?? '').trim();
 let discord: DiscordSDK | null = null;
