@@ -15,6 +15,7 @@ on:
       - "scripts/validate-beta-operations-migration.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
+      - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
   workflow_dispatch:
@@ -39,11 +40,20 @@ jobs:
       - name: Check beta Discord command registration syntax
         run: node --check scripts/register-beta-commands.mjs
 
+      - name: Check ticket panel setup syntax
+        run: node --check scripts/setup-ticket-panel.mjs
+
       - name: Check Worker entry syntax
         run: node --check backend/api/src/entry.js
 
       - name: Check Discord interaction syntax
         run: node --check backend/api/src/discord-interactions.js
+
+      - name: Check Discord platform config syntax
+        run: node --check backend/api/src/discord-platform.js
+
+      - name: Check ticket interaction syntax
+        run: node --check backend/api/src/ticket-interactions.js
 
       - name: Check Activity auth syntax
         run: node --check backend/api/src/activity-auth.js
