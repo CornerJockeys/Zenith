@@ -1,3 +1,5 @@
+import { syncFranchiseAssignmentRoles } from "./discord-role-sync.js";
+
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
     status,
@@ -186,6 +188,7 @@ export async function upsertFranchise(
 
 export async function assignFranchiseStaff(
   request,
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -247,6 +250,14 @@ export async function assignFranchiseStaff(
     return jsonError("franchise_assignment_conflict", 409);
   }
 
+  await syncFranchiseAssignmentRoles(
+    env,
+    db,
+    leagueId,
+    assignmentId,
+    true,
+  );
+
   const row = await db
     .prepare(
       `SELECT fsa.*, p.tm_name, p.discord_name
@@ -266,6 +277,7 @@ export async function assignFranchiseStaff(
 }
 
 export async function endFranchiseStaffAssignment(
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -289,6 +301,14 @@ export async function endFranchiseStaffAssignment(
   if (Number(result?.meta?.changes ?? 0) === 0) {
     return jsonError("franchise_assignment_not_found", 404);
   }
+
+  await syncFranchiseAssignmentRoles(
+    env,
+    db,
+    leagueId,
+    assignmentId,
+    false,
+  );
 
   return jsonNoStore({
     status: "ok",
