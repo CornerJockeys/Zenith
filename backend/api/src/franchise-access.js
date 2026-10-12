@@ -3,6 +3,7 @@ import {
   hasLeagueAdminAuthority,
   meetsMinimumPosition,
 } from "./staff-access.js";
+import { getPlayerIdentityByDiscord } from "./player-identity.js";
 
 function normalize(value) {
   return String(value ?? "").trim().toLowerCase();
@@ -44,7 +45,8 @@ export async function getActiveFranchiseAssignments(
 }
 
 export async function getSchedulingAccess(db, leagueId, discordUserId) {
-  const [franchiseAssignments, staffAssignments, isAdmin] = await Promise.all([
+  const [identity, franchiseAssignments, staffAssignments, isAdmin] = await Promise.all([
+    getPlayerIdentityByDiscord(db, leagueId, discordUserId),
     getActiveFranchiseAssignments(db, leagueId, discordUserId),
     getActiveStaffAssignments(db, leagueId, discordUserId),
     hasLeagueAdminAuthority(db, leagueId, discordUserId),
@@ -56,6 +58,7 @@ export async function getSchedulingAccess(db, leagueId, discordUserId) {
   );
 
   return {
+    actorTmidNumber: identity?.tmidNumber ?? null,
     franchiseAssignments,
     staffAssignments,
     isAdmin,
