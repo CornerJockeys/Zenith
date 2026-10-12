@@ -27,6 +27,7 @@ const requiredTables = [
   'application_questions',
   'applications',
   'season_registrations',
+  'staff_departments',
   'staff_assignments',
   'franchises',
   'franchise_staff_assignments',
@@ -104,6 +105,13 @@ try {
 }
 assert(secondActiveRejected, 'multiple active seasons were allowed');
 
+db.prepare(
+  `INSERT INTO staff_departments (
+    league_id, department_key, display_name, status,
+    created_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, 'active', ?, ?, ?)`,
+).run('Zenith', 'ops', 'Operations', 1, now, now);
+
 let invalid2icRejected = false;
 try {
   db.prepare(
@@ -116,7 +124,7 @@ try {
     'staff-bad-2ic',
     'Zenith',
     2,
-    'Ops',
+    'ops',
     'member',
     1,
     'league',
@@ -144,7 +152,7 @@ try {
     'staff-bad-temp',
     'Zenith',
     3,
-    'Ops',
+    'ops',
     'lead',
     0,
     'league',
