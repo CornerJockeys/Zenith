@@ -29,6 +29,19 @@ export type FranchiseAdminData = {
     endsAt: number | null;
     status: string;
   }>;
+  rosters: Array<{
+    membershipId: string;
+    seasonId: string;
+    franchiseKey: string;
+    tmid: string;
+    tmidNumber: number;
+    tmName: string;
+    discordName: string;
+    roleKey: string;
+    status: string;
+    joinedAt: number;
+    leftAt: number | null;
+  }>;
   matches: Array<{
     matchId: string;
     seasonId: string;
@@ -64,10 +77,21 @@ function franchiseCard(
   franchise: FranchiseAdminData['franchises'][number],
   data: FranchiseAdminData,
   labels: Record<string, string>,
+  seasons: AdminSeasonOption[],
 ): string {
   const assignments = data.assignments.filter(
     (assignment) => assignment.franchiseKey === franchise.franchiseKey,
   );
+  const activeSeason =
+    seasons.find((season) => season.status === 'active') ?? seasons[0] ?? null;
+  const roster = activeSeason
+    ? data.rosters.filter(
+        (membership) =>
+          membership.franchiseKey === franchise.franchiseKey &&
+          membership.seasonId === activeSeason.seasonId &&
+          membership.status === 'active',
+      )
+    : [];
 
   return `
     <article class="admin-card" data-franchise-key="${escapeHtml(franchise.franchiseKey)}">
@@ -79,7 +103,51 @@ function franchiseCard(
         <span class="queue-status">${escapeHtml(franchise.status)}</span>
       </div>
 
-      <div class="assignment-list">
+      <div class="admin-subsection">
+        <h4>Roster${activeSeason ? ` — ${escapeHtml(activeSeason.name)}` : ''}</h4>
+        <div class="assignment-list">
+          ${roster.length > 0
+            ? roster.map((membership) => `
+              <div class="map-row" data-roster-membership-id="${escapeHtml(membership.membershipId)}">
+                <div>
+                  <strong>${escapeHtml(membership.tmid)} · ${escapeHtml(membership.tmName || membership.discordName || 'Unknown player')}</strong>
+                  <span>${escapeHtml(membership.roleKey)}</span>
+                </div>
+                <button type="button" class="mini-action" data-end-roster-membership>Remove</button>
+              </div>
+            `).join('')
+            : '<p>No active roster members for this season.</p>'}
+        </div>
+
+        ${seasons.length > 0 ? `
+          <form class="inline-form" data-assign-roster>
+            <label>
+              Season
+              <select name="seasonId" required>
+                ${seasons.map((season) => `
+                  <option
+                    value="${escapeHtml(season.seasonId)}"
+                    ${season.status === 'active' ? 'selected' : ''}
+                  >${escapeHtml(season.name)}</option>
+                `).join('')}
+              </select>
+            </label>
+            <label>
+              Zenith ID
+              <input name="tmid" placeholder="TM17" required />
+            </label>
+            <label>
+              Roster role
+              <input name="roleKey" value="player" maxlength="64" />
+            </label>
+            <button type="submit" class="action primary">Add to roster</button>
+          </form>
+        ` : '<p>Create a season before assigning a roster.</p>'}
+      </div>
+
+      <div class="admin-subsection">
+        <h4>Franchise staff</h4>
+        <div class="assignment-list">
         ${assignments.length > 0
           ? assignments.map((assignment) => `
             <div class="map-row" data-assignment-id="${escapeHtml(assignment.assignmentId)}">
@@ -91,7 +159,7 @@ function franchiseCard(
             </div>
           `).join('')
           : '<p>No franchise staff assignments yet.</p>'}
-      </div>
+        </div>
 
       <form class="inline-form" data-assign-franchise-staff>
         <label>
@@ -116,6 +184,7 @@ function franchiseCard(
         </label>
         <button type="submit" class="action primary">Assign</button>
       </form>
+      </div>
     </article>
   `;
 }
@@ -154,7 +223,9 @@ export function franchiseAdminMarkup(
 
       <div class="admin-grid">
         ${activeFranchises.length > 0
-          ? activeFranchises.map((franchise) => franchiseCard(franchise, data, labels)).join('')
+          ? activeFranchises.map((franchise) =>
+              franchiseCard(franchise, data, labels, seasons)
+            ).join('')
           : '<p>No franchises are configured yet.</p>'}
       </div>
     </section>
@@ -275,6 +346,37 @@ export function wireFranchiseAdmin(
       }
     });
 
+    card.querySelector<HTMLFormElement>('[data-assign-roster]')?.addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget as HTMLFormElement;
+        const values = new FormData(form);
+        const tmidNumber = parseTmid(values.get('tmid'));
+        if (!tmidNumber) {
+          window.alert('Enter a valid TMID.');
+          return;
+        }
+
+        try {
+          await api(
+            `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/roster`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                seasonId: String(values.get('seasonId') ?? ''),
+                tmidNumber,
+                roleKey: String(values.get('roleKey') ?? 'player').trim() || 'player',
+              }),
+            },
+          );
+          await reload();
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+
     card.querySelector<HTMLFormElement>('[data-assign-franchise-staff]')?.addEventListener(
       'submit',
       async (event) => {
@@ -315,6 +417,24 @@ export function wireFranchiseAdmin(
         }
       },
     );
+  });
+
+  panel.querySelectorAll<HTMLButtonElement>('[data-end-roster-membership]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const row = button.closest<HTMLElement>('[data-roster-membership-id]');
+      const membershipId = row?.dataset.rosterMembershipId;
+      if (!membershipId) return;
+
+      try {
+        await api(
+          `/api/activity/admin/roster-memberships/${encodeURIComponent(membershipId)}`,
+          { method: 'DELETE' },
+        );
+        await reload();
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : String(error));
+      }
+    });
   });
 
   panel.querySelectorAll<HTMLButtonElement>('[data-end-franchise-assignment]').forEach((button) => {
