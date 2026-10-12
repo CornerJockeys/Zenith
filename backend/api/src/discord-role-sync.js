@@ -1,6 +1,10 @@
 import { DISCORD_GUILD_IDS } from "./discord-platform.js";
 import { getLeagueSetting } from "./league-config.js";
 import { getPlayerIdentityByTmid } from "./player-identity.js";
+import {
+  reconcileFranchiseDiscord,
+  syncFranchiseDiscordMember,
+} from "./franchise-discord-sync.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
@@ -435,6 +439,13 @@ export async function syncFranchiseAssignmentRoles(
       }
     }
   }
+
+  await syncFranchiseDiscordMember(
+    env,
+    db,
+    leagueId,
+    tmidNumber,
+  );
 }
 
 export async function processExpiredAssignments(
@@ -824,5 +835,18 @@ export async function reconcileAllDiscordRoles(
     }
   }
 
-  return { targets, added };
+  const franchise = await reconcileFranchiseDiscord(
+    env,
+    db,
+    leagueId,
+  );
+
+  targets += franchise.members;
+  added += franchise.rolesAdded;
+
+  return {
+    targets,
+    added,
+    franchise,
+  };
 }
