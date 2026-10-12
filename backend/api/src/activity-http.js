@@ -50,6 +50,13 @@ import {
   openManualQuarantineCase,
   submitQuarantineRecoveryAttempt,
 } from "./quarantine.js";
+import {
+  assignFranchiseStaff,
+  createMatch,
+  endFranchiseStaffAssignment,
+  getFranchiseAdminConfig,
+  upsertFranchise,
+} from "./franchise-admin.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -826,6 +833,89 @@ export async function handleActivityApi(request, url, env, leagueId) {
       leagueId,
       auth.principal.userId,
       matchId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/franchises") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    if (request.method === "GET") {
+      return getFranchiseAdminConfig(
+        requireDb(env),
+        leagueId,
+      );
+    }
+
+    if (request.method === "POST") {
+      return upsertFranchise(
+        request,
+        requireDb(env),
+        leagueId,
+        auth.tmidNumber,
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  const franchiseStaff = url.pathname.match(
+    /^\/api\/activity\/admin\/franchises\/([^/]+)\/staff$/,
+  );
+  if (franchiseStaff) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let franchiseKey;
+    try {
+      franchiseKey = decodeURIComponent(franchiseStaff[1]);
+    } catch {
+      return jsonError("invalid_franchise_key", 400);
+    }
+
+    return assignFranchiseStaff(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      franchiseKey,
+    );
+  }
+
+  const franchiseStaffEnd = url.pathname.match(
+    /^\/api\/activity\/admin\/franchise-staff\/([^/]+)$/,
+  );
+  if (franchiseStaffEnd) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    let assignmentId;
+    try {
+      assignmentId = decodeURIComponent(franchiseStaffEnd[1]);
+    } catch {
+      return jsonError("invalid_assignment_id", 400);
+    }
+
+    return endFranchiseStaffAssignment(
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      assignmentId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/matches") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return createMatch(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
     );
   }
 
