@@ -117,6 +117,42 @@ The Activity is a client. It does not own league rules.
 - Audit events are append-only.
 - Bot / Activity clients must never directly decide permission-sensitive league state.
 
+## Configurable league presentation
+
+League terminology and form content are configuration, not permission keys.
+
+Examples:
+
+```text
+internal key                         default display
+franchise.position.gm              GM
+franchise.position.agm             AGM
+franchise.position.captain         Captain
+
+question_1                         Question 1
+question_2                         Question 2
+question_3                         Question 3
+```
+
+An administrator may later change the display values to:
+
+```text
+franchise.position.gm              Owner
+franchise.position.agm             Senior Advisor
+franchise.position.captain         Race Captain
+```
+
+without changing authorization logic or historical data.
+
+Rules:
+
+- Internal keys are stable and should not be renamed when league terminology changes.
+- User-facing labels/prompts are read from D1 with code defaults as fallback.
+- Application answers are keyed by stable `question_key`.
+- Each application stores a snapshot of the question schema it was submitted against so later edits do not rewrite historical meaning.
+- Trackmania identity fields used to create/link the permanent TMID are fixed identity data, not configurable questionnaire content.
+- The Admin UI can edit these labels/questions later without a schema migration.
+
 ## Canonical player identity
 
 Zenith TMID is the permanent canonical identity for a person inside league systems.
