@@ -1,3 +1,9 @@
+import {
+  franchiseAdminMarkup,
+  wireFranchiseAdmin,
+  type FranchiseAdminData,
+} from './franchise-admin';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -260,9 +266,10 @@ export function mountAdminPanel(
     panel.innerHTML = '<h2>Admin</h2><p>Loading league configuration…</p>';
 
     try {
-      const [config, presentation] = await Promise.all([
+      const [config, presentation, franchiseAdmin] = await Promise.all([
         api<AdminConfig>('/api/activity/admin/config'),
         api<LeaguePresentationConfig>('/api/activity/admin/presentation'),
+        api<FranchiseAdminData>('/api/activity/admin/franchises'),
       ]);
       const activeSeason = config.seasons.find((season) => season.status === 'active') ?? null;
       const activeMaps = config.maps.filter((map) => map.status === 'active');
@@ -363,6 +370,12 @@ export function mountAdminPanel(
               : '<p>No seasons have been created yet.</p>'}
           </div>
         </section>
+
+        ${franchiseAdminMarkup(
+          franchiseAdmin,
+          presentation.labels,
+          config.seasons,
+        )}
 
         <section class="admin-section">
           <div class="admin-section-heading">
@@ -536,6 +549,12 @@ export function mountAdminPanel(
           }
         });
       });
+
+      wireFranchiseAdmin(
+        panel,
+        api,
+        load,
+      );
 
       const createSeason = panel.querySelector<HTMLFormElement>('#create-season-form');
       createSeason?.addEventListener('submit', async (event) => {
