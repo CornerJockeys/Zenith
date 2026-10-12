@@ -31,6 +31,13 @@ type ActivityContext = {
     registrationOpensAt: number | null;
     registrationClosesAt: number | null;
   } | null;
+  registration: {
+    status: 'active' | 'withdrawn';
+    registeredAt: number;
+    withdrawnAt: number | null;
+    updatedAt: number;
+  } | null;
+  registrationWindow: 'open' | 'not_open' | 'closed' | 'no_active_season';
   staff: {
     assignments: StaffAssignment[];
     isStaff: boolean;
@@ -100,6 +107,83 @@ function availableViews(): BetaView[] {
   });
 }
 
+
+function registrationMarkup(): string {
+  const season = context?.activeSeason;
+  if (!season) {
+    return '<p>There is no active Zenith season to register for yet.</p>';
+  }
+
+  if (!context?.player) {
+    return '<p>Your Zenith player identity must be registered before you can enter a season.</p>';
+  }
+
+  if (context.registration?.status === 'active') {
+    return `
+      <div class="action-card">
+        <p>You are registered to play in <strong>${escapeHtml(season.name)}</strong>.</p>
+        <button type="button" class="action secondary" id="withdraw-season">Withdraw from Season</button>
+        <p class="hint">Withdrawing from the season does not remove your Zenith membership.</p>
+      </div>
+    `;
+  }
+
+  if (context.registrationWindow === 'not_open') {
+    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> has not opened yet.</p>`;
+  }
+
+  if (context.registrationWindow === 'closed') {
+    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> is closed.</p>`;
+  }
+
+  return `
+    <div class="action-card">
+      <p>Register to play in <strong>${escapeHtml(season.name)}</strong>.</p>
+      <button type="button" class="action primary" id="register-season">Register to Play</button>
+    </div>
+  `;
+}
+
+async function refreshContext(): Promise<void> {
+  context = await api<ActivityContext>('/api/activity/context');
+}
+
+function wireRegistrationControls(): void {
+  const register = document.querySelector<HTMLButtonElement>('#register-season');
+  register?.addEventListener('click', async () => {
+    register.disabled = true;
+    register.textContent = 'Registering…';
+    try {
+      await api('/api/activity/registration', { method: 'PUT' });
+      await refreshContext();
+      renderView('registration');
+    } catch (error) {
+      register.disabled = false;
+      register.textContent = 'Register to Play';
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  const withdraw = document.querySelector<HTMLButtonElement>('#withdraw-season');
+  withdraw?.addEventListener('click', async () => {
+    if (!window.confirm('Withdraw from this season? You will remain a Zenith member.')) {
+      return;
+    }
+
+    withdraw.disabled = true;
+    withdraw.textContent = 'Withdrawing…';
+    try {
+      await api('/api/activity/registration', { method: 'DELETE' });
+      await refreshContext();
+      renderView('registration');
+    } catch (error) {
+      withdraw.disabled = false;
+      withdraw.textContent = 'Withdraw from Season';
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  });
+}
+
 function renderView(viewId: string): void {
   const views = availableViews();
   const view = views.find((candidate) => candidate.id === viewId) ?? views[0];
@@ -131,6 +215,10 @@ function renderView(viewId: string): void {
           <dt>Season</dt>
           <dd>${escapeHtml(season?.name ?? 'No active season')}</dd>
         </div>
+        <div>
+          <dt>Season Registration</dt>
+          <dd>${context?.registration?.status === 'active' ? 'Playing' : 'Not registered'}</dd>
+        </div>
       </dl>
       ${assignments.length > 0 ? `
         <div class="subsection">
@@ -147,11 +235,17 @@ function renderView(viewId: string): void {
         </div>
       ` : ''}
     `;
+  } else if (view.id === 'registration') {
+    body = registrationMarkup();
   } else if (view.id === 'matches') {
     body = '<p>Match scheduling will use direct proposed times and team acknowledgements. Availability is not part of beta.</p>';
   }
 
   panel.innerHTML = `<h2>${escapeHtml(view.label)}</h2>${body}`;
+
+  if (view.id === 'registration') {
+    wireRegistrationControls();
+  }
 
   document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
     const active = button.dataset.view === view.id;
