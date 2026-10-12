@@ -1,0 +1,147 @@
+import { runButtonAction, showActionMessage } from './ui-actions';
+
+type MatchDayState = {
+  matchId: string;
+  deadlineAt: number | null;
+  graceMinutes: number;
+  state: string;
+  homeTeamKey: string;
+  awayTeamKey: string;
+  confirmations: Array<{ teamKey: string; response: string }>;
+  ncp: null | {
+    caseId: string;
+    penalizedTeamKey: string;
+    status: string;
+    reason: string;
+    votes: Array<{ teamKey: string; response: string }>;
+  };
+  outcome: null | { type: string; penalizedTeamKey: string };
+};
+
+type ActivityApi = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+function escape(value: unknown): string {
+  return String(value ?? '').replace(/[&<>'"]/g, (character) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character] ?? character);
+}
+
+function choices(teams: string[]): string {
+  return teams.map((team) =>
+    '<option value="' + escape(team) + '">' + escape(team) + '</option>'
+  ).join('');
+}
+
+function formTeamChoices(teams: string[]): string {
+  return '<label>Acting for<select name="teamKey" required>' + choices(teams) + '</select></label>';
+}
+
+function dayMarkup(info: MatchDayState): string {
+  const teams = [info.homeTeamKey, info.awayTeamKey];
+  const accepted = (info.ncp?.votes ?? []).map((vote) =>
+    escape(vote.teamKey) + ': ' + escape(vote.response)).join(' · ');
+  return `
+    <div class="proposal-list">
+      <p><strong>Match-day status:</strong> ${escape(info.state.replaceAll('_',' '))}</p>
+      ${info.deadlineAt == null ? '' :
+        '<p>Check-in deadline: ' + escape(new Date(info.deadlineAt * 1000).toLocaleString()) +
+        ' (' + escape(info.graceMinutes) + '-minute grace period)</p>'}
+      <p>Confirmations: ${info.confirmations.length ?
+        info.confirmations.map((row) => escape(row.teamKey) + ': ' + escape(row.response)).join(' · ')
+        : 'Waiting for both franchises'}</p>
+      ${info.ncp ? `
+        <p><strong>NCP:</strong> ${escape(info.ncp.penalizedTeamKey)} —
+          ${escape(info.ncp.status)} (Case ${escape(info.ncp.caseId)})</p>
+        <p>Votes: ${accepted || 'None'}</p>
+        <p>Reason: ${escape(info.ncp.reason)}</p>
+      ` : ''}
+      ${info.outcome ? '<p>Recorded result: ' + escape(info.outcome.type) +
+        ' against ' + escape(info.outcome.penalizedTeamKey) + '</p>' : ''}
+    </div>
+    ${info.outcome ? '' : `
+      <form class="schedule-form" data-day-checkin>
+        <strong>Confirm match played</strong>
+        ${formTeamChoices(teams)}
+        <label>Status<select name="response">
+          <option value="played">Match was played</option>
+          <option value="not_played">Match was not played</option>
+        </select></label>
+        <button class="action secondary" type="submit">Save confirmation</button>
+      </form>
+      ${info.ncp?.status === 'pending' ? `
+        <form class="schedule-form" data-day-vote>
+          <strong>NCP response</strong>
+          ${formTeamChoices(teams)}
+          <label>Decision<select name="response">
+            <option value="accepted">Accept</option>
+            <option value="rejected">Reject</option>
+          </select></label>
+          <button class="action secondary" type="submit">Submit team decision</button>
+        </form>
+      ` : !info.ncp || info.ncp.status === 'rejected' ? `
+        <form class="schedule-form" data-day-ncp>
+          <strong>Request a Non-Compete Penalty</strong>
+          <p>The match must be past its check-in deadline. Both franchises must approve.</p>
+          ${formTeamChoices(teams)}
+          <label>Penalized franchise<select name="penalizedTeamKey">
+            ${choices(teams)}
+          </select></label>
+          <label>Reason<input type="text" name="reason" maxlength="500" required /></label>
+          <button class="action secondary" type="submit">Request NCP</button>
+        </form>
+      ` : ''}
+    `}
+  `;
+}
+
+export function installMatchDayControls(panel: HTMLElement, api: ActivityApi): void {
+  panel.querySelectorAll<HTMLElement>('[data-match-day]').forEach((section) => {
+    const trigger = section.querySelector<HTMLButtonElement>('[data-match-day-open]');
+    const details = section.querySelector<HTMLElement>('[data-match-day-body]');
+    const matchId = section.dataset.matchId;
+    if (!trigger || !details || !matchId) return;
+
+    const load = async (): Promise<void> => {
+      const info = await api<MatchDayState>(
+        '/api/activity/matches/' + encodeURIComponent(matchId) + '/match-day'
+      );
+      details.innerHTML = dayMarkup(info);
+      for (const action of ['checkin', 'ncp', 'vote']) {
+        const form = details.querySelector<HTMLFormElement>('[data-day-' + action + ']');
+        if (!form) continue;
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const data = Object.fromEntries(new FormData(form).entries());
+          const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+          if (!button) return;
+          let route = action === 'checkin' ? 'checkin'
+            : action === 'ncp' ? 'ncp' : 'ncp/respond';
+          const body = action === 'vote'
+            ? { ...data, caseId: info.ncp?.caseId }
+            : data;
+          await runButtonAction(button, 'Saving…', async () => {
+            await api(
+              '/api/activity/matches/' + encodeURIComponent(matchId) + '/' + route,
+              { method: 'POST', body: JSON.stringify(body) }
+            );
+            await load();
+          }, { scope: form });
+        });
+      }
+    };
+
+    trigger.addEventListener('click', async () => {
+      if (!details.hidden) {
+        details.hidden = true;
+        return;
+      }
+      details.hidden = false;
+      details.textContent = 'Loading match-day status…';
+      try {
+        await load();
+      } catch (err) {
+        showActionMessage(section,
+          err instanceof Error ? err.message : String(err), 'error');
+      }
+    });
+  });
+}
