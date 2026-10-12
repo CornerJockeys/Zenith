@@ -1,3 +1,5 @@
+import { registerPlayer } from "./player-records.js";
+
 const textEncoder = new TextEncoder();
 
 function hexToBytes(value) {
@@ -59,7 +61,133 @@ function interactionPong() {
   return Response.json({ type: 1 });
 }
 
-export async function handleDiscordInteraction(request, env) {
+function actorUser(interaction) {
+  return interaction?.member?.user ?? interaction?.user ?? null;
+}
+
+function displayName(user) {
+  return String(user?.global_name ?? "").trim() ||
+    String(user?.username ?? "").trim() ||
+    "Zenith Member";
+}
+
+function subcommand(interaction) {
+  const option = Array.isArray(interaction?.data?.options)
+    ? interaction.data.options.find((candidate) => candidate?.type === 1)
+    : null;
+  return option ?? null;
+}
+
+function optionValue(command, name) {
+  if (!command || !Array.isArray(command.options)) return undefined;
+  return command.options.find((option) => option?.name === name)?.value;
+}
+
+function requireDb(env) {
+  const db = env?.OPS_CONTROL_DB;
+  if (!db) throw new Error("OPS_CONTROL_DB is required");
+  return db;
+}
+
+async function safePlayerByDiscord(db, leagueId, discordUserId) {
+  const row = await db
+    .prepare(
+      `SELECT tmid_number, tm_name
+       FROM player_records
+       WHERE league_id = ? AND discord_user_id = ?`,
+    )
+    .bind(leagueId, discordUserId)
+    .first();
+
+  if (!row) return null;
+  return {
+    tmid: `TM${Number(row.tmid_number)}`,
+    tmName: String(row.tm_name),
+  };
+}
+
+function friendlyRegistrationError(code) {
+  switch (code) {
+    case "invalid_tmio_link":
+      return "That is not a valid Trackmania.io player profile link.";
+    case "tmio_player_not_found":
+      return "Trackmania.io could not find that player.";
+    case "tmio_unavailable":
+    case "tmio_invalid_response":
+      return "Trackmania.io could not verify that account right now.";
+    case "discord_already_registered":
+      return "That Discord account is already registered with Zenith.";
+    case "tm_account_already_registered":
+      return "That Trackmania account is already linked to another Zenith identity.";
+    case "player_registration_conflict":
+      return "Zenith could not complete that registration because the identity is already in use.";
+    default:
+      return `Player registration failed (${code}).`;
+  }
+}
+
+async function handlePlayerCommand(interaction, env, leagueId) {
+  const actor = actorUser(interaction);
+  if (!actor?.id) return interactionMessage("Discord could not identify your account.");
+
+  const command = subcommand(interaction);
+  if (!command) return interactionMessage("Choose a player action.");
+
+  if (command.name === "show") {
+    const targetId = String(optionValue(command, "user") ?? actor.id);
+    const player = await safePlayerByDiscord(requireDb(env), leagueId, targetId);
+    if (!player) {
+      return interactionMessage("That Discord account does not have a Zenith player identity yet.");
+    }
+
+    return interactionMessage(
+      `**${player.tmid}**\nTrackmania: **${player.tmName}**`,
+    );
+  }
+
+  if (command.name === "register") {
+    const tmioLink = String(optionValue(command, "tmio") ?? "").trim();
+    if (!tmioLink) return interactionMessage("A Trackmania.io player profile link is required.");
+
+    const internalRequest = new Request("https://zenith.internal/v1/players", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        discordId: String(actor.id),
+        discordName: displayName(actor),
+        tmioLink,
+      }),
+    });
+
+    const response = await registerPlayer(
+      internalRequest,
+      env,
+      leagueId,
+      String(actor.id),
+    );
+    const body = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      return interactionMessage(
+        friendlyRegistrationError(String(body?.error ?? `http_${response.status}`)),
+      );
+    }
+
+    const player = body?.player;
+    return interactionMessage(
+      [
+        body?.created ? "Zenith player identity created." : "Your Zenith identity was already registered; your Trackmania name was refreshed.",
+        "",
+        `**${String(player?.tmid ?? "")}**`,
+        `Trackmania: **${String(player?.tmName ?? "")}**`,
+      ].join("\n"),
+    );
+  }
+
+  return interactionMessage("That player action is not supported yet.");
+}
+
+export async function handleDiscordInteraction(request, env, leagueId) {
   const rawBody = await verifyDiscordRequest(request, env?.DISCORD_PUBLIC_KEY);
   if (!rawBody) {
     return new Response("Invalid request signature.", { status: 401 });
@@ -90,6 +218,8 @@ export async function handleDiscordInteraction(request, env) {
     }
 
     switch (interaction?.data?.name) {
+      case "player":
+        return handlePlayerCommand(interaction, env, leagueId);
       default:
         return interactionMessage("That Zenith command is not wired yet.");
     }
