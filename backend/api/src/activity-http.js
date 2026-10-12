@@ -43,6 +43,13 @@ import {
   submitApplication,
   withdrawApplication,
 } from "./applications.js";
+import {
+  clearQuarantineCase,
+  getMyQuarantineState,
+  getQuarantineCaseForReview,
+  openManualQuarantineCase,
+  submitQuarantineRecoveryAttempt,
+} from "./quarantine.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -232,6 +239,38 @@ async function requireAdministrationStaff(request, env, leagueId) {
     return {
       ok: false,
       response: jsonError("administration_staff_required", 403),
+    };
+  }
+
+  return {
+    ...auth,
+    tmidNumber: identity.tmidNumber,
+  };
+}
+
+async function requireSecurityStaff(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth;
+
+  const db = requireDb(env);
+  const [assignments, isAdmin, identity] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, auth.principal.userId),
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    requireTmidForDiscord(db, leagueId, auth.principal.userId),
+  ]);
+
+  if (
+    !identity.ok ||
+    !canAccessDepartmentItem(
+      assignments,
+      "security",
+      "member",
+      isAdmin,
+    )
+  ) {
+    return {
+      ok: false,
+      response: jsonError("security_staff_required", 403),
     };
   }
 
@@ -479,6 +518,92 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/quarantine") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return getMyQuarantineState(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/quarantine/recovery") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return submitQuarantineRecoveryAttempt(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/security/quarantine") {
+    const auth = await requireSecurityStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return openManualQuarantineCase(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const quarantineReview = url.pathname.match(
+    /^\/api\/activity\/security\/quarantine\/([^/]+)$/,
+  );
+  if (quarantineReview) {
+    const auth = await requireSecurityStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    let caseId;
+    try {
+      caseId = decodeURIComponent(quarantineReview[1]);
+    } catch {
+      return jsonError("invalid_quarantine_case_id", 400);
+    }
+
+    return getQuarantineCaseForReview(
+      requireDb(env),
+      leagueId,
+      caseId,
+    );
+  }
+
+  const quarantineClear = url.pathname.match(
+    /^\/api\/activity\/security\/quarantine\/([^/]+)\/clear$/,
+  );
+  if (quarantineClear) {
+    const auth = await requireSecurityStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let caseId;
+    try {
+      caseId = decodeURIComponent(quarantineClear[1]);
+    } catch {
+      return jsonError("invalid_quarantine_case_id", 400);
+    }
+
+    return clearQuarantineCase(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      caseId,
+    );
   }
 
   if (url.pathname === "/api/activity/application") {
