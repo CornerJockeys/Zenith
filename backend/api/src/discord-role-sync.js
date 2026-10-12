@@ -236,6 +236,7 @@ export async function syncLeagueMemberRole(
     env,
     db,
     leagueId,
+    guildId: LEAGUE_GUILD_ID,
     tmidNumber,
     roleId,
     add,
@@ -276,6 +277,7 @@ export async function syncLeagueAdminRole(
     env,
     db,
     leagueId,
+    guildId: STAFF_GUILD_ID,
     tmidNumber,
     roleId,
     add,
@@ -374,6 +376,7 @@ export async function syncStaffAssignmentRoles(
       env,
       db,
       leagueId,
+      guildId: STAFF_GUILD_ID,
       tmidNumber,
       roleId: role.roleId,
       add,
@@ -426,6 +429,7 @@ export async function syncFranchiseAssignmentRoles(
         env,
         db,
         leagueId,
+        guildId: LEAGUE_GUILD_ID,
         tmidNumber,
         roleId: positionRoleId,
         add,
@@ -435,45 +439,6 @@ export async function syncFranchiseAssignmentRoles(
     }
   }
 
-  if (Number(row.is_temporary) === 1) {
-    const tempRoleId = await mappedRoleId(
-      db,
-      leagueId,
-      "discord.role.staff.temp",
-    );
-
-    if (tempRoleId) {
-      const removeAllowed =
-        add ||
-        (
-          (await activeStaffCount(
-            db,
-            leagueId,
-            tmidNumber,
-            "AND is_temporary = 1",
-          )) === 0 &&
-          (await activeFranchiseStaffCount(
-            db,
-            leagueId,
-            tmidNumber,
-            "AND is_temporary = 1",
-          )) === 0
-        );
-
-      if (removeAllowed) {
-        await syncRole({
-          env,
-          db,
-          leagueId,
-          tmidNumber,
-          roleId: tempRoleId,
-          add,
-          entityType: "franchise_staff_assignment",
-          entityId: assignmentId,
-        });
-      }
-    }
-  }
 
   await syncFranchiseDiscordMember(
     env,
@@ -674,6 +639,7 @@ export async function reconcileRoleMappingChange(
         env,
         db,
         leagueId,
+        guildId: roleGuildForSetting(settingKey),
         tmidNumber,
         roleId: previous,
         add: false,
@@ -688,6 +654,7 @@ export async function reconcileRoleMappingChange(
         env,
         db,
         leagueId,
+        guildId: roleGuildForSetting(settingKey),
         tmidNumber,
         roleId: next,
         add: true,
@@ -746,6 +713,7 @@ export async function reconcileDepartmentRoleChange(
         env,
         db,
         leagueId,
+        guildId: STAFF_GUILD_ID,
         tmidNumber,
         roleId: previous,
         add: false,
@@ -760,6 +728,7 @@ export async function reconcileDepartmentRoleChange(
         env,
         db,
         leagueId,
+        guildId: STAFF_GUILD_ID,
         tmidNumber,
         roleId: next,
         add: true,
@@ -842,6 +811,7 @@ export async function reconcileAllDiscordRoles(
         env,
         db,
         leagueId,
+        guildId: roleGuildForSetting(settingKey),
         tmidNumber,
         roleId,
         add: true,
@@ -892,6 +862,7 @@ export async function reconcileAllDiscordRoles(
         env,
         db,
         leagueId,
+        guildId: STAFF_GUILD_ID,
         tmidNumber,
         roleId,
         add: true,
