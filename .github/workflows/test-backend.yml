@@ -100,6 +100,9 @@ jobs:
       - name: Check match scheduling syntax
         run: node --check backend/api/src/match-scheduling.js
 
+      - name: Check match Discord notification syntax
+        run: node --check backend/api/src/match-discord.js
+
       - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
 
