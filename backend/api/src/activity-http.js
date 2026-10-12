@@ -10,8 +10,8 @@ function jsonNoStore(body, status = 200) {
   });
 }
 
-function jsonError(error, status = 500) {
-  return jsonNoStore({ status: "error", error }, status);
+function jsonError(error, status = 500, extra = {}) {
+  return jsonNoStore({ status: "error", error, ...extra }, status);
 }
 
 function requireDb(env) {
@@ -30,6 +30,7 @@ function publicPlayer(row) {
 
   return {
     tmid: Number.isSafeInteger(tmidNumber) ? `TM${tmidNumber}` : null,
+    tmidNumber: Number.isSafeInteger(tmidNumber) ? tmidNumber : null,
     tmName: String(row.tm_name ?? ""),
     displayName: String(row.tm_name ?? row.discord_name ?? ""),
   };
@@ -103,8 +104,76 @@ async function getActiveSeason(db, leagueId) {
   };
 }
 
-async function getActivityContext(request, env, leagueId) {
+async function getSeasonRegistration(db, leagueId, seasonId, tmidNumber) {
+  if (!seasonId || !Number.isSafeInteger(tmidNumber)) return null;
+
+  const row = await db
+    .prepare(
+      `SELECT status, registered_at, withdrawn_at, updated_at
+       FROM season_registrations
+       WHERE league_id = ? AND season_id = ? AND tmid_number = ?`,
+    )
+    .bind(leagueId, seasonId, tmidNumber)
+    .first();
+
+  if (!row) return null;
+
+  return {
+    status: String(row.status),
+    registeredAt: Number(row.registered_at),
+    withdrawnAt: row.withdrawn_at == null ? null : Number(row.withdrawn_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+function registrationWindowState(season, now) {
+  if (!season) return "no_active_season";
+  if (season.registrationOpensAt != null && now < season.registrationOpensAt) {
+    return "not_open";
+  }
+  if (season.registrationClosesAt != null && now > season.registrationClosesAt) {
+    return "closed";
+  }
+  return "open";
+}
+
+async function appendAudit(db, {
+  leagueId,
+  eventType,
+  actorDiscordUserId,
+  request = null,
+  result = null,
+}) {
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO ops_audit_events (
+        event_id, league_id, event_type, event_at, actor_discord_user_id,
+        source, request_json, result_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      leagueId,
+      eventType,
+      now,
+      actorDiscordUserId,
+      "activity",
+      request == null ? null : JSON.stringify(request),
+      result == null ? null : JSON.stringify(result),
+      now,
+    )
+    .run();
+}
+
+async function activityPrincipal(request, env) {
   const auth = await authenticateActivityRequest(request, env);
+  if (!auth.ok) return auth;
+  return auth;
+}
+
+async function getActivityContext(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
   if (!auth.ok) return auth.response;
 
   const db = requireDb(env);
@@ -114,6 +183,17 @@ async function getActivityContext(request, env, leagueId) {
     getActiveSeason(db, leagueId),
   ]);
 
+  const player = publicPlayer(playerRow);
+  const registration =
+    activeSeason && player?.tmidNumber != null
+      ? await getSeasonRegistration(
+          db,
+          leagueId,
+          activeSeason.seasonId,
+          player.tmidNumber,
+        )
+      : null;
+
   const normalizedDepartments = new Set(
     staffAssignments.map((assignment) => assignment.department.trim().toLowerCase()),
   );
@@ -122,8 +202,19 @@ async function getActivityContext(request, env, leagueId) {
     guildId: auth.principal.guildId,
     userId: auth.principal.userId,
     displayName: auth.principal.displayName,
-    player: publicPlayer(playerRow),
+    player: player
+      ? {
+          tmid: player.tmid,
+          tmName: player.tmName,
+          displayName: player.displayName,
+        }
+      : null,
     activeSeason,
+    registration,
+    registrationWindow: registrationWindowState(
+      activeSeason,
+      Math.floor(Date.now() / 1000),
+    ),
     staff: {
       assignments: staffAssignments,
       isStaff: staffAssignments.length > 0,
@@ -131,6 +222,184 @@ async function getActivityContext(request, env, leagueId) {
         normalizedDepartments.has("admin") ||
         normalizedDepartments.has("administration"),
     },
+  });
+}
+
+async function getMyRegistration(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [playerRow, activeSeason] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (!activeSeason) {
+    return jsonNoStore({
+      activeSeason: null,
+      registration: null,
+      registrationWindow: "no_active_season",
+    });
+  }
+
+  if (!player?.tmidNumber) {
+    return jsonNoStore({
+      activeSeason,
+      registration: null,
+      registrationWindow: registrationWindowState(activeSeason, now),
+      playerRegistered: false,
+    });
+  }
+
+  return jsonNoStore({
+    activeSeason,
+    registration: await getSeasonRegistration(
+      db,
+      leagueId,
+      activeSeason.seasonId,
+      player.tmidNumber,
+    ),
+    registrationWindow: registrationWindowState(activeSeason, now),
+    playerRegistered: true,
+  });
+}
+
+async function registerForActiveSeason(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [playerRow, activeSeason] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  if (!player?.tmidNumber) {
+    return jsonError("player_registration_required", 409);
+  }
+  if (!activeSeason) {
+    return jsonError("no_active_season", 409);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const window = registrationWindowState(activeSeason, now);
+  if (window !== "open") {
+    return jsonError(`registration_${window}`, 409, { registrationWindow: window });
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO season_registrations (
+        league_id, season_id, tmid_number, status,
+        registered_at, withdrawn_at, updated_at
+      ) VALUES (?, ?, ?, 'active', ?, NULL, ?)
+      ON CONFLICT(league_id, season_id, tmid_number) DO UPDATE SET
+        status = 'active',
+        registered_at = excluded.registered_at,
+        withdrawn_at = NULL,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      leagueId,
+      activeSeason.seasonId,
+      player.tmidNumber,
+      now,
+      now,
+    )
+    .run();
+
+  const registration = await getSeasonRegistration(
+    db,
+    leagueId,
+    activeSeason.seasonId,
+    player.tmidNumber,
+  );
+
+  await appendAudit(db, {
+    leagueId,
+    eventType: "season.registration.activated",
+    actorDiscordUserId: auth.principal.userId,
+    request: { seasonId: activeSeason.seasonId, tmid: player.tmid },
+    result: { status: "active" },
+  });
+
+  return jsonNoStore({ status: "ok", activeSeason, registration });
+}
+
+async function withdrawFromActiveSeason(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [playerRow, activeSeason] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  if (!player?.tmidNumber) {
+    return jsonError("player_registration_required", 409);
+  }
+  if (!activeSeason) {
+    return jsonError("no_active_season", 409);
+  }
+
+  const existing = await getSeasonRegistration(
+    db,
+    leagueId,
+    activeSeason.seasonId,
+    player.tmidNumber,
+  );
+  if (!existing || existing.status !== "active") {
+    return jsonNoStore({
+      status: "ok",
+      activeSeason,
+      registration: existing,
+      changed: false,
+    });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `UPDATE season_registrations
+       SET status = 'withdrawn', withdrawn_at = ?, updated_at = ?
+       WHERE league_id = ? AND season_id = ? AND tmid_number = ?`,
+    )
+    .bind(
+      now,
+      now,
+      leagueId,
+      activeSeason.seasonId,
+      player.tmidNumber,
+    )
+    .run();
+
+  const registration = await getSeasonRegistration(
+    db,
+    leagueId,
+    activeSeason.seasonId,
+    player.tmidNumber,
+  );
+
+  await appendAudit(db, {
+    leagueId,
+    eventType: "season.registration.withdrawn",
+    actorDiscordUserId: auth.principal.userId,
+    request: { seasonId: activeSeason.seasonId, tmid: player.tmid },
+    result: { status: "withdrawn" },
+  });
+
+  return jsonNoStore({
+    status: "ok",
+    activeSeason,
+    registration,
+    changed: true,
   });
 }
 
@@ -145,6 +414,19 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/registration") {
+    if (request.method === "GET") {
+      return getMyRegistration(request, env, leagueId);
+    }
+    if (request.method === "PUT") {
+      return registerForActiveSeason(request, env, leagueId);
+    }
+    if (request.method === "DELETE") {
+      return withdrawFromActiveSeason(request, env, leagueId);
+    }
+    return methodNotAllowed();
   }
 
   return jsonError("activity_route_not_found", 404);
