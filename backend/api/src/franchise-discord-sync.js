@@ -792,7 +792,9 @@ export async function syncFranchiseDiscordMember(
       baseName,
     );
 
-    if (memberNick !== desiredNickname) {
+    let nicknameSynced = memberNick === desiredNickname;
+
+    if (!nicknameSynced) {
       const result = await changeNickname(
         env,
         identity.discordUserId,
@@ -801,6 +803,7 @@ export async function syncFranchiseDiscordMember(
 
       if (result.ok) {
         nicknameChanged += 1;
+        nicknameSynced = true;
       } else {
         failures += 1;
         await recordFailure(db, leagueId, {
@@ -814,7 +817,7 @@ export async function syncFranchiseDiscordMember(
       }
     }
 
-    if (failures === 0 || memberNick === desiredNickname) {
+    if (nicknameSynced) {
       await saveSyncState(
         db,
         leagueId,
