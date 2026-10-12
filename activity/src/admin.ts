@@ -1,4 +1,10 @@
 import {
+  requireSecondClick,
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
+import {
   staffAdminMarkup,
   wireStaffAdmin,
   type StaffAdminData,
@@ -455,22 +461,22 @@ export function mountAdminPanel(
         'click',
         async (event) => {
           const button = event.currentTarget as HTMLButtonElement;
-          button.disabled = true;
-          button.textContent = 'Resyncing…';
-          try {
-            const result = await api<{ targets: number; added: number }>(
-              '/api/activity/admin/role-sync',
-              { method: 'POST' },
-            );
-            window.alert(
-              `Discord role resync completed for ${result.targets} role assignments.`,
-            );
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          } finally {
-            button.disabled = false;
-            button.textContent = 'Resync Discord Roles';
-          }
+          await runButtonAction(
+            button,
+            'Resyncing…',
+            async () => {
+              const result = await api<{ targets: number; added: number }>(
+                '/api/activity/admin/role-sync',
+                { method: 'POST' },
+              );
+              showActionMessage(
+                button,
+                `Discord role resync completed for ${result.targets} role assignments.`,
+                'success',
+              );
+            },
+            { scope: button },
+          );
         },
       );
 
@@ -480,15 +486,20 @@ export function mountAdminPanel(
 
         row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener('click', async () => {
           const value = row.querySelector<HTMLInputElement>('[data-setting-value]')?.value.trim() ?? '';
-          try {
-            await api(`/api/activity/admin/settings/${encodeURIComponent(key)}`, {
-              method: 'PUT',
-              body: JSON.stringify({ value }),
-            });
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          const button = row.querySelector<HTMLButtonElement>('[data-save-setting]');
+          if (!button) return;
+          await runButtonAction(
+            button,
+            'Saving…',
+            async () => {
+              await api(`/api/activity/admin/settings/${encodeURIComponent(key)}`, {
+                method: 'PUT',
+                body: JSON.stringify({ value }),
+              });
+              await load();
+            },
+            { scope: row },
+          );
         });
       });
 
@@ -499,28 +510,38 @@ export function mountAdminPanel(
         row.querySelector<HTMLButtonElement>('[data-save-label]')?.addEventListener('click', async () => {
           const value = row.querySelector<HTMLInputElement>('[data-label-value]')?.value.trim() ?? '';
           if (!value) return;
-          try {
-            await api(`/api/activity/admin/labels/${encodeURIComponent(key)}`, {
-              method: 'PUT',
-              body: JSON.stringify({ value }),
-            });
-            await onChanged();
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          const button = row.querySelector<HTMLButtonElement>('[data-save-label]');
+          if (!button) return;
+          await runButtonAction(
+            button,
+            'Saving…',
+            async () => {
+              await api(`/api/activity/admin/labels/${encodeURIComponent(key)}`, {
+                method: 'PUT',
+                body: JSON.stringify({ value }),
+              });
+              await onChanged();
+              await load();
+            },
+            { scope: row },
+          );
         });
 
         row.querySelector<HTMLButtonElement>('[data-reset-label]')?.addEventListener('click', async () => {
-          try {
-            await api(`/api/activity/admin/labels/${encodeURIComponent(key)}`, {
-              method: 'DELETE',
-            });
-            await onChanged();
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          const button = row.querySelector<HTMLButtonElement>('[data-reset-label]');
+          if (!button) return;
+          await runButtonAction(
+            button,
+            'Resetting…',
+            async () => {
+              await api(`/api/activity/admin/labels/${encodeURIComponent(key)}`, {
+                method: 'DELETE',
+              });
+              await onChanged();
+              await load();
+            },
+            { scope: row },
+          );
         });
       });
 
@@ -571,24 +592,29 @@ export function mountAdminPanel(
 
           if (!prompt || !Number.isSafeInteger(displayOrder)) return;
 
-          try {
-            await api(
-              `/api/activity/admin/application-questions/${encodeURIComponent(key)}`,
-              {
-                method: 'PUT',
-                body: JSON.stringify({
-                  prompt,
-                  inputType,
-                  displayOrder,
-                  required,
-                  enabled,
-                }),
-              },
-            );
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          const button = row.querySelector<HTMLButtonElement>('[data-save-question]');
+          if (!button) return;
+          await runButtonAction(
+            button,
+            'Saving…',
+            async () => {
+              await api(
+                `/api/activity/admin/application-questions/${encodeURIComponent(key)}`,
+                {
+                  method: 'PUT',
+                  body: JSON.stringify({
+                    prompt,
+                    inputType,
+                    displayOrder,
+                    required,
+                    enabled,
+                  }),
+                },
+              );
+              await load();
+            },
+            { scope: row },
+          );
         });
       });
 
@@ -630,18 +656,23 @@ export function mountAdminPanel(
 
         card.querySelector<HTMLButtonElement>('[data-activate-season]')?.addEventListener(
           'click',
-          async () => {
-            if (!window.confirm(`Make ${seasonId} the active Zenith season?`)) return;
-            try {
-              await api(
-                `/api/activity/admin/seasons/${encodeURIComponent(seasonId)}/activate`,
-                { method: 'POST' },
-              );
-              await onChanged();
-              await load();
-            } catch (error) {
-              window.alert(error instanceof Error ? error.message : String(error));
-            }
+          async (event) => {
+            const button = event.currentTarget as HTMLButtonElement;
+            if (!requireSecondClick(button, 'Click again to make active')) return;
+
+            await runButtonAction(
+              button,
+              'Activating…',
+              async () => {
+                await api(
+                  `/api/activity/admin/seasons/${encodeURIComponent(seasonId)}/activate`,
+                  { method: 'POST' },
+                );
+                await onChanged();
+                await load();
+              },
+              { scope: card },
+            );
           },
         );
 
@@ -665,19 +696,25 @@ export function mountAdminPanel(
               return;
             }
 
-            try {
-              await api(
-                `/api/activity/admin/seasons/${encodeURIComponent(seasonId)}/registration-window`,
-                {
-                  method: 'PUT',
-                  body: JSON.stringify({ opensAt, closesAt }),
-                },
-              );
-              await onChanged();
-              await load();
-            } catch (error) {
-              window.alert(error instanceof Error ? error.message : String(error));
-            }
+            const button = card.querySelector<HTMLButtonElement>('[data-save-registration-window]');
+            if (!button) return;
+
+            await runButtonAction(
+              button,
+              'Saving…',
+              async () => {
+                await api(
+                  `/api/activity/admin/seasons/${encodeURIComponent(seasonId)}/registration-window`,
+                  {
+                    method: 'PUT',
+                    body: JSON.stringify({ opensAt, closesAt }),
+                  },
+                );
+                await onChanged();
+                await load();
+              },
+              { scope: card },
+            );
           },
         );
       });
@@ -735,15 +772,18 @@ export function mountAdminPanel(
           const roundKey = row?.dataset.roundKey ?? '';
           if (!seasonId || !mapId) return;
 
-          try {
-            await api(
-              `/api/activity/admin/seasons/${encodeURIComponent(seasonId)}/maps/${encodeURIComponent(mapId)}?round=${encodeURIComponent(roundKey)}`,
-              { method: 'DELETE' },
-            );
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          await runButtonAction(
+            button,
+            'Removing…',
+            async () => {
+              await api(
+                `/api/activity/admin/seasons/${encodeURIComponent(seasonId)}/maps/${encodeURIComponent(mapId)}?round=${encodeURIComponent(roundKey)}`,
+                { method: 'DELETE' },
+              );
+              await load();
+            },
+            { scope: row ?? button },
+          );
         });
       });
     } catch (error) {
