@@ -134,6 +134,16 @@ function franchiseCard(
               value="${escapeHtml(franchise.shortName)}"
             />
           </label>
+          <label>
+            Discord role ID
+            <input
+              name="discordRoleId"
+              inputmode="numeric"
+              maxlength="25"
+              placeholder="Leave blank to auto-create"
+              value="${escapeHtml(franchise.discordRoleId)}"
+            />
+          </label>
           <button type="submit" class="action secondary">Save team details</button>
         </form>
         <div class="admin-actions">
@@ -142,8 +152,8 @@ function franchiseCard(
           </button>
           <span class="queue-meta">
             ${franchise.discordRoleId
-              ? `Discord role linked · ${escapeHtml(franchise.discordRoleId)}`
-              : 'Discord role not linked yet'}
+              ? 'Discord role linked'
+              : 'No role ID set · Zenith will create/adopt one on sync'}
           </span>
         </div>
       </div>
@@ -223,7 +233,7 @@ function franchiseCard(
           <input type="checkbox" name="temporary" data-temp-toggle />
           Temporary
         </label>
-        <label>
+        <label data-temp-end-field hidden>
           Ends
           <input type="datetime-local" name="endsAt" data-temp-end disabled />
         </label>
@@ -262,6 +272,15 @@ export function franchiseAdminMarkup(
         <label>
           Short name
           <input name="shortName" required maxlength="20" placeholder="SUM" />
+        </label>
+        <label>
+          Discord role ID
+          <input
+            name="discordRoleId"
+            inputmode="numeric"
+            maxlength="25"
+            placeholder="Optional"
+          />
         </label>
         <button type="submit" class="action primary">Save franchise</button>
       </form>
@@ -381,6 +400,7 @@ export function wireFranchiseAdmin(
               franchiseKey,
               displayName,
               shortName: String(values.get('shortName') ?? '').trim(),
+              discordRoleId: String(values.get('discordRoleId') ?? '').trim(),
             }),
           });
           await reload();
@@ -419,6 +439,7 @@ export function wireFranchiseAdmin(
                 franchiseKey,
                 displayName,
                 shortName: String(values.get('shortName') ?? '').trim(),
+                discordRoleId: String(values.get('discordRoleId') ?? '').trim(),
               }),
             });
             await reload();
@@ -475,10 +496,14 @@ export function wireFranchiseAdmin(
 
     const tempToggle = card.querySelector<HTMLInputElement>('[data-temp-toggle]');
     const tempEnd = card.querySelector<HTMLInputElement>('[data-temp-end]');
+    const tempEndField = card.querySelector<HTMLElement>('[data-temp-end-field]');
     tempToggle?.addEventListener('change', () => {
       if (tempEnd) {
         tempEnd.disabled = !tempToggle.checked;
         if (!tempToggle.checked) tempEnd.value = '';
+      }
+      if (tempEndField) {
+        tempEndField.hidden = !tempToggle.checked;
       }
     });
 
