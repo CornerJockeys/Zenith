@@ -69,7 +69,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/interactions") {
-      return handleDiscordInteraction(request, env);
+      return handleDiscordInteraction(request, env, ACTIVE_LEAGUE_ID);
     }
 
     if (url.pathname.startsWith("/api/activity/")) {
