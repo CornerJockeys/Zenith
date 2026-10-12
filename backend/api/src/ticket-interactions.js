@@ -132,39 +132,117 @@ function tagForId(config, tagId) {
   ) ?? null;
 }
 
-async function staffMemberIds(env, config, tag) {
-  const members = await discordJson(
-    env,
-    `/guilds/${config.staffGuildId}/members?limit=1000`,
-  );
+function ticketDepartmentKey(tag) {
+  return String(
+    tag?.departmentKey ?? tag?.id ?? "",
+  ).trim().toLowerCase();
+}
 
-  if (!Array.isArray(members)) return [];
-  const roleIds = new Set((tag.staffRoleIds ?? []).map(String));
+async function staffMemberIds(
+  db,
+  leagueId,
+  tag,
+) {
+  const departmentKey = ticketDepartmentKey(tag);
+  const now = Math.floor(Date.now() / 1000);
+
+  const result = await db
+    .prepare(
+      `SELECT DISTINCT p.discord_user_id
+       FROM staff_assignments sa
+       INNER JOIN player_records p
+         ON p.league_id = sa.league_id
+        AND p.tmid_number = sa.tmid_number
+       WHERE sa.league_id = ?
+         AND LOWER(sa.department) = ?
+         AND sa.status = 'active'
+         AND sa.starts_at <= ?
+         AND (sa.ends_at IS NULL OR sa.ends_at > ?)`,
+    )
+    .bind(
+      leagueId,
+      departmentKey,
+      now,
+      now,
+    )
+    .all();
+
+  const staffIds = (result?.results ?? [])
+    .map((row) => String(row.discord_user_id ?? ""))
+    .filter(Boolean);
+
+  if (staffIds.length > 0) {
+    return [...new Set(staffIds)];
+  }
+
+  const admins = await db
+    .prepare(
+      `SELECT DISTINCT p.discord_user_id
+       FROM league_admins la
+       INNER JOIN player_records p
+         ON p.league_id = la.league_id
+        AND p.tmid_number = la.tmid_number
+       WHERE la.league_id = ?
+         AND la.status = 'active'`,
+    )
+    .bind(leagueId)
+    .all();
 
   return [
     ...new Set(
-      members
-        .filter((member) => !member?.user?.bot)
-        .filter((member) =>
-          Array.isArray(member?.roles) &&
-          member.roles.some((roleId) => roleIds.has(String(roleId))),
-        )
-        .map((member) => String(member?.user?.id ?? ""))
+      (admins?.results ?? [])
+        .map((row) => String(row.discord_user_id ?? ""))
         .filter(Boolean),
     ),
   ];
 }
 
-async function isAssignedStaff(env, config, tag, discordUserId) {
-  const response = await discordFetch(
-    env,
-    `/guilds/${config.staffGuildId}/members/${discordUserId}`,
-  );
-  if (!response.ok) return false;
+async function isAssignedStaff(
+  db,
+  leagueId,
+  tag,
+  discordUserId,
+) {
+  const departmentKey = ticketDepartmentKey(tag);
+  const now = Math.floor(Date.now() / 1000);
 
-  const member = await response.json();
-  const roles = new Set(Array.isArray(member?.roles) ? member.roles.map(String) : []);
-  return (tag.staffRoleIds ?? []).some((roleId) => roles.has(String(roleId)));
+  const row = await db
+    .prepare(
+      `SELECT 1 AS allowed
+       FROM player_records p
+       WHERE p.league_id = ?
+         AND p.discord_user_id = ?
+         AND (
+           EXISTS (
+             SELECT 1
+             FROM staff_assignments sa
+             WHERE sa.league_id = p.league_id
+               AND sa.tmid_number = p.tmid_number
+               AND LOWER(sa.department) = ?
+               AND sa.status = 'active'
+               AND sa.starts_at <= ?
+               AND (sa.ends_at IS NULL OR sa.ends_at > ?)
+           )
+           OR EXISTS (
+             SELECT 1
+             FROM league_admins la
+             WHERE la.league_id = p.league_id
+               AND la.tmid_number = p.tmid_number
+               AND la.status = 'active'
+           )
+         )
+       LIMIT 1`,
+    )
+    .bind(
+      leagueId,
+      discordUserId,
+      departmentKey,
+      now,
+      now,
+    )
+    .first();
+
+  return Boolean(row?.allowed);
 }
 
 function openTagSelectResponse(interaction) {
@@ -231,7 +309,7 @@ async function createInboxItem(db, leagueId, ticket, tag) {
     .bind(
       itemId,
       leagueId,
-      String(tag.label ?? tag.id),
+      ticketDepartmentKey(tag),
       String(ticket.ticketNumber),
       `Ticket #${ticket.ticketNumber} — ${String(tag.label)}`,
       `Private ticket opened by Discord user ${ticket.openerDiscordId}.`,
@@ -303,7 +381,11 @@ export async function createTicketFromSelection(
   let threadId = null;
 
   try {
-    const staffIds = await staffMemberIds(env, config, tag);
+    const staffIds = await staffMemberIds(
+      env.OPS_CONTROL_DB,
+      leagueId,
+      tag,
+    );
     if (staffIds.length === 0) {
       throw new Error("No configured Zenith staff were found for this ticket type.");
     }
@@ -640,7 +722,12 @@ export async function closeTicketFromButton(
 
     const allowed =
       String(actor.id) === String(ticket.openerDiscordId) ||
-      await isAssignedStaff(env, config, tag, String(actor.id));
+      await isAssignedStaff(
+        env.OPS_CONTROL_DB,
+        leagueId,
+        tag,
+        String(actor.id),
+      );
 
     if (!allowed) {
       await editOriginalInteraction(
