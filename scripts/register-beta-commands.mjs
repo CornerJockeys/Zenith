@@ -77,6 +77,26 @@ const commands = [
         description: "Check your quarantine recovery status.",
       },
     ],
+  },
+  {
+    name: "team",
+    description: "View a Zenith franchise roster and leadership.",
+    type: 1,
+    options: [
+      {
+        type: 3,
+        name: "franchise",
+        description: "Franchise key or name; omit to list teams.",
+        required: false,
+        min_length: 1,
+        max_length: 100,
+      },
+    ],
+  },
+  {
+    name: "schedule",
+    description: "View the active Zenith season schedule.",
+    type: 1,
   }
 ];
 
