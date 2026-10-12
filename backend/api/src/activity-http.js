@@ -2,6 +2,14 @@ import {
   authenticateActivityRequest,
   exchangeActivityCode,
 } from "./activity-auth.js";
+import {
+  getActiveStaffAssignments,
+  hasAdminAuthority,
+} from "./staff-access.js";
+import {
+  listStaffInbox,
+  updateStaffInboxItem,
+} from "./staff-inbox.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -45,36 +53,6 @@ async function getPlayerForDiscord(db, leagueId, discordUserId) {
     )
     .bind(leagueId, discordUserId)
     .first();
-}
-
-async function getActiveStaffAssignments(db, leagueId, discordUserId) {
-  const now = Math.floor(Date.now() / 1000);
-  const result = await db
-    .prepare(
-      `SELECT assignment_id, department, position, is_2ic, scope_type, scope_key,
-              is_temporary, starts_at, ends_at
-       FROM staff_assignments
-       WHERE league_id = ?
-         AND discord_user_id = ?
-         AND status = 'active'
-         AND starts_at <= ?
-         AND (ends_at IS NULL OR ends_at > ?)
-       ORDER BY department, position, starts_at`,
-    )
-    .bind(leagueId, discordUserId, now, now)
-    .all();
-
-  return (result?.results ?? []).map((row) => ({
-    assignmentId: String(row.assignment_id),
-    department: String(row.department),
-    position: String(row.position),
-    is2ic: Number(row.is_2ic) === 1,
-    scopeType: String(row.scope_type),
-    scopeKey: row.scope_key == null ? null : String(row.scope_key),
-    temporary: Number(row.is_temporary) === 1,
-    startsAt: Number(row.starts_at),
-    endsAt: row.ends_at == null ? null : Number(row.ends_at),
-  }));
 }
 
 async function getActiveSeason(db, leagueId) {
@@ -194,10 +172,6 @@ async function getActivityContext(request, env, leagueId) {
         )
       : null;
 
-  const normalizedDepartments = new Set(
-    staffAssignments.map((assignment) => assignment.department.trim().toLowerCase()),
-  );
-
   return jsonNoStore({
     guildId: auth.principal.guildId,
     userId: auth.principal.userId,
@@ -218,9 +192,7 @@ async function getActivityContext(request, env, leagueId) {
     staff: {
       assignments: staffAssignments,
       isStaff: staffAssignments.length > 0,
-      isAdmin:
-        normalizedDepartments.has("admin") ||
-        normalizedDepartments.has("administration"),
+      isAdmin: hasAdminAuthority(staffAssignments),
     },
   });
 }
@@ -414,6 +386,44 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/staff/inbox") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return listStaffInbox(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      url,
+    );
+  }
+
+  const staffInboxAction = url.pathname.match(
+    /^\/api\/activity\/staff\/inbox\/([^/]+)\/(claim|waiting|escalate|resolve)$/,
+  );
+  if (staffInboxAction) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let itemId;
+    try {
+      itemId = decodeURIComponent(staffInboxAction[1]);
+    } catch {
+      return jsonError("invalid_staff_inbox_item_id", 400);
+    }
+
+    return updateStaffInboxItem(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      itemId,
+      staffInboxAction[2],
+    );
   }
 
   if (url.pathname === "/api/activity/registration") {
