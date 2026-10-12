@@ -196,6 +196,7 @@ export async function listMatchesForActor(
   }
 
   const acknowledgementMap = await getAcknowledgements(
+    db,
     proposalRows.map((row) => String(row.proposal_id)),
   );
 
@@ -466,7 +467,7 @@ export async function respondToScheduleProposal(
     );
 
     const rejected = await getProposal(db, leagueId, proposalId);
-    const acknowledgements = await getAcknowledgements([proposalId]);
+    const acknowledgements = await getAcknowledgements(db, [proposalId]);
     return jsonNoStore({
       status: "ok",
       committed: false,
@@ -477,7 +478,7 @@ export async function respondToScheduleProposal(
     });
   }
 
-  const acknowledgements = await getAcknowledgements([proposalId]);
+  const acknowledgements = await getAcknowledgements(db, [proposalId]);
   const acceptedTeams = new Set(
     (acknowledgements.get(proposalId) ?? [])
       .filter((ack) => ack.response === "accepted")
