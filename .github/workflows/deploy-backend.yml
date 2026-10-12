@@ -57,6 +57,9 @@ jobs:
       - name: Check Discord role sync syntax
         run: node --check backend/api/src/discord-role-sync.js
 
+      - name: Check franchise Discord sync syntax
+        run: node --check backend/api/src/franchise-discord-sync.js
+
       - name: Check ticket interaction syntax
         run: node --check backend/api/src/ticket-interactions.js
 
