@@ -1,0 +1,240 @@
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  getMyApplication,
+  reviewApplication,
+  submitApplication,
+} from '../backend/api/src/applications.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
+const migrations = await Promise.all(
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+    .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
+);
+
+const sqlite = new DatabaseSync(':memory:');
+for (const migration of migrations) sqlite.exec(migration);
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function createD1Adapter(db) {
+  const adapter = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            async run() {
+              const result = db.prepare(sql).run(...values);
+              return { success: true, meta: { changes: Number(result.changes ?? 0) } };
+            },
+            async first() {
+              return db.prepare(sql).get(...values) ?? null;
+            },
+            async all() {
+              return { results: db.prepare(sql).all(...values) };
+            },
+          };
+        },
+      };
+    },
+    async batch(statements) {
+      const results = [];
+      for (const statement of statements) {
+        results.push(await statement.run());
+      }
+      return results;
+    },
+  };
+  return adapter;
+}
+
+const now = Math.floor(Date.now() / 1000);
+const reviewerAccountId = '11111111-1111-4111-8111-111111111111';
+const applicantAccountId = '22222222-2222-4222-8222-222222222222';
+const reviewerDiscordId = '100000000000000001';
+const applicantDiscordId = '100000000000000002';
+
+sqlite.prepare(
+  `INSERT INTO player_records (
+    league_id, tmid_number, discord_user_id, discord_name, tm_name,
+    tmio_url, tm_account_id, created_by_discord_user_id,
+    membership_status, created_at, updated_at
+  ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+).run(
+  'Zenith',
+  reviewerDiscordId,
+  'Reviewer',
+  'ReviewerTM',
+  `https://trackmania.io/#/player/${reviewerAccountId}`,
+  reviewerAccountId,
+  reviewerDiscordId,
+  now,
+  now,
+);
+
+sqlite.prepare(
+  `INSERT INTO player_tmid_sequences (league_id, next_tmid_number)
+   VALUES ('Zenith', 2)`,
+).run();
+
+const db = createD1Adapter(sqlite);
+const env = {
+  OPS_CONTROL_DB: db,
+  TMIO_USER_AGENT: 'Zenith-Test',
+};
+
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const value = String(url);
+  if (value.includes(applicantAccountId)) {
+    return new Response(
+      JSON.stringify({
+        accountid: applicantAccountId,
+        displayname: 'ApplicantTM',
+      }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+  }
+
+  throw new Error(`unexpected fetch: ${value}`);
+};
+
+try {
+  const applicationRequest = new Request(
+    'https://zenith.test/api/activity/application',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        age: 18,
+        tmioLink: `https://trackmania.io/#/player/${applicantAccountId}`,
+        answers: {
+          question_1: 'Answer one',
+          question_2: 'Answer two',
+          question_3: 'Answer three',
+        },
+      }),
+    },
+  );
+
+  const submitted = await submitApplication(
+    applicationRequest,
+    db,
+    'Zenith',
+    applicantDiscordId,
+    'Applicant Discord',
+    env,
+  );
+  assert(submitted.ok, 'application submission failed');
+  const submittedBody = await submitted.json();
+  assert(
+    submittedBody.application?.status === 'submitted',
+    'eligible application did not enter submitted state',
+  );
+
+  const applicationId = submittedBody.application?.applicationId;
+  assert(applicationId, 'application id missing after submission');
+
+  const inbox = sqlite.prepare(
+    `SELECT owner_department, status
+     FROM staff_inbox_items
+     WHERE item_id = ?`,
+  ).get(`application:${applicationId}`);
+  assert(
+    inbox?.owner_department === 'administration',
+    'application was not routed to stable Administration department key',
+  );
+  assert(inbox?.status === 'open', 'application Staff Inbox item was not opened');
+
+  const reviewRequest = new Request(
+    'https://zenith.test/api/activity/staff/applications/review',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'accept',
+        note: 'Welcome to Zenith.',
+      }),
+    },
+  );
+
+  const accepted = await reviewApplication(
+    reviewRequest,
+    env,
+    db,
+    'Zenith',
+    reviewerDiscordId,
+    1,
+    applicationId,
+  );
+  assert(accepted.ok, 'application acceptance failed');
+  const acceptedBody = await accepted.json();
+  assert(
+    acceptedBody.application?.status === 'accepted',
+    'application was not marked accepted',
+  );
+  assert(
+    acceptedBody.application?.acceptedTmid === 'TM2',
+    'acceptance did not create the expected permanent TMID',
+  );
+
+  const player = sqlite.prepare(
+    `SELECT tmid_number, discord_user_id, tm_account_id, tm_name,
+            membership_status
+     FROM player_records
+     WHERE league_id = 'Zenith' AND tmid_number = 2`,
+  ).get();
+
+  assert(player?.tmid_number === 2, 'TM2 player record missing');
+  assert(
+    player?.discord_user_id === applicantDiscordId,
+    'accepted TMID lost Discord identity link',
+  );
+  assert(
+    player?.tm_account_id === applicantAccountId,
+    'accepted TMID lost Trackmania account identity link',
+  );
+  assert(player?.tm_name === 'ApplicantTM', 'accepted TMID lost Trackmania name');
+  assert(
+    player?.membership_status === 'active',
+    'application acceptance did not activate League Membership',
+  );
+
+  const latest = await getMyApplication(
+    db,
+    'Zenith',
+    applicantDiscordId,
+  );
+  const latestBody = await latest.json();
+  assert(
+    latestBody.application?.acceptedTmid === 'TM2',
+    'applicant status did not expose accepted TMID',
+  );
+
+  const resolvedInbox = sqlite.prepare(
+    `SELECT status, resolved_by_tmid_number
+     FROM staff_inbox_items
+     WHERE item_id = ?`,
+  ).get(`application:${applicationId}`);
+  assert(resolvedInbox?.status === 'resolved', 'application inbox item was not resolved');
+  assert(
+    resolvedInbox?.resolved_by_tmid_number === 1,
+    'application review was not attributed to reviewer TMID',
+  );
+
+  console.log('Application workflow contract checks passed.');
+  console.log('- configurable questionnaire submission: verified');
+  console.log('- TMIO identity verification: verified');
+  console.log('- accepted application creates permanent TMID: verified');
+  console.log('- League Membership activation: verified');
+} finally {
+  globalThis.fetch = originalFetch;
+}
