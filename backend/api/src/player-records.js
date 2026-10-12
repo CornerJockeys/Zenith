@@ -123,6 +123,17 @@ export async function resolveTmioProfile(tmioLink, fetchImpl = fetch, env = {}) 
   };
 }
 
+function safePlayer(row) {
+  if (!row) return null;
+  const tmidNumber = Number(row.tmid_number);
+  return {
+    tmid: `TM${tmidNumber}`,
+    tmidNumber,
+    tmName: String(row.tm_name),
+    membershipStatus: String(row.membership_status ?? "inactive"),
+  };
+}
+
 function publicPlayer(row) {
   if (!row) return null;
   const tmidNumber = Number(row.tmid_number);
@@ -139,6 +150,27 @@ function publicPlayer(row) {
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
+}
+
+function hasServiceReadAccess(request, env) {
+  const expected = String(env?.ZENITH_BOT_SERVICE_TOKEN ?? "").trim();
+  if (!expected) return false;
+
+  const authorization = String(
+    request.headers.get("Authorization") ?? "",
+  );
+  if (!authorization.startsWith("Bearer ")) return false;
+
+  const supplied = authorization.slice("Bearer ".length).trim();
+  if (supplied.length !== expected.length) return false;
+
+  let difference = 0;
+  for (let index = 0; index < supplied.length; index += 1) {
+    difference |=
+      supplied.charCodeAt(index) ^
+      expected.charCodeAt(index);
+  }
+  return difference === 0;
 }
 
 function parseTmid(value) {
@@ -552,7 +584,7 @@ async function searchPlayers(db, leagueId, query, limit) {
     .bind(leagueId, like, like, like.toUpperCase(), safeLimit)
     .all();
 
-  return (result?.results ?? []).map(publicPlayer);
+  return (result?.results ?? []).map(safePlayer);
 }
 
 export function getPlayerRecordStoreState(env) {
@@ -625,6 +657,15 @@ export async function handlePlayerRecordRequest(
   if (parts.length !== 4) return null;
 
   const lookupType = parts[2];
+  const serviceRead = hasServiceReadAccess(request, env);
+
+  if (
+    (lookupType === "discord" || lookupType === "account") &&
+    !serviceRead
+  ) {
+    return jsonError("service_access_required", 403);
+  }
+
   let lookupValue;
   try {
     lookupValue = decodeURIComponent(parts[3]);
@@ -650,5 +691,7 @@ export async function handlePlayerRecordRequest(
   }
 
   if (!row) return null;
-  return jsonNoStore(publicPlayer(row));
+  return jsonNoStore(
+    serviceRead ? publicPlayer(row) : safePlayer(row),
+  );
 }
