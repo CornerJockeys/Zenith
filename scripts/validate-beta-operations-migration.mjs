@@ -23,6 +23,7 @@ const requiredTables = [
   'applications',
   'season_registrations',
   'staff_assignments',
+  'league_admins',
   'staff_inbox_items',
   'matches',
   'match_schedule_proposals',
