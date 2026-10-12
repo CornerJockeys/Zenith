@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { OpsControlStore } from '../backend/api/src/ops-control-store.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const migration = await readFile(
-  path.join(repoRoot, 'backend', 'api', 'migrations', '0001_ops_control.sql'),
-  'utf8',
+const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
+const migrations = await Promise.all(
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+    .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 const sqlite = new DatabaseSync(':memory:');
-sqlite.exec(migration);
+for (const migration of migrations) sqlite.exec(migration);
 
 function d1Result(changes = 0) {
   return { success: true, meta: { changes } };
@@ -46,6 +47,8 @@ const session = {
   leagueId: 'TEST',
   actor: {
     discordUserId: '123456789012345678',
+    tmid: 'TM17',
+    tmidNumber: 17,
     tmAccountId: 'tm-account-test',
   },
   source: 'prod-plugin',
@@ -60,6 +63,8 @@ let stored = await store.getSession(session.sessionId);
 assert(stored?.sessionId === session.sessionId, 'session was not stored');
 assert(stored.leagueId === 'TEST', 'stored session has wrong league');
 assert(stored.actor.discordUserId === session.actor.discordUserId, 'stored Discord actor changed');
+assert(stored.actor.tmidNumber === 17, 'stored TMID number changed');
+assert(stored.actor.tmid === 'TM17', 'stored TMID changed');
 assert(stored.actor.tmAccountId === session.actor.tmAccountId, 'stored TM account changed');
 assert(
   JSON.stringify(stored.scopes) === JSON.stringify(session.scopes),
@@ -88,10 +93,11 @@ await store.appendAuditEvent({
   request: { operation: 'session.issue' },
 });
 const audit = sqlite
-  .prepare('SELECT event_type, session_id, request_json FROM ops_audit_events WHERE event_id = ?')
+  .prepare('SELECT event_type, session_id, actor_tmid_number, request_json FROM ops_audit_events WHERE event_id = ?')
   .get('audit-store-test');
 assert(audit?.event_type === 'session.issued', 'audit event was not stored');
 assert(audit.session_id === session.sessionId, 'audit session linkage changed');
+assert(audit.actor_tmid_number === 17, 'audit TMID actor changed');
 assert(JSON.parse(audit.request_json).operation === 'session.issue', 'audit request JSON changed');
 
 const firstClaim = await store.claimIdempotency({
