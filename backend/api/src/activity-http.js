@@ -61,6 +61,9 @@ import {
   upsertFranchise,
 } from "./franchise-admin.js";
 import {
+  reconcileFranchiseDiscord,
+} from "./franchise-discord-sync.js";
+import {
   assignLeagueStaff,
   bootstrapLeagueAdmin,
   canBootstrapLeagueAdmin,
@@ -1163,6 +1166,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (request.method === "POST") {
       return upsertFranchise(
         request,
+        env,
         requireDb(env),
         leagueId,
         auth.tmidNumber,
@@ -1170,6 +1174,34 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
 
     return methodNotAllowed();
+  }
+
+  const franchiseDiscordSync = url.pathname.match(
+    /^\/api\/activity\/admin\/franchises\/([^/]+)\/discord-sync$/,
+  );
+  if (franchiseDiscordSync) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let franchiseKey;
+    try {
+      franchiseKey = decodeURIComponent(franchiseDiscordSync[1]);
+    } catch {
+      return jsonError("invalid_franchise_key", 400);
+    }
+
+    const result = await reconcileFranchiseDiscord(
+      env,
+      requireDb(env),
+      leagueId,
+      franchiseKey,
+    );
+
+    return jsonNoStore({
+      status: "ok",
+      ...result,
+    });
   }
 
   const franchiseRoster = url.pathname.match(
@@ -1189,6 +1221,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return assignRosterMember(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
@@ -1212,6 +1245,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
 
     return endRosterMembership(
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
