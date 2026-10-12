@@ -1,3 +1,4 @@
+import { getPlayerIdentityByDiscord } from "./player-identity.js";
 import { TICKETING_CONFIG } from "./discord-platform.js";
 import { handleTicketRecordRequest } from "./ticket-records.js";
 
@@ -242,12 +243,13 @@ async function createInboxItem(db, leagueId, ticket, tag) {
 
 async function resolveInboxItem(db, leagueId, ticketNumber, actorDiscordId) {
   const now = Math.floor(Date.now() / 1000);
+  const identity = await getPlayerIdentityByDiscord(db, leagueId, actorDiscordId);
   await db
     .prepare(
       `UPDATE staff_inbox_items
        SET status = 'resolved',
            resolution_note = 'Discord ticket closed',
-           resolved_by_discord_user_id = ?,
+           resolved_by_tmid_number = ?,
            resolved_at = ?,
            updated_at = ?
        WHERE league_id = ?
@@ -255,7 +257,7 @@ async function resolveInboxItem(db, leagueId, ticketNumber, actorDiscordId) {
          AND status <> 'resolved'`,
     )
     .bind(
-      actorDiscordId,
+      identity?.tmidNumber ?? null,
       now,
       now,
       leagueId,
