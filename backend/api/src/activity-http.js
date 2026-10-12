@@ -28,6 +28,12 @@ import {
   respondToScheduleProposal,
 } from "./match-scheduling.js";
 import {
+  readMatchDayState,
+  recordMatchConfirmation,
+  initiateNcp,
+  respondToNcp,
+} from "./match-day.js";
+import {
   deleteLeagueLabel,
   getAdminLeagueConfig,
   getLeagueSetting,
@@ -1111,6 +1117,50 @@ export async function handleActivityApi(request, url, env, leagueId) {
       requireDb(env),
       leagueId,
     );
+  }
+
+  const matchDay = url.pathname.match(
+    /^\\/api\\/activity\\/matches\\/([^/]+)\\/match-day$/,
+  );
+  if (matchDay) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    const matchId = decodeURIComponent(matchDay[1]);
+    if (request.method !== "GET") return methodNotAllowed();
+    return readMatchDayState(requireDb(env), leagueId, matchId);
+  }
+
+  const checkin = url.pathname.match(
+    /^\\/api\\/activity\\/matches\\/([^/]+)\\/checkin$/,
+  );
+  if (checkin) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return recordMatchConfirmation(request, requireDb(env), leagueId,
+      auth.principal.userId, decodeURIComponent(checkin[1]));
+  }
+
+  const matchNcp = url.pathname.match(
+    /^\\/api\\/activity\\/matches\\/([^/]+)\\/ncp$/,
+  );
+  if (matchNcp) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return initiateNcp(request, requireDb(env), leagueId,
+      auth.principal.userId, decodeURIComponent(matchNcp[1]));
+  }
+
+  const matchNcpResponse = url.pathname.match(
+    /^\\/api\\/activity\\/matches\\/([^/]+)\\/ncp\\/respond$/,
+  );
+  if (matchNcpResponse) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return respondToNcp(request, requireDb(env), leagueId,
+      auth.principal.userId, decodeURIComponent(matchNcpResponse[1]));
   }
 
   if (url.pathname === "/api/activity/matches") {
