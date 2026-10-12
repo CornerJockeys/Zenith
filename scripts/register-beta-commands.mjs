@@ -50,7 +50,7 @@ const commands = [
         ],
       },
     ],
-  },,
+  },
   {
     name: "quarantine",
     description: "Zenith quarantine recovery tools.",
@@ -99,6 +99,18 @@ const commands = [
     type: 1,
   }
 ];
+
+if (
+  commands.some(
+    (command) =>
+      !command ||
+      typeof command !== "object" ||
+      !String(command.name ?? "").trim(),
+  )
+) {
+  console.error("Discord command payload contains an empty item.");
+  process.exit(1);
+}
 
 for (const guildId of guildIds) {
   const endpoint =
