@@ -22,6 +22,7 @@ const requiredTables = [
   'seasons',
   'league_maps',
   'season_maps',
+  'league_settings',
   'league_labels',
   'application_questions',
   'applications',
