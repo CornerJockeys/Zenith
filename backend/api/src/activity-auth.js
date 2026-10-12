@@ -1,3 +1,5 @@
+import { DISCORD_GUILD_IDS } from "./discord-platform.js";
+
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const PRINCIPAL_CACHE_TTL_MS = 60_000;
 const PRINCIPAL_CACHE_STALE_MS = 10 * 60_000;
@@ -114,41 +116,49 @@ export async function authenticateActivityRequest(request, env) {
   const fresh = cachedPrincipal(cacheKey);
   if (fresh) return { ok: true, principal: fresh };
 
+  if (!DISCORD_GUILD_IDS.includes(guildId)) {
+    return {
+      ok: false,
+      response: jsonError("activity_guild_not_allowed", 403),
+    };
+  }
+
   const headers = { Authorization: `Bearer ${accessToken}` };
 
   let userResponse;
-  let memberResponse;
   try {
-    [userResponse, memberResponse] = await Promise.all([
-      fetch(`${DISCORD_API_BASE}/users/@me`, { headers }),
-      fetch(`${DISCORD_API_BASE}/users/@me/guilds/${guildId}/member`, { headers }),
-    ]);
+    userResponse = await fetch(
+      `${DISCORD_API_BASE}/users/@me`,
+      { headers },
+    );
   } catch (error) {
     const stale = cachedPrincipal(cacheKey, true);
     if (stale) {
-      console.warn("Discord Activity verification temporarily unavailable; using cached principal", error);
+      console.warn(
+        "Discord Activity verification temporarily unavailable; using cached principal",
+        error,
+      );
       return { ok: true, principal: stale };
     }
     throw error;
   }
 
-  if (!userResponse.ok || !memberResponse.ok) {
+  if (!userResponse.ok) {
     const stale = cachedPrincipal(cacheKey, true);
     const retryable =
       userResponse.status === 429 ||
-      userResponse.status >= 500 ||
-      memberResponse.status === 429 ||
-      memberResponse.status >= 500;
+      userResponse.status >= 500;
 
     if (stale && retryable) {
-      console.warn("Discord Activity verification temporarily unavailable; using cached principal");
+      console.warn(
+        "Discord Activity verification temporarily unavailable; using cached principal",
+      );
       return { ok: true, principal: stale };
     }
 
     console.error(
       "Discord Activity verification failed",
       userResponse.status,
-      memberResponse.status,
     );
     return {
       ok: false,
@@ -157,7 +167,6 @@ export async function authenticateActivityRequest(request, env) {
   }
 
   const user = await userResponse.json();
-  const member = await memberResponse.json();
 
   if (!user?.id) {
     return {
@@ -174,9 +183,7 @@ export async function authenticateActivityRequest(request, env) {
       String(user.global_name ?? "").trim() ||
       String(user.username ?? "").trim() ||
       "Zenith Member",
-    roleIds: Array.isArray(member?.roles)
-      ? member.roles.filter((roleId) => typeof roleId === "string")
-      : [],
+    roleIds: [],
   };
 
   savePrincipal(cacheKey, principal);
