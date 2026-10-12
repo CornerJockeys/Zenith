@@ -736,6 +736,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return assignLeagueStaff(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
@@ -759,6 +760,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
 
     return endLeagueStaffAssignment(
+      env,
       requireDb(env),
       leagueId,
       assignmentId,
@@ -772,6 +774,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return grantLeagueAdmin(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
@@ -787,6 +790,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (request.method !== "DELETE") return methodNotAllowed();
 
     return revokeLeagueAdmin(
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
@@ -1011,6 +1015,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return assignFranchiseStaff(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
@@ -1034,6 +1039,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
 
     return endFranchiseStaffAssignment(
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
