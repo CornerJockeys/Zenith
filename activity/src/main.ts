@@ -1,6 +1,43 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import './style.css';
 
+type StaffAssignment = {
+  assignmentId: string;
+  department: string;
+  position: string;
+  is2ic: boolean;
+  scopeType: string;
+  scopeKey: string | null;
+  temporary: boolean;
+  startsAt: number;
+  endsAt: number | null;
+};
+
+type ActivityContext = {
+  guildId: string;
+  userId: string;
+  displayName: string;
+  player: {
+    tmid: string | null;
+    tmName: string;
+    displayName: string;
+  } | null;
+  activeSeason: {
+    seasonId: string;
+    name: string;
+    status: string;
+    startsAt: number | null;
+    endsAt: number | null;
+    registrationOpensAt: number | null;
+    registrationClosesAt: number | null;
+  } | null;
+  staff: {
+    assignments: StaffAssignment[];
+    isStaff: boolean;
+    isAdmin: boolean;
+  };
+};
+
 type BetaView = {
   id: string;
   label: string;
@@ -8,7 +45,7 @@ type BetaView = {
   adminOnly?: boolean;
 };
 
-const views: BetaView[] = [
+const allViews: BetaView[] = [
   { id: 'me', label: 'My Zenith' },
   { id: 'apply', label: 'Apply' },
   { id: 'registration', label: 'Season Registration' },
@@ -21,51 +58,100 @@ const app = document.querySelector<HTMLElement>('#app');
 if (!app) throw new Error('Missing #app root');
 
 const clientId = String(import.meta.env.VITE_DISCORD_CLIENT_ID ?? '').trim();
-const discord = clientId ? new DiscordSDK(clientId) : null;
+let discord: DiscordSDK | null = null;
+let accessToken = '';
+let guildId = '';
+let context: ActivityContext | null = null;
 
-app.innerHTML = `
-  <section class="shell">
-    <header class="hero">
-      <div>
-        <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
-        <h1>Beta Operations</h1>
-      </div>
-      <span id="connection-state" class="status">Preparing Discord session…</span>
-    </header>
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>'"]/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;',
+  })[character] ?? character);
+}
 
-    <nav class="tabs" aria-label="Zenith beta sections">
-      ${views.map((view, index) => `
-        <button
-          type="button"
-          class="tab${index === 0 ? ' active' : ''}"
-          data-view="${view.id}"
-          aria-pressed="${index === 0 ? 'true' : 'false'}"
-        >${view.label}</button>
-      `).join('')}
-    </nav>
+async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+  if (guildId) headers.set('X-Zenith-Guild-Id', guildId);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
 
-    <section id="view-panel" class="panel" aria-live="polite">
-      <h2>My Zenith</h2>
-      <p>The beta Activity shell is ready. Feature modules will mount here as they are implemented.</p>
-    </section>
-  </section>
-`;
+  const response = await fetch(path, { ...init, headers });
+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
 
-const panel = document.querySelector<HTMLElement>('#view-panel');
-const connectionState = document.querySelector<HTMLElement>('#connection-state');
+  if (!response.ok) {
+    const code = typeof payload.error === 'string' ? payload.error : `http_${response.status}`;
+    throw new Error(code);
+  }
 
-function renderView(viewId: string) {
+  return payload as T;
+}
+
+function availableViews(): BetaView[] {
+  return allViews.filter((view) => {
+    if (view.adminOnly && !context?.staff.isAdmin) return false;
+    if (view.staffOnly && !context?.staff.isStaff) return false;
+    return true;
+  });
+}
+
+function renderView(viewId: string): void {
+  const views = availableViews();
   const view = views.find((candidate) => candidate.id === viewId) ?? views[0];
-  if (!panel) return;
+  const panel = document.querySelector<HTMLElement>('#view-panel');
+  if (!panel || !view) return;
 
-  panel.innerHTML = `
-    <h2>${view.label}</h2>
-    <p data-placeholder>
-      ${view.id === 'matches'
-        ? 'Match scheduling will use direct proposed times and team acknowledgements. Availability is not part of beta.'
-        : 'This section is scaffolded for the beta build.'}
-    </p>
-  `;
+  let body = '<p>This section is scaffolded for the beta build.</p>';
+
+  if (view.id === 'me') {
+    const player = context?.player;
+    const season = context?.activeSeason;
+    const assignments = context?.staff.assignments ?? [];
+
+    body = `
+      <dl class="summary-grid">
+        <div>
+          <dt>Discord</dt>
+          <dd>${escapeHtml(context?.displayName ?? 'Unknown')}</dd>
+        </div>
+        <div>
+          <dt>Zenith ID</dt>
+          <dd>${escapeHtml(player?.tmid ?? 'Not registered')}</dd>
+        </div>
+        <div>
+          <dt>Trackmania</dt>
+          <dd>${escapeHtml(player?.tmName || 'Not linked')}</dd>
+        </div>
+        <div>
+          <dt>Season</dt>
+          <dd>${escapeHtml(season?.name ?? 'No active season')}</dd>
+        </div>
+      </dl>
+      ${assignments.length > 0 ? `
+        <div class="subsection">
+          <h3>Staff assignments</h3>
+          <ul>
+            ${assignments.map((assignment) => `
+              <li>
+                ${escapeHtml(assignment.department)} · ${escapeHtml(assignment.position)}
+                ${assignment.is2ic ? ' · 2IC' : ''}
+                ${assignment.temporary ? ' · Temp' : ''}
+              </li>
+            `).join('')}
+          </ul>
+        </div>
+      ` : ''}
+    `;
+  } else if (view.id === 'matches') {
+    body = '<p>Match scheduling will use direct proposed times and team acknowledgements. Availability is not part of beta.</p>';
+  }
+
+  panel.innerHTML = `<h2>${escapeHtml(view.label)}</h2>${body}`;
 
   document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
     const active = button.dataset.view === view.id;
@@ -74,23 +160,112 @@ function renderView(viewId: string) {
   });
 }
 
-document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
-  button.addEventListener('click', () => renderView(button.dataset.view ?? 'me'));
-});
+function renderShell(): void {
+  const views = availableViews();
 
-async function bootstrapDiscord() {
-  if (!discord) {
-    if (connectionState) connectionState.textContent = 'Discord client ID not configured';
-    return;
+  app.innerHTML = `
+    <section class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
+          <h1>Beta Operations</h1>
+        </div>
+        <div class="identity">
+          <strong>${escapeHtml(context?.displayName ?? 'Zenith Member')}</strong>
+          <span>${escapeHtml(context?.player?.tmid ?? 'Unregistered')}</span>
+        </div>
+      </header>
+
+      <nav class="tabs" aria-label="Zenith beta sections">
+        ${views.map((view, index) => `
+          <button
+            type="button"
+            class="tab${index === 0 ? ' active' : ''}"
+            data-view="${view.id}"
+            aria-pressed="${index === 0 ? 'true' : 'false'}"
+          >${escapeHtml(view.label)}</button>
+        `).join('')}
+      </nav>
+
+      <section id="view-panel" class="panel" aria-live="polite"></section>
+    </section>
+  `;
+
+  document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
+    button.addEventListener('click', () => renderView(button.dataset.view ?? 'me'));
+  });
+
+  renderView(views[0]?.id ?? 'me');
+}
+
+async function setupDiscord(): Promise<void> {
+  if (!clientId) throw new Error('VITE_DISCORD_CLIENT_ID is not configured.');
+
+  discord = new DiscordSDK(clientId);
+  await discord.ready();
+
+  const authorization = await discord.commands.authorize({
+    client_id: clientId,
+    response_type: 'code',
+    state: '',
+    prompt: 'none',
+    scope: ['identify', 'applications.commands', 'guilds.members.read'],
+  });
+
+  const tokenResponse = await fetch('/api/activity/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: authorization.code }),
+  });
+
+  const tokenBody = await tokenResponse.json() as {
+    access_token?: string;
+    error?: string;
+  };
+
+  if (!tokenResponse.ok || !tokenBody.access_token) {
+    throw new Error(tokenBody.error ?? 'Discord authorization failed.');
   }
 
+  accessToken = tokenBody.access_token;
+
+  const authenticated = await discord.commands.authenticate({
+    access_token: accessToken,
+  });
+  if (!authenticated) throw new Error('Discord authentication failed.');
+
+  guildId = discord.guildId ?? '';
+  if (!guildId) throw new Error('Open Zenith from inside the league Discord server.');
+
+  context = await api<ActivityContext>('/api/activity/context');
+}
+
+async function start(): Promise<void> {
+  app.innerHTML = `
+    <section class="shell">
+      <div class="panel startup">
+        <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
+        <h1>Connecting…</h1>
+        <p>Verifying your Discord session.</p>
+      </div>
+    </section>
+  `;
+
   try {
-    await discord.ready();
-    if (connectionState) connectionState.textContent = 'Connected to Discord';
+    await setupDiscord();
+    renderShell();
   } catch (error) {
-    console.error('Zenith Activity bootstrap failed', error);
-    if (connectionState) connectionState.textContent = 'Discord connection failed';
+    const message = error instanceof Error ? error.message : String(error);
+    app.innerHTML = `
+      <section class="shell">
+        <div class="panel startup">
+          <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
+          <h1>Could not start Zenith</h1>
+          <p>${escapeHtml(message)}</p>
+        </div>
+      </section>
+    `;
   }
 }
 
-void bootstrapDiscord();
+void start();
