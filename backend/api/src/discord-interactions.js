@@ -174,6 +174,8 @@ async function handlePlayerCommand(interaction, env, leagueId) {
       env,
       leagueId,
       String(actor.id),
+      fetch,
+      { activateMembership: false },
     );
     const body = await response.json().catch(() => ({}));
 
@@ -186,7 +188,9 @@ async function handlePlayerCommand(interaction, env, leagueId) {
     const player = body?.player;
     return interactionMessage(
       [
-        body?.created ? "Zenith player identity created." : "Your Zenith identity was already registered; your Trackmania name was refreshed.",
+        body?.created
+          ? "Zenith player identity linked. League membership still requires an accepted application."
+          : "Your Zenith identity was already linked; your Trackmania name was refreshed.",
         "",
         `**${String(player?.tmid ?? "")}**`,
         `Trackmania: **${String(player?.tmName ?? "")}**`,
