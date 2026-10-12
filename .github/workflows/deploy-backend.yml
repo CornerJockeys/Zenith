@@ -13,6 +13,7 @@ on:
       - "scripts/test-player-records.mjs"
       - "scripts/validate-ops-control-migration.mjs"
       - "scripts/validate-player-registry-migration.mjs"
+      - "scripts/validate-beta-operations-migration.mjs"
       - ".github/workflows/deploy-backend.yml"
 
   workflow_dispatch:
@@ -59,6 +60,9 @@ jobs:
 
       - name: Validate player registry migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-player-registry-migration.mjs
+
+      - name: Validate beta operations migration
+        run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
 
       - name: Test OPS control store contract
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
