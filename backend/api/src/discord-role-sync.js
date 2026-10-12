@@ -36,7 +36,6 @@ async function recordRoleSyncFailure(
   db,
   leagueId,
   {
-  try {
     entityType,
     entityId,
     tmidNumber,
@@ -54,34 +53,34 @@ async function recordRoleSyncFailure(
     operation,
   ].join(":");
 
-  await db
-    .prepare(
-      `INSERT INTO staff_inbox_items (
-        item_id, league_id, category, owner_department, minimum_position,
-        urgency, status, entity_type, entity_id, title, summary,
-        created_at, updated_at
-      ) VALUES (?, ?, 'system', 'dev', 'member',
-                'high', 'open', ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(item_id) DO UPDATE SET
-        status = 'open',
-        summary = excluded.summary,
-        resolution_note = NULL,
-        resolved_by_tmid_number = NULL,
-        resolved_at = NULL,
-        updated_at = excluded.updated_at`,
-    )
-    .bind(
-      itemId,
-      leagueId,
-      entityType,
-      entityId,
-      `Discord role sync failed — TM${tmidNumber}`,
-      `${operation} role ${roleId} failed: ${String(message).slice(0, 500)}`,
-      now,
-      now,
-    )
-    .run();
-
+  try {
+    await db
+      .prepare(
+        `INSERT INTO staff_inbox_items (
+          item_id, league_id, category, owner_department, minimum_position,
+          urgency, status, entity_type, entity_id, title, summary,
+          created_at, updated_at
+        ) VALUES (?, ?, 'system', 'dev', 'member',
+                  'high', 'open', ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(item_id) DO UPDATE SET
+          status = 'open',
+          summary = excluded.summary,
+          resolution_note = NULL,
+          resolved_by_tmid_number = NULL,
+          resolved_at = NULL,
+          updated_at = excluded.updated_at`,
+      )
+      .bind(
+        itemId,
+        leagueId,
+        entityType,
+        entityId,
+        `Discord role sync failed — TM${tmidNumber}`,
+        `${operation} role ${roleId} failed: ${String(message).slice(0, 500)}`,
+        now,
+        now,
+      )
+      .run();
   } catch (error) {
     console.error("Could not record Discord role sync failure", {
       leagueId,
