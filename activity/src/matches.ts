@@ -5,7 +5,7 @@ export type ActivityApi = <T>(
 
 type Acknowledgement = {
   teamKey: string;
-  discordUserId: string;
+  tmidNumber: number;
   response: 'accepted' | 'rejected';
   respondedAt: number;
 };
@@ -14,7 +14,7 @@ type ScheduleProposal = {
   proposalId: string;
   matchId: string;
   proposedStartAt: number;
-  proposedByDiscordUserId: string;
+  proposedByTmidNumber: number;
   proposerTeamKey: string;
   status: string;
   createdAt: number;
@@ -33,7 +33,7 @@ type MatchRecord = {
   awayTeamKey: string;
   status: string;
   scheduledStartAt: number | null;
-  scheduledByDiscordUserId: string | null;
+  scheduledByTmidNumber: number | null;
   proposals: ScheduleProposal[];
   access: {
     canPropose: boolean;
