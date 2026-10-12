@@ -32,6 +32,12 @@ import {
   upsertApplicationQuestion,
   upsertLeagueLabel,
 } from "./league-config.js";
+import {
+  getMyApplication,
+  saveApplicationDraft,
+  submitApplication,
+  withdrawApplication,
+} from "./applications.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -436,6 +442,40 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/application") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+
+    const db = requireDb(env);
+    if (request.method === "GET") {
+      return getMyApplication(db, leagueId, auth.principal.userId);
+    }
+    if (request.method === "PUT") {
+      return saveApplicationDraft(
+        request,
+        db,
+        leagueId,
+        auth.principal.userId,
+      );
+    }
+    if (request.method === "POST") {
+      return submitApplication(
+        request,
+        db,
+        leagueId,
+        auth.principal.userId,
+      );
+    }
+    if (request.method === "DELETE") {
+      return withdrawApplication(
+        db,
+        leagueId,
+        auth.principal.userId,
+      );
+    }
+    return methodNotAllowed();
   }
 
   if (url.pathname === "/api/activity/config") {
