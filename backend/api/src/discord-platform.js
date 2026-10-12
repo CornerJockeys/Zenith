@@ -13,8 +13,22 @@ export const PLAYER_REGISTRATION_CONFIG =
   platform?.discord?.playerRegistration ?? null;
 
 export const FRANCHISE_SYNC_GUILD_ID = String(
-  platform?.discord?.franchiseSyncGuildId ??
+  platform?.discord?.leagueGuildId ??
+    platform?.discord?.franchiseSyncGuildId ??
     platform?.discord?.playerRegistration?.logGuildId ??
-    DISCORD_GUILD_IDS[0] ??
+    "",
+).trim();
+
+export const LEAGUE_GUILD_ID = String(
+  platform?.discord?.leagueGuildId ??
+    platform?.discord?.franchiseSyncGuildId ??
+    platform?.discord?.playerRegistration?.logGuildId ??
+    "",
+).trim();
+
+export const STAFF_GUILD_ID = String(
+  platform?.discord?.staffGuildId ??
+    platform?.discord?.ticketing?.staffGuildId ??
+    platform?.discord?.playerRegistration?.managerGuildId ??
     "",
 ).trim();
