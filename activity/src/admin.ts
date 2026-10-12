@@ -57,6 +57,7 @@ type RuntimeSettingDefinition = {
   label: string;
   type: string;
   defaultValue: unknown;
+  serverScope?: 'league' | 'staff';
 };
 
 type LeaguePresentationConfig = {
@@ -94,15 +95,6 @@ const configurableLabelKeys = [
   ['franchise.position.captain', 'Franchise Captain title'],
   ['roster.role.player', 'Roster player title'],
 ] as const;
-
-const leagueRuntimeSettingKeys = new Set([
-  'discord.channel.scheduling',
-  'discord.role.quarantine',
-  'discord.role.league_member',
-  'discord.role.franchise.gm',
-  'discord.role.franchise.agm',
-  'discord.role.franchise.captain',
-]);
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({
@@ -249,7 +241,7 @@ function mapAssignmentCard(assignment: SeasonMap): string {
 
 function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
   return Object.entries(config.settingDefinitions)
-    .filter(([key]) => leagueRuntimeSettingKeys.has(key))
+    .filter(([, definition]) => definition.serverScope === 'league')
     .map(([key, definition]) => {
     const value = config.settings[key] ?? definition.defaultValue ?? '';
     return `
