@@ -276,3 +276,19 @@ export async function notifyScheduleOverride(
     ].join("\n"),
   );
 }
+
+export async function notifyMatchCheckinDue(env, db, leagueId, { matchId, dueAt }) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+  return postSchedulingMessage(
+    env, db, leagueId, matchId,
+    [
+      "### Match check-in due",
+      matchHeading(match),
+      "15-minute match-day check-in reached: <t:" + Number(dueAt) + ":t>.",
+      "Both teams: open Zenith Activity → Matches to confirm whether this match was played.",
+      "If a team cannot field its roster, either team can request an NCP; both franchises must agree before it is processed.",
+      "If played, submit your own independent recording. No NCP is automatic.",
+    ].join("\n")
+  );
+}
