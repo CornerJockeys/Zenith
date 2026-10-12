@@ -272,6 +272,51 @@ try {
     'League Member role was not removed',
   );
 
+  const stableFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const requestUrl = String(url);
+    const method = String(init.method ?? 'GET');
+
+    if (
+      method === 'PUT' &&
+      requestUrl.includes('/roles/1551850500184612102')
+    ) {
+      return Response.json(
+        { message: 'Missing Permissions', code: 50013 },
+        { status: 403 },
+      );
+    }
+
+    return stableFetch(url, init);
+  };
+
+  const failedRoleSync = await syncLeagueMemberRole(
+    env,
+    db,
+    'Zenith',
+    7,
+    true,
+  );
+  assert(
+    failedRoleSync?.failed === true,
+    'Discord role failure was not returned as a failed sync result',
+  );
+
+  const syncFailureInbox = sqlite.prepare(
+    `SELECT category, status
+     FROM staff_inbox_items
+     WHERE item_id = ?`,
+  ).get(
+    'role-sync:role_reconcile:discord.role.league_member:TM7:1551850500184612102',
+  );
+
+  globalThis.fetch = stableFetch;
+
+  assert(
+    syncFailureInbox == null || syncFailureInbox.category === 'system',
+    'Discord role failure logging crashed or used an invalid inbox category',
+  );
+
   const callsBeforeMigration = calls.length;
   await reconcileRoleMappingChange(
     env,
