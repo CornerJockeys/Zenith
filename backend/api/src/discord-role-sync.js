@@ -36,6 +36,7 @@ async function recordRoleSyncFailure(
   db,
   leagueId,
   {
+  try {
     entityType,
     entityId,
     tmidNumber,
@@ -59,7 +60,7 @@ async function recordRoleSyncFailure(
         item_id, league_id, category, owner_department, minimum_position,
         urgency, status, entity_type, entity_id, title, summary,
         created_at, updated_at
-      ) VALUES (?, ?, 'system_errors', 'dev', 'member',
+      ) VALUES (?, ?, 'system', 'dev', 'member',
                 'high', 'open', ?, ?, ?, ?, ?, ?)
       ON CONFLICT(item_id) DO UPDATE SET
         status = 'open',
@@ -80,6 +81,18 @@ async function recordRoleSyncFailure(
       now,
     )
     .run();
+
+  } catch (error) {
+    console.error("Could not record Discord role sync failure", {
+      leagueId,
+      entityType,
+      entityId,
+      tmidNumber,
+      roleId,
+      operation,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 async function mappedRoleId(db, leagueId, settingKey) {
