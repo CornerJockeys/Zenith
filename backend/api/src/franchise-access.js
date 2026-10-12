@@ -1,0 +1,83 @@
+import {
+  getActiveStaffAssignments,
+  hasLeagueAdminAuthority,
+  meetsMinimumPosition,
+} from "./staff-access.js";
+
+function normalize(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+export async function getActiveFranchiseAssignments(
+  db,
+  leagueId,
+  discordUserId,
+  now = Math.floor(Date.now() / 1000),
+) {
+  const result = await db
+    .prepare(
+      `SELECT assignment_id, franchise_key, position, is_temporary, starts_at, ends_at
+       FROM franchise_staff_assignments
+       WHERE league_id = ?
+         AND discord_user_id = ?
+         AND status = 'active'
+         AND starts_at <= ?
+         AND (ends_at IS NULL OR ends_at > ?)
+       ORDER BY franchise_key, position`,
+    )
+    .bind(leagueId, discordUserId, now, now)
+    .all();
+
+  return (result?.results ?? []).map((row) => ({
+    assignmentId: String(row.assignment_id),
+    franchiseKey: String(row.franchise_key),
+    position: String(row.position),
+    temporary: Number(row.is_temporary) === 1,
+    startsAt: Number(row.starts_at),
+    endsAt: row.ends_at == null ? null : Number(row.ends_at),
+  }));
+}
+
+export async function getSchedulingAccess(db, leagueId, discordUserId) {
+  const [franchiseAssignments, staffAssignments, isAdmin] = await Promise.all([
+    getActiveFranchiseAssignments(db, leagueId, discordUserId),
+    getActiveStaffAssignments(db, leagueId, discordUserId),
+    hasLeagueAdminAuthority(db, leagueId, discordUserId),
+  ]);
+
+  const opsAssignments = staffAssignments.filter(
+    (assignment) => normalize(assignment.department) === "ops" ||
+      normalize(assignment.department) === "operations",
+  );
+
+  return {
+    franchiseAssignments,
+    staffAssignments,
+    isAdmin,
+    ops: opsAssignments.length > 0,
+    opsLeadPlus: opsAssignments.some((assignment) =>
+      meetsMinimumPosition(assignment.position, "lead"),
+    ),
+  };
+}
+
+export function canActForFranchise(access, franchiseKey) {
+  if (access.isAdmin) return true;
+  const target = normalize(franchiseKey);
+  return access.franchiseAssignments.some(
+    (assignment) => normalize(assignment.franchiseKey) === target,
+  );
+}
+
+export function actingFranchisesForMatch(access, match) {
+  const teams = [String(match.home_team_key), String(match.away_team_key)];
+  return teams.filter((team) => canActForFranchise(access, team));
+}
+
+export function canProposeMatchTime(access, match) {
+  return access.isAdmin || access.ops || actingFranchisesForMatch(access, match).length > 0;
+}
+
+export function canForceMatchTime(access) {
+  return access.isAdmin || access.opsLeadPlus;
+}
