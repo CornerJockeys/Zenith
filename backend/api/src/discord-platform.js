@@ -11,3 +11,10 @@ export const DISCORD_GUILD_IDS = Array.isArray(platform?.discord?.guildIds)
 export const TICKETING_CONFIG = platform?.discord?.ticketing ?? null;
 export const PLAYER_REGISTRATION_CONFIG =
   platform?.discord?.playerRegistration ?? null;
+
+export const FRANCHISE_SYNC_GUILD_ID = String(
+  platform?.discord?.franchiseSyncGuildId ??
+    platform?.discord?.playerRegistration?.logGuildId ??
+    DISCORD_GUILD_IDS[0] ??
+    "",
+).trim();
