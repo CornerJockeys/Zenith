@@ -1,4 +1,8 @@
 import { syncFranchiseAssignmentRoles } from "./discord-role-sync.js";
+import {
+  reconcileFranchiseDiscord,
+  syncFranchiseDiscordMember,
+} from "./franchise-discord-sync.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -44,6 +48,7 @@ function publicFranchise(row) {
     displayName: String(row.display_name),
     shortName: String(row.short_name ?? ""),
     status: String(row.status),
+    discordRoleId: String(row.discord_role_id ?? ""),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -177,6 +182,7 @@ export async function getFranchiseAdminConfig(db, leagueId) {
 
 export async function upsertFranchise(
   request,
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -216,9 +222,17 @@ export async function upsertFranchise(
     .run();
 
   const franchise = await getFranchise(db, leagueId, franchiseKey);
+  const discordSync = await reconcileFranchiseDiscord(
+    env,
+    db,
+    leagueId,
+    franchiseKey,
+  );
+
   return jsonNoStore({
     status: "ok",
     franchise: publicFranchise(franchise),
+    discordSync,
   });
 }
 
@@ -355,6 +369,7 @@ export async function endFranchiseStaffAssignment(
 
 export async function assignRosterMember(
   request,
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -467,16 +482,25 @@ export async function assignRosterMember(
     )
     .run();
 
+  const discordSync = await syncFranchiseDiscordMember(
+    env,
+    db,
+    leagueId,
+    tmidNumber,
+  );
+
   return jsonNoStore(
     {
       status: "ok",
       membership: publicRosterMembership(row),
+      discordSync,
     },
     201,
   );
 }
 
 export async function endRosterMembership(
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -532,9 +556,17 @@ export async function endRosterMembership(
     )
     .run();
 
+  const discordSync = await syncFranchiseDiscordMember(
+    env,
+    db,
+    leagueId,
+    Number(existing.tmid_number),
+  );
+
   return jsonNoStore({
     status: "ok",
     membershipId,
+    discordSync,
   });
 }
 
