@@ -3,6 +3,7 @@ import { mountAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
 import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
+import { mountQuarantineReview } from './quarantine-review';
 import './style.css';
 
 type StaffAssignment = {
@@ -210,6 +211,13 @@ function wireRegistrationControls(): void {
 }
 
 
+function hasSecurityAccess(): boolean {
+  if (context?.staff.isAdmin) return true;
+  return (context?.staff.assignments ?? []).some(
+    (assignment) => assignment.department.trim().toLowerCase() === 'security',
+  );
+}
+
 function formatAge(timestamp: number): string {
   const seconds = Math.max(0, Math.floor(Date.now() / 1000) - timestamp);
   if (seconds < 60) return 'just now';
@@ -236,10 +244,15 @@ function inboxItemMarkup(item: StaffInboxItem): string {
           ${item.entityType === 'application' && item.entityId
             ? `<button type="button" class="mini-action resolve" data-review-application="${escapeHtml(item.entityId)}">Review</button>`
             : ''}
+          ${item.entityType === 'quarantine_case' && item.entityId
+            ? `<button type="button" class="mini-action resolve" data-review-quarantine="${escapeHtml(item.entityId)}">Review</button>`
+            : ''}
           <button type="button" class="mini-action" data-inbox-action="claim">Claim</button>
           <button type="button" class="mini-action" data-inbox-action="waiting">Waiting</button>
           <button type="button" class="mini-action" data-inbox-action="escalate">Escalate</button>
-          <button type="button" class="mini-action resolve" data-inbox-action="resolve">Resolve</button>
+          ${!['application', 'quarantine_case'].includes(item.entityType ?? '')
+            ? '<button type="button" class="mini-action resolve" data-inbox-action="resolve">Resolve</button>'
+            : ''}
         </div>
       </div>
     </article>
@@ -284,10 +297,74 @@ async function loadStaffInbox(): Promise<void> {
 
     panel.innerHTML = `
       <h2>Staff Inbox</h2>
+      ${hasSecurityAccess() ? `
+        <section class="staff-tool">
+          <h3>Manual quarantine</h3>
+          <p>Apply the configured Quarantine role and open a TMID-backed security case.</p>
+          <form id="manual-quarantine-form" class="inline-form">
+            <label>
+              Zenith ID
+              <input name="tmid" required placeholder="TM17" />
+            </label>
+            <label>
+              Reason
+              <input name="reason" required maxlength="1000" />
+            </label>
+            <button type="submit" class="action primary">Quarantine</button>
+          </form>
+        </section>
+      ` : ''}
       <div class="queue-list">
         ${response.items.map(inboxItemMarkup).join('')}
       </div>
     `;
+
+    panel.querySelector<HTMLFormElement>('#manual-quarantine-form')?.addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        const tmid = String(values.get('tmid') ?? '').trim().toUpperCase();
+        const match = tmid.match(/^TM([1-9]\d*)$/);
+        const reason = String(values.get('reason') ?? '').trim();
+        if (!match || !reason) {
+          window.alert('Enter a valid TMID and reason.');
+          return;
+        }
+
+        if (!window.confirm(`Apply quarantine to ${tmid}?`)) return;
+
+        try {
+          await api('/api/activity/security/quarantine', {
+            method: 'POST',
+            body: JSON.stringify({
+              tmidNumber: Number(match[1]),
+              reason,
+            }),
+          });
+          await loadStaffInbox();
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-review-quarantine]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const caseId = button.dataset.reviewQuarantine;
+        if (!caseId) return;
+
+        mountQuarantineReview(
+          panel,
+          api,
+          caseId,
+          async () => {
+            await loadStaffInbox();
+          },
+        );
+      });
+    });
 
     panel.querySelectorAll<HTMLButtonElement>('[data-review-application]').forEach((button) => {
       button.addEventListener('click', () => {
