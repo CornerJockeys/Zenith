@@ -1,6 +1,7 @@
 import { syncFranchiseAssignmentRoles } from "./discord-role-sync.js";
 import {
   reconcileFranchiseDiscord,
+  removeFranchiseDiscordRoleFromMembers,
   syncFranchiseDiscordMember,
 } from "./franchise-discord-sync.js";
 
@@ -244,6 +245,29 @@ export async function upsertFranchise(
     )
     .run();
 
+  const previousDiscordRoleId = String(
+    existing?.discord_role_id ?? "",
+  ).trim();
+  const nextDiscordRoleId = String(
+    discordRoleId ?? "",
+  ).trim();
+
+  let roleMigration = null;
+  if (
+    hasDiscordRoleId &&
+    requestedDiscordRoleId &&
+    previousDiscordRoleId &&
+    previousDiscordRoleId !== nextDiscordRoleId
+  ) {
+    roleMigration = await removeFranchiseDiscordRoleFromMembers(
+      env,
+      db,
+      leagueId,
+      franchiseKey,
+      previousDiscordRoleId,
+    );
+  }
+
   const franchise = await getFranchise(db, leagueId, franchiseKey);
   const discordSync = await reconcileFranchiseDiscord(
     env,
@@ -255,6 +279,7 @@ export async function upsertFranchise(
   return jsonNoStore({
     status: "ok",
     franchise: publicFranchise(franchise),
+    roleMigration,
     discordSync,
   });
 }
