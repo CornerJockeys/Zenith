@@ -243,7 +243,7 @@ export function wireFranchiseAdmin(
     'submit',
     async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
+      const form = event.currentTarget as HTMLFormElement;
       const values = new FormData(form);
 
       try {
@@ -279,7 +279,7 @@ export function wireFranchiseAdmin(
       'submit',
       async (event) => {
         event.preventDefault();
-        const form = event.currentTarget;
+        const form = event.currentTarget as HTMLFormElement;
         const values = new FormData(form);
         const tmidNumber = parseTmid(values.get('tmid'));
         if (!tmidNumber) {
@@ -339,7 +339,7 @@ export function wireFranchiseAdmin(
     'submit',
     async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
+      const form = event.currentTarget as HTMLFormElement;
       const values = new FormData(form);
 
       const homeTeamKey = String(values.get('homeTeamKey') ?? '');
