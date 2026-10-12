@@ -32,6 +32,12 @@ function textField(value, max, required = true) {
   return normalized;
 }
 
+function preservedKey(value, max = 96) {
+  const normalized = String(value ?? "").trim();
+  if (!normalized || normalized.length > max) return "";
+  return /^[A-Za-z0-9._:-]+$/.test(normalized) ? normalized : "";
+}
+
 function publicFranchise(row) {
   return {
     franchiseKey: String(row.franchise_key),
@@ -360,7 +366,7 @@ export async function assignRosterMember(
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
-  const seasonId = safeKey(body.value?.seasonId, 64);
+  const seasonId = preservedKey(body.value?.seasonId, 64);
   const tmidNumber = Number(body.value?.tmidNumber);
   const roleKey = safeKey(body.value?.roleKey ?? "player", 64);
   const reason = textField(body.value?.reason, 500, false);
@@ -541,7 +547,7 @@ export async function createMatch(
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
-  const seasonId = safeKey(body.value?.seasonId, 64);
+  const seasonId = preservedKey(body.value?.seasonId, 64);
   const stage = safeKey(body.value?.stage ?? "regular", 64);
   const roundKey = textField(body.value?.roundKey, 80);
   const division = textField(body.value?.division, 80, false);
