@@ -153,14 +153,6 @@ jobs:
       - name: Test TMIO player identity resolution
         run: node scripts/test-player-records.mjs
 
-      - name: Run local API contract smoke checks
-        timeout-minutes: 2
-        run: node scripts/smoke-backend-api.mjs
-
-      - name: Check backend readiness signals
-        timeout-minutes: 2
-        run: node scripts/check-backend-readiness-signals.mjs
-
       - name: Install Activity dependencies
         run: npm install --prefix activity
 
@@ -171,6 +163,14 @@ jobs:
         env:
           VITE_DISCORD_CLIENT_ID: "1551850500184612884"
         run: npm run --prefix activity build
+
+      - name: Run local API contract smoke checks
+        timeout-minutes: 2
+        run: node scripts/smoke-backend-api.mjs
+
+      - name: Check backend readiness signals
+        timeout-minutes: 2
+        run: node scripts/check-backend-readiness-signals.mjs
 
       - name: Check Cloudflare deployment credential
         id: cloudflare-auth
