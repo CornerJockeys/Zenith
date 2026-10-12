@@ -189,6 +189,26 @@ CREATE TABLE IF NOT EXISTS season_registrations (
 CREATE INDEX IF NOT EXISTS idx_season_registrations_status
   ON season_registrations (league_id, season_id, status, registered_at);
 
+CREATE TABLE IF NOT EXISTS staff_departments (
+  league_id TEXT NOT NULL,
+  department_key TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  discord_role_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'inactive')),
+  created_by_tmid_number INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (league_id, department_key),
+  FOREIGN KEY (league_id, created_by_tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  CHECK (length(league_id) > 0),
+  CHECK (length(department_key) > 0),
+  CHECK (length(display_name) > 0),
+  CHECK (discord_role_id IS NULL OR length(discord_role_id) > 0),
+  CHECK (created_at <= updated_at)
+);
+
 CREATE TABLE IF NOT EXISTS staff_assignments (
   assignment_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
@@ -215,6 +235,7 @@ CREATE TABLE IF NOT EXISTS staff_assignments (
   CHECK (scope_type = 'league' OR length(scope_key) > 0),
   CHECK (NOT is_temporary OR ends_at IS NOT NULL),
   FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, department) REFERENCES staff_departments(league_id, department_key),
   FOREIGN KEY (league_id, granted_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   FOREIGN KEY (league_id, reviewed_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (created_at <= updated_at)
@@ -222,6 +243,10 @@ CREATE TABLE IF NOT EXISTS staff_assignments (
 
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_actor
   ON staff_assignments (league_id, tmid_number, status);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_assignments_unique_active
+  ON staff_assignments (league_id, department, tmid_number)
+  WHERE status = 'active';
 
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_department
   ON staff_assignments (league_id, department, position, status);
