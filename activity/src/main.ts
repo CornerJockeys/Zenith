@@ -27,6 +27,7 @@ type ActivityContext = {
     tmid: string | null;
     tmName: string;
     displayName: string;
+    membershipStatus: string;
   } | null;
   activeSeason: {
     seasonId: string;
@@ -42,6 +43,13 @@ type ActivityContext = {
     registeredAt: number;
     withdrawnAt: number | null;
     updatedAt: number;
+  } | null;
+  roster: {
+    membershipId: string;
+    franchiseKey: string;
+    franchiseName: string;
+    franchiseShortName: string;
+    roleKey: string;
   } | null;
   registrationWindow: 'open' | 'not_open' | 'closed' | 'no_active_season';
   staff: {
@@ -145,6 +153,10 @@ function registrationMarkup(): string {
 
   if (!context?.player) {
     return '<p>Your Zenith player identity must be registered before you can enter a season.</p>';
+  }
+
+  if (context.player.membershipStatus !== 'active') {
+    return '<p>Your Zenith identity is linked, but League Membership must be active before you can register for a season.</p>';
   }
 
   if (context.registration?.status === 'active') {
@@ -452,8 +464,16 @@ function renderView(viewId: string): void {
           <dd>${escapeHtml(player?.tmName || 'Not linked')}</dd>
         </div>
         <div>
+          <dt>Membership</dt>
+          <dd>${escapeHtml(player?.membershipStatus ?? 'Not linked')}</dd>
+        </div>
+        <div>
           <dt>Season</dt>
           <dd>${escapeHtml(season?.name ?? 'No active season')}</dd>
+        </div>
+        <div>
+          <dt>Franchise</dt>
+          <dd>${escapeHtml(context?.roster?.franchiseName ?? 'Not rostered')}</dd>
         </div>
         <div>
           <dt>Season Registration</dt>
