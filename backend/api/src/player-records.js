@@ -133,6 +133,7 @@ function publicPlayer(row) {
     tmioLink: String(row.tmio_url),
     accountId: String(row.tm_account_id),
     tmAccountId: String(row.tm_account_id),
+    membershipStatus: String(row.membership_status ?? "active"),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -366,7 +367,11 @@ export async function registerPlayer(request, env, leagueId, actorDiscordId, fet
       await db
         .prepare(
           `UPDATE player_records
-           SET discord_name = ?, tm_name = ?, tmio_url = ?, updated_at = ?
+           SET discord_name = ?,
+               tm_name = ?,
+               tmio_url = ?,
+               membership_status = 'active',
+               updated_at = ?
            WHERE league_id = ? AND tmid_number = ?`,
         )
         .bind(
@@ -452,22 +457,25 @@ async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
   const existing = await getPlayerByTmid(db, leagueId, tmidNumber);
   if (!existing) return jsonError("player_not_found", 404);
 
+  const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
-      `DELETE FROM player_records
+      `UPDATE player_records
+       SET membership_status = 'inactive',
+           updated_at = ?
        WHERE league_id = ? AND tmid_number = ?`,
     )
-    .bind(leagueId, tmidNumber)
+    .bind(now, leagueId, tmidNumber)
     .run();
 
-  const nextTmidNumber = await releaseTailTmid(db, leagueId, tmidNumber);
+  const updated = await getPlayerByTmid(db, leagueId, tmidNumber);
 
   return jsonNoStore({
     status: "ok",
-    deleted: true,
-    player: publicPlayer(existing),
-    nextTmidNumber,
-    nextTmid: `TM${nextTmidNumber}`,
+    deleted: false,
+    deactivated: true,
+    player: publicPlayer(updated),
+    nextTmidNumber: await readNextTmidNumber(db, leagueId),
   });
 }
 
