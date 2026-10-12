@@ -373,7 +373,7 @@ async function activeAffiliations(db, leagueId, tmidNumber) {
          AND fsa.status = 'active'
          AND (fsa.ends_at IS NULL OR fsa.ends_at > ?)
 
-       ORDER BY priority, franchise_key`,
+       ORDER BY 5, 1`,
     )
     .bind(
       leagueId,
@@ -860,57 +860,89 @@ async function targetTmidsForFranchise(
     .bind(leagueId)
     .first();
 
-  const values = [leagueId];
-  let rosterSql = "SELECT NULL AS tmid_number WHERE 0";
+  const result = new Set();
+
   if (activeSeason?.season_id) {
-    rosterSql = `
-      SELECT srm.tmid_number
-      FROM season_roster_memberships srm
-      WHERE srm.league_id = ?
-        AND srm.season_id = '${String(activeSeason.season_id).replaceAll("'", "''")}'
-        AND srm.status = 'active'
-        ${franchiseKey ? "AND srm.franchise_key = ?" : ""}`;
-    if (franchiseKey) values.push(franchiseKey);
+    const rosterSql = franchiseKey
+      ? `SELECT tmid_number
+         FROM season_roster_memberships
+         WHERE league_id = ?
+           AND season_id = ?
+           AND status = 'active'
+           AND franchise_key = ?`
+      : `SELECT tmid_number
+         FROM season_roster_memberships
+         WHERE league_id = ?
+           AND season_id = ?
+           AND status = 'active'`;
+
+    const rosterValues = franchiseKey
+      ? [leagueId, String(activeSeason.season_id), franchiseKey]
+      : [leagueId, String(activeSeason.season_id)];
+
+    const rosterResult = await db
+      .prepare(rosterSql)
+      .bind(...rosterValues)
+      .all();
+
+    for (const row of rosterResult?.results ?? []) {
+      const tmidNumber = Number(row.tmid_number);
+      if (Number.isSafeInteger(tmidNumber) && tmidNumber >= 1) {
+        result.add(tmidNumber);
+      }
+    }
   }
 
-  const staffValues = [leagueId, now];
-  if (franchiseKey) staffValues.push(franchiseKey);
-
-  const rosterResult = activeSeason?.season_id
-    ? await db.prepare(rosterSql).bind(...values).all()
-    : { results: [] };
-
-  const staffResult = await db
-    .prepare(
-      `SELECT tmid_number
+  const staffSql = franchiseKey
+    ? `SELECT tmid_number
        FROM franchise_staff_assignments
        WHERE league_id = ?
          AND status = 'active'
          AND (ends_at IS NULL OR ends_at > ?)
-         ${franchiseKey ? "AND franchise_key = ?" : ""}`,
-    )
+         AND franchise_key = ?`
+    : `SELECT tmid_number
+       FROM franchise_staff_assignments
+       WHERE league_id = ?
+         AND status = 'active'
+         AND (ends_at IS NULL OR ends_at > ?)`;
+
+  const staffValues = franchiseKey
+    ? [leagueId, now, franchiseKey]
+    : [leagueId, now];
+
+  const staffResult = await db
+    .prepare(staffSql)
     .bind(...staffValues)
     .all();
 
-  const stateValues = [leagueId, FRANCHISE_SYNC_GUILD_ID];
-  if (franchiseKey) stateValues.push(franchiseKey);
-  const stateResult = await db
-    .prepare(
-      `SELECT tmid_number
+  for (const row of staffResult?.results ?? []) {
+    const tmidNumber = Number(row.tmid_number);
+    if (Number.isSafeInteger(tmidNumber) && tmidNumber >= 1) {
+      result.add(tmidNumber);
+    }
+  }
+
+  const stateSql = franchiseKey
+    ? `SELECT tmid_number
        FROM franchise_discord_sync_state
        WHERE league_id = ?
          AND guild_id = ?
-         ${franchiseKey ? "AND franchise_key = ?" : ""}`,
-    )
+         AND franchise_key = ?`
+    : `SELECT tmid_number
+       FROM franchise_discord_sync_state
+       WHERE league_id = ?
+         AND guild_id = ?`;
+
+  const stateValues = franchiseKey
+    ? [leagueId, FRANCHISE_SYNC_GUILD_ID, franchiseKey]
+    : [leagueId, FRANCHISE_SYNC_GUILD_ID];
+
+  const stateResult = await db
+    .prepare(stateSql)
     .bind(...stateValues)
     .all();
 
-  const result = new Set();
-  for (const row of [
-    ...(rosterResult?.results ?? []),
-    ...(staffResult?.results ?? []),
-    ...(stateResult?.results ?? []),
-  ]) {
+  for (const row of stateResult?.results ?? []) {
     const tmidNumber = Number(row.tmid_number);
     if (Number.isSafeInteger(tmidNumber) && tmidNumber >= 1) {
       result.add(tmidNumber);
