@@ -59,6 +59,22 @@ function publicAssignment(row) {
   };
 }
 
+function publicRosterMembership(row) {
+  return {
+    membershipId: String(row.membership_id),
+    seasonId: String(row.season_id),
+    franchiseKey: String(row.franchise_key),
+    tmid: `TM${Number(row.tmid_number)}`,
+    tmidNumber: Number(row.tmid_number),
+    tmName: String(row.tm_name ?? ""),
+    discordName: String(row.discord_name ?? ""),
+    roleKey: String(row.role_key),
+    status: String(row.status),
+    joinedAt: Number(row.joined_at),
+    leftAt: row.left_at == null ? null : Number(row.left_at),
+  };
+}
+
 function publicMatch(row) {
   return {
     matchId: String(row.match_id),
@@ -97,7 +113,7 @@ async function getPlayer(db, leagueId, tmidNumber) {
 }
 
 export async function getFranchiseAdminConfig(db, leagueId) {
-  const [franchises, assignments, matches] = await Promise.all([
+  const [franchises, assignments, rosters, matches] = await Promise.all([
     db
       .prepare(
         `SELECT *
@@ -122,6 +138,19 @@ export async function getFranchiseAdminConfig(db, leagueId) {
       .all(),
     db
       .prepare(
+        `SELECT srm.*, p.tm_name, p.discord_name
+         FROM season_roster_memberships srm
+         INNER JOIN player_records p
+           ON p.league_id = srm.league_id
+          AND p.tmid_number = srm.tmid_number
+         WHERE srm.league_id = ?
+           AND srm.status = 'active'
+         ORDER BY srm.season_id DESC, srm.franchise_key, srm.joined_at`,
+      )
+      .bind(leagueId)
+      .all(),
+    db
+      .prepare(
         `SELECT *
          FROM matches
          WHERE league_id = ?
@@ -135,6 +164,7 @@ export async function getFranchiseAdminConfig(db, leagueId) {
   return jsonNoStore({
     franchises: (franchises?.results ?? []).map(publicFranchise),
     assignments: (assignments?.results ?? []).map(publicAssignment),
+    rosters: (rosters?.results ?? []).map(publicRosterMembership),
     matches: (matches?.results ?? []).map(publicMatch),
   });
 }
@@ -314,6 +344,191 @@ export async function endFranchiseStaffAssignment(
     status: "ok",
     assignmentId,
     endedByTmid: `TM${actorTmidNumber}`,
+  });
+}
+
+export async function assignRosterMember(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+  franchiseKey,
+) {
+  const franchise = await getFranchise(db, leagueId, franchiseKey);
+  if (!franchise) return jsonError("franchise_not_found", 404);
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const seasonId = safeKey(body.value?.seasonId, 64);
+  const tmidNumber = Number(body.value?.tmidNumber);
+  const roleKey = safeKey(body.value?.roleKey ?? "player", 64);
+  const reason = textField(body.value?.reason, 500, false);
+
+  if (!seasonId) return jsonError("invalid_season_id", 400);
+  if (!Number.isSafeInteger(tmidNumber) || tmidNumber < 1) {
+    return jsonError("invalid_tmid", 400);
+  }
+  if (!roleKey) return jsonError("invalid_roster_role", 400);
+
+  const [season, player] = await Promise.all([
+    db
+      .prepare(
+        `SELECT season_id
+         FROM seasons
+         WHERE league_id = ? AND season_id = ?`,
+      )
+      .bind(leagueId, seasonId)
+      .first(),
+    db
+      .prepare(
+        `SELECT tmid_number, tm_name, discord_name, membership_status
+         FROM player_records
+         WHERE league_id = ? AND tmid_number = ?`,
+      )
+      .bind(leagueId, tmidNumber)
+      .first(),
+  ]);
+
+  if (!season) return jsonError("season_not_found", 404);
+  if (!player) return jsonError("player_not_found", 404);
+  if (String(player.membership_status) !== "active") {
+    return jsonError("active_membership_required", 409);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const membershipId = crypto.randomUUID();
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO season_roster_memberships (
+          membership_id, league_id, season_id, franchise_key, tmid_number,
+          role_key, status, joined_at, assigned_by_tmid_number,
+          reason, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        membershipId,
+        leagueId,
+        seasonId,
+        franchiseKey,
+        tmidNumber,
+        roleKey,
+        now,
+        actorTmidNumber,
+        reason || null,
+        now,
+        now,
+      )
+      .run();
+  } catch {
+    return jsonError("roster_assignment_conflict", 409);
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT srm.*, p.tm_name, p.discord_name
+       FROM season_roster_memberships srm
+       INNER JOIN player_records p
+         ON p.league_id = srm.league_id
+        AND p.tmid_number = srm.tmid_number
+       WHERE srm.membership_id = ?`,
+    )
+    .bind(membershipId)
+    .first();
+
+  await db
+    .prepare(
+      `INSERT INTO ops_audit_events (
+        event_id, league_id, event_type, event_at, actor_tmid_number,
+        source, request_json, result_json, created_at
+      ) VALUES (?, ?, 'roster.member.assigned', ?, ?, 'activity', ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      leagueId,
+      now,
+      actorTmidNumber,
+      JSON.stringify({
+        seasonId,
+        franchiseKey,
+        tmid: `TM${tmidNumber}`,
+        roleKey,
+      }),
+      JSON.stringify({ membershipId }),
+      now,
+    )
+    .run();
+
+  return jsonNoStore(
+    {
+      status: "ok",
+      membership: publicRosterMembership(row),
+    },
+    201,
+  );
+}
+
+export async function endRosterMembership(
+  db,
+  leagueId,
+  actorTmidNumber,
+  membershipId,
+) {
+  const existing = await db
+    .prepare(
+      `SELECT *
+       FROM season_roster_memberships
+       WHERE league_id = ?
+         AND membership_id = ?
+         AND status = 'active'`,
+    )
+    .bind(leagueId, membershipId)
+    .first();
+
+  if (!existing) return jsonError("roster_membership_not_found", 404);
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `UPDATE season_roster_memberships
+       SET status = 'ended',
+           left_at = ?,
+           updated_at = ?
+       WHERE league_id = ?
+         AND membership_id = ?
+         AND status = 'active'`,
+    )
+    .bind(now, now, leagueId, membershipId)
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO ops_audit_events (
+        event_id, league_id, event_type, event_at, actor_tmid_number,
+        source, request_json, result_json, created_at
+      ) VALUES (?, ?, 'roster.member.ended', ?, ?, 'activity', ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      leagueId,
+      now,
+      actorTmidNumber,
+      JSON.stringify({
+        membershipId,
+        seasonId: String(existing.season_id),
+        franchiseKey: String(existing.franchise_key),
+        tmid: `TM${Number(existing.tmid_number)}`,
+      }),
+      JSON.stringify({ status: "ended" }),
+      now,
+    )
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    membershipId,
   });
 }
 
