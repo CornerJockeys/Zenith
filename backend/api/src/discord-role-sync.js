@@ -644,6 +644,7 @@ export async function reconcileRoleMappingChange(
 
   let removed = 0;
   let added = 0;
+  let failures = 0;
 
   for (const tmidNumber of targets) {
     if (previous) {
@@ -680,6 +681,7 @@ export async function reconcileRoleMappingChange(
     targets: targets.length,
     removed,
     added,
+    failures,
   };
 }
 
