@@ -56,7 +56,7 @@ type StaffInboxItem = {
   status: 'open' | 'claimed' | 'waiting' | 'escalated' | 'resolved';
   title: string;
   summary: string;
-  claimedByDiscordUserId: string | null;
+  claimedByTmidNumber: string | null;
   waitingReason: string | null;
   createdAt: number;
 };
