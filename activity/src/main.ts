@@ -45,6 +45,20 @@ type ActivityContext = {
   };
 };
 
+type StaffInboxItem = {
+  itemId: string;
+  category: string;
+  ownerDepartment: string;
+  minimumPosition: string;
+  urgency: 'low' | 'normal' | 'high' | 'critical';
+  status: 'open' | 'claimed' | 'waiting' | 'escalated' | 'resolved';
+  title: string;
+  summary: string;
+  claimedByDiscordUserId: string | null;
+  waitingReason: string | null;
+  createdAt: number;
+};
+
 type BetaView = {
   id: string;
   label: string;
@@ -184,6 +198,108 @@ function wireRegistrationControls(): void {
   });
 }
 
+
+function formatAge(timestamp: number): string {
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - timestamp);
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function inboxItemMarkup(item: StaffInboxItem): string {
+  return `
+    <article class="queue-item" data-item-id="${escapeHtml(item.itemId)}">
+      <div class="queue-heading">
+        <div>
+          <span class="queue-meta">${escapeHtml(item.ownerDepartment)} · ${escapeHtml(item.category)} · ${escapeHtml(item.urgency)}</span>
+          <h3>${escapeHtml(item.title)}</h3>
+        </div>
+        <span class="queue-status">${escapeHtml(item.status)}</span>
+      </div>
+      <p>${escapeHtml(item.summary)}</p>
+      ${item.waitingReason ? `<p class="queue-note">Waiting: ${escapeHtml(item.waitingReason)}</p>` : ''}
+      <div class="queue-footer">
+        <span>${formatAge(item.createdAt)}</span>
+        <div class="queue-actions">
+          <button type="button" class="mini-action" data-inbox-action="claim">Claim</button>
+          <button type="button" class="mini-action" data-inbox-action="waiting">Waiting</button>
+          <button type="button" class="mini-action" data-inbox-action="escalate">Escalate</button>
+          <button type="button" class="mini-action resolve" data-inbox-action="resolve">Resolve</button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+async function runInboxAction(itemId: string, action: string): Promise<void> {
+  let body: Record<string, string> | undefined;
+
+  if (action === 'waiting') {
+    const reason = window.prompt('What are we waiting on?')?.trim();
+    if (!reason) return;
+    body = { reason };
+  } else if (action === 'escalate') {
+    const note = window.prompt('Optional escalation note:')?.trim() ?? '';
+    body = { note };
+  } else if (action === 'resolve') {
+    const note = window.prompt('Resolution note:')?.trim();
+    if (!note) return;
+    body = { note };
+  }
+
+  await api(
+    `/api/activity/staff/inbox/${encodeURIComponent(itemId)}/${encodeURIComponent(action)}`,
+    {
+      method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    },
+  );
+}
+
+async function loadStaffInbox(): Promise<void> {
+  const panel = document.querySelector<HTMLElement>('#view-panel');
+  if (!panel) return;
+
+  try {
+    const response = await api<{ items: StaffInboxItem[] }>('/api/activity/staff/inbox');
+    if (response.items.length === 0) {
+      panel.innerHTML = '<h2>Staff Inbox</h2><p>No staff items need attention right now.</p>';
+      return;
+    }
+
+    panel.innerHTML = `
+      <h2>Staff Inbox</h2>
+      <div class="queue-list">
+        ${response.items.map(inboxItemMarkup).join('')}
+      </div>
+    `;
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-inbox-action]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const item = button.closest<HTMLElement>('[data-item-id]');
+        const itemId = item?.dataset.itemId;
+        const action = button.dataset.inboxAction;
+        if (!itemId || !action) return;
+
+        button.disabled = true;
+        try {
+          await runInboxAction(itemId, action);
+          await loadStaffInbox();
+        } catch (error) {
+          button.disabled = false;
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
+      });
+    });
+  } catch (error) {
+    panel.innerHTML = `
+      <h2>Staff Inbox</h2>
+      <p>Could not load staff work: ${escapeHtml(error instanceof Error ? error.message : String(error))}</p>
+    `;
+  }
+}
+
 function renderView(viewId: string): void {
   const views = availableViews();
   const view = views.find((candidate) => candidate.id === viewId) ?? views[0];
@@ -237,6 +353,8 @@ function renderView(viewId: string): void {
     `;
   } else if (view.id === 'registration') {
     body = registrationMarkup();
+  } else if (view.id === 'staff-inbox') {
+    body = '<p id="staff-inbox-loading">Loading staff work…</p>';
   } else if (view.id === 'matches') {
     body = '<p>Match scheduling will use direct proposed times and team acknowledgements. Availability is not part of beta.</p>';
   }
@@ -245,6 +363,9 @@ function renderView(viewId: string): void {
 
   if (view.id === 'registration') {
     wireRegistrationControls();
+  }
+  if (view.id === 'staff-inbox') {
+    void loadStaffInbox();
   }
 
   document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
