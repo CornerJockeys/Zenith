@@ -283,23 +283,34 @@ function inboxItemMarkup(item: StaffInboxItem): string {
             : ''}
         </div>
       </div>
+      <div class="queue-action-editor" data-inbox-editor hidden>
+        <label class="form-field">
+          <span data-inbox-editor-label>Note</span>
+          <textarea rows="3" maxlength="1000" data-inbox-editor-note></textarea>
+        </label>
+        <div class="queue-actions">
+          <button type="button" class="action secondary" data-inbox-editor-submit>Save</button>
+          <button type="button" class="mini-action" data-inbox-editor-cancel>Cancel</button>
+        </div>
+      </div>
     </article>
   `;
 }
 
-async function runInboxAction(itemId: string, action: string): Promise<void> {
+async function runInboxAction(
+  itemId: string,
+  action: string,
+  note = '',
+): Promise<void> {
   let body: Record<string, string> | undefined;
 
   if (action === 'waiting') {
-    const reason = window.prompt('What are we waiting on?')?.trim();
-    if (!reason) return;
-    body = { reason };
+    if (!note) throw new Error('Enter what we are waiting on.');
+    body = { reason: note };
   } else if (action === 'escalate') {
-    const note = window.prompt('Optional escalation note:')?.trim() ?? '';
     body = { note };
   } else if (action === 'resolve') {
-    const note = window.prompt('Resolution note:')?.trim();
-    if (!note) return;
+    if (!note) throw new Error('Enter a resolution note.');
     body = { note };
   }
 
@@ -419,22 +430,77 @@ async function loadStaffInbox(): Promise<void> {
         const item = button.closest<HTMLElement>('[data-item-id]');
         const itemId = item?.dataset.itemId;
         const action = button.dataset.inboxAction;
-        if (!itemId || !action) return;
+        if (!item || !itemId || !action) return;
+
+        if (action === 'claim') {
+          await runButtonAction(
+            button,
+            'Claiming…',
+            async () => {
+              await runInboxAction(itemId, action);
+              await loadStaffInbox();
+            },
+            { scope: item },
+          );
+          return;
+        }
+
+        const editor = item.querySelector<HTMLElement>('[data-inbox-editor]');
+        const label = item.querySelector<HTMLElement>('[data-inbox-editor-label]');
+        const note = item.querySelector<HTMLTextAreaElement>('[data-inbox-editor-note]');
+        if (!editor || !label || !note) return;
+
+        editor.hidden = false;
+        editor.dataset.action = action;
+        label.textContent =
+          action === 'waiting'
+            ? 'What are we waiting on?'
+            : action === 'escalate'
+              ? 'Escalation note (optional)'
+              : 'Resolution note';
+        note.value = '';
+        note.focus();
+      });
+    });
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-inbox-editor-cancel]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const item = button.closest<HTMLElement>('[data-item-id]');
+        const editor = item?.querySelector<HTMLElement>('[data-inbox-editor]');
+        if (!editor) return;
+        editor.hidden = true;
+        delete editor.dataset.action;
+      });
+    });
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-inbox-editor-submit]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const item = button.closest<HTMLElement>('[data-item-id]');
+        const itemId = item?.dataset.itemId;
+        const editor = item?.querySelector<HTMLElement>('[data-inbox-editor]');
+        const note = item?.querySelector<HTMLTextAreaElement>('[data-inbox-editor-note]');
+        const action = editor?.dataset.action;
+        if (!item || !itemId || !editor || !note || !action) return;
+
+        const value = note.value.trim();
+        if ((action === 'waiting' || action === 'resolve') && !value) {
+          showActionMessage(item, 'Enter a note before saving.', 'error');
+          note.focus();
+          return;
+        }
 
         await runButtonAction(
           button,
-          action === 'claim'
-            ? 'Claiming…'
-            : action === 'waiting'
-              ? 'Saving…'
-              : action === 'escalate'
-                ? 'Escalating…'
-                : 'Resolving…',
+          action === 'waiting'
+            ? 'Saving…'
+            : action === 'escalate'
+              ? 'Escalating…'
+              : 'Resolving…',
           async () => {
-            await runInboxAction(itemId, action);
+            await runInboxAction(itemId, action, value);
             await loadStaffInbox();
           },
-          { scope: item ?? button },
+          { scope: item },
         );
       });
     });
