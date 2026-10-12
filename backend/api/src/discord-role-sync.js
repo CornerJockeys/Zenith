@@ -754,11 +754,38 @@ export async function reconcileDepartmentRoleChange(
   };
 }
 
+async function supersedeOpenDiscordSyncFailures(
+  db,
+  leagueId,
+) {
+  const now = Math.floor(Date.now() / 1000);
+
+  await db
+    .prepare(
+      `UPDATE staff_inbox_items
+       SET status = 'resolved',
+           resolution_note = 'Superseded by a newer Discord resync.',
+           resolved_at = ?,
+           updated_at = ?
+       WHERE league_id = ?
+         AND status <> 'resolved'
+         AND category = 'system'
+         AND (
+           item_id LIKE 'role-sync:%'
+           OR item_id LIKE 'franchise-discord-sync:%'
+         )`,
+    )
+    .bind(now, now, leagueId)
+    .run();
+}
+
 export async function reconcileAllDiscordRoles(
   env,
   db,
   leagueId,
 ) {
+  await supersedeOpenDiscordSyncFailures(db, leagueId);
+
   const settingKeys = [
     "discord.role.league_member",
     "discord.role.league_admin",
