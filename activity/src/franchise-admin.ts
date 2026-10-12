@@ -140,7 +140,7 @@ function franchiseCard(
               name="discordRoleId"
               inputmode="numeric"
               maxlength="25"
-              placeholder="Leave blank to auto-create"
+              placeholder="Discord role ID"
               value="${escapeHtml(franchise.discordRoleId)}"
             />
           </label>
@@ -153,7 +153,7 @@ function franchiseCard(
           <span class="queue-meta">
             ${franchise.discordRoleId
               ? 'Discord role linked'
-              : 'No role ID set · Zenith will create/adopt one on sync'}
+              : 'Discord role ID not configured'}
           </span>
         </div>
       </div>
@@ -465,29 +465,44 @@ export function wireFranchiseAdmin(
               rolesRemoved: number;
               nicknamesChanged: number;
               failures: number;
+              errors?: Array<{
+                tmid?: string;
+                operation?: string;
+                status?: number;
+                message: string;
+              }>;
+              warnings?: string[];
             }>(
               `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/discord-sync`,
               { method: 'POST' },
             );
 
+            const details = [
+              ...(result.errors ?? []).map((error) =>
+                [
+                  error.tmid,
+                  error.operation,
+                  error.status ? `HTTP ${error.status}` : '',
+                  error.message,
+                ].filter(Boolean).join(' · ')
+              ),
+              ...(result.warnings ?? []).map((warning) => `Warning · ${warning}`),
+            ];
+
             showActionMessage(
               card,
               [
                 `Synced ${result.members} member${result.members === 1 ? '' : 's'}.`,
-                `${result.rolesCreated} role${result.rolesCreated === 1 ? '' : 's'} created,`,
-                `${result.rolesAdded} added,`,
+                `${result.rolesAdded} role${result.rolesAdded === 1 ? '' : 's'} added,`,
                 `${result.rolesRemoved} removed,`,
                 `${result.nicknamesChanged} nickname${result.nicknamesChanged === 1 ? '' : 's'} updated.`,
                 result.failures > 0
                   ? `${result.failures} Discord action${result.failures === 1 ? '' : 's'} failed.`
                   : '',
+                details.length > 0 ? `\n${details.join('\n')}` : '',
               ].filter(Boolean).join(' '),
               result.failures > 0 ? 'error' : 'success',
             );
-
-            if (result.rolesCreated > 0) {
-              await reload();
-            }
           },
           { scope: card },
         );
