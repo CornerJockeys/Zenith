@@ -41,6 +41,61 @@ async function discordRoleRequest(
   }
 }
 
+async function discordMemberExists(
+  env,
+  guildId,
+  discordUserId,
+) {
+  const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
+  const targetGuildId = String(guildId ?? "").trim();
+
+  if (!token || !targetGuildId || !discordUserId) {
+    return {
+      ok: false,
+      present: false,
+      status: 0,
+      error: "discord_member_check_not_configured",
+    };
+  }
+
+  try {
+    const response = await fetch(
+      `${DISCORD_API_BASE}/guilds/${targetGuildId}/members/${discordUserId}`,
+      {
+        method: "GET",
+        headers: { Authorization: `Bot ${token}` },
+      },
+    );
+
+    if (response.ok) {
+      return { ok: true, present: true, status: response.status };
+    }
+
+    const body = await response.text();
+    if (response.status === 404) {
+      return {
+        ok: true,
+        present: false,
+        status: response.status,
+      };
+    }
+
+    return {
+      ok: false,
+      present: false,
+      status: response.status,
+      error: body.slice(0, 300),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      present: false,
+      status: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 async function recordRoleSyncFailure(
   db,
   leagueId,
@@ -936,6 +991,94 @@ export async function reconcileLeagueDiscordRoles(
   };
 }
 
+async function activeStaffTmids(
+  db,
+  leagueId,
+) {
+  const now = Math.floor(Date.now() / 1000);
+  const result = await db
+    .prepare(
+      `SELECT DISTINCT tmid_number
+       FROM (
+         SELECT tmid_number
+         FROM staff_assignments
+         WHERE league_id = ?
+           AND status = 'active'
+           AND (ends_at IS NULL OR ends_at > ?)
+
+         UNION
+
+         SELECT tmid_number
+         FROM league_admins
+         WHERE league_id = ?
+           AND status = 'active'
+       )`,
+    )
+    .bind(leagueId, now, leagueId)
+    .all();
+
+  return (result?.results ?? [])
+    .map((row) => Number(row.tmid_number))
+    .filter(
+      (tmidNumber) =>
+        Number.isSafeInteger(tmidNumber) &&
+        tmidNumber >= 1,
+    );
+}
+
+async function checkStaffLeagueServerPresence(
+  env,
+  db,
+  leagueId,
+) {
+  const tmids = await activeStaffTmids(db, leagueId);
+  const missing = [];
+  const errors = [];
+
+  for (const tmidNumber of tmids) {
+    const identity = await getPlayerIdentityByTmid(
+      db,
+      leagueId,
+      tmidNumber,
+    );
+
+    if (!identity?.discordUserId) {
+      errors.push({
+        tmid: `TM${tmidNumber}`,
+        message: "No linked Discord user.",
+      });
+      continue;
+    }
+
+    const result = await discordMemberExists(
+      env,
+      LEAGUE_GUILD_ID,
+      identity.discordUserId,
+    );
+
+    if (result.ok && !result.present) {
+      missing.push(`TM${tmidNumber}`);
+      continue;
+    }
+
+    if (!result.ok) {
+      errors.push({
+        tmid: `TM${tmidNumber}`,
+        status: result.status,
+        message:
+          result.error ??
+          "Could not verify league-server membership.",
+      });
+    }
+  }
+
+  return {
+    checked: tmids.length,
+    missing,
+    errors,
+  };
+}
+
 export async function reconcileStaffDiscordRoles(
   env,
   db,
@@ -947,7 +1090,7 @@ export async function reconcileStaffDiscordRoles(
     "staff",
   );
 
-  const [mapped, departments] = await Promise.all([
+  const [mapped, departments, leaguePresence] = await Promise.all([
     reconcileMappedRoles(
       env,
       db,
@@ -955,6 +1098,11 @@ export async function reconcileStaffDiscordRoles(
       STAFF_ROLE_SETTINGS,
     ),
     reconcileDepartmentRoles(
+      env,
+      db,
+      leagueId,
+    ),
+    checkStaffLeagueServerPresence(
       env,
       db,
       leagueId,
@@ -967,6 +1115,7 @@ export async function reconcileStaffDiscordRoles(
     targets: mapped.targets + departments.targets,
     added: mapped.added + departments.added,
     failures: mapped.failures + departments.failures,
+    leaguePresence,
   };
 }
 
