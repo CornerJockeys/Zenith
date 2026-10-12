@@ -80,6 +80,9 @@ jobs:
       - name: Check franchise access syntax
         run: node --check backend/api/src/franchise-access.js
 
+      - name: Check franchise admin syntax
+        run: node --check backend/api/src/franchise-admin.js
+
       - name: Check match scheduling syntax
         run: node --check backend/api/src/match-scheduling.js
 
