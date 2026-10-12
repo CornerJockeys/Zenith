@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS applications (
   reviewed_at INTEGER,
   review_note TEXT,
   eligibility_hold_until INTEGER,
+  automatic_decision_at INTEGER,
   sensitive_purge_after INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
