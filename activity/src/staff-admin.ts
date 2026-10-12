@@ -1,3 +1,9 @@
+import {
+  requireSecondClick,
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -216,22 +222,28 @@ export function wireStaffAdmin(
       const values = new FormData(form);
       const tmidNumber = parseTmid(values.get('tmid'));
       if (!tmidNumber) {
-        window.alert('Enter a valid TMID.');
+        showActionMessage(form, 'Enter a valid TMID.', 'error');
         return;
       }
 
-      try {
-        await api('/api/activity/admin/league-admins', {
-          method: 'POST',
-          body: JSON.stringify({
-            tmidNumber,
-            reason: String(values.get('reason') ?? '').trim(),
-          }),
-        });
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      const submitter = event.submitter as HTMLButtonElement | null;
+      if (!submitter) return;
+
+      await runButtonAction(
+        submitter,
+        'Granting…',
+        async () => {
+          await api('/api/activity/admin/league-admins', {
+            method: 'POST',
+            body: JSON.stringify({
+              tmidNumber,
+              reason: String(values.get('reason') ?? '').trim(),
+            }),
+          });
+          await reload();
+        },
+        { scope: form },
+      );
     },
   );
 
@@ -240,17 +252,20 @@ export function wireStaffAdmin(
       const row = button.closest<HTMLElement>('[data-admin-tmid]');
       const tmidNumber = row?.dataset.adminTmid;
       if (!tmidNumber) return;
-      if (!window.confirm(`Revoke league Admin from TM${tmidNumber}?`)) return;
+      if (!requireSecondClick(button, 'Click again to revoke')) return;
 
-      try {
-        await api(
-          `/api/activity/admin/league-admins/${encodeURIComponent(tmidNumber)}`,
-          { method: 'DELETE' },
-        );
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      await runButtonAction(
+        button,
+        'Revoking…',
+        async () => {
+          await api(
+            `/api/activity/admin/league-admins/${encodeURIComponent(tmidNumber)}`,
+            { method: 'DELETE' },
+          );
+          await reload();
+        },
+        { scope: row ?? button },
+      );
     });
   });
 
@@ -261,19 +276,25 @@ export function wireStaffAdmin(
       const form = event.currentTarget as HTMLFormElement;
       const values = new FormData(form);
 
-      try {
-        await api('/api/activity/admin/departments', {
-          method: 'POST',
-          body: JSON.stringify({
-            departmentKey: String(values.get('departmentKey') ?? '').trim(),
-            displayName: String(values.get('displayName') ?? '').trim(),
-            discordRoleId: String(values.get('discordRoleId') ?? '').trim(),
-          }),
-        });
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      const submitter = event.submitter as HTMLButtonElement | null;
+      if (!submitter) return;
+
+      await runButtonAction(
+        submitter,
+        'Saving…',
+        async () => {
+          await api('/api/activity/admin/departments', {
+            method: 'POST',
+            body: JSON.stringify({
+              departmentKey: String(values.get('departmentKey') ?? '').trim(),
+              displayName: String(values.get('displayName') ?? '').trim(),
+              discordRoleId: String(values.get('discordRoleId') ?? '').trim(),
+            }),
+          });
+          await reload();
+        },
+        { scope: form },
+      );
     },
   );
 
@@ -308,7 +329,7 @@ export function wireStaffAdmin(
         const values = new FormData(form);
         const tmidNumber = parseTmid(values.get('tmid'));
         if (!tmidNumber) {
-          window.alert('Enter a valid TMID.');
+          showActionMessage(form, 'Enter a valid TMID.', 'error');
           return;
         }
 
@@ -317,28 +338,34 @@ export function wireStaffAdmin(
           ? unixFromLocal(String(values.get('endsAt') ?? ''))
           : null;
         if (temporary && endsAt == null) {
-          window.alert('Choose an end time for the temporary assignment.');
+          showActionMessage(form, 'Choose an end time for the temporary assignment.', 'error');
           return;
         }
 
-        try {
-          await api(
-            `/api/activity/admin/departments/${encodeURIComponent(departmentKey)}/staff`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                tmidNumber,
-                position: String(values.get('position') ?? ''),
-                is2ic: values.get('is2ic') === 'on',
-                temporary,
-                endsAt,
-              }),
-            },
-          );
-          await reload();
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : String(error));
-        }
+        const submitter = event.submitter as HTMLButtonElement | null;
+        if (!submitter) return;
+
+        await runButtonAction(
+          submitter,
+          'Assigning…',
+          async () => {
+            await api(
+              `/api/activity/admin/departments/${encodeURIComponent(departmentKey)}/staff`,
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  tmidNumber,
+                  position: String(values.get('position') ?? ''),
+                  is2ic: values.get('is2ic') === 'on',
+                  temporary,
+                  endsAt,
+                }),
+              },
+            );
+            await reload();
+          },
+          { scope: form },
+        );
       },
     );
   });
@@ -349,15 +376,18 @@ export function wireStaffAdmin(
       const assignmentId = row?.dataset.staffAssignmentId;
       if (!assignmentId) return;
 
-      try {
-        await api(
-          `/api/activity/admin/staff-assignments/${encodeURIComponent(assignmentId)}`,
-          { method: 'DELETE' },
-        );
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      await runButtonAction(
+        button,
+        'Ending…',
+        async () => {
+          await api(
+            `/api/activity/admin/staff-assignments/${encodeURIComponent(assignmentId)}`,
+            { method: 'DELETE' },
+          );
+          await reload();
+        },
+        { scope: row ?? button },
+      );
     });
   });
 }
