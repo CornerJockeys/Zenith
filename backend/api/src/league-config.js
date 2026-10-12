@@ -1,4 +1,9 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "discord.channel.scheduling": {
+    label: "Scheduling channel ID",
+    type: "discord_channel_id",
+    defaultValue: "",
+  },
   "discord.role.quarantine": {
     label: "Quarantine role ID",
     type: "discord_role_id",
@@ -166,10 +171,19 @@ function validateRuntimeSetting(key, value) {
   const definition = KNOWN_RUNTIME_SETTINGS[key];
   if (!definition) return { ok: false, error: "unknown_setting_key" };
 
-  if (definition.type === "discord_role_id") {
+  if (
+    definition.type === "discord_role_id" ||
+    definition.type === "discord_channel_id"
+  ) {
     const normalized = String(value ?? "").trim();
     if (normalized && !/^\d{10,25}$/.test(normalized)) {
-      return { ok: false, error: "invalid_discord_role_id" };
+      return {
+        ok: false,
+        error:
+          definition.type === "discord_role_id"
+            ? "invalid_discord_role_id"
+            : "invalid_discord_channel_id",
+      };
     }
     return { ok: true, value: normalized };
   }
