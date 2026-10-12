@@ -156,6 +156,26 @@ CREATE INDEX IF NOT EXISTS idx_staff_assignments_actor
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_department
   ON staff_assignments (league_id, department, position, status);
 
+CREATE TABLE IF NOT EXISTS league_admins (
+  league_id TEXT NOT NULL,
+  discord_user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+  granted_by_discord_user_id TEXT NOT NULL,
+  reason TEXT,
+  granted_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  revoked_by_discord_user_id TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (league_id, discord_user_id),
+  CHECK (length(league_id) > 0),
+  CHECK (length(discord_user_id) > 0),
+  CHECK (length(granted_by_discord_user_id) > 0),
+  CHECK (granted_at <= updated_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_league_admins_status
+  ON league_admins (league_id, status, updated_at);
+
 CREATE TABLE IF NOT EXISTS staff_inbox_items (
   item_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
