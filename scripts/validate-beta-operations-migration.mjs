@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
-const playerRegistry = await readFile(path.join(migrationsDir, '0002_player_registry.sql'), 'utf8');
-const betaOperations = await readFile(path.join(migrationsDir, '0004_beta_operations.sql'), 'utf8');
+
+const migrations = await Promise.all(
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+    .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
+);
 
 const db = new DatabaseSync(':memory:');
-db.exec(playerRegistry);
-db.exec(betaOperations);
+for (const migration of migrations) db.exec(migration);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -42,19 +44,57 @@ for (const table of requiredTables) {
 
 const now = 1_800_000_000;
 
+const playerInsert = db.prepare(
+  `INSERT INTO player_records (
+    league_id, tmid_number, discord_user_id, discord_name, tm_name,
+    tmio_url, tm_account_id, created_by_discord_user_id, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+);
+
+for (let tmid = 1; tmid <= 20; tmid += 1) {
+  const padded = String(tmid).padStart(12, '0');
+  playerInsert.run(
+    'Zenith',
+    tmid,
+    `1000000000000${padded.slice(-5)}`,
+    `Discord ${tmid}`,
+    `Driver ${tmid}`,
+    `https://trackmania.io/#/player/00000000-0000-4000-8000-${padded}`,
+    `00000000-0000-4000-8000-${padded}`,
+    '100000000000000001',
+    now,
+    now,
+  );
+}
+
+const membershipColumn = db
+  .prepare("SELECT name FROM pragma_table_info('player_records') WHERE name = 'membership_status'")
+  .get();
+assert(membershipColumn?.name === 'membership_status', 'player membership_status column missing');
+
+const ticketTmidColumn = db
+  .prepare("SELECT name FROM pragma_table_info('tickets') WHERE name = 'opener_tmid_number'")
+  .get();
+assert(ticketTmidColumn?.name === 'opener_tmid_number', 'ticket TMID linkage column missing');
+
+const auditTmidColumn = db
+  .prepare("SELECT name FROM pragma_table_info('ops_audit_events') WHERE name = 'actor_tmid_number'")
+  .get();
+assert(auditTmidColumn?.name === 'actor_tmid_number', 'audit TMID actor column missing');
+
 db.prepare(
   `INSERT INTO seasons (
-    league_id, season_id, name, status, created_by_discord_user_id, created_at, updated_at
+    league_id, season_id, name, status, created_by_tmid_number, created_at, updated_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-).run('Zenith', 'beta', 'Beta Season', 'active', '100000000000000001', now, now);
+).run('Zenith', 'beta', 'Beta Season', 'active', 1, now, now);
 
 let secondActiveRejected = false;
 try {
   db.prepare(
     `INSERT INTO seasons (
-      league_id, season_id, name, status, created_by_discord_user_id, created_at, updated_at
+      league_id, season_id, name, status, created_by_tmid_number, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run('Zenith', 's1', 'Season 1', 'active', '100000000000000001', now, now);
+  ).run('Zenith', 's1', 'Season 1', 'active', 1, now, now);
 } catch {
   secondActiveRejected = true;
 }
@@ -64,14 +104,14 @@ let invalid2icRejected = false;
 try {
   db.prepare(
     `INSERT INTO staff_assignments (
-      assignment_id, league_id, discord_user_id, department, position, is_2ic,
-      scope_type, is_temporary, starts_at, status, granted_by_discord_user_id,
+      assignment_id, league_id, tmid_number, department, position, is_2ic,
+      scope_type, is_temporary, starts_at, status, granted_by_tmid_number,
       created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     'staff-bad-2ic',
     'Zenith',
-    '100000000000000002',
+    2,
     'Ops',
     'member',
     1,
@@ -79,7 +119,7 @@ try {
     0,
     now,
     'active',
-    '100000000000000001',
+    1,
     now,
     now,
   );
@@ -92,14 +132,14 @@ let tempWithoutEndRejected = false;
 try {
   db.prepare(
     `INSERT INTO staff_assignments (
-      assignment_id, league_id, discord_user_id, department, position, is_2ic,
-      scope_type, is_temporary, starts_at, status, granted_by_discord_user_id,
+      assignment_id, league_id, tmid_number, department, position, is_2ic,
+      scope_type, is_temporary, starts_at, status, granted_by_tmid_number,
       created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     'staff-bad-temp',
     'Zenith',
-    '100000000000000003',
+    3,
     'Ops',
     'lead',
     0,
@@ -107,7 +147,7 @@ try {
     1,
     now,
     'active',
-    '100000000000000001',
+    1,
     now,
     now,
   );
@@ -115,6 +155,20 @@ try {
   tempWithoutEndRejected = true;
 }
 assert(tempWithoutEndRejected, 'temporary assignment without end time was allowed');
+
+db.prepare(
+  `INSERT INTO franchise_staff_assignments (
+    assignment_id, league_id, tmid_number, franchise_key, position,
+    is_temporary, starts_at, status, granted_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, 0, ?, 'active', ?, ?, ?)`,
+).run('franchise-staff-1', 'Zenith', 10, 'team-a', 'gm', now, 1, now, now);
+
+db.prepare(
+  `INSERT INTO league_admins (
+    league_id, tmid_number, status, granted_by_tmid_number,
+    reason, granted_at, updated_at
+  ) VALUES (?, ?, 'active', ?, ?, ?, ?)`,
+).run('Zenith', 1, 1, 'bootstrap', now, now);
 
 db.prepare(
   `INSERT INTO matches (
@@ -137,7 +191,7 @@ db.prepare(
 
 db.prepare(
   `INSERT INTO match_schedule_proposals (
-    proposal_id, league_id, match_id, proposed_start_at, proposed_by_discord_user_id,
+    proposal_id, league_id, match_id, proposed_start_at, proposed_by_tmid_number,
     proposer_team_key, status, created_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 ).run(
@@ -145,7 +199,7 @@ db.prepare(
   'Zenith',
   'beta-week1-a-v-b',
   now + 86400,
-  '100000000000000010',
+  10,
   'team-a',
   'open',
   now,
@@ -153,30 +207,46 @@ db.prepare(
 
 db.prepare(
   `INSERT INTO match_schedule_acknowledgements (
-    proposal_id, team_key, discord_user_id, response, responded_at
-  ) VALUES (?, ?, ?, ?, ?)`,
-).run('proposal-1', 'team-a', '100000000000000010', 'accepted', now);
+    league_id, proposal_id, team_key, tmid_number, response, responded_at
+  ) VALUES (?, ?, ?, ?, ?, ?)`,
+).run('Zenith', 'proposal-1', 'team-a', 10, 'accepted', now);
 
 db.prepare(
   `INSERT INTO match_schedule_acknowledgements (
-    proposal_id, team_key, discord_user_id, response, responded_at
-  ) VALUES (?, ?, ?, ?, ?)`,
-).run('proposal-1', 'team-b', '100000000000000011', 'accepted', now + 30);
+    league_id, proposal_id, team_key, tmid_number, response, responded_at
+  ) VALUES (?, ?, ?, ?, ?, ?)`,
+).run('Zenith', 'proposal-1', 'team-b', 11, 'accepted', now + 30);
 
 let duplicateTeamAckRejected = false;
 try {
   db.prepare(
     `INSERT INTO match_schedule_acknowledgements (
-      proposal_id, team_key, discord_user_id, response, responded_at
-    ) VALUES (?, ?, ?, ?, ?)`,
-  ).run('proposal-1', 'team-b', '100000000000000012', 'accepted', now + 40);
+      league_id, proposal_id, team_key, tmid_number, response, responded_at
+    ) VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run('Zenith', 'proposal-1', 'team-b', 12, 'accepted', now + 40);
 } catch {
   duplicateTeamAckRejected = true;
 }
 assert(duplicateTeamAckRejected, 'multiple acknowledgements for one team/proposal were allowed');
 
+let missingIdentityRejected = false;
+try {
+  db.prepare(
+    `INSERT INTO franchise_staff_assignments (
+      assignment_id, league_id, tmid_number, franchise_key, position,
+      is_temporary, starts_at, status, granted_by_tmid_number, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 0, ?, 'active', ?, ?, ?)`,
+  ).run('bad-franchise-staff', 'Zenith', 9999, 'team-b', 'gm', now, 1, now, now);
+} catch {
+  missingIdentityRejected = true;
+}
+assert(missingIdentityRejected, 'franchise authority accepted a nonexistent TMID');
+
 console.log('Beta operations migration validation passed.');
 console.log(`- tables: ${requiredTables.length}`);
+console.log('- permanent player identity status: verified');
+console.log('- tickets/audit TMID linkage: verified');
 console.log('- one active season per league: enforced');
 console.log('- staff 2IC/temp constraints: enforced');
+console.log('- staff/admin/franchise authority foreign keys: enforced');
 console.log('- scheduling acknowledgement uniqueness: enforced');
