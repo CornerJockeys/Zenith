@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/**"
+      - "activity/**"
       - "scripts/check-backend-readiness-signals.mjs"
       - "scripts/smoke-backend-api.mjs"
       - "scripts/test-capability-sessions.mjs"
@@ -33,6 +34,15 @@ jobs:
 
       - name: Check Worker entry syntax
         run: node --check backend/api/src/entry.js
+
+      - name: Check Discord interaction syntax
+        run: node --check backend/api/src/discord-interactions.js
+
+      - name: Check Activity auth syntax
+        run: node --check backend/api/src/activity-auth.js
+
+      - name: Check Activity API syntax
+        run: node --check backend/api/src/activity-http.js
 
       - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
@@ -78,6 +88,17 @@ jobs:
         timeout-minutes: 2
         run: node scripts/check-backend-readiness-signals.mjs
 
+      - name: Install Activity dependencies
+        run: npm install --prefix activity
+
+      - name: Typecheck Activity
+        run: npm run --prefix activity check
+
+      - name: Build Activity
+        env:
+          VITE_DISCORD_CLIENT_ID: "1551850500184612884"
+        run: npm run --prefix activity build
+
       - name: Check Cloudflare deployment credential
         id: cloudflare-auth
         env:
@@ -88,6 +109,17 @@ jobs:
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN as a repository secret."
+          fi
+
+      - name: Require Discord Activity credentials
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        env:
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+        run: |
+          if [ -z "$DISCORD_PUBLIC_KEY" ] || [ -z "$DISCORD_CLIENT_SECRET" ]; then
+            echo "::error::DISCORD_PUBLIC_KEY and DISCORD_CLIENT_SECRET must be configured as repository Actions secrets."
+            exit 1
           fi
 
       - name: Require Zenith bot service credential
@@ -114,6 +146,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ZENITH_BOT_SERVICE_TOKEN: ${{ secrets.ZENITH_BOT_SERVICE_TOKEN }}
         run: printf '%s' "$ZENITH_BOT_SERVICE_TOKEN" | npx wrangler@4.125.0 secret put ZENITH_BOT_SERVICE_TOKEN
+
+      - name: Sync Discord Activity credentials
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+        run: |
+          printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler@4.125.0 secret put DISCORD_PUBLIC_KEY
+          printf '%s' "$DISCORD_CLIENT_SECRET" | npx wrangler@4.125.0 secret put DISCORD_CLIENT_SECRET
 
       - name: Deploy Zenith API Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
