@@ -43,14 +43,14 @@ function publicItem(row) {
     claimedByTmidNumber:
       row.claimed_by_tmid_number == null
         ? null
-        : String(row.claimed_by_tmid_number),
+        : Number(row.claimed_by_tmid_number),
     claimedAt: row.claimed_at == null ? null : Number(row.claimed_at),
     waitingReason: row.waiting_reason == null ? null : String(row.waiting_reason),
     resolutionNote: row.resolution_note == null ? null : String(row.resolution_note),
     resolvedByTmidNumber:
       row.resolved_by_tmid_number == null
         ? null
-        : String(row.resolved_by_tmid_number),
+        : Number(row.resolved_by_tmid_number),
     resolvedAt: row.resolved_at == null ? null : Number(row.resolved_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
