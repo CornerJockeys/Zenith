@@ -784,3 +784,37 @@ h1 {
     flex-direction: column;
   }
 }
+
+.activity-message {
+  margin-bottom: 14px;
+  border: 1px solid #374151;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #111827;
+  color: #f3f4f6;
+  font-size: 0.9rem;
+}
+
+.activity-message.success {
+  border-color: #4b5563;
+}
+
+.activity-message.error {
+  border-color: #7f1d1d;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+button:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+button[aria-busy="true"] {
+  pointer-events: none;
+}
+
+.staff-override-form {
+  margin-top: 4px;
+}
