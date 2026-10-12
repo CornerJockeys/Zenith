@@ -35,4 +35,4 @@ jobs:
 
       - name: Run OPS bot tests
         working-directory: bot/Zenith/ops
-        run: npm test -- --passWithNoTests
+        run: node ./node_modules/vitest/vitest.mjs run --passWithNoTests
