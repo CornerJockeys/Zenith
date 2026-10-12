@@ -1,3 +1,5 @@
+import { syncLeagueMemberRole } from "./discord-role-sync.js";
+
 const TMIO_BASE_URL = "https://trackmania.io";
 const MAX_REGISTRATION_BODY_BYTES = 16 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -395,8 +397,26 @@ export async function registerPlayer(
         )
         .run();
 
-      const refreshed = await getPlayerByTmid(db, leagueId, Number(existingDiscord.tmid_number));
-      return jsonNoStore({ status: "ok", created: false, player: publicPlayer(refreshed) });
+      if (activateMembership) {
+        await syncLeagueMemberRole(
+          env,
+          db,
+          leagueId,
+          Number(existingDiscord.tmid_number),
+          true,
+        );
+      }
+
+      const refreshed = await getPlayerByTmid(
+        db,
+        leagueId,
+        Number(existingDiscord.tmid_number),
+      );
+      return jsonNoStore({
+        status: "ok",
+        created: false,
+        player: publicPlayer(refreshed),
+      });
     }
 
     if (existingDiscord) {
@@ -460,8 +480,21 @@ export async function registerPlayer(
     await advanceTmidSequencePast(db, leagueId, requestedTmidNumber);
   }
 
+  if (activateMembership) {
+    await syncLeagueMemberRole(
+      env,
+      db,
+      leagueId,
+      tmidNumber,
+      true,
+    );
+  }
+
   const inserted = await getPlayerByTmid(db, leagueId, tmidNumber);
-  return jsonNoStore({ status: "ok", created: true, player: publicPlayer(inserted) }, 201);
+  return jsonNoStore(
+    { status: "ok", created: true, player: publicPlayer(inserted) },
+    201,
+  );
 }
 
 async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
@@ -479,6 +512,14 @@ async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
     )
     .bind(now, leagueId, tmidNumber)
     .run();
+
+  await syncLeagueMemberRole(
+    env,
+    db,
+    leagueId,
+    tmidNumber,
+    false,
+  );
 
   const updated = await getPlayerByTmid(db, leagueId, tmidNumber);
 
