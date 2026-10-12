@@ -1,3 +1,9 @@
+import {
+  requireSecondClick,
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -221,13 +227,13 @@ function collectAnswers(
   const values = new FormData(form);
   const tmioLink = String(values.get('tmioLink') ?? '').trim();
   if (!tmioLink) {
-    window.alert('Enter your Trackmania.io player profile link.');
+    showActionMessage(form, 'Enter your Trackmania.io player profile link.', 'error');
     return null;
   }
 
   const age = Number(values.get('age'));
   if (!Number.isInteger(age) || age < 0 || age > 120) {
-    window.alert('Enter a valid age.');
+    showActionMessage(form, 'Enter a valid age.', 'error');
     return null;
   }
 
@@ -245,7 +251,7 @@ function collectAnswers(
       if (raw == null || String(raw).trim() === '') continue;
       const number = Number(raw);
       if (!Number.isFinite(number)) {
-        window.alert(`${question.prompt}: enter a valid number.`);
+        showActionMessage(form, `${question.prompt}: enter a valid number.`, 'error');
         return null;
       }
       answers[question.questionKey] = number;
@@ -293,19 +299,18 @@ export function mountApplicationPanel(
           const payload = collectAnswers(form, response.questions);
           if (!payload) return;
 
-          saveButton.disabled = true;
-          saveButton.textContent = 'Saving…';
-          try {
-            await api('/api/activity/application', {
-              method: 'PUT',
-              body: JSON.stringify(payload),
-            });
-            await load();
-          } catch (error) {
-            saveButton.disabled = false;
-            saveButton.textContent = 'Save draft';
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          await runButtonAction(
+            saveButton,
+            'Saving…',
+            async () => {
+              await api('/api/activity/application', {
+                method: 'PUT',
+                body: JSON.stringify(payload),
+              });
+              await load();
+            },
+            { scope: form },
+          );
         });
 
         form.addEventListener('submit', async (event) => {
@@ -315,38 +320,41 @@ export function mountApplicationPanel(
           const payload = collectAnswers(form, response.questions);
           if (!payload) return;
 
-          const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-          if (submitButton) {
-            submitButton.disabled = true;
-            submitButton.textContent = 'Submitting…';
-          }
+          const submitButton =
+            event.submitter as HTMLButtonElement | null ??
+            form.querySelector<HTMLButtonElement>('button[type="submit"]');
+          if (!submitButton) return;
 
-          try {
-            await api('/api/activity/application', {
-              method: 'POST',
-              body: JSON.stringify(payload),
-            });
-            await load();
-          } catch (error) {
-            if (submitButton) {
-              submitButton.disabled = false;
-              submitButton.textContent = 'Submit application';
-            }
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          await runButtonAction(
+            submitButton,
+            'Submitting…',
+            async () => {
+              await api('/api/activity/application', {
+                method: 'POST',
+                body: JSON.stringify(payload),
+              });
+              await load();
+            },
+            { scope: form },
+          );
         });
       }
 
       panel.querySelector<HTMLButtonElement>('#withdraw-application')?.addEventListener(
         'click',
-        async () => {
-          if (!window.confirm('Withdraw this Zenith application?')) return;
-          try {
-            await api('/api/activity/application', { method: 'DELETE' });
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+        async (event) => {
+          const button = event.currentTarget as HTMLButtonElement;
+          if (!requireSecondClick(button, 'Click again to withdraw')) return;
+
+          await runButtonAction(
+            button,
+            'Withdrawing…',
+            async () => {
+              await api('/api/activity/application', { method: 'DELETE' });
+              await load();
+            },
+            { scope: button },
+          );
         },
       );
     } catch (error) {
