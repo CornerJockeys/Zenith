@@ -1,4 +1,4 @@
-import { DISCORD_GUILD_IDS } from "./discord-platform.js";
+import { LEAGUE_GUILD_ID } from "./discord-platform.js";
 import {
   getLeagueSetting,
 } from "./league-config.js";
@@ -45,7 +45,7 @@ function constantTimeEqual(left, right) {
 
 async function discordRoleRequest(env, discordUserId, roleId, method) {
   const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
-  const guildId = String(DISCORD_GUILD_IDS[0] ?? "").trim();
+  const guildId = String(LEAGUE_GUILD_ID ?? "").trim();
 
   if (!token) throw new Error("DISCORD_BOT_TOKEN is not configured.");
   if (!guildId) throw new Error("Zenith Discord guild is not configured.");
