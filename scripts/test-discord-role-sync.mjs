@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   processExpiredAssignments,
+  reconcileRoleMappingChange,
   syncFranchiseAssignmentRoles,
   syncLeagueMemberRole,
   syncStaffAssignmentRoles,
@@ -184,6 +185,31 @@ try {
     'League Member role was not removed',
   );
 
+  const callsBeforeMigration = calls.length;
+  await reconcileRoleMappingChange(
+    env,
+    db,
+    'Zenith',
+    'discord.role.league_member',
+    '1551850500184612102',
+    '1551850500184612199',
+  );
+
+  assert(
+    calls.slice(callsBeforeMigration).some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612102')
+    ),
+    'old League Member mapping was not removed during migration',
+  );
+  assert(
+    calls.slice(callsBeforeMigration).some((call) =>
+      call.method === 'PUT' &&
+      call.url.includes('/roles/1551850500184612199')
+    ),
+    'new League Member mapping was not added during migration',
+  );
+
   await syncFranchiseAssignmentRoles(
     env,
     db,
@@ -263,6 +289,7 @@ try {
 
   console.log('Discord role synchronization contract checks passed.');
   console.log('- League Member add/remove: verified');
+  console.log('- role mapping migration: verified');
   console.log('- franchise position role add/remove: verified');
   console.log('- temporary assignment expiry: verified');
   console.log('- shared Temp role retention: verified');
