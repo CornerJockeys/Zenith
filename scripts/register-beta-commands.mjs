@@ -50,7 +50,34 @@ const commands = [
         ],
       },
     ],
-  },
+  },,
+  {
+    name: "quarantine",
+    description: "Zenith quarantine recovery tools.",
+    type: 1,
+    options: [
+      {
+        type: 1,
+        name: "verify",
+        description: "Privately verify your identity for quarantine recovery.",
+        options: [
+          {
+            type: 3,
+            name: "account_id",
+            description: "Your Trackmania account ID.",
+            required: true,
+            min_length: 36,
+            max_length: 36,
+          },
+        ],
+      },
+      {
+        type: 1,
+        name: "status",
+        description: "Check your quarantine recovery status.",
+      },
+    ],
+  }
 ];
 
 for (const guildId of guildIds) {
