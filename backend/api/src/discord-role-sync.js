@@ -359,12 +359,6 @@ export async function syncStaffAssignmentRoles(
             leagueId,
             tmidNumber,
             "AND is_temporary = 1",
-          )) === 0 &&
-          (await activeFranchiseStaffCount(
-            db,
-            leagueId,
-            tmidNumber,
-            "AND is_temporary = 1",
           )) === 0,
       });
     }
@@ -563,22 +557,12 @@ async function targetTmidsForRoleSetting(
   } else if (settingKey === "discord.role.staff.temp") {
     sql = `
       SELECT DISTINCT tmid_number
-      FROM (
-        SELECT tmid_number
-        FROM staff_assignments
-        WHERE league_id = ?
-          AND is_temporary = 1
-          AND status = 'active'
-          AND (ends_at IS NULL OR ends_at > ?)
-        UNION
-        SELECT tmid_number
-        FROM franchise_staff_assignments
-        WHERE league_id = ?
-          AND is_temporary = 1
-          AND status = 'active'
-          AND (ends_at IS NULL OR ends_at > ?)
-      )`;
-    values = [leagueId, now, leagueId, now];
+      FROM staff_assignments
+      WHERE league_id = ?
+        AND is_temporary = 1
+        AND status = 'active'
+        AND (ends_at IS NULL OR ends_at > ?)`;
+    values = [leagueId, now];
   } else if (
     ["gm", "agm", "captain"].some(
       (position) => settingKey === `discord.role.franchise.${position}`,
