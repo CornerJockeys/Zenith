@@ -1,10 +1,11 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
-import { mountAdminPanel } from './admin';
+import { mountLeagueAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
 import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
 import { mountTeamsPanel } from './teams';
+import { mountStaffAdminPanel } from './staff-admin-panel';
 import {
   requireSecondClick,
   runButtonAction,
@@ -26,6 +27,7 @@ type StaffAssignment = {
 
 type ActivityContext = {
   guildId: string;
+  serverScope: 'league' | 'staff' | 'unknown';
   userId: string;
   displayName: string;
   player: {
@@ -86,16 +88,33 @@ type BetaView = {
   label: string;
   staffOnly?: boolean;
   adminOnly?: boolean;
+  serverScope?: 'league' | 'staff';
 };
 
 const allViews: BetaView[] = [
   { id: 'me', label: 'My Zenith' },
-  { id: 'apply', label: 'Apply' },
-  { id: 'registration', label: 'Season Registration' },
-  { id: 'teams', label: 'Teams' },
-  { id: 'matches', label: 'Matches' },
-  { id: 'staff-inbox', label: 'Staff Inbox', staffOnly: true },
-  { id: 'admin', label: 'Admin', adminOnly: true },
+  { id: 'apply', label: 'Apply', serverScope: 'league' },
+  { id: 'registration', label: 'Season Registration', serverScope: 'league' },
+  { id: 'teams', label: 'Teams', serverScope: 'league' },
+  { id: 'matches', label: 'Matches', serverScope: 'league' },
+  {
+    id: 'staff-inbox',
+    label: 'Staff Inbox',
+    staffOnly: true,
+    serverScope: 'staff',
+  },
+  {
+    id: 'league-admin',
+    label: 'League Admin',
+    adminOnly: true,
+    serverScope: 'league',
+  },
+  {
+    id: 'staff-admin',
+    label: 'Staff Admin',
+    adminOnly: true,
+    serverScope: 'staff',
+  },
 ];
 
 function requireApp(): HTMLElement {
@@ -155,6 +174,12 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 function availableViews(): BetaView[] {
   return allViews.filter((view) => {
+    if (
+      view.serverScope &&
+      view.serverScope !== context?.serverScope
+    ) {
+      return false;
+    }
     if (view.adminOnly && !context?.staff.isAdmin) return false;
     if (view.staffOnly && !context?.staff.isStaff && !context?.staff.isAdmin) return false;
     return true;
@@ -604,8 +629,10 @@ function renderView(viewId: string): void {
     body = '<p>Loading franchises…</p>';
   } else if (view.id === 'staff-inbox') {
     body = '<p id="staff-inbox-loading">Loading staff work…</p>';
-  } else if (view.id === 'admin') {
-    body = '<p>Loading league configuration…</p>';
+  } else if (view.id === 'league-admin') {
+    body = '<p>Loading league-server configuration…</p>';
+  } else if (view.id === 'staff-admin') {
+    body = '<p>Loading staff-server configuration…</p>';
   } else if (view.id === 'matches') {
     body = '<p>Loading matches…</p>';
   }
@@ -627,8 +654,11 @@ function renderView(viewId: string): void {
   if (view.id === 'staff-inbox') {
     void loadStaffInbox();
   }
-  if (view.id === 'admin') {
-    mountAdminPanel(panel, api, refreshContext);
+  if (view.id === 'league-admin') {
+    mountLeagueAdminPanel(panel, api, refreshContext);
+  }
+  if (view.id === 'staff-admin') {
+    mountStaffAdminPanel(panel, api, refreshContext);
   }
   if (view.id === 'matches') {
     mountMatchesPanel(
@@ -721,7 +751,7 @@ async function setupDiscord(): Promise<void> {
   if (!authenticated) throw new Error('Discord authentication failed.');
 
   guildId = discord.guildId ?? '';
-  if (!guildId) throw new Error('Open Zenith from inside the league Discord server.');
+  if (!guildId) throw new Error('Open Zenith from inside a configured Zenith Discord server.');
 
   context = await api<ActivityContext>('/api/activity/context');
 }
