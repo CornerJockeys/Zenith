@@ -59,7 +59,7 @@ async function createNotificationFailure(
         item_id, league_id, category, owner_department, minimum_position,
         urgency, status, entity_type, entity_id, title, summary,
         created_at, updated_at
-      ) VALUES (?, ?, 'system_errors', 'dev', 'member',
+      ) VALUES (?, ?, 'system', 'dev', 'member',
                 'high', 'open', 'match', ?, ?, ?, ?, ?)`,
     )
     .bind(
