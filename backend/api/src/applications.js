@@ -1,6 +1,7 @@
 import { registerPlayer, resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
+import { syncLeagueMemberRole } from "./discord-role-sync.js";
 
 const MINIMUM_ELIGIBLE_AGE = 16;
 const MAX_ANSWER_LENGTH = 4000;
@@ -783,6 +784,14 @@ export async function reviewApplication(
         acceptedTmidNumber,
       )
       .run();
+
+    await syncLeagueMemberRole(
+      env,
+      db,
+      leagueId,
+      acceptedTmidNumber,
+      true,
+    );
   } else {
     const registrationRequest = new Request(
       "https://zenith.internal/v1/players",
