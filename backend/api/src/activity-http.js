@@ -75,9 +75,15 @@ import {
 } from "./staff-admin.js";
 import {
   reconcileAllDiscordRoles,
+  reconcileLeagueDiscordRoles,
   reconcileRoleMappingChange,
+  reconcileStaffDiscordRoles,
 } from "./discord-role-sync.js";
 import { getLeagueOverview } from "./league-public.js";
+import {
+  LEAGUE_GUILD_ID,
+  STAFF_GUILD_ID,
+} from "./discord-platform.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -447,8 +453,16 @@ async function getActivityContext(request, env, leagueId) {
         ])
       : [null, null];
 
+  const serverScope =
+    auth.principal.guildId === LEAGUE_GUILD_ID
+      ? "league"
+      : auth.principal.guildId === STAFF_GUILD_ID
+        ? "staff"
+        : "unknown";
+
   return jsonNoStore({
     guildId: auth.principal.guildId,
+    serverScope,
     userId: auth.principal.userId,
     displayName: auth.principal.displayName,
     player: player
@@ -917,6 +931,40 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.tmidNumber,
       Number(leagueAdminRevoke[1]),
     );
+  }
+
+  if (url.pathname === "/api/activity/admin/role-sync/league") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    const result = await reconcileLeagueDiscordRoles(
+      env,
+      requireDb(env),
+      leagueId,
+    );
+
+    return jsonNoStore({
+      status: "ok",
+      ...result,
+    });
+  }
+
+  if (url.pathname === "/api/activity/admin/role-sync/staff") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    const result = await reconcileStaffDiscordRoles(
+      env,
+      requireDb(env),
+      leagueId,
+    );
+
+    return jsonNoStore({
+      status: "ok",
+      ...result,
+    });
   }
 
   if (url.pathname === "/api/activity/admin/role-sync") {
