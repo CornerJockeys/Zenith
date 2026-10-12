@@ -57,6 +57,16 @@ import {
   getFranchiseAdminConfig,
   upsertFranchise,
 } from "./franchise-admin.js";
+import {
+  assignLeagueStaff,
+  bootstrapLeagueAdmin,
+  canBootstrapLeagueAdmin,
+  endLeagueStaffAssignment,
+  getStaffAdminConfig,
+  grantLeagueAdmin,
+  revokeLeagueAdmin,
+  upsertStaffDepartment,
+} from "./staff-admin.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -292,11 +302,23 @@ async function getActivityContext(request, env, leagueId) {
   if (!auth.ok) return auth.response;
 
   const db = requireDb(env);
-  const [playerRow, staffAssignments, activeSeason, isAdmin] = await Promise.all([
+  const [
+    playerRow,
+    staffAssignments,
+    activeSeason,
+    isAdmin,
+    canBootstrapAdmin,
+  ] = await Promise.all([
     getPlayerForDiscord(db, leagueId, auth.principal.userId),
     getActiveStaffAssignments(db, leagueId, auth.principal.userId),
     getActiveSeason(db, leagueId),
     hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    canBootstrapLeagueAdmin(
+      env,
+      db,
+      leagueId,
+      auth.principal.userId,
+    ),
   ]);
 
   const player = publicPlayer(playerRow);
@@ -331,6 +353,7 @@ async function getActivityContext(request, env, leagueId) {
       assignments: staffAssignments,
       isStaff: staffAssignments.length > 0,
       isAdmin,
+      canBootstrapAdmin,
     },
   });
 }
@@ -656,6 +679,118 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (request.method !== "GET") return methodNotAllowed();
     return jsonNoStore(
       await getPublicLeagueConfig(requireDb(env), leagueId),
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/bootstrap") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return bootstrapLeagueAdmin(
+      env,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/staff") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return getStaffAdminConfig(
+      requireDb(env),
+      leagueId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/departments") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return upsertStaffDepartment(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const departmentStaff = url.pathname.match(
+    /^\/api\/activity\/admin\/departments\/([^/]+)\/staff$/,
+  );
+  if (departmentStaff) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let departmentKey;
+    try {
+      departmentKey = decodeURIComponent(departmentStaff[1]);
+    } catch {
+      return jsonError("invalid_department_key", 400);
+    }
+
+    return assignLeagueStaff(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      departmentKey,
+    );
+  }
+
+  const staffAssignmentEnd = url.pathname.match(
+    /^\/api\/activity\/admin\/staff-assignments\/([^/]+)$/,
+  );
+  if (staffAssignmentEnd) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    let assignmentId;
+    try {
+      assignmentId = decodeURIComponent(staffAssignmentEnd[1]);
+    } catch {
+      return jsonError("invalid_assignment_id", 400);
+    }
+
+    return endLeagueStaffAssignment(
+      requireDb(env),
+      leagueId,
+      assignmentId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/league-admins") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return grantLeagueAdmin(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const leagueAdminRevoke = url.pathname.match(
+    /^\/api\/activity\/admin\/league-admins\/([1-9]\d*)$/,
+  );
+  if (leagueAdminRevoke) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    return revokeLeagueAdmin(
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      Number(leagueAdminRevoke[1]),
     );
   }
 
