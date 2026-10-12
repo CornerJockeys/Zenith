@@ -1,3 +1,4 @@
+import { resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
 
 const MINIMUM_ELIGIBLE_AGE = 16;
@@ -74,6 +75,8 @@ function draftApplication(row) {
   return {
     ...publicApplication(row),
     age: row.age_years == null ? null : Number(row.age_years),
+    tmioLink: String(row.tmio_link ?? ""),
+    tmName: String(row.tm_name ?? ""),
     answers,
     questionSchema,
   };
@@ -233,12 +236,18 @@ export async function saveApplicationDraft(
   db,
   leagueId,
   discordUserId,
+  discordName = "",
 ) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
   const age = normalizeAge(body.value?.age);
   if (age == null) return jsonError("invalid_age", 400);
+
+  const tmioLink = String(body.value?.tmioLink ?? "").trim();
+  if (!tmioLink || tmioLink.length > 300) {
+    return jsonError("invalid_tmio_link", 400);
+  }
 
   const questions = await getApplicationQuestions(db, leagueId);
   const validation = validateAnswers(questions, body.value?.answers, false);
@@ -263,13 +272,17 @@ export async function saveApplicationDraft(
     await db
       .prepare(
         `UPDATE applications
-         SET age_years = ?,
+         SET discord_name = ?,
+             tmio_link = ?,
+             age_years = ?,
              answers_json = ?,
              question_schema_json = ?,
              updated_at = ?
          WHERE application_id = ?`,
       )
       .bind(
+        String(discordName ?? "").trim() || null,
+        tmioLink,
         age,
         JSON.stringify(validation.answers),
         JSON.stringify(questionSchema),
@@ -281,14 +294,16 @@ export async function saveApplicationDraft(
     await db
       .prepare(
         `INSERT INTO applications (
-          application_id, league_id, discord_user_id, age_years,
-          answers_json, question_schema_json, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+          application_id, league_id, discord_user_id, discord_name, tmio_link,
+          age_years, answers_json, question_schema_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
       )
       .bind(
         applicationId,
         leagueId,
         discordUserId,
+        String(discordName ?? "").trim() || null,
+        tmioLink,
         age,
         JSON.stringify(validation.answers),
         JSON.stringify(questionSchema),
@@ -307,12 +322,15 @@ export async function submitApplication(
   db,
   leagueId,
   discordUserId,
+  discordName = "",
+  env = {},
 ) {
   const saved = await saveApplicationDraft(
     request,
     db,
     leagueId,
     discordUserId,
+    discordName,
   );
   if (!saved.ok) return saved;
 
@@ -342,6 +360,29 @@ export async function submitApplication(
       questionKey: strictValidation.questionKey,
     });
   }
+
+  const tmio = await resolveTmioProfile(row.tmio_link, fetch, env);
+  if (!tmio.ok) {
+    return jsonError(tmio.error, tmio.status ?? 400);
+  }
+
+  await db
+    .prepare(
+      `UPDATE applications
+       SET tmio_link = ?,
+           tm_account_id = ?,
+           tm_name = ?,
+           updated_at = ?
+       WHERE application_id = ?`,
+    )
+    .bind(
+      tmio.profile.tmioLink,
+      tmio.profile.accountId,
+      tmio.profile.tmName,
+      Math.floor(Date.now() / 1000),
+      applicationId,
+    )
+    .run();
 
   const now = Math.floor(Date.now() / 1000);
   const age = Number(row.age_years);
