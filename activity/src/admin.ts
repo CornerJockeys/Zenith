@@ -233,7 +233,7 @@ export function mountAdminPanel(
     try {
       const [config, presentation] = await Promise.all([
         api<AdminConfig>('/api/activity/admin/config'),
-        api<LeaguePresentationConfig>('/api/activity/config'),
+        api<LeaguePresentationConfig>('/api/activity/admin/presentation'),
       ]);
       const activeSeason = config.seasons.find((season) => season.status === 'active') ?? null;
       const activeMaps = config.maps.filter((map) => map.status === 'active');
