@@ -30,6 +30,7 @@ import {
 import {
   deleteLeagueLabel,
   getAdminLeagueConfig,
+  getLeagueSetting,
   getPublicLeagueConfig,
   upsertApplicationQuestion,
   upsertLeagueLabel,
@@ -67,6 +68,10 @@ import {
   revokeLeagueAdmin,
   upsertStaffDepartment,
 } from "./staff-admin.js";
+import {
+  reconcileAllDiscordRoles,
+  reconcileRoleMappingChange,
+} from "./discord-role-sync.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -713,6 +718,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return upsertStaffDepartment(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.tmidNumber,
@@ -798,6 +804,23 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
+  if (url.pathname === "/api/activity/admin/role-sync") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    const result = await reconcileAllDiscordRoles(
+      env,
+      requireDb(env),
+      leagueId,
+    );
+
+    return jsonNoStore({
+      status: "ok",
+      ...result,
+    });
+  }
+
   if (url.pathname === "/api/activity/admin/presentation") {
     const auth = await requireLeagueAdmin(request, env, leagueId);
     if (!auth.ok) return auth.response;
@@ -823,13 +846,38 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonError("invalid_setting_key", 400);
     }
 
-    return upsertLeagueSetting(
+    const db = requireDb(env);
+    const previousValue = await getLeagueSetting(
+      db,
+      leagueId,
+      settingKey,
+    );
+
+    const response = await upsertLeagueSetting(
       request,
-      requireDb(env),
+      db,
       leagueId,
       auth.tmidNumber,
       settingKey,
     );
+
+    if (response.ok && settingKey.startsWith("discord.role.")) {
+      const nextValue = await getLeagueSetting(
+        db,
+        leagueId,
+        settingKey,
+      );
+      await reconcileRoleMappingChange(
+        env,
+        db,
+        leagueId,
+        settingKey,
+        previousValue,
+        nextValue,
+      );
+    }
+
+    return response;
   }
 
   const adminLabel = url.pathname.match(
