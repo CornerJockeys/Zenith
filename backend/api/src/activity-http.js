@@ -458,6 +458,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
         db,
         leagueId,
         auth.principal.userId,
+        auth.principal.displayName,
       );
     }
     if (request.method === "POST") {
@@ -466,6 +467,8 @@ export async function handleActivityApi(request, url, env, leagueId) {
         db,
         leagueId,
         auth.principal.userId,
+        auth.principal.displayName,
+        env,
       );
     }
     if (request.method === "DELETE") {
