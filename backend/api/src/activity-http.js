@@ -19,6 +19,12 @@ import {
   setSeasonRegistrationWindow,
   upsertMap,
 } from "./admin-config.js";
+import {
+  createScheduleProposal,
+  forceScheduleMatch,
+  listMatchesForActor,
+  respondToScheduleProposal,
+} from "./match-scheduling.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -415,6 +421,90 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/matches") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return listMatchesForActor(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      url,
+    );
+  }
+
+  const matchProposal = url.pathname.match(
+    /^\/api\/activity\/matches\/([^/]+)\/schedule-proposals$/,
+  );
+  if (matchProposal) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let matchId;
+    try {
+      matchId = decodeURIComponent(matchProposal[1]);
+    } catch {
+      return jsonError("invalid_match_id", 400);
+    }
+
+    return createScheduleProposal(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      matchId,
+    );
+  }
+
+  const proposalResponse = url.pathname.match(
+    /^\/api\/activity\/schedule-proposals\/([^/]+)\/respond$/,
+  );
+  if (proposalResponse) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let proposalId;
+    try {
+      proposalId = decodeURIComponent(proposalResponse[1]);
+    } catch {
+      return jsonError("invalid_proposal_id", 400);
+    }
+
+    return respondToScheduleProposal(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      proposalId,
+    );
+  }
+
+  const forceSchedule = url.pathname.match(
+    /^\/api\/activity\/matches\/([^/]+)\/force-schedule$/,
+  );
+  if (forceSchedule) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let matchId;
+    try {
+      matchId = decodeURIComponent(forceSchedule[1]);
+    } catch {
+      return jsonError("invalid_match_id", 400);
+    }
+
+    return forceScheduleMatch(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      matchId,
+    );
   }
 
   if (url.pathname === "/api/activity/admin/config") {
