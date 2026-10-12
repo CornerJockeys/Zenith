@@ -1,3 +1,8 @@
+import {
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -101,6 +106,34 @@ function franchiseCard(
           <h3>${escapeHtml(franchise.displayName)}</h3>
         </div>
         <span class="queue-status">${escapeHtml(franchise.status)}</span>
+      </div>
+
+      <div class="admin-subsection">
+        <h4>Team details</h4>
+        <form class="inline-form" data-edit-franchise>
+          <label>
+            Franchise key
+            <input value="${escapeHtml(franchise.franchiseKey)}" disabled />
+          </label>
+          <label>
+            Display name
+            <input
+              name="displayName"
+              required
+              maxlength="100"
+              value="${escapeHtml(franchise.displayName)}"
+            />
+          </label>
+          <label>
+            Short name
+            <input
+              name="shortName"
+              maxlength="20"
+              value="${escapeHtml(franchise.shortName)}"
+            />
+          </label>
+          <button type="submit" class="action secondary">Save team details</button>
+        </form>
       </div>
 
       <div class="admin-subsection">
@@ -315,27 +348,73 @@ export function wireFranchiseAdmin(
     async (event) => {
       event.preventDefault();
       const form = event.currentTarget as HTMLFormElement;
-      const values = new FormData(form);
+      const submitter = event.submitter as HTMLButtonElement | null;
+      if (!submitter) return;
 
-      try {
-        await api('/api/activity/admin/franchises', {
-          method: 'POST',
-          body: JSON.stringify({
-            franchiseKey: String(values.get('franchiseKey') ?? '').trim(),
-            displayName: String(values.get('displayName') ?? '').trim(),
-            shortName: String(values.get('shortName') ?? '').trim(),
-          }),
-        });
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
+      const values = new FormData(form);
+      const franchiseKey = String(values.get('franchiseKey') ?? '').trim();
+      const displayName = String(values.get('displayName') ?? '').trim();
+      if (!franchiseKey || !displayName) {
+        showActionMessage(form, 'Enter a franchise key and display name.', 'error');
+        return;
       }
+
+      await runButtonAction(
+        submitter,
+        'Saving…',
+        async () => {
+          await api('/api/activity/admin/franchises', {
+            method: 'POST',
+            body: JSON.stringify({
+              franchiseKey,
+              displayName,
+              shortName: String(values.get('shortName') ?? '').trim(),
+            }),
+          });
+          await reload();
+        },
+        { scope: form },
+      );
     },
   );
 
   panel.querySelectorAll<HTMLElement>('[data-franchise-key]').forEach((card) => {
     const franchiseKey = card.dataset.franchiseKey;
     if (!franchiseKey) return;
+
+    card.querySelector<HTMLFormElement>('[data-edit-franchise]')?.addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget as HTMLFormElement;
+        const submitter = event.submitter as HTMLButtonElement | null;
+        if (!submitter) return;
+
+        const values = new FormData(form);
+        const displayName = String(values.get('displayName') ?? '').trim();
+        if (!displayName) {
+          showActionMessage(form, 'Enter a display name.', 'error');
+          return;
+        }
+
+        await runButtonAction(
+          submitter,
+          'Saving…',
+          async () => {
+            await api('/api/activity/admin/franchises', {
+              method: 'POST',
+              body: JSON.stringify({
+                franchiseKey,
+                displayName,
+                shortName: String(values.get('shortName') ?? '').trim(),
+              }),
+            });
+            await reload();
+          },
+          { scope: form },
+        );
+      },
+    );
 
     const tempToggle = card.querySelector<HTMLInputElement>('[data-temp-toggle]');
     const tempEnd = card.querySelector<HTMLInputElement>('[data-temp-end]');
@@ -358,22 +437,28 @@ export function wireFranchiseAdmin(
           return;
         }
 
-        try {
-          await api(
-            `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/roster`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                seasonId: String(values.get('seasonId') ?? ''),
-                tmidNumber,
-                roleKey: String(values.get('roleKey') ?? 'player').trim() || 'player',
-              }),
-            },
-          );
-          await reload();
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : String(error));
-        }
+        const submitter = event.submitter as HTMLButtonElement | null;
+        if (!submitter) return;
+
+        await runButtonAction(
+          submitter,
+          'Adding…',
+          async () => {
+            await api(
+              `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/roster`,
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  seasonId: String(values.get('seasonId') ?? ''),
+                  tmidNumber,
+                  roleKey: String(values.get('roleKey') ?? 'player').trim() || 'player',
+                }),
+              },
+            );
+            await reload();
+          },
+          { scope: form },
+        );
       },
     );
 
@@ -398,23 +483,29 @@ export function wireFranchiseAdmin(
           return;
         }
 
-        try {
-          await api(
-            `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/staff`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                tmidNumber,
-                position: String(values.get('position') ?? ''),
-                temporary,
-                endsAt,
-              }),
-            },
-          );
-          await reload();
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : String(error));
-        }
+        const submitter = event.submitter as HTMLButtonElement | null;
+        if (!submitter) return;
+
+        await runButtonAction(
+          submitter,
+          'Assigning…',
+          async () => {
+            await api(
+              `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/staff`,
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  tmidNumber,
+                  position: String(values.get('position') ?? ''),
+                  temporary,
+                  endsAt,
+                }),
+              },
+            );
+            await reload();
+          },
+          { scope: form },
+        );
       },
     );
   });
@@ -425,15 +516,18 @@ export function wireFranchiseAdmin(
       const membershipId = row?.dataset.rosterMembershipId;
       if (!membershipId) return;
 
-      try {
-        await api(
-          `/api/activity/admin/roster-memberships/${encodeURIComponent(membershipId)}`,
-          { method: 'DELETE' },
-        );
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      await runButtonAction(
+        button,
+        'Removing…',
+        async () => {
+          await api(
+            `/api/activity/admin/roster-memberships/${encodeURIComponent(membershipId)}`,
+            { method: 'DELETE' },
+          );
+          await reload();
+        },
+        { scope: row ?? button },
+      );
     });
   });
 
@@ -443,15 +537,18 @@ export function wireFranchiseAdmin(
       const assignmentId = row?.dataset.assignmentId;
       if (!assignmentId) return;
 
-      try {
-        await api(
-          `/api/activity/admin/franchise-staff/${encodeURIComponent(assignmentId)}`,
-          { method: 'DELETE' },
-        );
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      await runButtonAction(
+        button,
+        'Ending…',
+        async () => {
+          await api(
+            `/api/activity/admin/franchise-staff/${encodeURIComponent(assignmentId)}`,
+            { method: 'DELETE' },
+          );
+          await reload();
+        },
+        { scope: row ?? button },
+      );
     });
   });
 
@@ -469,22 +566,28 @@ export function wireFranchiseAdmin(
         return;
       }
 
-      try {
-        await api('/api/activity/admin/matches', {
-          method: 'POST',
-          body: JSON.stringify({
-            seasonId: String(values.get('seasonId') ?? ''),
-            stage: 'regular',
-            roundKey: String(values.get('roundKey') ?? '').trim(),
-            division: String(values.get('division') ?? '').trim(),
-            homeTeamKey,
-            awayTeamKey,
-          }),
-        });
-        await reload();
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : String(error));
-      }
+      const submitter = event.submitter as HTMLButtonElement | null;
+      if (!submitter) return;
+
+      await runButtonAction(
+        submitter,
+        'Creating…',
+        async () => {
+          await api('/api/activity/admin/matches', {
+            method: 'POST',
+            body: JSON.stringify({
+              seasonId: String(values.get('seasonId') ?? ''),
+              stage: 'regular',
+              roundKey: String(values.get('roundKey') ?? '').trim(),
+              division: String(values.get('division') ?? '').trim(),
+              homeTeamKey,
+              awayTeamKey,
+            }),
+          });
+          await reload();
+        },
+        { scope: form },
+      );
     },
   );
 }
