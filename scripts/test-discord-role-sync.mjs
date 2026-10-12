@@ -12,6 +12,9 @@ import {
 import {
   FRANCHISE_SYNC_GUILD_ID,
 } from '../backend/api/src/discord-platform.js';
+import {
+  ensureFranchiseDiscordRole,
+} from '../backend/api/src/franchise-discord-sync.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
@@ -98,6 +101,13 @@ sqlite.prepare(
   ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
 ).run('Zenith', 'summit', 'Summit', 'SUM', 7, now, now);
 
+sqlite.prepare(
+  `INSERT INTO franchises (
+    league_id, franchise_key, display_name, short_name, status,
+    created_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+).run('Zenith', 'caldera', 'Caldera', 'CAL', 7, now, now);
+
 const settings = [
   ['discord.role.league_member', '1551850500184612102'],
   ['discord.role.staff.member', '1551850500184612103'],
@@ -162,6 +172,7 @@ const env = {
 const calls = [];
 const originalFetch = globalThis.fetch;
 const teamRoleId = '1551850500184612200';
+const createdTeamRoleId = '1551850500184612201';
 let franchiseMemberNick = 'Role Test';
 const franchiseMemberRoles = new Set();
 
@@ -187,6 +198,22 @@ globalThis.fetch = async (url, init = {}) => {
         permissions: '0',
       },
     ]);
+
+  }
+
+  if (
+    method === 'POST' &&
+    requestUrl.endsWith(`/guilds/${FRANCHISE_SYNC_GUILD_ID}/roles`)
+  ) {
+    const payload = JSON.parse(body ?? '{}');
+    if (payload.name === 'Caldera') {
+      return Response.json({
+        id: createdTeamRoleId,
+        name: 'Caldera',
+        permissions: '0',
+      }, { status: 201 });
+    }
+    return Response.json({ message: 'unexpected role create' }, { status: 400 });
   }
 
   if (
@@ -274,6 +301,18 @@ try {
       call.url.includes('/roles/1551850500184612199')
     ),
     'new League Member mapping was not added during migration',
+  );
+
+  const createdRole = await ensureFranchiseDiscordRole(
+    env,
+    db,
+    'Zenith',
+    'caldera',
+  );
+  assert(createdRole.created, 'Caldera Discord role was not created');
+  assert(
+    createdRole.roleId === createdTeamRoleId,
+    'created Caldera Discord role ID was not stored',
   );
 
   await syncFranchiseAssignmentRoles(
@@ -385,6 +424,7 @@ try {
   console.log('- League Member add/remove: verified');
   console.log('- role mapping migration: verified');
   console.log('- franchise position role add/remove: verified');
+  console.log('- franchise team role create/adopt: verified');
   console.log('- franchise team role sync: verified');
   console.log('- franchise nickname apply/restore: verified');
   console.log('- temporary assignment expiry: verified');
