@@ -746,11 +746,54 @@ export async function reconcileDepartmentRoleChange(
   };
 }
 
+const LEAGUE_ROLE_SETTINGS = Object.freeze([
+  "discord.role.league_member",
+  "discord.role.franchise.gm",
+  "discord.role.franchise.agm",
+  "discord.role.franchise.captain",
+  "discord.role.quarantine",
+]);
+
+const STAFF_ROLE_SETTINGS = Object.freeze([
+  "discord.role.league_admin",
+  "discord.role.staff.member",
+  "discord.role.staff.lead",
+  "discord.role.staff.head",
+  "discord.role.staff.temp",
+]);
+
 async function supersedeOpenDiscordSyncFailures(
   db,
   leagueId,
+  scope,
 ) {
   const now = Math.floor(Date.now() / 1000);
+
+  const scopePredicate =
+    scope === "staff"
+      ? `(
+          entity_type IN ('staff_assignment', 'staff_department', 'league_admin')
+          OR (
+            entity_type IN ('role_reconcile', 'role_mapping')
+            AND (
+              entity_id = 'discord.role.league_admin'
+              OR entity_id LIKE 'discord.role.staff.%'
+              OR entity_id LIKE 'department:%'
+            )
+          )
+        )`
+      : `(
+          item_id LIKE 'franchise-discord-sync:%'
+          OR entity_type IN ('player', 'franchise_staff_assignment', 'quarantine_case', 'franchise')
+          OR (
+            entity_type IN ('role_reconcile', 'role_mapping')
+            AND (
+              entity_id = 'discord.role.league_member'
+              OR entity_id = 'discord.role.quarantine'
+              OR entity_id LIKE 'discord.role.franchise.%'
+            )
+          )
+        )`;
 
   await db
     .prepare(
@@ -762,35 +805,18 @@ async function supersedeOpenDiscordSyncFailures(
        WHERE league_id = ?
          AND status <> 'resolved'
          AND category = 'system'
-         AND (
-           item_id LIKE 'role-sync:%'
-           OR item_id LIKE 'franchise-discord-sync:%'
-         )`,
+         AND ${scopePredicate}`,
     )
     .bind(now, now, leagueId)
     .run();
 }
 
-export async function reconcileAllDiscordRoles(
+async function reconcileMappedRoles(
   env,
   db,
   leagueId,
+  settingKeys,
 ) {
-  await supersedeOpenDiscordSyncFailures(db, leagueId);
-
-  const settingKeys = [
-    "discord.role.league_member",
-    "discord.role.league_admin",
-    "discord.role.staff.member",
-    "discord.role.staff.lead",
-    "discord.role.staff.head",
-    "discord.role.staff.temp",
-    "discord.role.franchise.gm",
-    "discord.role.franchise.agm",
-    "discord.role.franchise.captain",
-    "discord.role.quarantine",
-  ];
-
   let targets = 0;
   let added = 0;
   let failures = 0;
@@ -818,11 +844,20 @@ export async function reconcileAllDiscordRoles(
         entityType: "role_reconcile",
         entityId: settingKey,
       });
+
       if (result.changed) added += 1;
       if (result.failed) failures += 1;
     }
   }
 
+  return { targets, added, failures };
+}
+
+async function reconcileDepartmentRoles(
+  env,
+  db,
+  leagueId,
+) {
   const now = Math.floor(Date.now() / 1000);
   const departments = await db
     .prepare(
@@ -834,6 +869,10 @@ export async function reconcileAllDiscordRoles(
     )
     .bind(leagueId)
     .all();
+
+  let targets = 0;
+  let added = 0;
+  let failures = 0;
 
   for (const department of departments?.results ?? []) {
     const roleId = normalizeRoleId(department.discord_role_id);
@@ -858,6 +897,7 @@ export async function reconcileAllDiscordRoles(
     for (const row of assignments?.results ?? []) {
       const tmidNumber = Number(row.tmid_number);
       targets += 1;
+
       const result = await syncRole({
         env,
         db,
@@ -869,10 +909,32 @@ export async function reconcileAllDiscordRoles(
         entityType: "role_reconcile",
         entityId: `department:${String(department.department_key)}`,
       });
+
       if (result.changed) added += 1;
       if (result.failed) failures += 1;
     }
   }
+
+  return { targets, added, failures };
+}
+
+export async function reconcileLeagueDiscordRoles(
+  env,
+  db,
+  leagueId,
+) {
+  await supersedeOpenDiscordSyncFailures(
+    db,
+    leagueId,
+    "league",
+  );
+
+  const mapped = await reconcileMappedRoles(
+    env,
+    db,
+    leagueId,
+    LEAGUE_ROLE_SETTINGS,
+  );
 
   const franchise = await reconcileFranchiseDiscord(
     env,
@@ -880,13 +942,72 @@ export async function reconcileAllDiscordRoles(
     leagueId,
   );
 
-  targets += franchise.members;
-  added += franchise.rolesAdded;
+  return {
+    scope: "league",
+    guildId: LEAGUE_GUILD_ID,
+    targets: mapped.targets + franchise.members,
+    added: mapped.added + franchise.rolesAdded,
+    failures: mapped.failures,
+    franchise,
+  };
+}
+
+export async function reconcileStaffDiscordRoles(
+  env,
+  db,
+  leagueId,
+) {
+  await supersedeOpenDiscordSyncFailures(
+    db,
+    leagueId,
+    "staff",
+  );
+
+  const [mapped, departments] = await Promise.all([
+    reconcileMappedRoles(
+      env,
+      db,
+      leagueId,
+      STAFF_ROLE_SETTINGS,
+    ),
+    reconcileDepartmentRoles(
+      env,
+      db,
+      leagueId,
+    ),
+  ]);
 
   return {
-    targets,
-    added,
-    failures,
-    franchise,
+    scope: "staff",
+    guildId: STAFF_GUILD_ID,
+    targets: mapped.targets + departments.targets,
+    added: mapped.added + departments.added,
+    failures: mapped.failures + departments.failures,
+  };
+}
+
+export async function reconcileAllDiscordRoles(
+  env,
+  db,
+  leagueId,
+) {
+  const league = await reconcileLeagueDiscordRoles(
+    env,
+    db,
+    leagueId,
+  );
+  const staff = await reconcileStaffDiscordRoles(
+    env,
+    db,
+    leagueId,
+  );
+
+  return {
+    targets: league.targets + staff.targets,
+    added: league.added + staff.added,
+    failures: league.failures + staff.failures,
+    franchise: league.franchise,
+    league,
+    staff,
   };
 }
