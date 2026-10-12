@@ -26,6 +26,12 @@ import {
   listMatchesForActor,
   respondToScheduleProposal,
 } from "./match-scheduling.js";
+import {
+  deleteLeagueLabel,
+  getPublicLeagueConfig,
+  upsertApplicationQuestion,
+  upsertLeagueLabel,
+} from "./league-config.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -430,6 +436,74 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/config") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return jsonNoStore(
+      await getPublicLeagueConfig(requireDb(env), leagueId),
+    );
+  }
+
+  const adminLabel = url.pathname.match(
+    /^\/api\/activity\/admin\/labels\/([^/]+)$/,
+  );
+  if (adminLabel) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    let labelKey;
+    try {
+      labelKey = decodeURIComponent(adminLabel[1]);
+    } catch {
+      return jsonError("invalid_label_key", 400);
+    }
+
+    if (request.method === "PUT") {
+      return upsertLeagueLabel(
+        request,
+        requireDb(env),
+        leagueId,
+        auth.tmidNumber,
+        labelKey,
+      );
+    }
+
+    if (request.method === "DELETE") {
+      return deleteLeagueLabel(
+        requireDb(env),
+        leagueId,
+        labelKey,
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  const adminQuestion = url.pathname.match(
+    /^\/api\/activity\/admin\/application-questions\/([^/]+)$/,
+  );
+  if (adminQuestion) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "PUT") return methodNotAllowed();
+
+    let questionKey;
+    try {
+      questionKey = decodeURIComponent(adminQuestion[1]);
+    } catch {
+      return jsonError("invalid_question_key", 400);
+    }
+
+    return upsertApplicationQuestion(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      questionKey,
+    );
   }
 
   if (url.pathname === "/api/activity/matches") {
