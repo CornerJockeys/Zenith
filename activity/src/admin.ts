@@ -308,6 +308,30 @@ export function mountAdminPanel(
               <p>Prompts and presentation are editable; historical submissions keep the exact schema they were submitted against.</p>
             </div>
           </div>
+          <form id="add-question-form" class="inline-form">
+            <label>
+              Question key
+              <input name="questionKey" required maxlength="64" placeholder="question_4" />
+            </label>
+            <label>
+              Prompt
+              <input name="prompt" required maxlength="500" placeholder="Question 4" />
+            </label>
+            <label>
+              Type
+              <select name="inputType">
+                <option value="textarea">textarea</option>
+                <option value="text">text</option>
+                <option value="number">number</option>
+                <option value="yes_no">yes/no</option>
+              </select>
+            </label>
+            <label>
+              Order
+              <input name="displayOrder" type="number" min="0" max="9999" value="40" />
+            </label>
+            <button type="submit" class="action primary">Add question</button>
+          </form>
           <div class="question-editor-list">
             ${presentation.applicationQuestions.map(questionEditorMarkup).join('')}
           </div>
@@ -443,6 +467,36 @@ export function mountAdminPanel(
             window.alert(error instanceof Error ? error.message : String(error));
           }
         });
+      });
+
+      const addQuestion = panel.querySelector<HTMLFormElement>('#add-question-form');
+      addQuestion?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const values = new FormData(addQuestion);
+        const questionKey = String(values.get('questionKey') ?? '').trim().toLowerCase();
+        const prompt = String(values.get('prompt') ?? '').trim();
+        const inputType = String(values.get('inputType') ?? 'textarea');
+        const displayOrder = Number(values.get('displayOrder') ?? 0);
+        if (!questionKey || !prompt || !Number.isSafeInteger(displayOrder)) return;
+
+        try {
+          await api(
+            `/api/activity/admin/application-questions/${encodeURIComponent(questionKey)}`,
+            {
+              method: 'PUT',
+              body: JSON.stringify({
+                prompt,
+                inputType,
+                displayOrder,
+                required: true,
+                enabled: true,
+              }),
+            },
+          );
+          await load();
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
       });
 
       panel.querySelectorAll<HTMLElement>('[data-question-key]').forEach((row) => {
