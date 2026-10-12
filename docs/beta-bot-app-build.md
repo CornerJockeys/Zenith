@@ -117,6 +117,29 @@ The Activity is a client. It does not own league rules.
 - Audit events are append-only.
 - Bot / Activity clients must never directly decide permission-sensitive league state.
 
+## Canonical player identity
+
+Zenith TMID is the permanent canonical identity for a person inside league systems.
+
+```text
+TM17 (canonical Zenith identity)
+├── Discord user ID      — authentication / mentions / Discord delivery
+├── Discord display name — presentation metadata
+├── Trackmania account ID — private game-platform identity
+└── Trackmania name      — presentation metadata
+```
+
+Rules:
+
+- Domain records should reference `tmid_number` whenever the person already has a Zenith identity.
+- Discord authentication resolves `Discord ID -> TMID` at the system boundary; downstream league logic acts on TMID.
+- Trackmania/Nadeo/TMIO integration resolves `TMID <-> Trackmania account ID` only where the external game identity is actually required.
+- TMIDs are permanent and are never recycled.
+- Deactivating/leaving Zenith changes membership state; it does not delete the player identity.
+- Applications and support tickets may begin with Discord identity because the person may not have a TMID yet. Once linked/accepted, those records retain or add their TMID association.
+- Staff assignments, franchise authority, league-admin grants, season registrations, match scheduling actors, quarantine cases, and future stats/results should be TMID-backed.
+- Audit records may retain Discord/account metadata describing the source action, but TMID is the canonical actor when one exists.
+
 ## Identity hardening required during beta build
 
 The current player registry exposes Trackmania account identity too broadly for the planned recovery model.
