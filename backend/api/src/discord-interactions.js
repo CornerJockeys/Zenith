@@ -1,3 +1,5 @@
+import { getLeagueOverview } from "./league-public.js";
+import { getLeagueLabels } from "./league-config.js";
 import {
   getMyQuarantineState,
   submitQuarantineRecoveryAttempt,
@@ -201,6 +203,180 @@ async function handlePlayerCommand(interaction, env, leagueId) {
   return interactionMessage("That player action is not supported yet.");
 }
 
+
+async function readLeagueOverview(env, leagueId) {
+  const response = await getLeagueOverview(
+    requireDb(env),
+    leagueId,
+  );
+  if (!response.ok) return null;
+  return response.json();
+}
+
+async function handleTeamCommand(interaction, env, leagueId) {
+  const [overview, labels] = await Promise.all([
+    readLeagueOverview(env, leagueId),
+    getLeagueLabels(requireDb(env), leagueId),
+  ]);
+
+  if (!overview) {
+    return interactionMessage("Zenith could not load league teams.");
+  }
+
+  const raw = String(
+    optionValue(interaction?.data, "franchise") ?? "",
+  ).trim();
+
+  if (!raw) {
+    const franchises = Array.isArray(overview.franchises)
+      ? overview.franchises
+      : [];
+
+    if (franchises.length === 0) {
+      return interactionMessage(
+        "No Zenith franchises are configured yet.",
+        { ephemeral: false },
+      );
+    }
+
+    const lines = franchises.map(
+      (franchise) =>
+        "• **" + String(franchise.displayName) +
+        "** — " + String(franchise.franchiseKey),
+    );
+
+    return interactionMessage(
+      [
+        overview.activeSeason
+          ? "**" + String(overview.activeSeason.name) + " Teams**"
+          : "**Zenith Teams**",
+        ...lines,
+        "",
+        "Use /team franchise:<key or name> for a roster.",
+      ].join("\n"),
+      { ephemeral: false },
+    );
+  }
+
+  const normalized = raw.toLowerCase();
+  const franchise = (overview.franchises ?? []).find(
+    (candidate) =>
+      String(candidate.franchiseKey).toLowerCase() === normalized ||
+      String(candidate.displayName).toLowerCase() === normalized ||
+      String(candidate.shortName ?? "").toLowerCase() === normalized,
+  );
+
+  if (!franchise) {
+    return interactionMessage(
+      "Zenith could not find that franchise.",
+    );
+  }
+
+  const staffLines = (franchise.staff ?? []).map((staff) => {
+    const label =
+      labels["franchise.position." + String(staff.position)] ??
+      String(staff.position).toUpperCase();
+
+    return (
+      "• **" + label + ":** " +
+      String(staff.tmName) + " (" + String(staff.tmid) + ")" +
+      (staff.temporary ? " · Temp" : "")
+    );
+  });
+
+  const rosterLines = (franchise.roster ?? []).map((player) => {
+    const label =
+      labels["roster.role." + String(player.roleKey)] ??
+      String(player.roleKey);
+
+    return (
+      "• **" + String(player.tmName) + "** (" +
+      String(player.tmid) + ") · " + label
+    );
+  });
+
+  const lines = [
+    "**" + String(franchise.displayName) + "**",
+    overview.activeSeason
+      ? "Season: " + String(overview.activeSeason.name)
+      : null,
+    "",
+    "**Roster**",
+    ...(rosterLines.length > 0
+      ? rosterLines
+      : ["No active roster members."]),
+    "",
+    "**Franchise Staff**",
+    ...(staffLines.length > 0
+      ? staffLines
+      : ["No active franchise staff."]),
+  ].filter((value) => value != null);
+
+  return interactionMessage(
+    lines.join("\n").slice(0, 1950),
+    { ephemeral: false },
+  );
+}
+
+async function handleScheduleCommand(_interaction, env, leagueId) {
+  const overview = await readLeagueOverview(env, leagueId);
+
+  if (!overview) {
+    return interactionMessage("Zenith could not load the schedule.");
+  }
+
+  if (!overview.activeSeason) {
+    return interactionMessage(
+      "There is no active Zenith season yet.",
+      { ephemeral: false },
+    );
+  }
+
+  const matches = Array.isArray(overview.matches)
+    ? overview.matches
+    : [];
+
+  if (matches.length === 0) {
+    return interactionMessage(
+      "**" + String(overview.activeSeason.name) +
+        "** has no configured matches yet.",
+      { ephemeral: false },
+    );
+  }
+
+  const lines = matches.slice(0, 15).map((match) => {
+    const time =
+      match.scheduledStartAt == null
+        ? "Unscheduled"
+        : "<t:" + Number(match.scheduledStartAt) + ":F>";
+
+    const division = match.division
+      ? " · " + String(match.division)
+      : "";
+
+    return (
+      "• **" + String(match.homeName) + " vs " +
+      String(match.awayName) + "** — " +
+      String(match.roundKey) + division + " — " + time
+    );
+  });
+
+  if (matches.length > 15) {
+    lines.push(
+      "…and " + String(matches.length - 15) +
+      " more in the Zenith Activity.",
+    );
+  }
+
+  return interactionMessage(
+    [
+      "**" + String(overview.activeSeason.name) + " Schedule**",
+      ...lines,
+    ].join("\n").slice(0, 1950),
+    { ephemeral: false },
+  );
+}
+
 async function handleQuarantineCommand(interaction, env, leagueId) {
   const actor = actorUser(interaction);
   if (!actor?.id) {
@@ -360,6 +536,10 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
         return handlePlayerCommand(interaction, env, leagueId);
       case "quarantine":
         return handleQuarantineCommand(interaction, env, leagueId);
+      case "team":
+        return handleTeamCommand(interaction, env, leagueId);
+      case "schedule":
+        return handleScheduleCommand(interaction, env, leagueId);
       default:
         return interactionMessage("That Zenith command is not wired yet.");
     }
