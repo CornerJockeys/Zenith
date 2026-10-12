@@ -1,55 +1,66 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
   "discord.channel.scheduling": {
+    serverScope: "league",
     label: "Scheduling channel ID",
     type: "discord_channel_id",
     defaultValue: "",
   },
   "discord.role.quarantine": {
+    serverScope: "league",
     label: "Quarantine role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.league_member": {
+    serverScope: "league",
     label: "League Member role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.staff.member": {
+    serverScope: "staff",
     label: "Staff Member role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.staff.lead": {
+    serverScope: "staff",
     label: "Staff Lead role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.staff.head": {
+    serverScope: "staff",
     label: "Staff Head role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.staff.temp": {
+    serverScope: "staff",
     label: "Temporary Staff role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.league_admin": {
+    serverScope: "staff",
     label: "League Admin role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.franchise.gm": {
+    serverScope: "league",
     label: "Franchise GM role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.franchise.agm": {
+    serverScope: "league",
     label: "Franchise AGM role ID",
     type: "discord_role_id",
     defaultValue: "",
   },
   "discord.role.franchise.captain": {
+    serverScope: "league",
     label: "Franchise Captain role ID",
     type: "discord_role_id",
     defaultValue: "",
