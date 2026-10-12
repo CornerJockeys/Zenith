@@ -290,11 +290,6 @@ async function loadStaffInbox(): Promise<void> {
 
   try {
     const response = await api<{ items: StaffInboxItem[] }>('/api/activity/staff/inbox');
-    if (response.items.length === 0) {
-      panel.innerHTML = '<h2>Staff Inbox</h2><p>No staff items need attention right now.</p>';
-      return;
-    }
-
     panel.innerHTML = `
       <h2>Staff Inbox</h2>
       ${hasSecurityAccess() ? `
@@ -315,7 +310,9 @@ async function loadStaffInbox(): Promise<void> {
         </section>
       ` : ''}
       <div class="queue-list">
-        ${response.items.map(inboxItemMarkup).join('')}
+        ${response.items.length > 0
+          ? response.items.map(inboxItemMarkup).join('')
+          : '<p>No staff items need attention right now.</p>'}
       </div>
     `;
 
