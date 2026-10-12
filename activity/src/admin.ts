@@ -1,4 +1,10 @@
 import {
+  staffAdminMarkup,
+  wireStaffAdmin,
+  type StaffAdminData,
+} from './staff-admin';
+
+import {
   franchiseAdminMarkup,
   wireFranchiseAdmin,
   type FranchiseAdminData,
@@ -266,10 +272,11 @@ export function mountAdminPanel(
     panel.innerHTML = '<h2>Admin</h2><p>Loading league configuration…</p>';
 
     try {
-      const [config, presentation, franchiseAdmin] = await Promise.all([
+      const [config, presentation, franchiseAdmin, staffAdmin] = await Promise.all([
         api<AdminConfig>('/api/activity/admin/config'),
         api<LeaguePresentationConfig>('/api/activity/admin/presentation'),
         api<FranchiseAdminData>('/api/activity/admin/franchises'),
+        api<StaffAdminData>('/api/activity/admin/staff'),
       ]);
       const activeSeason = config.seasons.find((season) => season.status === 'active') ?? null;
       const activeMaps = config.maps.filter((map) => map.status === 'active');
@@ -370,6 +377,11 @@ export function mountAdminPanel(
               : '<p>No seasons have been created yet.</p>'}
           </div>
         </section>
+
+        ${staffAdminMarkup(
+          staffAdmin,
+          presentation.labels,
+        )}
 
         ${franchiseAdminMarkup(
           franchiseAdmin,
@@ -549,6 +561,12 @@ export function mountAdminPanel(
           }
         });
       });
+
+      wireStaffAdmin(
+        panel,
+        api,
+        load,
+      );
 
       wireFranchiseAdmin(
         panel,
