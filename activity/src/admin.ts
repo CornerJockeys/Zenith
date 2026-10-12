@@ -545,13 +545,39 @@ export function mountAdminPanel(
                   rolesRemoved: number;
                   nicknamesChanged: number;
                   failures: number;
+                  errors?: Array<{
+                    tmid?: string;
+                    operation?: string;
+                    status?: number;
+                    message: string;
+                  }>;
+                  warnings?: string[];
                 };
+                failures?: number;
               }>(
                 '/api/activity/admin/role-sync',
                 { method: 'POST' },
               );
 
               const franchise = result.franchise;
+              const details = franchise
+                ? [
+                    ...(franchise.errors ?? []).map((error) =>
+                      [
+                        error.tmid,
+                        error.operation,
+                        error.status ? `HTTP ${error.status}` : '',
+                        error.message,
+                      ].filter(Boolean).join(' · ')
+                    ),
+                    ...(franchise.warnings ?? []).map((warning) => `Warning · ${warning}`),
+                  ]
+                : [];
+
+              const totalFailures =
+                Number(result.failures ?? 0) +
+                Number(franchise?.failures ?? 0);
+
               showActionMessage(
                 button,
                 franchise
@@ -560,12 +586,13 @@ export function mountAdminPanel(
                       `${result.targets} role targets checked.`,
                       `${franchise.members} franchise member${franchise.members === 1 ? '' : 's'} reconciled.`,
                       `${franchise.nicknamesChanged} nickname${franchise.nicknamesChanged === 1 ? '' : 's'} updated.`,
-                      franchise.failures > 0
-                        ? `${franchise.failures} franchise Discord action${franchise.failures === 1 ? '' : 's'} failed.`
+                      totalFailures > 0
+                        ? `${totalFailures} Discord action${totalFailures === 1 ? '' : 's'} failed.`
                         : '',
+                      details.length > 0 ? `\n${details.join('\n')}` : '',
                     ].filter(Boolean).join(' ')
                   : `Discord sync completed for ${result.targets} role assignments.`,
-                franchise && franchise.failures > 0 ? 'error' : 'success',
+                totalFailures > 0 ? 'error' : 'success',
               );
             },
             { scope: button },
