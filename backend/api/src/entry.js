@@ -5,6 +5,7 @@ import { handleTicketRecordRequest } from "./ticket-records.js";
 import { handleDiscordInteraction } from "./discord-interactions.js";
 import { handleActivityApi } from "./activity-http.js";
 import { processAutomaticApplicationDecisions } from "./applications.js";
+import { processExpiredAssignments } from "./discord-role-sync.js";
 
 const TM_ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -68,7 +69,17 @@ async function authorizePlayerRegistration(request, env) {
 export default {
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(
-      processAutomaticApplicationDecisions(env, ACTIVE_LEAGUE_ID),
+      Promise.all([
+        processAutomaticApplicationDecisions(
+          env,
+          ACTIVE_LEAGUE_ID,
+        ),
+        processExpiredAssignments(
+          env,
+          env?.OPS_CONTROL_DB,
+          ACTIVE_LEAGUE_ID,
+        ),
+      ]),
     );
   },
 
