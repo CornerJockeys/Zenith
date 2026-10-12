@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "activity/**"
       - "scripts/check-backend-readiness-signals.mjs"
       - "scripts/smoke-backend-api.mjs"
       - "scripts/test-capability-sessions.mjs"
@@ -11,6 +12,7 @@ on:
       - "scripts/test-player-records.mjs"
       - "scripts/validate-ops-control-migration.mjs"
       - "scripts/validate-player-registry-migration.mjs"
+      - "scripts/validate-beta-operations-migration.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - ".github/workflows/deploy-backend.yml"
       - ".github/workflows/test-backend.yml"
@@ -35,6 +37,15 @@ jobs:
 
       - name: Check Worker entry syntax
         run: node --check backend/api/src/entry.js
+
+      - name: Check Discord interaction syntax
+        run: node --check backend/api/src/discord-interactions.js
+
+      - name: Check Activity auth syntax
+        run: node --check backend/api/src/activity-auth.js
+
+      - name: Check Activity API syntax
+        run: node --check backend/api/src/activity-http.js
 
       - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
@@ -69,6 +80,9 @@ jobs:
       - name: Validate player registry migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-player-registry-migration.mjs
 
+      - name: Validate beta operations migration
+        run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+
       - name: Validate ticketing migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-ticketing-migration.mjs
 
@@ -77,6 +91,17 @@ jobs:
 
       - name: Test TMIO player identity resolution
         run: node scripts/test-player-records.mjs
+
+      - name: Install Activity dependencies
+        run: npm install --prefix activity
+
+      - name: Typecheck Activity
+        run: npm run --prefix activity check
+
+      - name: Build Activity
+        env:
+          VITE_DISCORD_CLIENT_ID: "1551850500184612884"
+        run: npm run --prefix activity build
 
       - name: Dry-run Worker bundle
         working-directory: backend/api
