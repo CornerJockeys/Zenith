@@ -1,4 +1,5 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
+import { mountAdminPanel } from './admin';
 import './style.css';
 
 type StaffAssignment = {
@@ -355,6 +356,8 @@ function renderView(viewId: string): void {
     body = registrationMarkup();
   } else if (view.id === 'staff-inbox') {
     body = '<p id="staff-inbox-loading">Loading staff work…</p>';
+  } else if (view.id === 'admin') {
+    body = '<p>Loading league configuration…</p>';
   } else if (view.id === 'matches') {
     body = '<p>Match scheduling will use direct proposed times and team acknowledgements. Availability is not part of beta.</p>';
   }
@@ -366,6 +369,9 @@ function renderView(viewId: string): void {
   }
   if (view.id === 'staff-inbox') {
     void loadStaffInbox();
+  }
+  if (view.id === 'admin') {
+    mountAdminPanel(panel, api, refreshContext);
   }
 
   document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
