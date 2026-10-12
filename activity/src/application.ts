@@ -22,6 +22,8 @@ type ApplicationRecord = {
   decision?: string;
   reapplyAfter?: number;
   age?: number | null;
+  tmioLink?: string;
+  tmName?: string;
   answers?: Record<string, unknown>;
   questionSchema?: ApplicationQuestion[];
 };
@@ -121,6 +123,18 @@ function applicationForm(
   return `
     <form id="zenith-application-form" class="application-form">
       <label class="form-field">
+        <span>Trackmania.io player profile *</span>
+        <input
+          type="url"
+          name="tmioLink"
+          maxlength="300"
+          placeholder="https://trackmania.io/#/player/..."
+          value="${escapeHtml(application?.tmioLink ?? '')}"
+          required
+        />
+      </label>
+
+      <label class="form-field">
         <span>Age *</span>
         <input
           type="number"
@@ -203,8 +217,14 @@ function statusMarkup(application: ApplicationRecord): string {
 function collectAnswers(
   form: HTMLFormElement,
   questions: ApplicationQuestion[],
-): { age: number; answers: Record<string, unknown> } | null {
+): { age: number; tmioLink: string; answers: Record<string, unknown> } | null {
   const values = new FormData(form);
+  const tmioLink = String(values.get('tmioLink') ?? '').trim();
+  if (!tmioLink) {
+    window.alert('Enter your Trackmania.io player profile link.');
+    return null;
+  }
+
   const age = Number(values.get('age'));
   if (!Number.isInteger(age) || age < 0 || age > 120) {
     window.alert('Enter a valid age.');
@@ -236,7 +256,7 @@ function collectAnswers(
     if (text) answers[question.questionKey] = text;
   }
 
-  return { age, answers };
+  return { age, tmioLink, answers };
 }
 
 export function mountApplicationPanel(
