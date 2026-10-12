@@ -1,0 +1,406 @@
+function jsonNoStore(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+function jsonError(error, status = 500, extra = {}) {
+  return jsonNoStore({ status: "error", error, ...extra }, status);
+}
+
+async function readJsonBody(request) {
+  try {
+    return { ok: true, value: await request.json() };
+  } catch {
+    return { ok: false, response: jsonError("invalid_json", 400) };
+  }
+}
+
+function safeKey(value, max = 96) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (!normalized || normalized.length > max) return "";
+  return /^[a-z0-9][a-z0-9._:-]*$/.test(normalized) ? normalized : "";
+}
+
+function textField(value, max, required = true) {
+  const normalized = String(value ?? "").trim();
+  if (required && !normalized) return "";
+  if (normalized.length > max) return "";
+  return normalized;
+}
+
+function publicFranchise(row) {
+  return {
+    franchiseKey: String(row.franchise_key),
+    displayName: String(row.display_name),
+    shortName: String(row.short_name ?? ""),
+    status: String(row.status),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+function publicAssignment(row) {
+  return {
+    assignmentId: String(row.assignment_id),
+    tmid: `TM${Number(row.tmid_number)}`,
+    tmidNumber: Number(row.tmid_number),
+    tmName: String(row.tm_name ?? ""),
+    discordName: String(row.discord_name ?? ""),
+    franchiseKey: String(row.franchise_key),
+    position: String(row.position),
+    temporary: Number(row.is_temporary) === 1,
+    startsAt: Number(row.starts_at),
+    endsAt: row.ends_at == null ? null : Number(row.ends_at),
+    status: String(row.status),
+  };
+}
+
+function publicMatch(row) {
+  return {
+    matchId: String(row.match_id),
+    seasonId: String(row.season_id),
+    stage: String(row.stage),
+    roundKey: String(row.round_key),
+    division: row.division == null ? null : String(row.division),
+    homeTeamKey: String(row.home_team_key),
+    awayTeamKey: String(row.away_team_key),
+    status: String(row.status),
+    scheduledStartAt:
+      row.scheduled_start_at == null ? null : Number(row.scheduled_start_at),
+  };
+}
+
+async function getFranchise(db, leagueId, franchiseKey) {
+  return db
+    .prepare(
+      `SELECT *
+       FROM franchises
+       WHERE league_id = ? AND franchise_key = ?`,
+    )
+    .bind(leagueId, franchiseKey)
+    .first();
+}
+
+async function getPlayer(db, leagueId, tmidNumber) {
+  return db
+    .prepare(
+      `SELECT tmid_number, tm_name, discord_name
+       FROM player_records
+       WHERE league_id = ? AND tmid_number = ?`,
+    )
+    .bind(leagueId, tmidNumber)
+    .first();
+}
+
+export async function getFranchiseAdminConfig(db, leagueId) {
+  const [franchises, assignments, matches] = await Promise.all([
+    db
+      .prepare(
+        `SELECT *
+         FROM franchises
+         WHERE league_id = ?
+         ORDER BY display_name, franchise_key`,
+      )
+      .bind(leagueId)
+      .all(),
+    db
+      .prepare(
+        `SELECT fsa.*, p.tm_name, p.discord_name
+         FROM franchise_staff_assignments fsa
+         INNER JOIN player_records p
+           ON p.league_id = fsa.league_id
+          AND p.tmid_number = fsa.tmid_number
+         WHERE fsa.league_id = ?
+           AND fsa.status = 'active'
+         ORDER BY fsa.franchise_key, fsa.position, fsa.starts_at`,
+      )
+      .bind(leagueId)
+      .all(),
+    db
+      .prepare(
+        `SELECT *
+         FROM matches
+         WHERE league_id = ?
+         ORDER BY season_id DESC, round_key, match_id
+         LIMIT 250`,
+      )
+      .bind(leagueId)
+      .all(),
+  ]);
+
+  return jsonNoStore({
+    franchises: (franchises?.results ?? []).map(publicFranchise),
+    assignments: (assignments?.results ?? []).map(publicAssignment),
+    matches: (matches?.results ?? []).map(publicMatch),
+  });
+}
+
+export async function upsertFranchise(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const franchiseKey = safeKey(body.value?.franchiseKey, 64);
+  const displayName = textField(body.value?.displayName, 100);
+  const shortName = textField(body.value?.shortName, 20, false);
+
+  if (!franchiseKey) return jsonError("invalid_franchise_key", 400);
+  if (!displayName) return jsonError("invalid_franchise_name", 400);
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO franchises (
+        league_id, franchise_key, display_name, short_name, status,
+        created_by_tmid_number, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+      ON CONFLICT(league_id, franchise_key) DO UPDATE SET
+        display_name = excluded.display_name,
+        short_name = excluded.short_name,
+        status = 'active',
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      leagueId,
+      franchiseKey,
+      displayName,
+      shortName || null,
+      actorTmidNumber,
+      now,
+      now,
+    )
+    .run();
+
+  const franchise = await getFranchise(db, leagueId, franchiseKey);
+  return jsonNoStore({
+    status: "ok",
+    franchise: publicFranchise(franchise),
+  });
+}
+
+export async function assignFranchiseStaff(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+  franchiseKey,
+) {
+  const franchise = await getFranchise(db, leagueId, franchiseKey);
+  if (!franchise) return jsonError("franchise_not_found", 404);
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const tmidNumber = Number(body.value?.tmidNumber);
+  const position = String(body.value?.position ?? "").trim().toLowerCase();
+  const temporary = body.value?.temporary === true;
+  const endsAt = body.value?.endsAt == null ? null : Number(body.value.endsAt);
+  const reason = textField(body.value?.reason, 500, false);
+
+  if (!Number.isSafeInteger(tmidNumber) || tmidNumber < 1) {
+    return jsonError("invalid_tmid", 400);
+  }
+  if (!["gm", "agm", "captain"].includes(position)) {
+    return jsonError("invalid_franchise_position", 400);
+  }
+  if (temporary && (!Number.isSafeInteger(endsAt) || endsAt <= Math.floor(Date.now() / 1000))) {
+    return jsonError("temporary_assignment_end_required", 400);
+  }
+
+  const player = await getPlayer(db, leagueId, tmidNumber);
+  if (!player) return jsonError("player_not_found", 404);
+
+  const now = Math.floor(Date.now() / 1000);
+  const assignmentId = crypto.randomUUID();
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO franchise_staff_assignments (
+          assignment_id, league_id, tmid_number, franchise_key, position,
+          is_temporary, starts_at, ends_at, status, granted_by_tmid_number,
+          reason, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+      )
+      .bind(
+        assignmentId,
+        leagueId,
+        tmidNumber,
+        franchiseKey,
+        position,
+        temporary ? 1 : 0,
+        now,
+        temporary ? endsAt : null,
+        actorTmidNumber,
+        reason || null,
+        now,
+        now,
+      )
+      .run();
+  } catch {
+    return jsonError("franchise_assignment_conflict", 409);
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT fsa.*, p.tm_name, p.discord_name
+       FROM franchise_staff_assignments fsa
+       INNER JOIN player_records p
+         ON p.league_id = fsa.league_id
+        AND p.tmid_number = fsa.tmid_number
+       WHERE fsa.assignment_id = ?`,
+    )
+    .bind(assignmentId)
+    .first();
+
+  return jsonNoStore(
+    { status: "ok", assignment: publicAssignment(row) },
+    201,
+  );
+}
+
+export async function endFranchiseStaffAssignment(
+  db,
+  leagueId,
+  actorTmidNumber,
+  assignmentId,
+) {
+  const now = Math.floor(Date.now() / 1000);
+  const result = await db
+    .prepare(
+      `UPDATE franchise_staff_assignments
+       SET status = 'ended',
+           ends_at = COALESCE(ends_at, ?),
+           reason = COALESCE(reason, 'Ended by league admin'),
+           updated_at = ?
+       WHERE league_id = ?
+         AND assignment_id = ?
+         AND status = 'active'`,
+    )
+    .bind(now, now, leagueId, assignmentId)
+    .run();
+
+  if (Number(result?.meta?.changes ?? 0) === 0) {
+    return jsonError("franchise_assignment_not_found", 404);
+  }
+
+  return jsonNoStore({
+    status: "ok",
+    assignmentId,
+    endedByTmid: `TM${actorTmidNumber}`,
+  });
+}
+
+export async function createMatch(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const seasonId = safeKey(body.value?.seasonId, 64);
+  const stage = safeKey(body.value?.stage ?? "regular", 64);
+  const roundKey = textField(body.value?.roundKey, 80);
+  const division = textField(body.value?.division, 80, false);
+  const homeTeamKey = safeKey(body.value?.homeTeamKey, 64);
+  const awayTeamKey = safeKey(body.value?.awayTeamKey, 64);
+  const requestedMatchId = body.value?.matchId == null
+    ? ""
+    : safeKey(body.value.matchId, 120);
+
+  if (!seasonId) return jsonError("invalid_season_id", 400);
+  if (!stage) return jsonError("invalid_match_stage", 400);
+  if (!roundKey) return jsonError("invalid_round_key", 400);
+  if (!homeTeamKey || !awayTeamKey || homeTeamKey === awayTeamKey) {
+    return jsonError("invalid_match_teams", 400);
+  }
+
+  const [season, home, away] = await Promise.all([
+    db
+      .prepare(
+        `SELECT season_id FROM seasons
+         WHERE league_id = ? AND season_id = ?`,
+      )
+      .bind(leagueId, seasonId)
+      .first(),
+    getFranchise(db, leagueId, homeTeamKey),
+    getFranchise(db, leagueId, awayTeamKey),
+  ]);
+
+  if (!season) return jsonError("season_not_found", 404);
+  if (!home || !away) return jsonError("franchise_not_found", 404);
+
+  const matchId = requestedMatchId || crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO matches (
+          league_id, match_id, season_id, stage, round_key, division,
+          home_team_key, away_team_key, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unscheduled', ?, ?)`,
+      )
+      .bind(
+        leagueId,
+        matchId,
+        seasonId,
+        stage,
+        roundKey,
+        division || null,
+        homeTeamKey,
+        awayTeamKey,
+        now,
+        now,
+      )
+      .run();
+  } catch {
+    return jsonError("match_create_conflict", 409);
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT * FROM matches
+       WHERE league_id = ? AND match_id = ?`,
+    )
+    .bind(leagueId, matchId)
+    .first();
+
+  await db
+    .prepare(
+      `INSERT INTO ops_audit_events (
+        event_id, league_id, event_type, event_at, actor_tmid_number,
+        source, request_json, result_json, created_at
+      ) VALUES (?, ?, 'admin.match.created', ?, ?, 'activity', ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      leagueId,
+      now,
+      actorTmidNumber,
+      JSON.stringify({
+        seasonId,
+        stage,
+        roundKey,
+        division: division || null,
+        homeTeamKey,
+        awayTeamKey,
+      }),
+      JSON.stringify({ matchId }),
+      now,
+    )
+    .run();
+
+  return jsonNoStore(
+    { status: "ok", match: publicMatch(row) },
+    201,
+  );
+}
