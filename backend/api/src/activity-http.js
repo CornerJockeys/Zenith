@@ -4,7 +4,7 @@ import {
 } from "./activity-auth.js";
 import {
   getActiveStaffAssignments,
-  hasAdminAuthority,
+  hasLeagueAdminAuthority,
 } from "./staff-access.js";
 import {
   listStaffInbox,
@@ -155,10 +155,11 @@ async function getActivityContext(request, env, leagueId) {
   if (!auth.ok) return auth.response;
 
   const db = requireDb(env);
-  const [playerRow, staffAssignments, activeSeason] = await Promise.all([
+  const [playerRow, staffAssignments, activeSeason, isAdmin] = await Promise.all([
     getPlayerForDiscord(db, leagueId, auth.principal.userId),
     getActiveStaffAssignments(db, leagueId, auth.principal.userId),
     getActiveSeason(db, leagueId),
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
   ]);
 
   const player = publicPlayer(playerRow);
@@ -192,7 +193,7 @@ async function getActivityContext(request, env, leagueId) {
     staff: {
       assignments: staffAssignments,
       isStaff: staffAssignments.length > 0,
-      isAdmin: hasAdminAuthority(staffAssignments),
+      isAdmin,
     },
   });
 }
