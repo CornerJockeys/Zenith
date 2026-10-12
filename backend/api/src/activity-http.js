@@ -33,6 +33,7 @@ import {
   getPublicLeagueConfig,
   upsertApplicationQuestion,
   upsertLeagueLabel,
+  upsertLeagueSetting,
 } from "./league-config.js";
 import {
   getApplicationForReview,
@@ -533,6 +534,30 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return jsonNoStore(
       await getAdminLeagueConfig(requireDb(env), leagueId),
+    );
+  }
+
+  const adminSetting = url.pathname.match(
+    /^\/api\/activity\/admin\/settings\/([^/]+)$/,
+  );
+  if (adminSetting) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "PUT") return methodNotAllowed();
+
+    let settingKey;
+    try {
+      settingKey = decodeURIComponent(adminSetting[1]);
+    } catch {
+      return jsonError("invalid_setting_key", 400);
+    }
+
+    return upsertLeagueSetting(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      settingKey,
     );
   }
 
