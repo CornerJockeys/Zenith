@@ -32,11 +32,35 @@ type SeasonMap = {
   status: string;
 };
 
+type ApplicationQuestion = {
+  questionKey: string;
+  prompt: string;
+  inputType: 'text' | 'textarea' | 'number' | 'yes_no';
+  required: boolean;
+  enabled: boolean;
+  displayOrder: number;
+};
+
+type LeaguePresentationConfig = {
+  labels: Record<string, string>;
+  applicationQuestions: ApplicationQuestion[];
+};
+
 type AdminConfig = {
   seasons: Season[];
   maps: LeagueMap[];
   seasonMaps: SeasonMap[];
 };
+
+const configurableLabelKeys = [
+  ['franchise.position.gm', 'Franchise GM title'],
+  ['franchise.position.agm', 'Franchise AGM title'],
+  ['franchise.position.captain', 'Franchise Captain title'],
+  ['staff.position.member', 'Department Member title'],
+  ['staff.position.lead', 'Department Lead title'],
+  ['staff.position.head', 'Department Head title'],
+  ['staff.designation.2ic', '2IC designation'],
+] as const;
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({
@@ -135,6 +159,69 @@ function mapAssignmentCard(assignment: SeasonMap): string {
   `;
 }
 
+
+function labelEditorMarkup(labels: Record<string, string>): string {
+  return configurableLabelKeys.map(([key, description]) => `
+    <label class="config-row" data-label-key="${escapeHtml(key)}">
+      <span>
+        <strong>${escapeHtml(description)}</strong>
+        <small>${escapeHtml(key)}</small>
+      </span>
+      <input
+        type="text"
+        maxlength="120"
+        value="${escapeHtml(labels[key] ?? '')}"
+        data-label-value
+      />
+      <button type="button" class="mini-action" data-save-label>Save</button>
+      <button type="button" class="mini-action" data-reset-label>Default</button>
+    </label>
+  `).join('');
+}
+
+function questionEditorMarkup(question: ApplicationQuestion): string {
+  return `
+    <article class="question-editor" data-question-key="${escapeHtml(question.questionKey)}">
+      <div class="admin-card-heading">
+        <div>
+          <span class="queue-meta">${escapeHtml(question.questionKey)}</span>
+          <h4>${escapeHtml(question.prompt)}</h4>
+        </div>
+        <span class="queue-status">${question.enabled ? 'enabled' : 'disabled'}</span>
+      </div>
+      <div class="question-editor-grid">
+        <label>
+          Prompt
+          <input type="text" maxlength="500" data-question-prompt value="${escapeHtml(question.prompt)}" />
+        </label>
+        <label>
+          Input type
+          <select data-question-type>
+            ${['text', 'textarea', 'number', 'yes_no'].map((type) =>
+              `<option value="${type}" ${question.inputType === type ? 'selected' : ''}>${type}</option>`
+            ).join('')}
+          </select>
+        </label>
+        <label>
+          Order
+          <input type="number" min="0" max="9999" data-question-order value="${question.displayOrder}" />
+        </label>
+        <label class="check-row">
+          <input type="checkbox" data-question-required ${question.required ? 'checked' : ''} />
+          Required
+        </label>
+        <label class="check-row">
+          <input type="checkbox" data-question-enabled ${question.enabled ? 'checked' : ''} />
+          Enabled
+        </label>
+      </div>
+      <div class="admin-actions">
+        <button type="button" class="mini-action resolve" data-save-question>Save question</button>
+      </div>
+    </article>
+  `;
+}
+
 export function mountAdminPanel(
   panel: HTMLElement,
   api: ActivityApi,
@@ -144,7 +231,10 @@ export function mountAdminPanel(
     panel.innerHTML = '<h2>Admin</h2><p>Loading league configuration…</p>';
 
     try {
-      const config = await api<AdminConfig>('/api/activity/admin/config');
+      const [config, presentation] = await Promise.all([
+        api<AdminConfig>('/api/activity/admin/config'),
+        api<LeaguePresentationConfig>('/api/activity/config'),
+      ]);
       const activeSeason = config.seasons.find((season) => season.status === 'active') ?? null;
       const activeMaps = config.maps.filter((map) => map.status === 'active');
       const assignments = activeSeason
@@ -157,6 +247,30 @@ export function mountAdminPanel(
 
       panel.innerHTML = `
         <h2>Admin</h2>
+
+        <section class="admin-section">
+          <div class="admin-section-heading">
+            <div>
+              <h3>League terminology</h3>
+              <p>Change what Zenith displays without changing internal permission keys.</p>
+            </div>
+          </div>
+          <div class="config-list">
+            ${labelEditorMarkup(presentation.labels)}
+          </div>
+        </section>
+
+        <section class="admin-section">
+          <div class="admin-section-heading">
+            <div>
+              <h3>Application questions</h3>
+              <p>Prompts and presentation are editable; historical submissions keep the exact schema they were submitted against.</p>
+            </div>
+          </div>
+          <div class="question-editor-list">
+            ${presentation.applicationQuestions.map(questionEditorMarkup).join('')}
+          </div>
+        </section>
 
         <section class="admin-section">
           <div class="admin-section-heading">
@@ -238,6 +352,77 @@ export function mountAdminPanel(
           ` : '<p>Create and activate a season before assigning its map pool.</p>'}
         </section>
       `;
+
+
+      panel.querySelectorAll<HTMLElement>('[data-label-key]').forEach((row) => {
+        const key = row.dataset.labelKey;
+        if (!key) return;
+
+        row.querySelector<HTMLButtonElement>('[data-save-label]')?.addEventListener('click', async () => {
+          const value = row.querySelector<HTMLInputElement>('[data-label-value]')?.value.trim() ?? '';
+          if (!value) return;
+          try {
+            await api(`/api/activity/admin/labels/${encodeURIComponent(key)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ value }),
+            });
+            await onChanged();
+            await load();
+          } catch (error) {
+            window.alert(error instanceof Error ? error.message : String(error));
+          }
+        });
+
+        row.querySelector<HTMLButtonElement>('[data-reset-label]')?.addEventListener('click', async () => {
+          try {
+            await api(`/api/activity/admin/labels/${encodeURIComponent(key)}`, {
+              method: 'DELETE',
+            });
+            await onChanged();
+            await load();
+          } catch (error) {
+            window.alert(error instanceof Error ? error.message : String(error));
+          }
+        });
+      });
+
+      panel.querySelectorAll<HTMLElement>('[data-question-key]').forEach((row) => {
+        const key = row.dataset.questionKey;
+        if (!key) return;
+
+        row.querySelector<HTMLButtonElement>('[data-save-question]')?.addEventListener('click', async () => {
+          const prompt = row.querySelector<HTMLInputElement>('[data-question-prompt]')?.value.trim() ?? '';
+          const inputType = row.querySelector<HTMLSelectElement>('[data-question-type]')?.value ?? '';
+          const displayOrder = Number(
+            row.querySelector<HTMLInputElement>('[data-question-order]')?.value ?? 0,
+          );
+          const required =
+            row.querySelector<HTMLInputElement>('[data-question-required]')?.checked ?? false;
+          const enabled =
+            row.querySelector<HTMLInputElement>('[data-question-enabled]')?.checked ?? false;
+
+          if (!prompt || !Number.isSafeInteger(displayOrder)) return;
+
+          try {
+            await api(
+              `/api/activity/admin/application-questions/${encodeURIComponent(key)}`,
+              {
+                method: 'PUT',
+                body: JSON.stringify({
+                  prompt,
+                  inputType,
+                  displayOrder,
+                  required,
+                  enabled,
+                }),
+              },
+            );
+            await load();
+          } catch (error) {
+            window.alert(error instanceof Error ? error.message : String(error));
+          }
+        });
+      });
 
       const createSeason = panel.querySelector<HTMLFormElement>('#create-season-form');
       createSeason?.addEventListener('submit', async (event) => {
