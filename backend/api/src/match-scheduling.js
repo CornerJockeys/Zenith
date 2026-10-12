@@ -40,9 +40,10 @@ async function appendAudit(
   await db
     .prepare(
       `INSERT INTO ops_audit_events (
-        event_id, league_id, event_type, event_at, actor_tmid_number,
+        event_id, league_id, event_type, event_at,
+        actor_discord_user_id, actor_tmid_number,
         source, request_json, result_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       crypto.randomUUID(),
@@ -574,6 +575,7 @@ export async function respondToScheduleProposal(
     leagueId,
     eventType: "match.schedule.committed",
     actorDiscordUserId,
+    actorTmidNumber: access.actorTmidNumber,
     request: { proposalId },
     result: {
       matchId: String(proposal.match_id),
