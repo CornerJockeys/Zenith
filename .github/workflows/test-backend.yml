@@ -73,6 +73,9 @@ jobs:
       - name: Check league config syntax
         run: node --check backend/api/src/league-config.js
 
+      - name: Check application workflow syntax
+        run: node --check backend/api/src/applications.js
+
       - name: Check franchise access syntax
         run: node --check backend/api/src/franchise-access.js
 
