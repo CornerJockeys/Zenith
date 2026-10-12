@@ -1,0 +1,728 @@
+import { TICKETING_CONFIG } from "./discord-platform.js";
+import { handleTicketRecordRequest } from "./ticket-records.js";
+
+const DISCORD_API_BASE = "https://discord.com/api/v10";
+const OPEN_BUTTON_ID = "zenith-ticket:open";
+const TAG_SELECT_PREFIX = "zenith-ticket:tag:";
+const CLOSE_BUTTON_PREFIX = "zenith-ticket:close:";
+
+function requireConfig() {
+  const config = TICKETING_CONFIG;
+  if (
+    !config?.guildId ||
+    !config?.openChannelId ||
+    !config?.transcriptChannelId ||
+    !config?.staffGuildId ||
+    !Array.isArray(config?.tags)
+  ) {
+    throw new Error("ticketing_not_configured");
+  }
+  return config;
+}
+
+function actorUser(interaction) {
+  return interaction?.member?.user ?? interaction?.user ?? null;
+}
+
+function safeThreadNamePart(value) {
+  const normalized = String(value ?? "")
+    .normalize("NFKD")
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  return normalized.slice(0, 32) || "member";
+}
+
+function threadUrl(guildId, threadId) {
+  return `https://discord.com/channels/${guildId}/${threadId}`;
+}
+
+function messageUrl(guildId, channelId, messageId) {
+  return `https://discord.com/channels/${guildId}/${channelId}/${messageId}`;
+}
+
+async function discordFetch(env, path, init = {}) {
+  const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
+  if (!token) throw new Error("DISCORD_BOT_TOKEN is not configured.");
+
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bot ${token}`);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${DISCORD_API_BASE}${path}`, {
+    ...init,
+    headers,
+  });
+  return response;
+}
+
+async function discordJson(env, path, init = {}) {
+  const response = await discordFetch(env, path, init);
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `Discord API ${init.method ?? "GET"} ${path} failed (${response.status}): ${JSON.stringify(body).slice(0, 500)}`,
+    );
+  }
+  return body;
+}
+
+async function editOriginalInteraction(interaction, content, components = []) {
+  const response = await fetch(
+    `${DISCORD_API_BASE}/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, components }),
+    },
+  );
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(
+      `Discord interaction edit failed (${response.status}): ${body.slice(0, 500)}`,
+    );
+  }
+}
+
+async function callTicketRecord(
+  env,
+  leagueId,
+  actorDiscordId,
+  path,
+  method,
+  body,
+) {
+  const request = new Request(`https://zenith.internal${path}`, {
+    method,
+    ...(body == null
+      ? {}
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+  });
+
+  const response = await handleTicketRecordRequest(
+    request,
+    new URL(request.url),
+    env,
+    leagueId,
+    async () => ({ ok: true, actorDiscordId }),
+  );
+
+  if (!response) throw new Error("ticket_route_not_found");
+  const payload = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, body: payload };
+}
+
+function tagForId(config, tagId) {
+  return config.tags.find(
+    (tag) => String(tag?.id ?? "").trim().toLowerCase() ===
+      String(tagId ?? "").trim().toLowerCase(),
+  ) ?? null;
+}
+
+async function staffMemberIds(env, config, tag) {
+  const members = await discordJson(
+    env,
+    `/guilds/${config.staffGuildId}/members?limit=1000`,
+  );
+
+  if (!Array.isArray(members)) return [];
+  const roleIds = new Set((tag.staffRoleIds ?? []).map(String));
+
+  return [
+    ...new Set(
+      members
+        .filter((member) => !member?.user?.bot)
+        .filter((member) =>
+          Array.isArray(member?.roles) &&
+          member.roles.some((roleId) => roleIds.has(String(roleId))),
+        )
+        .map((member) => String(member?.user?.id ?? ""))
+        .filter(Boolean),
+    ),
+  ];
+}
+
+async function isAssignedStaff(env, config, tag, discordUserId) {
+  const response = await discordFetch(
+    env,
+    `/guilds/${config.staffGuildId}/members/${discordUserId}`,
+  );
+  if (!response.ok) return false;
+
+  const member = await response.json();
+  const roles = new Set(Array.isArray(member?.roles) ? member.roles.map(String) : []);
+  return (tag.staffRoleIds ?? []).some((roleId) => roles.has(String(roleId)));
+}
+
+function openTagSelectResponse(interaction) {
+  const config = requireConfig();
+  const actor = actorUser(interaction);
+  if (!actor?.id) {
+    return {
+      type: 4,
+      data: { content: "Discord could not identify your account.", flags: 64 },
+    };
+  }
+
+  if (String(interaction.guild_id ?? "") !== String(config.guildId)) {
+    return {
+      type: 4,
+      data: {
+        content: "Tickets can only be opened in the Zenith league server.",
+        flags: 64,
+      },
+    };
+  }
+
+  return {
+    type: 4,
+    data: {
+      content: "What do you need help with?",
+      flags: 64,
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 3,
+              custom_id: `${TAG_SELECT_PREFIX}${actor.id}`,
+              placeholder: "What do you need help with?",
+              min_values: 1,
+              max_values: 1,
+              options: config.tags.map((tag) => ({
+                label: String(tag.label).slice(0, 100),
+                value: String(tag.id),
+                description: `Open a private ${String(tag.label)} ticket`.slice(0, 100),
+              })),
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+async function createInboxItem(db, leagueId, ticket, tag) {
+  const now = Math.floor(Date.now() / 1000);
+  const itemId = `ticket:${ticket.ticketNumber}`;
+  await db
+    .prepare(
+      `INSERT INTO staff_inbox_items (
+        item_id, league_id, category, owner_department, minimum_position,
+        urgency, status, entity_type, entity_id, title, summary,
+        created_at, updated_at
+      ) VALUES (?, ?, 'tickets', ?, 'member', 'normal', 'open',
+                'ticket', ?, ?, ?, ?, ?)
+      ON CONFLICT(item_id) DO NOTHING`,
+    )
+    .bind(
+      itemId,
+      leagueId,
+      String(tag.label ?? tag.id),
+      String(ticket.ticketNumber),
+      `Ticket #${ticket.ticketNumber} — ${String(tag.label)}`,
+      `Private ticket opened by Discord user ${ticket.openerDiscordId}.`,
+      now,
+      now,
+    )
+    .run();
+}
+
+async function resolveInboxItem(db, leagueId, ticketNumber, actorDiscordId) {
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `UPDATE staff_inbox_items
+       SET status = 'resolved',
+           resolution_note = 'Discord ticket closed',
+           resolved_by_discord_user_id = ?,
+           resolved_at = ?,
+           updated_at = ?
+       WHERE league_id = ?
+         AND item_id = ?
+         AND status <> 'resolved'`,
+    )
+    .bind(
+      actorDiscordId,
+      now,
+      now,
+      leagueId,
+      `ticket:${ticketNumber}`,
+    )
+    .run();
+}
+
+export async function createTicketFromSelection(
+  interaction,
+  env,
+  leagueId,
+) {
+  const config = requireConfig();
+  const actor = actorUser(interaction);
+  const ownerId = String(interaction?.data?.custom_id ?? "").slice(
+    TAG_SELECT_PREFIX.length,
+  );
+
+  if (!actor?.id || String(actor.id) !== ownerId) {
+    await editOriginalInteraction(
+      interaction,
+      "Run the Open Ticket button yourself to create a ticket.",
+      [],
+    );
+    return;
+  }
+
+  const tagId = Array.isArray(interaction?.data?.values)
+    ? interaction.data.values[0]
+    : "";
+  const tag = tagForId(config, tagId);
+  if (!tag) {
+    await editOriginalInteraction(
+      interaction,
+      "That ticket type is no longer configured.",
+      [],
+    );
+    return;
+  }
+
+  let ticket = null;
+  let threadId = null;
+
+  try {
+    const staffIds = await staffMemberIds(env, config, tag);
+    if (staffIds.length === 0) {
+      throw new Error("No configured Zenith staff were found for this ticket type.");
+    }
+
+    const created = await callTicketRecord(
+      env,
+      leagueId,
+      String(actor.id),
+      "/v1/tickets",
+      "POST",
+      {
+        guildId: String(config.guildId),
+        openerDiscordId: String(actor.id),
+        tag: String(tag.id),
+        parentChannelId: String(config.openChannelId),
+      },
+    );
+
+    if (!created.ok) {
+      if (created.status === 409 && created.body?.error === "ticket_already_open") {
+        const existing = created.body?.ticket;
+        const location = existing?.threadId
+          ? ` ${threadUrl(config.guildId, existing.threadId)}`
+          : "";
+        await editOriginalInteraction(
+          interaction,
+          `You already have Ticket #${existing?.ticketNumber ?? "?"} open.${location}`,
+          [],
+        );
+        return;
+      }
+      throw new Error(String(created.body?.error ?? "ticket_create_failed"));
+    }
+
+    ticket = created.body.ticket;
+
+    const thread = await discordJson(
+      env,
+      `/channels/${config.openChannelId}/threads`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name: `ticket-${ticket.ticketNumber}-${safeThreadNamePart(actor.username)}`,
+          type: 12,
+          auto_archive_duration: 1440,
+          invitable: false,
+        }),
+      },
+    );
+    threadId = String(thread.id);
+
+    await discordFetch(
+      env,
+      `/channels/${threadId}/thread-members/${actor.id}`,
+      { method: "PUT" },
+    );
+
+    const staffAdds = await Promise.allSettled(
+      staffIds.map(async (staffId) => {
+        const response = await discordFetch(
+          env,
+          `/channels/${threadId}/thread-members/${staffId}`,
+          { method: "PUT" },
+        );
+        if (!response.ok) throw new Error(`staff_add_${response.status}`);
+      }),
+    );
+    const addedStaff = staffAdds.filter((result) => result.status === "fulfilled").length;
+    if (addedStaff === 0) {
+      await discordFetch(env, `/channels/${threadId}`, { method: "DELETE" }).catch(() => null);
+      await callTicketRecord(
+        env,
+        leagueId,
+        String(actor.id),
+        `/v1/tickets/${ticket.ticketNumber}/fail`,
+        "POST",
+        { reason: "no_staff_members_added_to_thread" },
+      );
+      throw new Error("No configured staff could be added to the ticket.");
+    }
+
+    const attached = await callTicketRecord(
+      env,
+      leagueId,
+      String(actor.id),
+      `/v1/tickets/${ticket.ticketNumber}/thread`,
+      "PUT",
+      { threadId },
+    );
+    if (!attached.ok) {
+      throw new Error(String(attached.body?.error ?? "ticket_thread_attach_failed"));
+    }
+    ticket = attached.body.ticket;
+
+    await discordJson(env, `/channels/${threadId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        content: `<@${actor.id}>`,
+        embeds: [
+          {
+            title: `Ticket #${ticket.ticketNumber} — ${String(tag.label)}`,
+            description:
+              "This is a private ticket between you and the relevant Zenith staff. Explain what you need help with and staff will respond here.",
+            fields: [
+              { name: "Opened by", value: `<@${actor.id}>`, inline: true },
+              { name: "Type", value: String(tag.label), inline: true },
+            ],
+          },
+        ],
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 4,
+                custom_id: `${CLOSE_BUTTON_PREFIX}${ticket.ticketNumber}`,
+                label: "Close ticket",
+              },
+            ],
+          },
+        ],
+        allowed_mentions: { users: [String(actor.id)] },
+      }),
+    });
+
+    if (tag.staffChannelId) {
+      await discordJson(env, `/channels/${tag.staffChannelId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({
+          content: [
+            `**New ${String(tag.label)} Ticket #${ticket.ticketNumber}**`,
+            `Opened by: <@${actor.id}> (${actor.id})`,
+            `Private ticket: ${threadUrl(config.guildId, threadId)}`,
+            "",
+            "Use this channel for internal discussion; send the player-facing response in the private ticket.",
+          ].join("\n"),
+          allowed_mentions: { parse: [] },
+        }),
+      }).catch((error) => {
+        console.error("Ticket staff-channel notification failed", error);
+      });
+    }
+
+    await createInboxItem(env.OPS_CONTROL_DB, leagueId, ticket, tag);
+
+    await editOriginalInteraction(
+      interaction,
+      `Ticket #${ticket.ticketNumber} is open: ${threadUrl(config.guildId, threadId)}`,
+      [],
+    );
+  } catch (error) {
+    if (ticket?.status === "creating") {
+      await callTicketRecord(
+        env,
+        leagueId,
+        String(actor?.id ?? ""),
+        `/v1/tickets/${ticket.ticketNumber}/fail`,
+        "POST",
+        { reason: error instanceof Error ? error.message : String(error) },
+      ).catch(() => null);
+    }
+
+    console.error("Serverless ticket creation failed", error);
+    await editOriginalInteraction(
+      interaction,
+      "Zenith could not create your private ticket. Please try again shortly or contact staff directly.",
+      [],
+    ).catch(() => null);
+  }
+}
+
+async function collectTranscript(env, ticket, tagLabel) {
+  const messages = [];
+  let before = "";
+
+  while (messages.length < 1000) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (before) query.set("before", before);
+
+    const batch = await discordJson(
+      env,
+      `/channels/${ticket.threadId}/messages?${query.toString()}`,
+    );
+    if (!Array.isArray(batch) || batch.length === 0) break;
+
+    messages.push(...batch);
+    if (batch.length < 100) break;
+    before = String(batch[batch.length - 1]?.id ?? "");
+    if (!before) break;
+  }
+
+  messages.sort(
+    (left, right) =>
+      new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime(),
+  );
+
+  const participantIds = [
+    ...new Set(
+      messages.map((message) => String(message?.author?.id ?? "")).filter(Boolean),
+    ),
+  ];
+
+  const lines = [
+    `Zenith Ticket #${ticket.ticketNumber}`,
+    `Type: ${tagLabel}`,
+    `Opened by: ${ticket.openerDiscordId}`,
+    `Thread: ${ticket.threadId ?? "unknown"}`,
+    `Created: ${new Date(ticket.createdAt * 1000).toISOString()}`,
+    `Messages: ${messages.length}`,
+    `Participants: ${participantIds.join(", ") || "none"}`,
+    "",
+    "--- Transcript ---",
+    "",
+  ];
+
+  for (const message of messages) {
+    const stamp = String(message.timestamp ?? "");
+    const author = `${String(message?.author?.username ?? "unknown")} (${String(message?.author?.id ?? "unknown")})`;
+    const content = String(message?.content ?? "").trim() || "[no text content]";
+    lines.push(`[${stamp}] ${author}: ${content}`);
+
+    for (const attachment of message?.attachments ?? []) {
+      lines.push(
+        `  Attachment: ${String(attachment?.filename ?? "attachment")} — ${String(attachment?.url ?? "")}`,
+      );
+    }
+    if (Array.isArray(message?.embeds) && message.embeds.length > 0) {
+      lines.push(`  Embeds: ${message.embeds.length}`);
+    }
+    lines.push("");
+  }
+
+  return {
+    text: lines.join("\n"),
+    messageCount: messages.length,
+    participantIds,
+  };
+}
+
+async function postTranscript(env, config, ticket, tag, actorId, transcript) {
+  const payload = {
+    embeds: [
+      {
+        title: `Ticket #${ticket.ticketNumber} in Zenith`,
+        fields: [
+          { name: "Type", value: String(tag.label), inline: true },
+          { name: "Created by", value: `<@${ticket.openerDiscordId}>`, inline: true },
+          { name: "Closed by", value: `<@${actorId}>`, inline: true },
+          { name: "Messages", value: String(transcript.messageCount), inline: true },
+          {
+            name: "Participants",
+            value:
+              transcript.participantIds.map((id) => `<@${id}>`).join(" ") ||
+              "No participants",
+          },
+        ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+
+  const form = new FormData();
+  form.append("payload_json", JSON.stringify(payload));
+  form.append(
+    "files[0]",
+    new Blob([transcript.text], { type: "text/plain;charset=utf-8" }),
+    `zenith-ticket-${ticket.ticketNumber}.txt`,
+  );
+
+  const response = await discordJson(
+    env,
+    `/channels/${config.transcriptChannelId}/messages`,
+    { method: "POST", body: form },
+  );
+
+  return {
+    messageId: String(response.id),
+    url: messageUrl(
+      config.guildId,
+      config.transcriptChannelId,
+      String(response.id),
+    ),
+  };
+}
+
+export async function closeTicketFromButton(
+  interaction,
+  env,
+  leagueId,
+  ticketNumber,
+) {
+  const config = requireConfig();
+  const actor = actorUser(interaction);
+  if (!actor?.id) return;
+
+  try {
+    const ticketResult = await callTicketRecord(
+      env,
+      leagueId,
+      String(actor.id),
+      `/v1/tickets/${ticketNumber}`,
+      "GET",
+      null,
+    );
+    if (!ticketResult.ok) {
+      await editOriginalInteraction(interaction, "Zenith could not find that ticket.", []);
+      return;
+    }
+
+    const ticket = ticketResult.body.ticket;
+    if (ticket.status !== "open" || !ticket.threadId) {
+      await editOriginalInteraction(interaction, "That ticket is no longer open.", []);
+      return;
+    }
+    if (String(interaction.channel_id ?? "") !== String(ticket.threadId)) {
+      await editOriginalInteraction(
+        interaction,
+        "That close control does not belong to this ticket thread.",
+        [],
+      );
+      return;
+    }
+
+    const tag = tagForId(config, ticket.tag);
+    if (!tag) {
+      await editOriginalInteraction(
+        interaction,
+        "That ticket type is no longer configured. Contact an administrator.",
+        [],
+      );
+      return;
+    }
+
+    const allowed =
+      String(actor.id) === String(ticket.openerDiscordId) ||
+      await isAssignedStaff(env, config, tag, String(actor.id));
+
+    if (!allowed) {
+      await editOriginalInteraction(
+        interaction,
+        "Only the ticket opener or assigned Zenith staff can close this ticket.",
+        [],
+      );
+      return;
+    }
+
+    const transcript = await collectTranscript(env, ticket, String(tag.label));
+    const saved = await postTranscript(
+      env,
+      config,
+      ticket,
+      tag,
+      String(actor.id),
+      transcript,
+    );
+
+    const closed = await callTicketRecord(
+      env,
+      leagueId,
+      String(actor.id),
+      `/v1/tickets/${ticketNumber}/close`,
+      "POST",
+      {
+        transcriptChannelId: String(config.transcriptChannelId),
+        transcriptMessageId: saved.messageId,
+        transcriptUrl: saved.url,
+      },
+    );
+    if (!closed.ok) {
+      throw new Error(String(closed.body?.error ?? "ticket_close_failed"));
+    }
+
+    await resolveInboxItem(
+      env.OPS_CONTROL_DB,
+      leagueId,
+      ticketNumber,
+      String(actor.id),
+    );
+
+    await discordJson(env, `/channels/${ticket.threadId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        content: `Ticket #${ticketNumber} closed by <@${actor.id}>. A transcript has been saved for staff.`,
+        allowed_mentions: { users: [String(actor.id)] },
+      }),
+    });
+
+    await discordJson(env, `/channels/${ticket.threadId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ locked: true, archived: true }),
+    });
+
+    await editOriginalInteraction(
+      interaction,
+      `Ticket #${ticketNumber} is closed and the transcript has been saved.`,
+      [],
+    );
+  } catch (error) {
+    console.error(`Serverless ticket #${ticketNumber} close failed`, error);
+    await editOriginalInteraction(
+      interaction,
+      "Zenith could not close this ticket cleanly. It has been left open so staff can try again.",
+      [],
+    ).catch(() => null);
+  }
+}
+
+export function ticketComponentKind(customId) {
+  const value = String(customId ?? "");
+  if (value === OPEN_BUTTON_ID) return { kind: "open" };
+  if (value.startsWith(TAG_SELECT_PREFIX)) return { kind: "tag" };
+  if (value.startsWith(CLOSE_BUTTON_PREFIX)) {
+    const ticketNumber = Number(value.slice(CLOSE_BUTTON_PREFIX.length));
+    return Number.isSafeInteger(ticketNumber) && ticketNumber > 0
+      ? { kind: "close", ticketNumber }
+      : { kind: "invalid" };
+  }
+  return null;
+}
+
+export function ticketOpenResponse(interaction) {
+  return openTagSelectResponse(interaction);
+}
