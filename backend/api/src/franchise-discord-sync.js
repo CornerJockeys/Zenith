@@ -205,7 +205,19 @@ export async function ensureFranchiseDiscordRole(
 
   const entityId = String(franchise.franchise_key);
   const displayName = String(franchise.display_name);
-  let roleId = validRoleId(franchise.discord_role_id);
+  const roleId = validRoleId(franchise.discord_role_id);
+
+  if (!roleId) {
+    await clearFailure(db, leagueId, "franchise", entityId);
+    return {
+      ok: false,
+      created: false,
+      roleId: "",
+      skipped: true,
+      unconfigured: true,
+      error: `No Discord role ID is configured for "${displayName}".`,
+    };
+  }
 
   const rolesResult = await listDiscordRoles(env);
   if (!rolesResult.ok) {
@@ -225,15 +237,16 @@ export async function ensureFranchiseDiscordRole(
       created: false,
       roleId,
       error: message,
+      status: rolesResult.status,
     };
   }
 
   const roles = Array.isArray(rolesResult.json) ? rolesResult.json : [];
-  let existing = roleId
-    ? roles.find((role) => String(role?.id) === roleId)
-    : null;
+  const existing = roles.find(
+    (role) => String(role?.id) === roleId,
+  );
 
-  if (roleId && !existing) {
+  if (!existing) {
     const message =
       `Configured Discord role ${roleId} for "${displayName}" does not exist ` +
       `in guild ${FRANCHISE_SYNC_GUILD_ID}.`;
@@ -250,120 +263,16 @@ export async function ensureFranchiseDiscordRole(
       created: false,
       roleId,
       error: message,
+      status: 404,
     };
   }
 
-  if (!roleId) {
-    existing = roles.find(
-      (role) =>
-        String(role?.name ?? "").trim().toLowerCase() ===
-        displayName.trim().toLowerCase(),
-    );
-
-    if (existing?.id) {
-      roleId = String(existing.id);
-      await saveFranchiseRoleId(
-        db,
-        leagueId,
-        entityId,
-        roleId,
-      );
-    }
-  }
-
-  if (existing && roleId) {
-    if (String(existing.name ?? "") !== displayName) {
-      const rename = await discordRequest(
-        env,
-        `/guilds/${FRANCHISE_SYNC_GUILD_ID}/roles/${roleId}`,
-        {
-          method: "PATCH",
-          headers: {
-            "X-Audit-Log-Reason": "Zenith franchise role sync",
-          },
-          body: JSON.stringify({ name: displayName }),
-        },
-      );
-
-      if (!rename.ok) {
-        const message =
-          `Could not rename Discord role ${roleId} to "${displayName}" ` +
-          `(${rename.status}): ${rename.body.slice(0, 400)}`;
-
-        await recordFailure(db, leagueId, {
-          entityType: "franchise",
-          entityId,
-          title: `Discord team role sync failed — ${displayName}`,
-          summary: message,
-        });
-
-        return {
-          ok: false,
-          created: false,
-          roleId,
-          error: message,
-        };
-      }
-    }
-
-    await clearFailure(db, leagueId, "franchise", entityId);
-    return {
-      ok: true,
-      created: false,
-      roleId,
-    };
-  }
-
-  const created = await discordRequest(
-    env,
-    `/guilds/${FRANCHISE_SYNC_GUILD_ID}/roles`,
-    {
-      method: "POST",
-      headers: {
-        "X-Audit-Log-Reason": "Zenith franchise created",
-      },
-      body: JSON.stringify({
-        name: displayName,
-        permissions: "0",
-        hoist: false,
-        mentionable: false,
-      }),
-    },
-  );
-
-  const createdRoleId = validRoleId(created.json?.id);
-  if (!created.ok || !createdRoleId) {
-    const message =
-      `Could not create Discord role for "${displayName}" ` +
-      `(${created.status}): ${created.body.slice(0, 400)}`;
-
-    await recordFailure(db, leagueId, {
-      entityType: "franchise",
-      entityId,
-      title: `Discord team role creation failed — ${displayName}`,
-      summary: message,
-    });
-
-    return {
-      ok: false,
-      created: false,
-      roleId: "",
-      error: message,
-    };
-  }
-
-  await saveFranchiseRoleId(
-    db,
-    leagueId,
-    entityId,
-    createdRoleId,
-  );
   await clearFailure(db, leagueId, "franchise", entityId);
-
   return {
     ok: true,
-    created: true,
-    roleId: createdRoleId,
+    created: false,
+    roleId,
+    roleName: String(existing.name ?? ""),
   };
 }
 
@@ -578,6 +487,8 @@ export async function syncFranchiseDiscordMember(
   leagueId,
   tmidNumber,
 ) {
+  const errors = [];
+  const warnings = [];
   const identity = await getPlayerIdentityByTmid(
     db,
     leagueId,
@@ -587,54 +498,72 @@ export async function syncFranchiseDiscordMember(
   if (!identity?.discordUserId) {
     return {
       member: false,
+      rolesCreated: 0,
       rolesAdded: 0,
       rolesRemoved: 0,
       nicknameChanged: 0,
       failures: 0,
       skipped: true,
+      errors,
+      warnings: [`TM${tmidNumber} does not have a linked Discord user.`],
     };
   }
 
   if (!discordToken(env) || !FRANCHISE_SYNC_GUILD_ID) {
     return {
       member: false,
+      rolesCreated: 0,
       rolesAdded: 0,
       rolesRemoved: 0,
       nicknameChanged: 0,
       failures: 0,
       skipped: true,
+      errors,
+      warnings: ["Franchise Discord sync is not configured."],
     };
   }
 
-  let affiliations = await activeAffiliations(
-    db,
-    leagueId,
-    tmidNumber,
-  );
-
-  let rolesCreated = 0;
-  for (const affiliation of affiliations) {
-    const ensured = await ensureFranchiseDiscordRole(
-      env,
-      db,
-      leagueId,
-      String(affiliation.franchise_key),
-    );
-    if (ensured.created) rolesCreated += 1;
-  }
-
-  affiliations = await activeAffiliations(
+  const affiliations = await activeAffiliations(
     db,
     leagueId,
     tmidNumber,
   );
 
   const allRoles = await allFranchiseRoles(db, leagueId);
-  const desiredRoleIds = new Set(
-    affiliations
-      .map((row) => validRoleId(row.discord_role_id))
-      .filter(Boolean),
-  );
+  const desiredRoleIds = new Set();
+
+  let failures = 0;
+  for (const affiliation of affiliations) {
+    const franchiseKey = String(affiliation.franchise_key);
+    const ensured = await ensureFranchiseDiscordRole(
+      env,
+      db,
+      leagueId,
+      franchiseKey,
+    );
+
+    if (ensured.ok && ensured.roleId) {
+      desiredRoleIds.add(ensured.roleId);
+      continue;
+    }
+
+    if (ensured.unconfigured || ensured.skipped) {
+      warnings.push(
+        ensured.error ??
+          `Discord role mapping is not configured for ${franchiseKey}.`,
+      );
+      continue;
+    }
+
+    failures += 1;
+    errors.push({
+      tmid: `TM${tmidNumber}`,
+      operation: "validate_team_role",
+      status: Number(ensured.status ?? 0),
+      message: String(ensured.error ?? "Team role validation failed."),
+    });
+  }
+
   const knownRoleIds = new Set(
     allRoles
       .map((row) => validRoleId(row.discord_role_id))
@@ -661,14 +590,22 @@ export async function syncFranchiseDiscordMember(
       summary: message,
     });
 
+    errors.push({
+      tmid: entityId,
+      operation: "load_member",
+      status: memberResult.status,
+      message,
+    });
+
     return {
       member: false,
-      rolesCreated,
+      rolesCreated: 0,
       rolesAdded: 0,
       rolesRemoved: 0,
       nicknameChanged: 0,
-      failures: 1,
-      error: message,
+      failures: failures + 1,
+      errors,
+      warnings,
     };
   }
 
@@ -681,7 +618,6 @@ export async function syncFranchiseDiscordMember(
 
   let rolesAdded = 0;
   let rolesRemoved = 0;
-  let failures = 0;
 
   for (const roleId of desiredRoleIds) {
     if (currentRoleIds.has(roleId)) continue;
@@ -691,46 +627,69 @@ export async function syncFranchiseDiscordMember(
       roleId,
       true,
     );
+
     if (result.ok) {
       rolesAdded += 1;
       currentRoleIds.add(roleId);
-    } else {
-      failures += 1;
-      await recordFailure(db, leagueId, {
-        entityType: "player",
-        entityId,
-        title: `Discord franchise role sync failed — ${entityId}`,
-        summary:
-          `Could not add role ${roleId} (${result.status}): ` +
-          result.body.slice(0, 400),
-      });
+      continue;
     }
+
+    failures += 1;
+    const message =
+      `Could not add role ${roleId} (${result.status}): ` +
+      result.body.slice(0, 400);
+
+    errors.push({
+      tmid: entityId,
+      operation: "add_team_role",
+      status: result.status,
+      message,
+    });
+
+    await recordFailure(db, leagueId, {
+      entityType: "player",
+      entityId,
+      title: `Discord franchise role sync failed — ${entityId}`,
+      summary: message,
+    });
   }
 
   for (const roleId of knownRoleIds) {
     if (!currentRoleIds.has(roleId) || desiredRoleIds.has(roleId)) {
       continue;
     }
+
     const result = await changeRole(
       env,
       identity.discordUserId,
       roleId,
       false,
     );
+
     if (result.ok) {
       rolesRemoved += 1;
       currentRoleIds.delete(roleId);
-    } else {
-      failures += 1;
-      await recordFailure(db, leagueId, {
-        entityType: "player",
-        entityId,
-        title: `Discord franchise role sync failed — ${entityId}`,
-        summary:
-          `Could not remove role ${roleId} (${result.status}): ` +
-          result.body.slice(0, 400),
-      });
+      continue;
     }
+
+    failures += 1;
+    const message =
+      `Could not remove role ${roleId} (${result.status}): ` +
+      result.body.slice(0, 400);
+
+    errors.push({
+      tmid: entityId,
+      operation: "remove_team_role",
+      status: result.status,
+      message,
+    });
+
+    await recordFailure(db, leagueId, {
+      entityType: "player",
+      entityId,
+      title: `Discord franchise role sync failed — ${entityId}`,
+      summary: message,
+    });
   }
 
   const state = await getSyncState(
@@ -764,17 +723,27 @@ export async function syncFranchiseDiscordMember(
           identity.discordUserId,
           restoreNick,
         );
+
         if (result.ok) {
           nicknameChanged += 1;
         } else {
           failures += 1;
+          const message =
+            `Could not restore nickname (${result.status}): ` +
+            result.body.slice(0, 400);
+
+          errors.push({
+            tmid: entityId,
+            operation: "restore_nickname",
+            status: result.status,
+            message,
+          });
+
           await recordFailure(db, leagueId, {
             entityType: "player",
             entityId,
             title: `Discord nickname restore failed — ${entityId}`,
-            summary:
-              `Could not restore nickname (${result.status}): ` +
-              result.body.slice(0, 400),
+            summary: message,
           });
         }
       }
@@ -788,11 +757,13 @@ export async function syncFranchiseDiscordMember(
 
     return {
       member: true,
-      rolesCreated,
+      rolesCreated: 0,
       rolesAdded,
       rolesRemoved,
       nicknameChanged,
       failures,
+      errors,
+      warnings,
     };
   }
 
@@ -836,13 +807,22 @@ export async function syncFranchiseDiscordMember(
         nicknameSynced = true;
       } else {
         failures += 1;
+        const message =
+          `Could not set nickname to "${desiredNickname}" ` +
+          `(${result.status}): ${result.body.slice(0, 400)}`;
+
+        errors.push({
+          tmid: entityId,
+          operation: "set_nickname",
+          status: result.status,
+          message,
+        });
+
         await recordFailure(db, leagueId, {
           entityType: "player",
           entityId,
           title: `Discord franchise nickname sync failed — ${entityId}`,
-          summary:
-            `Could not set nickname to "${desiredNickname}" ` +
-            `(${result.status}): ${result.body.slice(0, 400)}`,
+          summary: message,
         });
       }
     }
@@ -868,11 +848,13 @@ export async function syncFranchiseDiscordMember(
 
   return {
     member: true,
-    rolesCreated,
+    rolesCreated: 0,
     rolesAdded,
     rolesRemoved,
     nicknameChanged,
     failures,
+    errors,
+    warnings,
     nicknameSkipped: !shortName,
   };
 }
@@ -1065,20 +1047,6 @@ export async function reconcileFranchiseDiscord(
           .all()
       )?.results ?? [];
 
-  let rolesCreated = 0;
-  let roleFailures = 0;
-
-  for (const franchise of franchises) {
-    const result = await ensureFranchiseDiscordRole(
-      env,
-      db,
-      leagueId,
-      String(franchise.franchise_key),
-    );
-    if (result.created) rolesCreated += 1;
-    if (!result.ok && !result.skipped) roleFailures += 1;
-  }
-
   const tmids = await targetTmidsForFranchise(
     db,
     leagueId,
@@ -1088,7 +1056,34 @@ export async function reconcileFranchiseDiscord(
   let rolesAdded = 0;
   let rolesRemoved = 0;
   let nicknamesChanged = 0;
-  let failures = roleFailures;
+  let failures = 0;
+  const errors = [];
+  const warnings = [];
+
+  if (tmids.length === 0) {
+    for (const franchise of franchises) {
+      const result = await ensureFranchiseDiscordRole(
+        env,
+        db,
+        leagueId,
+        String(franchise.franchise_key),
+      );
+
+      if (result.unconfigured || result.skipped) {
+        warnings.push(
+          result.error ??
+            `Discord role is not configured for ${String(franchise.display_name)}.`,
+        );
+      } else if (!result.ok) {
+        failures += 1;
+        errors.push({
+          operation: "validate_team_role",
+          status: Number(result.status ?? 0),
+          message: String(result.error ?? "Team role validation failed."),
+        });
+      }
+    }
+  }
 
   for (const tmidNumber of tmids) {
     const result = await syncFranchiseDiscordMember(
@@ -1097,21 +1092,25 @@ export async function reconcileFranchiseDiscord(
       leagueId,
       tmidNumber,
     );
-    rolesCreated += Number(result.rolesCreated ?? 0);
+
     rolesAdded += Number(result.rolesAdded ?? 0);
     rolesRemoved += Number(result.rolesRemoved ?? 0);
     nicknamesChanged += Number(result.nicknameChanged ?? 0);
     failures += Number(result.failures ?? 0);
+    errors.push(...(result.errors ?? []));
+    warnings.push(...(result.warnings ?? []));
   }
 
   return {
     franchises: franchises.length,
     members: tmids.length,
-    rolesCreated,
+    rolesCreated: 0,
     rolesAdded,
     rolesRemoved,
     nicknamesChanged,
     failures,
+    errors,
+    warnings: [...new Set(warnings)],
     guildId: FRANCHISE_SYNC_GUILD_ID,
   };
 }
