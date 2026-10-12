@@ -1149,7 +1149,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
     return initiateNcp(request, requireDb(env), leagueId,
-      auth.principal.userId, decodeURIComponent(matchNcp[1]));
+      auth.principal.userId, decodeURIComponent(matchNcp[1]), env);
   }
 
   const matchNcpResponse = url.pathname.match(
@@ -1160,7 +1160,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
     return respondToNcp(request, requireDb(env), leagueId,
-      auth.principal.userId, decodeURIComponent(matchNcpResponse[1]));
+      auth.principal.userId, decodeURIComponent(matchNcpResponse[1]), env);
   }
 
   if (url.pathname === "/api/activity/matches") {
