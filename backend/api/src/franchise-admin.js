@@ -42,6 +42,12 @@ function preservedKey(value, max = 96) {
   return /^[A-Za-z0-9._:-]+$/.test(normalized) ? normalized : "";
 }
 
+function discordRoleIdField(value) {
+  const normalized = String(value ?? "").trim();
+  if (!normalized) return "";
+  return /^\d{10,25}$/.test(normalized) ? normalized : null;
+}
+
 function publicFranchise(row) {
   return {
     franchiseKey: String(row.franchise_key),
@@ -193,20 +199,36 @@ export async function upsertFranchise(
   const franchiseKey = safeKey(body.value?.franchiseKey, 64);
   const displayName = textField(body.value?.displayName, 100);
   const shortName = textField(body.value?.shortName, 20, false);
+  const hasDiscordRoleId = Object.prototype.hasOwnProperty.call(
+    body.value ?? {},
+    "discordRoleId",
+  );
+  const requestedDiscordRoleId = hasDiscordRoleId
+    ? discordRoleIdField(body.value?.discordRoleId)
+    : undefined;
 
   if (!franchiseKey) return jsonError("invalid_franchise_key", 400);
   if (!displayName) return jsonError("invalid_franchise_name", 400);
+  if (requestedDiscordRoleId === null) {
+    return jsonError("invalid_discord_role_id", 400);
+  }
+
+  const existing = await getFranchise(db, leagueId, franchiseKey);
+  const discordRoleId = hasDiscordRoleId
+    ? requestedDiscordRoleId || null
+    : existing?.discord_role_id ?? null;
 
   const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
       `INSERT INTO franchises (
-        league_id, franchise_key, display_name, short_name, status,
-        created_by_tmid_number, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+        league_id, franchise_key, display_name, short_name, discord_role_id,
+        status, created_by_tmid_number, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)
       ON CONFLICT(league_id, franchise_key) DO UPDATE SET
         display_name = excluded.display_name,
         short_name = excluded.short_name,
+        discord_role_id = excluded.discord_role_id,
         status = 'active',
         updated_at = excluded.updated_at`,
     )
@@ -215,6 +237,7 @@ export async function upsertFranchise(
       franchiseKey,
       displayName,
       shortName || null,
+      discordRoleId,
       actorTmidNumber,
       now,
       now,
