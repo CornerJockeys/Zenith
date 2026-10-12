@@ -307,14 +307,15 @@ try {
      FROM staff_inbox_items
      WHERE item_id = ?`,
   ).get(
-    'role-sync:role_reconcile:discord.role.league_member:TM7:1551850500184612102',
+    'role-sync:player:TM7:1551850500184612102:add',
   );
 
   globalThis.fetch = stableFetch;
 
   assert(
-    syncFailureInbox == null || syncFailureInbox.category === 'system',
-    'Discord role failure logging crashed or used an invalid inbox category',
+    syncFailureInbox?.category === 'system' &&
+      syncFailureInbox?.status === 'open',
+    'Discord role failure was not recorded in the system Staff Inbox',
   );
 
   const callsBeforeMigration = calls.length;
