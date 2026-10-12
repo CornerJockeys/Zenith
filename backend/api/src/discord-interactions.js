@@ -1,3 +1,9 @@
+import {
+  closeTicketFromButton,
+  createTicketFromSelection,
+  ticketComponentKind,
+  ticketOpenResponse,
+} from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
 
 const textEncoder = new TextEncoder();
@@ -187,7 +193,7 @@ async function handlePlayerCommand(interaction, env, leagueId) {
   return interactionMessage("That player action is not supported yet.");
 }
 
-export async function handleDiscordInteraction(request, env, leagueId) {
+export async function handleDiscordInteraction(request, env, leagueId, ctx) {
   const rawBody = await verifyDiscordRequest(request, env?.DISCORD_PUBLIC_KEY);
   if (!rawBody) {
     return new Response("Invalid request signature.", { status: 401 });
@@ -206,6 +212,45 @@ export async function handleDiscordInteraction(request, env, leagueId) {
 
   try {
     if (interaction?.type === 3) {
+      const ticketControl = ticketComponentKind(interaction?.data?.custom_id);
+      if (ticketControl?.kind === "open") {
+        return Response.json(ticketOpenResponse(interaction));
+      }
+      if (ticketControl?.kind === "tag") {
+        if (!ctx?.waitUntil) {
+          await createTicketFromSelection(interaction, env, leagueId);
+          return Response.json({ type: 6 });
+        }
+        ctx.waitUntil(createTicketFromSelection(interaction, env, leagueId));
+        return Response.json({ type: 6 });
+      }
+      if (ticketControl?.kind === "close") {
+        if (!ctx?.waitUntil) {
+          await closeTicketFromButton(
+            interaction,
+            env,
+            leagueId,
+            ticketControl.ticketNumber,
+          );
+        } else {
+          ctx.waitUntil(
+            closeTicketFromButton(
+              interaction,
+              env,
+              leagueId,
+              ticketControl.ticketNumber,
+            ),
+          );
+        }
+        return Response.json({
+          type: 5,
+          data: { flags: 64 },
+        });
+      }
+      if (ticketControl?.kind === "invalid") {
+        return interactionMessage("That ticket control is invalid.");
+      }
+
       return interactionMessage("That Zenith control is not wired yet.");
     }
 
