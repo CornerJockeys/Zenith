@@ -4,6 +4,15 @@
   "main": "src/entry.js",
   "compatibility_date": "2026-08-25",
   "account_id": "248dcba7c000a1097b9f0fa8943ce025",
+  "assets": {
+    "directory": "../../activity/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/v1/*",
+      "/api/*",
+      "/interactions"
+    ]
+  },
   "d1_databases": [
     {
       "binding": "OPS_CONTROL_DB",
@@ -13,6 +22,7 @@
     }
   ],
   "vars": {
+    "DISCORD_APPLICATION_ID": "1551850500184612884",
     "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
     "TM_RUNTIME_REPOSITORY_REPO": "Zenith",
     "TM_RUNTIME_REPOSITORY_BRANCH": "main",
