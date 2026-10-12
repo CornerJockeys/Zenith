@@ -226,6 +226,25 @@ CREATE INDEX IF NOT EXISTS idx_staff_assignments_actor
 CREATE INDEX IF NOT EXISTS idx_staff_assignments_department
   ON staff_assignments (league_id, department, position, status);
 
+CREATE TABLE IF NOT EXISTS franchises (
+  league_id TEXT NOT NULL,
+  franchise_key TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  short_name TEXT,
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'inactive')),
+  created_by_tmid_number INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (league_id, franchise_key),
+  FOREIGN KEY (league_id, created_by_tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  CHECK (length(league_id) > 0),
+  CHECK (length(franchise_key) > 0),
+  CHECK (length(display_name) > 0),
+  CHECK (created_at <= updated_at)
+);
+
 CREATE TABLE IF NOT EXISTS franchise_staff_assignments (
   assignment_id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL,
@@ -246,6 +265,7 @@ CREATE TABLE IF NOT EXISTS franchise_staff_assignments (
   CHECK (length(franchise_key) > 0),
   CHECK (NOT is_temporary OR ends_at IS NOT NULL),
   FOREIGN KEY (league_id, tmid_number) REFERENCES player_records(league_id, tmid_number),
+  FOREIGN KEY (league_id, franchise_key) REFERENCES franchises(league_id, franchise_key),
   FOREIGN KEY (league_id, granted_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (created_at <= updated_at)
 );
@@ -255,6 +275,10 @@ CREATE INDEX IF NOT EXISTS idx_franchise_staff_actor
 
 CREATE INDEX IF NOT EXISTS idx_franchise_staff_team
   ON franchise_staff_assignments (league_id, franchise_key, position, status);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_franchise_staff_unique_active
+  ON franchise_staff_assignments (league_id, franchise_key, tmid_number, position)
+  WHERE status = 'active';
 
 CREATE TABLE IF NOT EXISTS league_admins (
   league_id TEXT NOT NULL,
@@ -337,6 +361,8 @@ CREATE TABLE IF NOT EXISTS matches (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (league_id, match_id),
   FOREIGN KEY (league_id, season_id) REFERENCES seasons(league_id, season_id),
+  FOREIGN KEY (league_id, home_team_key) REFERENCES franchises(league_id, franchise_key),
+  FOREIGN KEY (league_id, away_team_key) REFERENCES franchises(league_id, franchise_key),
   FOREIGN KEY (league_id, scheduled_by_tmid_number) REFERENCES player_records(league_id, tmid_number),
   CHECK (length(match_id) > 0),
   CHECK (length(round_key) > 0),
