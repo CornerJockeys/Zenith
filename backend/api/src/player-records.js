@@ -324,7 +324,7 @@ async function readJsonBody(request) {
   }
 }
 
-async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl = fetch) {
+export async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl = fetch) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
