@@ -16,20 +16,25 @@ export async function getActiveFranchiseAssignments(
 ) {
   const result = await db
     .prepare(
-      `SELECT assignment_id, franchise_key, position, is_temporary, starts_at, ends_at
-       FROM franchise_staff_assignments
-       WHERE league_id = ?
-         AND discord_user_id = ?
-         AND status = 'active'
-         AND starts_at <= ?
-         AND (ends_at IS NULL OR ends_at > ?)
-       ORDER BY franchise_key, position`,
+      `SELECT fsa.assignment_id, fsa.tmid_number, fsa.franchise_key, fsa.position,
+              fsa.is_temporary, fsa.starts_at, fsa.ends_at
+       FROM franchise_staff_assignments fsa
+       INNER JOIN player_records p
+         ON p.league_id = fsa.league_id
+        AND p.tmid_number = fsa.tmid_number
+       WHERE fsa.league_id = ?
+         AND p.discord_user_id = ?
+         AND fsa.status = 'active'
+         AND fsa.starts_at <= ?
+         AND (fsa.ends_at IS NULL OR fsa.ends_at > ?)
+       ORDER BY fsa.franchise_key, fsa.position`,
     )
     .bind(leagueId, discordUserId, now, now)
     .all();
 
   return (result?.results ?? []).map((row) => ({
     assignmentId: String(row.assignment_id),
+    tmidNumber: Number(row.tmid_number),
     franchiseKey: String(row.franchise_key),
     position: String(row.position),
     temporary: Number(row.is_temporary) === 1,
