@@ -253,6 +253,8 @@ CREATE TABLE IF NOT EXISTS matches (
   ),
   scheduled_start_at INTEGER,
   scheduled_by_discord_user_id TEXT,
+  schedule_version INTEGER NOT NULL DEFAULT 0 CHECK (schedule_version >= 0),
+  schedule_commit_token TEXT,
   discord_thread_id TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -279,6 +281,7 @@ CREATE TABLE IF NOT EXISTS match_schedule_proposals (
   proposed_start_at INTEGER NOT NULL,
   proposed_by_discord_user_id TEXT NOT NULL,
   proposer_team_key TEXT NOT NULL,
+  base_schedule_version INTEGER NOT NULL DEFAULT 0 CHECK (base_schedule_version >= 0),
   status TEXT NOT NULL DEFAULT 'open' CHECK (
     status IN ('open', 'accepted', 'rejected', 'cancelled', 'superseded')
   ),
