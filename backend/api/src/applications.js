@@ -79,7 +79,7 @@ function draftApplication(row) {
   };
 }
 
-function validateAnswers(questions, rawAnswers) {
+function validateAnswers(questions, rawAnswers, enforceRequired = true) {
   const answers =
     rawAnswers && typeof rawAnswers === "object" && !Array.isArray(rawAnswers)
       ? rawAnswers
@@ -90,7 +90,7 @@ function validateAnswers(questions, rawAnswers) {
     const value = answers[question.questionKey];
 
     if (question.inputType === "yes_no") {
-      if (question.required && typeof value !== "boolean") {
+      if (enforceRequired && question.required && typeof value !== "boolean") {
         return {
           ok: false,
           error: "required_application_answer_missing",
@@ -103,7 +103,7 @@ function validateAnswers(questions, rawAnswers) {
 
     if (question.inputType === "number") {
       if (value == null || value === "") {
-        if (question.required) {
+        if (enforceRequired && question.required) {
           return {
             ok: false,
             error: "required_application_answer_missing",
@@ -126,7 +126,7 @@ function validateAnswers(questions, rawAnswers) {
     }
 
     const text = String(value ?? "").trim();
-    if (question.required && !text) {
+    if (enforceRequired && question.required && !text) {
       return {
         ok: false,
         error: "required_application_answer_missing",
@@ -241,7 +241,7 @@ export async function saveApplicationDraft(
   if (age == null) return jsonError("invalid_age", 400);
 
   const questions = await getApplicationQuestions(db, leagueId);
-  const validation = validateAnswers(questions, body.value?.answers);
+  const validation = validateAnswers(questions, body.value?.answers, false);
   if (!validation.ok) {
     return jsonError(validation.error, 400, {
       questionKey: validation.questionKey,
@@ -323,6 +323,24 @@ export async function submitApplication(
   const row = await getOpenApplication(db, leagueId, discordUserId);
   if (!row || String(row.application_id) !== String(applicationId)) {
     return jsonError("application_not_found", 404);
+  }
+
+  const questions = await getApplicationQuestions(db, leagueId);
+  let storedAnswers = {};
+  try {
+    storedAnswers = row.answers_json ? JSON.parse(row.answers_json) : {};
+  } catch {
+    storedAnswers = {};
+  }
+  const strictValidation = validateAnswers(
+    questions,
+    storedAnswers,
+    true,
+  );
+  if (!strictValidation.ok) {
+    return jsonError(strictValidation.error, 400, {
+      questionKey: strictValidation.questionKey,
+    });
   }
 
   const now = Math.floor(Date.now() / 1000);
