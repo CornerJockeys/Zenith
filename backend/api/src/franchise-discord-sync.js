@@ -1,4 +1,7 @@
-import { FRANCHISE_SYNC_GUILD_ID } from "./discord-platform.js";
+import {
+  DISCORD_APPLICATION_ID,
+  FRANCHISE_SYNC_GUILD_ID,
+} from "./discord-platform.js";
 import { getPlayerIdentityByTmid } from "./player-identity.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
@@ -463,6 +466,70 @@ async function changeNickname(
   );
 }
 
+function highestRolePosition(member, rolePositions) {
+  const roleIds = Array.isArray(member?.roles)
+    ? member.roles.map(String)
+    : [];
+
+  let highest = 0;
+  for (const roleId of roleIds) {
+    highest = Math.max(
+      highest,
+      Number(rolePositions.get(roleId) ?? 0),
+    );
+  }
+  return highest;
+}
+
+async function guildHierarchyContext(env) {
+  const rolesResult = await listDiscordRoles(env);
+  if (!rolesResult.ok) {
+    return {
+      ok: false,
+      status: rolesResult.status,
+      message:
+        `Could not load Discord role hierarchy (${rolesResult.status}): ` +
+        rolesResult.body.slice(0, 400),
+    };
+  }
+
+  const roles = Array.isArray(rolesResult.json)
+    ? rolesResult.json
+    : [];
+  const rolePositions = new Map(
+    roles.map((role) => [
+      String(role?.id ?? ""),
+      Number(role?.position ?? 0),
+    ]),
+  );
+
+  const botMemberResult = await discordRequest(
+    env,
+    `/guilds/${FRANCHISE_SYNC_GUILD_ID}/members/${DISCORD_APPLICATION_ID}`,
+    { method: "GET" },
+  );
+
+  if (!botMemberResult.ok || !botMemberResult.json) {
+    return {
+      ok: false,
+      status: botMemberResult.status,
+      message:
+        `Could not load Zenith bot member hierarchy (${botMemberResult.status}): ` +
+        botMemberResult.body.slice(0, 400),
+    };
+  }
+
+  return {
+    ok: true,
+    roles,
+    rolePositions,
+    botHighestPosition: highestRolePosition(
+      botMemberResult.json,
+      rolePositions,
+    ),
+  };
+}
+
 async function changeRole(
   env,
   discordUserId,
@@ -616,11 +683,43 @@ export async function syncFranchiseDiscordMember(
       : [],
   );
 
+  const hierarchy = await guildHierarchyContext(env);
+  const memberHighestPosition = hierarchy.ok
+    ? highestRolePosition(member, hierarchy.rolePositions)
+    : 0;
+  const memberOutranksBot =
+    hierarchy.ok &&
+    memberHighestPosition >= hierarchy.botHighestPosition;
+
+  if (!hierarchy.ok) {
+    warnings.push(hierarchy.message);
+  } else if (memberOutranksBot) {
+    warnings.push(
+      `${entityId} outranks or equals Zenith's highest Discord role; role and nickname changes are skipped by Discord hierarchy.`,
+    );
+  }
+
   let rolesAdded = 0;
   let rolesRemoved = 0;
 
   for (const roleId of desiredRoleIds) {
     if (currentRoleIds.has(roleId)) continue;
+
+    if (memberOutranksBot) {
+      continue;
+    }
+
+    if (
+      hierarchy.ok &&
+      Number(hierarchy.rolePositions.get(roleId) ?? 0) >=
+        hierarchy.botHighestPosition
+    ) {
+      warnings.push(
+        `Team role ${roleId} is at or above Zenith's highest Discord role and cannot be assigned.`,
+      );
+      continue;
+    }
+
     const result = await changeRole(
       env,
       identity.discordUserId,
@@ -656,6 +755,21 @@ export async function syncFranchiseDiscordMember(
 
   for (const roleId of knownRoleIds) {
     if (!currentRoleIds.has(roleId) || desiredRoleIds.has(roleId)) {
+      continue;
+    }
+
+    if (memberOutranksBot) {
+      continue;
+    }
+
+    if (
+      hierarchy.ok &&
+      Number(hierarchy.rolePositions.get(roleId) ?? 0) >=
+        hierarchy.botHighestPosition
+    ) {
+      warnings.push(
+        `Team role ${roleId} is at or above Zenith's highest Discord role and cannot be removed.`,
+      );
       continue;
     }
 
@@ -717,7 +831,7 @@ export async function syncFranchiseDiscordMember(
           ? String(state.base_name)
           : null;
 
-      if (restoreNick !== memberNick) {
+      if (restoreNick !== memberNick && !memberOutranksBot) {
         const result = await changeNickname(
           env,
           identity.discordUserId,
@@ -795,7 +909,7 @@ export async function syncFranchiseDiscordMember(
 
     let nicknameSynced = memberNick === desiredNickname;
 
-    if (!nicknameSynced) {
+    if (!nicknameSynced && !memberOutranksBot) {
       const result = await changeNickname(
         env,
         identity.discordUserId,
