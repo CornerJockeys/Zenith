@@ -77,6 +77,13 @@ async function getMatch(db, leagueId, matchId) {
     .first();
 }
 
+async function matchHasRecordedOutcome(db, leagueId, matchId) {
+  const row = await db.prepare(
+    "SELECT 1 AS found FROM match_outcome_events WHERE league_id=? AND match_id=?"
+  ).bind(leagueId, matchId).first();
+  return Boolean(row);
+}
+
 async function getProposal(db, leagueId, proposalId) {
   return db
     .prepare(
@@ -258,6 +265,7 @@ export async function createScheduleProposal(
 ) {
   const match = await getMatch(db, leagueId, matchId);
   if (!match) return jsonError("match_not_found", 404);
+  if (await matchHasRecordedOutcome(db, leagueId, matchId)) return jsonError("match_already_resolved", 409);
   if (["played", "cancelled"].includes(String(match.status))) {
     return jsonError("match_not_schedulable", 409);
   }
@@ -381,6 +389,7 @@ export async function respondToScheduleProposal(
 ) {
   const proposal = await getProposal(db, leagueId, proposalId);
   if (!proposal) return jsonError("schedule_proposal_not_found", 404);
+  if (await matchHasRecordedOutcome(db, leagueId, proposal.match_id)) return jsonError("match_already_resolved", 409);
   if (proposal.status !== "open") {
     return jsonError("schedule_proposal_not_open", 409);
   }
@@ -655,6 +664,7 @@ export async function forceScheduleMatch(
 ) {
   const match = await getMatch(db, leagueId, matchId);
   if (!match) return jsonError("match_not_found", 404);
+  if (await matchHasRecordedOutcome(db, leagueId, matchId)) return jsonError("match_already_resolved", 409);
 
   const access = await getSchedulingAccess(db, leagueId, actorDiscordUserId);
   if (!access.actorTmidNumber) return jsonError("zenith_identity_required", 403);
