@@ -10,6 +10,15 @@ import {
   listStaffInbox,
   updateStaffInboxItem,
 } from "./staff-inbox.js";
+import {
+  activateSeason,
+  createSeason,
+  getAdminConfig,
+  removeSeasonMap,
+  setSeasonMap,
+  setSeasonRegistrationWindow,
+  upsertMap,
+} from "./admin-config.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -147,6 +156,25 @@ async function appendAudit(db, {
 async function activityPrincipal(request, env) {
   const auth = await authenticateActivityRequest(request, env);
   if (!auth.ok) return auth;
+  return auth;
+}
+
+async function requireLeagueAdmin(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth;
+
+  const authorized = await hasLeagueAdminAuthority(
+    requireDb(env),
+    leagueId,
+    auth.principal.userId,
+  );
+  if (!authorized) {
+    return {
+      ok: false,
+      response: jsonError("league_admin_required", 403),
+    };
+  }
+
   return auth;
 }
 
@@ -387,6 +415,125 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "GET"
       ? getActivityContext(request, env, leagueId)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/admin/config") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return getAdminConfig(requireDb(env), leagueId);
+  }
+
+  if (url.pathname === "/api/activity/admin/seasons") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return createSeason(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  const seasonActivate = url.pathname.match(
+    /^\/api\/activity\/admin\/seasons\/([^/]+)\/activate$/,
+  );
+  if (seasonActivate) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let seasonId;
+    try {
+      seasonId = decodeURIComponent(seasonActivate[1]);
+    } catch {
+      return jsonError("invalid_season_id", 400);
+    }
+
+    return activateSeason(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      seasonId,
+    );
+  }
+
+  const seasonRegistrationWindow = url.pathname.match(
+    /^\/api\/activity\/admin\/seasons\/([^/]+)\/registration-window$/,
+  );
+  if (seasonRegistrationWindow) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "PUT") return methodNotAllowed();
+
+    let seasonId;
+    try {
+      seasonId = decodeURIComponent(seasonRegistrationWindow[1]);
+    } catch {
+      return jsonError("invalid_season_id", 400);
+    }
+
+    return setSeasonRegistrationWindow(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      seasonId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/maps") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return upsertMap(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  const seasonMap = url.pathname.match(
+    /^\/api\/activity\/admin\/seasons\/([^/]+)\/maps\/([^/]+)$/,
+  );
+  if (seasonMap) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    let seasonId;
+    let mapId;
+    try {
+      seasonId = decodeURIComponent(seasonMap[1]);
+      mapId = decodeURIComponent(seasonMap[2]);
+    } catch {
+      return jsonError("invalid_season_map_path", 400);
+    }
+
+    if (request.method === "PUT") {
+      return setSeasonMap(
+        request,
+        requireDb(env),
+        leagueId,
+        auth.principal.userId,
+        seasonId,
+        mapId,
+      );
+    }
+
+    if (request.method === "DELETE") {
+      return removeSeasonMap(
+        requireDb(env),
+        leagueId,
+        auth.principal.userId,
+        seasonId,
+        mapId,
+        String(url.searchParams.get("round") ?? ""),
+      );
+    }
+
+    return methodNotAllowed();
   }
 
   if (url.pathname === "/api/activity/staff/inbox") {
