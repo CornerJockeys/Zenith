@@ -180,6 +180,19 @@ jobs:
             exit 1
           fi
 
+      - name: Check bootstrap Admin credential
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        id: bootstrap-admin
+        env:
+          ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID: ${{ secrets.ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID }}
+        run: |
+          if [ -n "$ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No bootstrap Admin Discord ID configured; initial Admin must already exist in D1."
+          fi
+
       - name: Check Discord bot credential
         if: steps.cloudflare-auth.outputs.configured == 'true'
         id: discord-bot
@@ -218,6 +231,14 @@ jobs:
         run: |
           printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler@4.125.0 secret put DISCORD_PUBLIC_KEY
           printf '%s' "$DISCORD_CLIENT_SECRET" | npx wrangler@4.125.0 secret put DISCORD_CLIENT_SECRET
+
+      - name: Sync bootstrap Admin credential
+        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.bootstrap-admin.outputs.configured == 'true'
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID: ${{ secrets.ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID }}
+        run: printf '%s' "$ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID" | npx wrangler@4.125.0 secret put ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID
 
       - name: Sync Discord bot credential
         if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
