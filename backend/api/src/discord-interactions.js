@@ -11,6 +11,10 @@ import {
   ticketOpenResponse,
 } from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
+import {
+  readMatchDayState, recordMatchConfirmation, initiateNcp, respondToNcp,
+} from "./match-day.js";
+import { LEAGUE_GUILD_ID } from "./discord-platform.js";
 
 const textEncoder = new TextEncoder();
 
@@ -462,6 +466,72 @@ async function handleQuarantineCommand(interaction, env, leagueId) {
   return interactionMessage("That quarantine action is not supported.");
 }
 
+
+async function handleMatchCommand(interaction, env, leagueId) {
+  if (String(interaction?.guild_id ?? "") !== LEAGUE_GUILD_ID) {
+    return interactionMessage("Use match-day commands in the Zenith league server.");
+  }
+  const actor = actorUser(interaction);
+  if (!actor?.id) return interactionMessage("Discord could not identify your account.");
+  const command = subcommand(interaction);
+  const matchId = String(optionValue(command, "match") ?? "").trim();
+  if (!matchId || matchId.length > 120) return interactionMessage("A valid match ID is required.");
+  const teamKey = String(optionValue(command, "team") ?? "").trim();
+  const db = requireDb(env);
+  let result;
+  if (command?.name === "status") {
+    result = await readMatchDayState(db, leagueId, matchId);
+  } else {
+    let payload;
+    if (command?.name === "checkin") {
+      payload = { teamKey, response: optionValue(command, "response") };
+    } else if (command?.name === "ncp") {
+      payload = {
+        teamKey,
+        penalizedTeamKey: optionValue(command, "penalized"),
+        reason: optionValue(command, "reason"),
+      };
+    } else if (command?.name === "ncp-respond") {
+      payload = {
+        teamKey,
+        caseId: optionValue(command, "case"),
+        response: optionValue(command, "response"),
+      };
+    } else {
+      return interactionMessage("That match action is not supported yet.");
+    }
+    const request = new Request("https://zenith.internal/match-day", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const args = [request, db, leagueId, String(actor.id), matchId];
+    result = command.name === "checkin"
+      ? await recordMatchConfirmation(...args)
+      : command.name === "ncp"
+        ? await initiateNcp(...args)
+        : await respondToNcp(...args);
+  }
+  const value = await result.json().catch(() => ({}));
+  if (!result.ok) {
+    return interactionMessage("Match action could not be completed: " +
+      String(value?.error ?? "unknown_error") + ".");
+  }
+  const ncp = value.ncp;
+  return interactionMessage([
+    "**Match " + matchId + "**",
+    "Status: **" + String(value.state) + "**",
+    value.deadlineAt == null ? null : "Check-in deadline: <t:" + value.deadlineAt + ":F>",
+    "Confirmations: " + (value.confirmations ?? []).map((v) =>
+      v.teamKey + " " + v.response).join(", "),
+    ncp ? "NCP: " + ncp.penalizedTeamKey + " — **" + ncp.status + "**" : null,
+    ncp ? "Case ID: " + ncp.caseId : null,
+    ncp ? "Votes: " + (ncp.votes ?? []).map((v) =>
+      v.teamKey + " " + v.response).join(", ") : null,
+    value.outcome ? "Recorded outcome: " + value.outcome.type : null,
+  ].filter(Boolean).join("\n").slice(0, 1900));
+}
+
 export async function handleDiscordInteraction(request, env, leagueId, ctx) {
   const rawBody = await verifyDiscordRequest(request, env?.DISCORD_PUBLIC_KEY);
   if (!rawBody) {
@@ -540,6 +610,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
         return handleTeamCommand(interaction, env, leagueId);
       case "schedule":
         return handleScheduleCommand(interaction, env, leagueId);
+      case "match":
+        return handleMatchCommand(interaction, env, leagueId);
       default:
         return interactionMessage("That Zenith command is not wired yet.");
     }
