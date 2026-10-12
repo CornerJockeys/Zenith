@@ -29,6 +29,7 @@ import {
 } from "./match-scheduling.js";
 import {
   deleteLeagueLabel,
+  getAdminLeagueConfig,
   getPublicLeagueConfig,
   upsertApplicationQuestion,
   upsertLeagueLabel,
@@ -522,6 +523,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (request.method !== "GET") return methodNotAllowed();
     return jsonNoStore(
       await getPublicLeagueConfig(requireDb(env), leagueId),
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/presentation") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return jsonNoStore(
+      await getAdminLeagueConfig(requireDb(env), leagueId),
     );
   }
 
