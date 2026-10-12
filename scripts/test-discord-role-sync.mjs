@@ -11,6 +11,8 @@ import {
 } from '../backend/api/src/discord-role-sync.js';
 import {
   FRANCHISE_SYNC_GUILD_ID,
+  LEAGUE_GUILD_ID,
+  STAFF_GUILD_ID,
 } from '../backend/api/src/discord-platform.js';
 import {
   ensureFranchiseDiscordRole,
@@ -260,6 +262,7 @@ try {
   assert(
     calls.some((call) =>
       call.method === 'PUT' &&
+      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612102')
     ),
     'League Member role was not added',
@@ -267,6 +270,7 @@ try {
   assert(
     calls.some((call) =>
       call.method === 'DELETE' &&
+      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612102')
     ),
     'League Member role was not removed',
@@ -331,6 +335,7 @@ try {
   assert(
     calls.slice(callsBeforeMigration).some((call) =>
       call.method === 'DELETE' &&
+      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612102')
     ),
     'old League Member mapping was not removed during migration',
@@ -338,6 +343,7 @@ try {
   assert(
     calls.slice(callsBeforeMigration).some((call) =>
       call.method === 'PUT' &&
+      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612199')
     ),
     'new League Member mapping was not added during migration',
@@ -371,6 +377,7 @@ try {
   assert(
     calls.some((call) =>
       call.method === 'PUT' &&
+      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612105')
     ),
     'franchise GM role was not added',
@@ -407,6 +414,7 @@ try {
   assert(
     calls.slice(callsBeforeExpiry).some((call) =>
       call.method === 'DELETE' &&
+      call.url.includes(`/guilds/${STAFF_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612101')
     ),
     'department role was not removed after expiry',
@@ -414,17 +422,19 @@ try {
   assert(
     calls.slice(callsBeforeExpiry).some((call) =>
       call.method === 'DELETE' &&
+      call.url.includes(`/guilds/${STAFF_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612103')
     ),
     'staff position role was not removed after expiry',
   );
 
   assert(
-    !calls.slice(callsBeforeExpiry).some((call) =>
+    calls.slice(callsBeforeExpiry).some((call) =>
       call.method === 'DELETE' &&
+      call.url.includes(`/guilds/${STAFF_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612104')
     ),
-    'shared Temp role was removed while another temporary franchise assignment remained active',
+    'temporary staff role was not removed when the staff assignment expired',
   );
 
   sqlite.prepare(
@@ -445,16 +455,16 @@ try {
   assert(
     calls.slice(callsBeforeFranchiseExpiry).some((call) =>
       call.method === 'DELETE' &&
+      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
       call.url.includes('/roles/1551850500184612105')
     ),
     'franchise GM role was not removed after expiry',
   );
   assert(
-    calls.slice(callsBeforeFranchiseExpiry).some((call) =>
-      call.method === 'DELETE' &&
+    !calls.slice(callsBeforeFranchiseExpiry).some((call) =>
       call.url.includes('/roles/1551850500184612104')
     ),
-    'Temp role was not removed after final temporary assignment expired',
+    'franchise expiry touched the staff-server Temp role',
   );
 
   assert(
@@ -475,7 +485,8 @@ try {
   console.log('- franchise team role sync: verified');
   console.log('- franchise nickname apply/restore: verified');
   console.log('- temporary assignment expiry: verified');
-  console.log('- shared Temp role retention: verified');
+  console.log('- league/staff guild routing: verified');
+  console.log('- Temp Staff isolated from franchise positions: verified');
 } finally {
   globalThis.fetch = originalFetch;
 }
