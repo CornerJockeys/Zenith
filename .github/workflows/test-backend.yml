@@ -15,6 +15,7 @@ on:
       - "scripts/validate-beta-operations-migration.mjs"
       - "scripts/test-quarantine.mjs"
       - "scripts/test-discord-role-sync.mjs"
+      - "scripts/test-player-registry-privacy.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
@@ -146,6 +147,9 @@ jobs:
 
       - name: Test OPS control store contract
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
+
+      - name: Test player registry privacy contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-player-registry-privacy.mjs
 
       - name: Test TMIO player identity resolution
         run: node scripts/test-player-records.mjs
