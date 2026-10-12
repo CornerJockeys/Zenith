@@ -1032,6 +1032,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return createScheduleProposal(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.principal.userId,
@@ -1056,6 +1057,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return respondToScheduleProposal(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.principal.userId,
@@ -1080,6 +1082,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
     return forceScheduleMatch(
       request,
+      env,
       requireDb(env),
       leagueId,
       auth.principal.userId,
