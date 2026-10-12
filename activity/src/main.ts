@@ -107,6 +107,18 @@ let accessToken = '';
 let guildId = '';
 let context: ActivityContext | null = null;
 
+function readableError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+
+  try {
+    const encoded = JSON.stringify(error);
+    return encoded && encoded !== '{}' ? encoded : 'Unknown startup error';
+  } catch {
+    return 'Unknown startup error';
+  }
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({
     '&': '&amp;',
@@ -603,7 +615,7 @@ async function setupDiscord(): Promise<void> {
     response_type: 'code',
     state: '',
     prompt: 'none',
-    scope: ['identify', 'applications.commands', 'guilds.members.read'],
+    scope: ['identify', 'applications.commands'],
   });
 
   const tokenResponse = await fetch('/api/activity/token', {
@@ -649,7 +661,7 @@ async function start(): Promise<void> {
     await setupDiscord();
     renderShell();
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = readableError(error);
     app.innerHTML = `
       <section class="shell">
         <div class="panel startup">
