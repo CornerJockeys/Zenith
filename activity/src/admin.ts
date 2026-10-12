@@ -378,10 +378,10 @@ export function mountAdminPanel(
           </div>
           <div class="admin-actions">
             <button type="button" class="action secondary" id="resync-discord-roles">
-              Resync Discord Roles
+              Resync Discord
             </button>
           </div>
-          <p class="hint">Resync reapplies roles required by current D1 state. Changing a role mapping also migrates active users from the old role to the new role automatically.</p>
+          <p class="hint">Resync reapplies Discord roles from current D1 state and also reconciles franchise team roles and team nickname prefixes.</p>
         </section>
 
         <section class="admin-section">
@@ -535,14 +535,37 @@ export function mountAdminPanel(
             button,
             'Resyncing…',
             async () => {
-              const result = await api<{ targets: number; added: number }>(
+              const result = await api<{
+                targets: number;
+                added: number;
+                franchise?: {
+                  members: number;
+                  rolesCreated: number;
+                  rolesAdded: number;
+                  rolesRemoved: number;
+                  nicknamesChanged: number;
+                  failures: number;
+                };
+              }>(
                 '/api/activity/admin/role-sync',
                 { method: 'POST' },
               );
+
+              const franchise = result.franchise;
               showActionMessage(
                 button,
-                `Discord role resync completed for ${result.targets} role assignments.`,
-                'success',
+                franchise
+                  ? [
+                      `Discord sync completed.`,
+                      `${result.targets} role targets checked.`,
+                      `${franchise.members} franchise member${franchise.members === 1 ? '' : 's'} reconciled.`,
+                      `${franchise.nicknamesChanged} nickname${franchise.nicknamesChanged === 1 ? '' : 's'} updated.`,
+                      franchise.failures > 0
+                        ? `${franchise.failures} franchise Discord action${franchise.failures === 1 ? '' : 's'} failed.`
+                        : '',
+                    ].filter(Boolean).join(' ')
+                  : `Discord sync completed for ${result.targets} role assignments.`,
+                franchise && franchise.failures > 0 ? 'error' : 'success',
               );
             },
             { scope: button },
