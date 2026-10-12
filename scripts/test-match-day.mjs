@@ -1,0 +1,159 @@
+import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  processDueMatchCheckins,
+  recordMatchConfirmation,
+  initiateNcp,
+  respondToNcp,
+  readMatchDayState,
+} from "../backend/api/src/match-day.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const names = [
+  "0001_ops_control.sql", "0002_player_registry.sql", "0003_ticketing.sql",
+  "0004_beta_operations.sql", "0005_franchise_discord_sync.sql",
+  "0006_match_intake.sql",
+];
+const sqlite = new DatabaseSync(":memory:");
+for (const name of names) {
+  sqlite.exec(await readFile(path.join(root, "backend/api/migrations", name), "utf8"));
+}
+const assert = (ok, message) => { if (!ok) throw new Error(message); };
+const now = Math.floor(Date.now() / 1000);
+const insert = (sql, ...args) => sqlite.prepare(sql).run(...args);
+
+function d1Adapter(db) {
+  return {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            run: async () => {
+              const result = db.prepare(sql).run(...args);
+              return { meta: { changes: Number(result.changes ?? 0) } };
+            },
+            first: async () => db.prepare(sql).get(...args) ?? null,
+            all: async () => ({ results: db.prepare(sql).all(...args) }),
+          };
+        },
+      };
+    },
+    async batch(statements) {
+      db.exec("BEGIN");
+      try {
+        const out = [];
+        for (const statement of statements) out.push(await statement.run());
+        db.exec("COMMIT");
+        return out;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    },
+  };
+}
+
+for (const [id, discord, name, account] of [
+  [10, "100000000000000010", "HomeGM", "10101010-1010-4010-8010-101010101010"],
+  [11, "100000000000000011", "AwayGM", "11111111-1111-4111-8111-111111111112"],
+  [12, "100000000000000012", "Outsider", "12121212-1212-4212-8212-121212121212"],
+]) {
+  insert("INSERT INTO player_records (league_id, tmid_number, discord_user_id, discord_name, tm_name, tmio_url, tm_account_id, created_by_discord_user_id, membership_status, created_at, updated_at) VALUES ('Zenith',?,?,?,?,?,?,?,'active',?,?)",
+    id, discord, name, name, "https://trackmania.io/#/player/" + account,
+    account, discord, now, now);
+}
+insert("INSERT INTO seasons (league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at) VALUES ('Zenith','beta','Beta','active',10,?,?)", now, now);
+for (const [key, id] of [["home", 10], ["away", 11]]) {
+  insert("INSERT INTO franchises (league_id,franchise_key,display_name,created_by_tmid_number,created_at,updated_at) VALUES ('Zenith',?,?,?, ?,?)",
+    key, key, id, now, now);
+  insert("INSERT INTO franchise_staff_assignments (assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES (?,'Zenith',?,?,'gm',?,?,?,?)",
+    key + "-gm", id, key, now - 3600, id, now, now);
+}
+for (const [id, start] of [
+  ["late", now - 2000], ["both-played", now - 2000],
+  ["rejected", now - 2000], ["early", now - 200],
+]) {
+  insert("INSERT INTO matches (league_id,match_id,season_id,round_key,home_team_key,away_team_key,status,scheduled_start_at,schedule_version,created_at,updated_at) VALUES ('Zenith',?,'beta','week-1','home','away','scheduled',?,1,?,?)",
+    id, start, now, now);
+}
+const db = d1Adapter(sqlite);
+const ids = ["100000000000000010", "100000000000000011", "100000000000000012"];
+const request = (body) => new Request("https://zenith.test/", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+let result = await initiateNcp(request({ penalizedTeamKey: "away", reason: "No roster" }),
+  db, "Zenith", ids[0], "early");
+assert(result.status === 409, "NCP was permitted before the grace window");
+
+result = await initiateNcp(request({ penalizedTeamKey: "away", reason: "No roster" }),
+  db, "Zenith", ids[2], "late");
+assert(result.status === 403, "Outsider was allowed to initiate an NCP");
+
+const due = await processDueMatchCheckins({}, db, "Zenith", now);
+assert(due.prompted === 3, "15-minute due check failed");
+const duplicateDue = await processDueMatchCheckins({}, db, "Zenith", now);
+assert(duplicateDue.prompted === 0, "Deadline prompt duplicated on cron retry");
+
+result = await initiateNcp(request({ penalizedTeamKey: "away", reason: "Unable to field roster" }),
+  db, "Zenith", ids[0], "late");
+assert(result.ok, "NCP request failed");
+let body = await result.json();
+assert(body.state === "ncp_pending", "One team incorrectly processed NCP");
+const caseId = body.ncp.caseId;
+assert(body.ncp.votes.length === 1 && body.ncp.votes[0].teamKey === "home",
+  "Initiating team's vote was not preserved");
+
+result = await respondToNcp(request({ caseId, teamKey: "away", response: "accepted" }),
+  db, "Zenith", ids[0], "late");
+assert(result.status === 403, "Home team impersonated away agreement");
+
+result = await respondToNcp(request({ caseId, response: "accepted" }),
+  db, "Zenith", ids[1], "late");
+body = await result.json();
+assert(body.state === "ncp_processed", "Both-team NCP agreement did not process");
+const events = sqlite.prepare("SELECT * FROM match_outcome_events WHERE match_id='late'").all();
+assert(events.length === 1 && events[0].penalized_team_key === "away",
+  "Durable outcome event was not emitted");
+
+result = await respondToNcp(request({ caseId, response: "accepted" }),
+  db, "Zenith", ids[1], "late");
+assert(result.status === 409, "Closed case accepted further votes");
+
+result = await initiateNcp(request({ penalizedTeamKey: "away", reason: "Duplicate" }),
+  db, "Zenith", ids[0], "late");
+assert(result.status === 409, "A resolved match accepted another NCP");
+
+result = await initiateNcp(request({ penalizedTeamKey: "away", reason: "Claim" }),
+  db, "Zenith", ids[0], "rejected");
+body = await result.json();
+result = await respondToNcp(request({ caseId: body.ncp.caseId, response: "rejected" }),
+  db, "Zenith", ids[1], "rejected");
+body = await result.json();
+assert(body.ncp.status === "rejected" && body.outcome === null,
+  "Rejected NCP incorrectly generated outcome");
+
+for (const [id, response] of [[ids[0],"played"],[ids[1],"played"]]) {
+  result = await recordMatchConfirmation(request({ response }),
+    db, "Zenith", id, "both-played");
+  assert(result.ok, "Match confirmation failed");
+}
+body = await (await readMatchDayState(db, "Zenith", "both-played")).json();
+assert(body.state === "awaiting_submissions", "Both played confirmations not acknowledged");
+result = await initiateNcp(request({ penalizedTeamKey: "away", reason: "Too late" }),
+  db, "Zenith", ids[0], "both-played");
+assert(result.status === 409, "Fully played match accepted NCP");
+
+for (const [receipt, team] of [["a", "home"], ["b", "home"], ["c", "away"]]) {
+  insert("INSERT INTO match_submission_receipts (receipt_id,league_id,match_id,team_key,source,sha256,raw_object_key,created_at) VALUES (?,'Zenith','both-played',?,'manual',?,?,?)",
+    receipt, team, "a".repeat(64), "evidence/" + receipt, now);
+}
+const receipts = sqlite.prepare("SELECT receipt_id FROM match_submission_receipts").all();
+assert(receipts.length === 3, "Identical submission hashes were discarded");
+const teams = sqlite.prepare("SELECT COUNT(DISTINCT team_key) AS count FROM match_submission_receipts").get();
+assert(teams.count === 2, "Team quorum counted individual uploads");
+
+console.log("Match-day NCP checks passed: grace, cron, authorization, two-team votes, outcome, dedupe.");
