@@ -321,7 +321,7 @@ async function loadStaffInbox(): Promise<void> {
       'submit',
       async (event) => {
         event.preventDefault();
-        const form = event.currentTarget;
+        const form = event.currentTarget as HTMLFormElement;
         const values = new FormData(form);
         const tmid = String(values.get('tmid') ?? '').trim().toUpperCase();
         const match = tmid.match(/^TM([1-9]\d*)$/);
