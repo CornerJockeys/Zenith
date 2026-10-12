@@ -5,12 +5,6 @@ import {
 } from './ui-actions';
 
 import {
-  staffAdminMarkup,
-  wireStaffAdmin,
-  type StaffAdminData,
-} from './staff-admin';
-
-import {
   franchiseAdminMarkup,
   wireFranchiseAdmin,
   type FranchiseAdminData,
@@ -98,12 +92,17 @@ const configurableLabelKeys = [
   ['franchise.position.gm', 'Franchise GM title'],
   ['franchise.position.agm', 'Franchise AGM title'],
   ['franchise.position.captain', 'Franchise Captain title'],
-  ['staff.position.member', 'Department Member title'],
-  ['staff.position.lead', 'Department Lead title'],
-  ['staff.position.head', 'Department Head title'],
-  ['staff.designation.2ic', '2IC designation'],
   ['roster.role.player', 'Roster player title'],
 ] as const;
+
+const leagueRuntimeSettingKeys = new Set([
+  'discord.channel.scheduling',
+  'discord.role.quarantine',
+  'discord.role.league_member',
+  'discord.role.franchise.gm',
+  'discord.role.franchise.agm',
+  'discord.role.franchise.captain',
+]);
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({
@@ -249,7 +248,9 @@ function mapAssignmentCard(assignment: SeasonMap): string {
 
 
 function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
-  return Object.entries(config.settingDefinitions).map(([key, definition]) => {
+  return Object.entries(config.settingDefinitions)
+    .filter(([key]) => leagueRuntimeSettingKeys.has(key))
+    .map(([key, definition]) => {
     const value = config.settings[key] ?? definition.defaultValue ?? '';
     return `
       <label class="config-row" data-setting-key="${escapeHtml(key)}">
@@ -266,7 +267,7 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
         <button type="button" class="mini-action resolve" data-save-setting>Save</button>
       </label>
     `;
-  }).join('');
+    }).join('');
 }
 
 function labelEditorMarkup(labels: Record<string, string>): string {
@@ -331,26 +332,24 @@ function questionEditorMarkup(question: ApplicationQuestion): string {
   `;
 }
 
-export function mountAdminPanel(
+export function mountLeagueAdminPanel(
   panel: HTMLElement,
   api: ActivityApi,
   onChanged: () => Promise<void>,
 ): void {
   const load = async (): Promise<void> => {
-    panel.innerHTML = '<h2>Admin</h2><p>Loading league configuration…</p>';
+    panel.innerHTML = '<h2>League Admin</h2><p>Loading league-server configuration…</p>';
 
     try {
       const [
         config,
         presentation,
         franchiseAdmin,
-        staffAdmin,
         registrationAdmin,
       ] = await Promise.all([
         api<AdminConfig>('/api/activity/admin/config'),
         api<LeaguePresentationConfig>('/api/activity/admin/presentation'),
         api<FranchiseAdminData>('/api/activity/admin/franchises'),
-        api<StaffAdminData>('/api/activity/admin/staff'),
         api<SeasonRegistrationAdminData>('/api/activity/admin/registrations'),
       ]);
       const activeSeason = config.seasons.find((season) => season.status === 'active') ?? null;
@@ -364,13 +363,13 @@ export function mountAdminPanel(
         : [];
 
       panel.innerHTML = `
-        <h2>Admin</h2>
+        <h2>League Admin</h2>
 
         <section class="admin-section">
           <div class="admin-section-heading">
             <div>
-              <h3>Discord mappings</h3>
-              <p>Runtime Discord role IDs are configuration. Leaving a mapping blank disables workflows that require it rather than guessing.</p>
+              <h3>League server Discord mappings</h3>
+              <p>These mappings belong to the league server only. Franchise roles and nickname prefixes are never synced to the staff server.</p>
             </div>
           </div>
           <div class="config-list">
@@ -378,10 +377,10 @@ export function mountAdminPanel(
           </div>
           <div class="admin-actions">
             <button type="button" class="action secondary" id="resync-discord-roles">
-              Resync Discord
+              Resync League Discord
             </button>
           </div>
-          <p class="hint">Resync reapplies Discord roles from current D1 state and also reconciles franchise team roles and team nickname prefixes.</p>
+          <p class="hint">Resync checks league-member, quarantine, franchise-position and team roles, plus franchise nickname prefixes.</p>
         </section>
 
         <section class="admin-section">
@@ -460,11 +459,6 @@ export function mountAdminPanel(
 
           ${registrationListMarkup(registrationAdmin)}
         </section>
-
-        ${staffAdminMarkup(
-          staffAdmin,
-          presentation.labels,
-        )}
 
         ${franchiseAdminMarkup(
           franchiseAdmin,
@@ -555,7 +549,7 @@ export function mountAdminPanel(
                 };
                 failures?: number;
               }>(
-                '/api/activity/admin/role-sync',
+                '/api/activity/admin/role-sync/league',
                 { method: 'POST' },
               );
 
@@ -582,7 +576,7 @@ export function mountAdminPanel(
                 button,
                 franchise
                   ? [
-                      `Discord sync completed.`,
+                      `League Discord sync completed.`,
                       `${result.targets} role targets checked.`,
                       `${franchise.members} franchise member${franchise.members === 1 ? '' : 's'} reconciled.`,
                       `${franchise.nicknamesChanged} nickname${franchise.nicknamesChanged === 1 ? '' : 's'} updated.`,
@@ -737,12 +731,6 @@ export function mountAdminPanel(
           );
         });
       });
-
-      wireStaffAdmin(
-        panel,
-        api,
-        load,
-      );
 
       wireFranchiseAdmin(
         panel,
@@ -908,8 +896,8 @@ export function mountAdminPanel(
       });
     } catch (error) {
       panel.innerHTML = `
-        <h2>Admin</h2>
-        <p>Could not load league configuration: ${escapeHtml(error instanceof Error ? error.message : String(error))}</p>
+        <h2>League Admin</h2>
+        <p>Could not load league-server configuration: ${escapeHtml(error instanceof Error ? error.message : String(error))}</p>
       `;
     }
   };
