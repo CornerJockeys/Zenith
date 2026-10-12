@@ -31,6 +31,7 @@ const requiredTables = [
   'staff_assignments',
   'franchises',
   'franchise_staff_assignments',
+  'season_roster_memberships',
   'league_admins',
   'staff_inbox_items',
   'matches',
@@ -197,6 +198,51 @@ db.prepare(
 ).run('Zenith', 1, 1, 'bootstrap', now, now);
 
 db.prepare(
+  `INSERT INTO season_roster_memberships (
+    membership_id, league_id, season_id, franchise_key, tmid_number,
+    role_key, status, joined_at, assigned_by_tmid_number,
+    created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, 'player', 'active', ?, ?, ?, ?)`,
+).run(
+  'roster-10',
+  'Zenith',
+  'beta',
+  'team-a',
+  10,
+  now,
+  1,
+  now,
+  now,
+);
+
+let duplicateRosterRejected = false;
+try {
+  db.prepare(
+    `INSERT INTO season_roster_memberships (
+      membership_id, league_id, season_id, franchise_key, tmid_number,
+      role_key, status, joined_at, assigned_by_tmid_number,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'player', 'active', ?, ?, ?, ?)`,
+  ).run(
+    'roster-10-duplicate',
+    'Zenith',
+    'beta',
+    'team-b',
+    10,
+    now,
+    1,
+    now,
+    now,
+  );
+} catch {
+  duplicateRosterRejected = true;
+}
+assert(
+  duplicateRosterRejected,
+  'one player could be active on multiple franchises in one season',
+);
+
+db.prepare(
   `INSERT INTO matches (
     league_id, match_id, season_id, stage, round_key, division,
     home_team_key, away_team_key, status, created_at, updated_at
@@ -276,3 +322,4 @@ console.log('- one active season per league: enforced');
 console.log('- staff 2IC/temp constraints: enforced');
 console.log('- staff/admin/franchise authority foreign keys: enforced');
 console.log('- scheduling acknowledgement uniqueness: enforced');
+console.log('- one active franchise per player/season: enforced');
