@@ -1,0 +1,271 @@
+import { readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  processExpiredAssignments,
+  syncFranchiseAssignmentRoles,
+  syncLeagueMemberRole,
+  syncStaffAssignmentRoles,
+} from '../backend/api/src/discord-role-sync.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
+const migrations = await Promise.all(
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+    .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
+);
+
+const sqlite = new DatabaseSync(':memory:');
+for (const migration of migrations) sqlite.exec(migration);
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function d1Result(changes = 0) {
+  return { success: true, meta: { changes } };
+}
+
+function createD1Adapter(db) {
+  return {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            async run() {
+              const result = db.prepare(sql).run(...values);
+              return d1Result(Number(result.changes ?? 0));
+            },
+            async first() {
+              return db.prepare(sql).get(...values) ?? null;
+            },
+            async all() {
+              return { results: db.prepare(sql).all(...values) };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+const now = Math.floor(Date.now() / 1000);
+const accountId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+sqlite.prepare(
+  `INSERT INTO player_records (
+    league_id, tmid_number, discord_user_id, discord_name, tm_name,
+    tmio_url, tm_account_id, created_by_discord_user_id,
+    membership_status, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+).run(
+  'Zenith',
+  7,
+  '100000000000000007',
+  'Role Test',
+  'RoleDriver',
+  `https://trackmania.io/#/player/${accountId}`,
+  accountId,
+  '100000000000000007',
+  now,
+  now,
+);
+
+sqlite.prepare(
+  `INSERT INTO staff_departments (
+    league_id, department_key, display_name, discord_role_id,
+    status, created_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+).run(
+  'Zenith',
+  'ops',
+  'Operations',
+  '1551850500184612101',
+  7,
+  now,
+  now,
+);
+
+sqlite.prepare(
+  `INSERT INTO franchises (
+    league_id, franchise_key, display_name, status,
+    created_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, 'active', ?, ?, ?)`,
+).run('Zenith', 'summit', 'Summit', 7, now, now);
+
+const settings = [
+  ['discord.role.league_member', '1551850500184612102'],
+  ['discord.role.staff.member', '1551850500184612103'],
+  ['discord.role.staff.temp', '1551850500184612104'],
+  ['discord.role.franchise.gm', '1551850500184612105'],
+];
+
+for (const [key, value] of settings) {
+  sqlite.prepare(
+    `INSERT INTO league_settings (
+      league_id, setting_key, setting_json, updated_by_tmid_number, updated_at
+    ) VALUES (?, ?, ?, ?, ?)`,
+  ).run('Zenith', key, JSON.stringify(value), 7, now);
+}
+
+sqlite.prepare(
+  `INSERT INTO staff_assignments (
+    assignment_id, league_id, tmid_number, department, position,
+    is_2ic, scope_type, is_temporary, starts_at, ends_at, status,
+    granted_by_tmid_number, reviewed_by_tmid_number,
+    created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, 0, 'league', 1, ?, ?, 'active', ?, ?, ?, ?)`,
+).run(
+  'staff-role-test',
+  'Zenith',
+  7,
+  'ops',
+  'member',
+  now - 100,
+  now - 1,
+  7,
+  7,
+  now - 100,
+  now - 100,
+);
+
+sqlite.prepare(
+  `INSERT INTO franchise_staff_assignments (
+    assignment_id, league_id, tmid_number, franchise_key, position,
+    is_temporary, starts_at, ends_at, status, granted_by_tmid_number,
+    created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 'active', ?, ?, ?)`,
+).run(
+  'franchise-role-test',
+  'Zenith',
+  7,
+  'summit',
+  'gm',
+  now - 100,
+  now + 3600,
+  7,
+  now - 100,
+  now - 100,
+);
+
+const db = createD1Adapter(sqlite);
+const env = {
+  OPS_CONTROL_DB: db,
+  DISCORD_BOT_TOKEN: 'test-token',
+};
+
+const calls = [];
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (url, init = {}) => {
+  calls.push({
+    url: String(url),
+    method: String(init.method ?? 'GET'),
+  });
+  return new Response(null, { status: 204 });
+};
+
+try {
+  await syncLeagueMemberRole(env, db, 'Zenith', 7, true);
+  await syncLeagueMemberRole(env, db, 'Zenith', 7, false);
+
+  assert(
+    calls.some((call) =>
+      call.method === 'PUT' &&
+      call.url.includes('/roles/1551850500184612102')
+    ),
+    'League Member role was not added',
+  );
+  assert(
+    calls.some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612102')
+    ),
+    'League Member role was not removed',
+  );
+
+  await syncFranchiseAssignmentRoles(
+    env,
+    db,
+    'Zenith',
+    'franchise-role-test',
+    true,
+  );
+  assert(
+    calls.some((call) =>
+      call.method === 'PUT' &&
+      call.url.includes('/roles/1551850500184612105')
+    ),
+    'franchise GM role was not added',
+  );
+
+  const callsBeforeExpiry = calls.length;
+  await processExpiredAssignments(env, db, 'Zenith');
+
+  const ended = sqlite.prepare(
+    `SELECT status FROM staff_assignments
+     WHERE assignment_id = ?`,
+  ).get('staff-role-test');
+  assert(ended?.status === 'ended', 'expired staff assignment was not ended');
+
+  assert(
+    calls.slice(callsBeforeExpiry).some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612101')
+    ),
+    'department role was not removed after expiry',
+  );
+  assert(
+    calls.slice(callsBeforeExpiry).some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612103')
+    ),
+    'staff position role was not removed after expiry',
+  );
+
+  assert(
+    !calls.slice(callsBeforeExpiry).some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612104')
+    ),
+    'shared Temp role was removed while another temporary franchise assignment remained active',
+  );
+
+  sqlite.prepare(
+    `UPDATE franchise_staff_assignments
+     SET ends_at = ?, updated_at = ?
+     WHERE assignment_id = ?`,
+  ).run(now - 1, now, 'franchise-role-test');
+
+  const callsBeforeFranchiseExpiry = calls.length;
+  await processExpiredAssignments(env, db, 'Zenith');
+
+  const franchiseEnded = sqlite.prepare(
+    `SELECT status FROM franchise_staff_assignments
+     WHERE assignment_id = ?`,
+  ).get('franchise-role-test');
+  assert(franchiseEnded?.status === 'ended', 'expired franchise assignment was not ended');
+
+  assert(
+    calls.slice(callsBeforeFranchiseExpiry).some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612105')
+    ),
+    'franchise GM role was not removed after expiry',
+  );
+  assert(
+    calls.slice(callsBeforeFranchiseExpiry).some((call) =>
+      call.method === 'DELETE' &&
+      call.url.includes('/roles/1551850500184612104')
+    ),
+    'Temp role was not removed after final temporary assignment expired',
+  );
+
+  console.log('Discord role synchronization contract checks passed.');
+  console.log('- League Member add/remove: verified');
+  console.log('- franchise position role add/remove: verified');
+  console.log('- temporary assignment expiry: verified');
+  console.log('- shared Temp role retention: verified');
+} finally {
+  globalThis.fetch = originalFetch;
+}
