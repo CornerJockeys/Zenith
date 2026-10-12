@@ -233,7 +233,27 @@ export async function ensureFranchiseDiscordRole(
     ? roles.find((role) => String(role?.id) === roleId)
     : null;
 
-  if (!existing) {
+  if (roleId && !existing) {
+    const message =
+      `Configured Discord role ${roleId} for "${displayName}" does not exist ` +
+      `in guild ${FRANCHISE_SYNC_GUILD_ID}.`;
+
+    await recordFailure(db, leagueId, {
+      entityType: "franchise",
+      entityId,
+      title: `Discord team role mapping invalid — ${displayName}`,
+      summary: message,
+    });
+
+    return {
+      ok: false,
+      created: false,
+      roleId,
+      error: message,
+    };
+  }
+
+  if (!roleId) {
     existing = roles.find(
       (role) =>
         String(role?.name ?? "").trim().toLowerCase() ===
