@@ -27,13 +27,20 @@ async function readJsonBody(request) {
 
 async function appendAudit(
   db,
-  { leagueId, eventType, actorDiscordUserId, request = null, result = null },
+  {
+    leagueId,
+    eventType,
+    actorDiscordUserId = null,
+    actorTmidNumber = null,
+    request = null,
+    result = null,
+  },
 ) {
   const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
       `INSERT INTO ops_audit_events (
-        event_id, league_id, event_type, event_at, actor_discord_user_id,
+        event_id, league_id, event_type, event_at, actor_tmid_number,
         source, request_json, result_json, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
@@ -43,6 +50,7 @@ async function appendAudit(
       eventType,
       now,
       actorDiscordUserId,
+      actorTmidNumber,
       "activity",
       request == null ? null : JSON.stringify(request),
       result == null ? null : JSON.stringify(result),
@@ -88,10 +96,10 @@ function publicMatch(row) {
     status: String(row.status),
     scheduledStartAt:
       row.scheduled_start_at == null ? null : Number(row.scheduled_start_at),
-    scheduledByDiscordUserId:
-      row.scheduled_by_discord_user_id == null
+    scheduledByTmidNumber:
+      row.scheduled_by_tmid_number == null
         ? null
-        : String(row.scheduled_by_discord_user_id),
+        : Number(row.scheduled_by_tmid_number),
     scheduleVersion: Number(row.schedule_version ?? 0),
   };
 }
@@ -101,7 +109,7 @@ function publicProposal(row, acknowledgements = []) {
     proposalId: String(row.proposal_id),
     matchId: String(row.match_id),
     proposedStartAt: Number(row.proposed_start_at),
-    proposedByDiscordUserId: String(row.proposed_by_discord_user_id),
+    proposedByTmidNumber: Number(row.proposed_by_tmid_number),
     proposerTeamKey: String(row.proposer_team_key),
     status: String(row.status),
     createdAt: Number(row.created_at),
@@ -119,7 +127,7 @@ async function getAcknowledgements(db, proposalIds) {
   const placeholders = proposalIds.map(() => "?").join(", ");
   const result = await db
     .prepare(
-      `SELECT proposal_id, team_key, discord_user_id, response, responded_at
+      `SELECT proposal_id, team_key, tmid_number, response, responded_at
        FROM match_schedule_acknowledgements
        WHERE proposal_id IN (${placeholders})
        ORDER BY responded_at`,
@@ -133,7 +141,7 @@ async function getAcknowledgements(db, proposalIds) {
     const list = byProposal.get(key) ?? [];
     list.push({
       teamKey: String(row.team_key),
-      discordUserId: String(row.discord_user_id),
+      tmidNumber: Number(row.tmid_number),
       response: String(row.response),
       respondedAt: Number(row.responded_at),
     });
@@ -246,6 +254,7 @@ export async function createScheduleProposal(
   }
 
   const access = await getSchedulingAccess(db, leagueId, actorDiscordUserId);
+  if (!access.actorTmidNumber) return jsonError("zenith_identity_required", 403);
   if (!canProposeMatchTime(access, match)) return jsonError("forbidden", 403);
 
   const parsed = await readJsonBody(request);
@@ -270,7 +279,7 @@ export async function createScheduleProposal(
       .prepare(
         `INSERT INTO match_schedule_proposals (
           proposal_id, league_id, match_id, proposed_start_at,
-          proposed_by_discord_user_id, proposer_team_key, base_schedule_version,
+          proposed_by_tmid_number, proposer_team_key, base_schedule_version,
           status, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
       )
@@ -279,7 +288,7 @@ export async function createScheduleProposal(
         leagueId,
         matchId,
         proposedStartAt,
-        actorDiscordUserId,
+        access.actorTmidNumber,
         proposer.teamKey,
         Number(match.schedule_version ?? 0),
         now,
@@ -303,6 +312,7 @@ export async function createScheduleProposal(
     leagueId,
     eventType: "match.schedule.proposed",
     actorDiscordUserId,
+    actorTmidNumber: access.actorTmidNumber,
     request: {
       matchId,
       proposedStartAt,
@@ -361,6 +371,7 @@ export async function respondToScheduleProposal(
   }
 
   const access = await getSchedulingAccess(db, leagueId, actorDiscordUserId);
+  if (!access.actorTmidNumber) return jsonError("zenith_identity_required", 403);
   const team = resolveResponseTeam(access, proposal, parsed.value?.teamKey);
   if (!team.ok) return jsonError(team.error, team.error === "forbidden" ? 403 : 400);
 
@@ -368,17 +379,19 @@ export async function respondToScheduleProposal(
   await db
     .prepare(
       `INSERT INTO match_schedule_acknowledgements (
-        proposal_id, team_key, discord_user_id, response, responded_at
-      ) VALUES (?, ?, ?, ?, ?)
+        league_id, proposal_id, team_key, tmid_number, response, responded_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(proposal_id, team_key) DO UPDATE SET
-        discord_user_id = excluded.discord_user_id,
+        league_id = excluded.league_id,
+        tmid_number = excluded.tmid_number,
         response = excluded.response,
         responded_at = excluded.responded_at`,
     )
     .bind(
+      leagueId,
       proposalId,
       team.teamKey,
-      actorDiscordUserId,
+      access.actorTmidNumber,
       response,
       now,
     )
@@ -391,11 +404,11 @@ export async function respondToScheduleProposal(
           `UPDATE match_schedule_proposals
            SET status = 'rejected',
                resolved_at = ?,
-               resolved_by_discord_user_id = ?,
+               resolved_by_tmid_number = ?,
                resolution_note = 'Rejected by franchise staff'
            WHERE proposal_id = ? AND status = 'open'`,
         )
-        .bind(now, actorDiscordUserId, proposalId),
+        .bind(now, access.actorTmidNumber, proposalId),
       db
         .prepare(
           `UPDATE matches
@@ -413,6 +426,7 @@ export async function respondToScheduleProposal(
       leagueId,
       eventType: "match.schedule.rejected",
       actorDiscordUserId,
+      actorTmidNumber: access.actorTmidNumber,
       request: { proposalId, teamKey: team.teamKey },
       result: { status: "rejected" },
     });
@@ -445,6 +459,7 @@ export async function respondToScheduleProposal(
       leagueId,
       eventType: "match.schedule.accepted_by_team",
       actorDiscordUserId,
+      actorTmidNumber: access.actorTmidNumber,
       request: { proposalId, teamKey: team.teamKey },
       result: { committed: false },
     });
@@ -466,7 +481,7 @@ export async function respondToScheduleProposal(
         `UPDATE matches
          SET status = 'scheduled',
              scheduled_start_at = ?,
-             scheduled_by_discord_user_id = ?,
+             scheduled_by_tmid_number = ?,
              schedule_version = schedule_version + 1,
              schedule_commit_token = ?,
              updated_at = ?
@@ -476,7 +491,7 @@ export async function respondToScheduleProposal(
       )
       .bind(
         proposal.proposed_start_at,
-        actorDiscordUserId,
+        access.actorTmidNumber,
         proposalId,
         now,
         leagueId,
@@ -488,7 +503,7 @@ export async function respondToScheduleProposal(
         `UPDATE match_schedule_proposals
          SET status = 'accepted',
              resolved_at = ?,
-             resolved_by_discord_user_id = ?,
+             resolved_by_tmid_number = ?,
              resolution_note = 'Accepted by both franchises'
          WHERE proposal_id = ?
            AND status = 'open'
@@ -502,7 +517,7 @@ export async function respondToScheduleProposal(
       )
       .bind(
         now,
-        actorDiscordUserId,
+        access.actorTmidNumber,
         proposalId,
         leagueId,
         proposal.match_id,
@@ -513,7 +528,7 @@ export async function respondToScheduleProposal(
         `UPDATE match_schedule_proposals
          SET status = 'superseded',
              resolved_at = ?,
-             resolved_by_discord_user_id = ?,
+             resolved_by_tmid_number = ?,
              resolution_note = 'Another proposed time was accepted'
          WHERE league_id = ?
            AND match_id = ?
@@ -529,7 +544,7 @@ export async function respondToScheduleProposal(
       )
       .bind(
         now,
-        actorDiscordUserId,
+        access.actorTmidNumber,
         leagueId,
         proposal.match_id,
         proposalId,
@@ -545,11 +560,11 @@ export async function respondToScheduleProposal(
         `UPDATE match_schedule_proposals
          SET status = 'superseded',
              resolved_at = ?,
-             resolved_by_discord_user_id = ?,
+             resolved_by_tmid_number = ?,
              resolution_note = 'Match scheduling state changed before this proposal committed'
          WHERE proposal_id = ? AND status = 'open'`,
       )
-      .bind(now, actorDiscordUserId, proposalId)
+      .bind(now, access.actorTmidNumber, proposalId)
       .run();
 
     return jsonError("schedule_proposal_stale", 409);
@@ -590,6 +605,7 @@ export async function forceScheduleMatch(
   if (!match) return jsonError("match_not_found", 404);
 
   const access = await getSchedulingAccess(db, leagueId, actorDiscordUserId);
+  if (!access.actorTmidNumber) return jsonError("zenith_identity_required", 403);
   if (!canForceMatchTime(access)) return jsonError("forbidden", 403);
 
   const parsed = await readJsonBody(request);
@@ -612,7 +628,7 @@ export async function forceScheduleMatch(
         `UPDATE matches
          SET status = 'scheduled',
              scheduled_start_at = ?,
-             scheduled_by_discord_user_id = ?,
+             scheduled_by_tmid_number = ?,
              schedule_version = schedule_version + 1,
              schedule_commit_token = ?,
              updated_at = ?
@@ -620,7 +636,7 @@ export async function forceScheduleMatch(
       )
       .bind(
         scheduledStartAt,
-        actorDiscordUserId,
+        access.actorTmidNumber,
         overrideToken,
         now,
         leagueId,
@@ -631,11 +647,11 @@ export async function forceScheduleMatch(
         `UPDATE match_schedule_proposals
          SET status = 'superseded',
              resolved_at = ?,
-             resolved_by_discord_user_id = ?,
+             resolved_by_tmid_number = ?,
              resolution_note = 'Superseded by staff scheduling override'
          WHERE league_id = ? AND match_id = ? AND status = 'open'`,
       )
-      .bind(now, actorDiscordUserId, leagueId, matchId),
+      .bind(now, access.actorTmidNumber, leagueId, matchId),
   ]);
 
   const updated = await getMatch(db, leagueId, matchId);
@@ -643,6 +659,7 @@ export async function forceScheduleMatch(
     leagueId,
     eventType: "match.schedule.overridden",
     actorDiscordUserId,
+    actorTmidNumber: access.actorTmidNumber,
     request: { matchId, scheduledStartAt, reason },
     result: publicMatch(updated),
   });
