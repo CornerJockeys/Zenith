@@ -1,4 +1,7 @@
-import { DISCORD_GUILD_IDS } from "./discord-platform.js";
+import {
+  LEAGUE_GUILD_ID,
+  STAFF_GUILD_ID,
+} from "./discord-platform.js";
 import { getLeagueSetting } from "./league-config.js";
 import { getPlayerIdentityByTmid } from "./player-identity.js";
 import {
@@ -8,16 +11,22 @@ import {
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
-async function discordRoleRequest(env, discordUserId, roleId, method) {
+async function discordRoleRequest(
+  env,
+  guildId,
+  discordUserId,
+  roleId,
+  method,
+) {
   const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
-  const guildId = String(DISCORD_GUILD_IDS[0] ?? "").trim();
+  const targetGuildId = String(guildId ?? "").trim();
 
-  if (!token || !guildId || !roleId) {
+  if (!token || !targetGuildId || !roleId) {
     throw new Error("discord_role_sync_not_configured");
   }
 
   const response = await fetch(
-    `${DISCORD_API_BASE}/guilds/${guildId}/members/${discordUserId}/roles/${roleId}`,
+    `${DISCORD_API_BASE}/guilds/${targetGuildId}/members/${discordUserId}/roles/${roleId}`,
     {
       method,
       headers: { Authorization: `Bot ${token}` },
@@ -100,10 +109,22 @@ async function mappedRoleId(db, leagueId, settingKey) {
   return /^\d{10,25}$/.test(roleId) ? roleId : "";
 }
 
+function roleGuildForSetting(settingKey) {
+  if (
+    settingKey === "discord.role.league_admin" ||
+    settingKey.startsWith("discord.role.staff.")
+  ) {
+    return STAFF_GUILD_ID;
+  }
+
+  return LEAGUE_GUILD_ID;
+}
+
 async function syncRole({
   env,
   db,
   leagueId,
+  guildId,
   tmidNumber,
   roleId,
   add,
@@ -122,6 +143,7 @@ async function syncRole({
   try {
     await discordRoleRequest(
       env,
+      guildId,
       identity.discordUserId,
       roleId,
       add ? "PUT" : "DELETE",
@@ -130,6 +152,7 @@ async function syncRole({
   } catch (error) {
     console.error("Discord role sync failed", {
       leagueId,
+      guildId,
       tmidNumber,
       roleId,
       add,
