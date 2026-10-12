@@ -65,6 +65,9 @@ jobs:
       - name: Check staff access syntax
         run: node --check backend/api/src/staff-access.js
 
+      - name: Check staff admin syntax
+        run: node --check backend/api/src/staff-admin.js
+
       - name: Check staff inbox syntax
         run: node --check backend/api/src/staff-inbox.js
 
