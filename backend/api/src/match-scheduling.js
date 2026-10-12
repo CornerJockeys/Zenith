@@ -5,6 +5,12 @@ import {
   canProposeMatchTime,
   getSchedulingAccess,
 } from "./franchise-access.js";
+import {
+  notifyScheduleCommitted,
+  notifyScheduleOverride,
+  notifyScheduleProposal,
+  notifyScheduleRejected,
+} from "./match-discord.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -243,6 +249,7 @@ function resolveProposerTeam(access, match, requestedTeamKey) {
 
 export async function createScheduleProposal(
   request,
+  env,
   db,
   leagueId,
   actorDiscordUserId,
@@ -322,6 +329,19 @@ export async function createScheduleProposal(
     result: { proposalId },
   });
 
+  await notifyScheduleProposal(
+    env,
+    db,
+    leagueId,
+    {
+      matchId,
+      proposalId,
+      proposedStartAt,
+      proposerTeamKey: proposer.teamKey,
+      proposedByTmidNumber: access.actorTmidNumber,
+    },
+  );
+
   return jsonNoStore(
     { status: "ok", proposal: publicProposal(proposal, []) },
     201,
@@ -352,6 +372,7 @@ function resolveResponseTeam(access, proposal, requestedTeamKey) {
 
 export async function respondToScheduleProposal(
   request,
+  env,
   db,
   leagueId,
   actorDiscordUserId,
@@ -431,6 +452,18 @@ export async function respondToScheduleProposal(
       request: { proposalId, teamKey: team.teamKey },
       result: { status: "rejected" },
     });
+
+    await notifyScheduleRejected(
+      env,
+      db,
+      leagueId,
+      {
+        matchId: String(proposal.match_id),
+        proposalId,
+        proposedStartAt: Number(proposal.proposed_start_at),
+        rejectedByTmidNumber: access.actorTmidNumber,
+      },
+    );
 
     const rejected = await getProposal(db, leagueId, proposalId);
     const acknowledgements = await getAcknowledgements([proposalId]);
@@ -583,6 +616,21 @@ export async function respondToScheduleProposal(
     },
   });
 
+  await notifyScheduleCommitted(
+    env,
+    db,
+    leagueId,
+    {
+      matchId: String(proposal.match_id),
+      proposalId,
+      scheduledStartAt: Number(proposal.proposed_start_at),
+      acceptedByTmidNumbers:
+        (acknowledgements.get(proposalId) ?? [])
+          .filter((ack) => ack.response === "accepted")
+          .map((ack) => ack.tmidNumber),
+    },
+  );
+
   const committedProposal = await getProposal(db, leagueId, proposalId);
   const match = await getMatch(db, leagueId, String(proposal.match_id));
   return jsonNoStore({
@@ -598,6 +646,7 @@ export async function respondToScheduleProposal(
 
 export async function forceScheduleMatch(
   request,
+  env,
   db,
   leagueId,
   actorDiscordUserId,
@@ -665,6 +714,18 @@ export async function forceScheduleMatch(
     request: { matchId, scheduledStartAt, reason },
     result: publicMatch(updated),
   });
+
+  await notifyScheduleOverride(
+    env,
+    db,
+    leagueId,
+    {
+      matchId,
+      scheduledStartAt,
+      actorTmidNumber: access.actorTmidNumber,
+      reason,
+    },
+  );
 
   return jsonNoStore({ status: "ok", match: publicMatch(updated) });
 }
