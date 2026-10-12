@@ -34,16 +34,17 @@ export class TmLeagueApiPlayerProfileProvider implements PlayerProfileProvider {
     }
 
     const data = (await response.json()) as Record<string, unknown>;
+    const tmid = asString(data.tmid).toUpperCase();
     const accountId = asString(data.accountId);
     const responseLeagueName = asString(data.leagueName);
     const tmName = asString(data.tmName);
 
-    if (!accountId || !responseLeagueName || !tmName) {
+    if (!/^TM[1-9]\d*$/.test(tmid) || !accountId || !responseLeagueName || !tmName) {
       throw new Error('TM League API returned an invalid player profile payload');
     }
 
     return {
-      playerId: accountId,
+      playerId: tmid,
       accountId,
       leagueName: responseLeagueName,
       tmName,
