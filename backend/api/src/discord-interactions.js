@@ -505,7 +505,7 @@ async function handleMatchCommand(interaction, env, leagueId) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const args = [request, db, leagueId, String(actor.id), matchId];
+    const args = [request, db, leagueId, String(actor.id), matchId, env];
     result = command.name === "checkin"
       ? await recordMatchConfirmation(...args)
       : command.name === "ncp"
