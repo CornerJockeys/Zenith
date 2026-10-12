@@ -106,13 +106,14 @@ function publicPlayer(row) {
     tmidNumber: Number.isSafeInteger(tmidNumber) ? tmidNumber : null,
     tmName: String(row.tm_name ?? ""),
     displayName: String(row.tm_name ?? row.discord_name ?? ""),
+    membershipStatus: String(row.membership_status ?? "inactive"),
   };
 }
 
 async function getPlayerForDiscord(db, leagueId, discordUserId) {
   return db
     .prepare(
-      `SELECT tmid_number, discord_name, tm_name
+      `SELECT tmid_number, discord_name, tm_name, membership_status
        FROM player_records
        WHERE league_id = ? AND discord_user_id = ?`,
     )
@@ -144,6 +145,42 @@ async function getActiveSeason(db, leagueId) {
       row.registration_opens_at == null ? null : Number(row.registration_opens_at),
     registrationClosesAt:
       row.registration_closes_at == null ? null : Number(row.registration_closes_at),
+  };
+}
+
+async function getActiveRosterMembership(
+  db,
+  leagueId,
+  seasonId,
+  tmidNumber,
+) {
+  if (!seasonId || !Number.isSafeInteger(tmidNumber)) return null;
+
+  const row = await db
+    .prepare(
+      `SELECT srm.membership_id, srm.franchise_key, srm.role_key,
+              f.display_name, f.short_name
+       FROM season_roster_memberships srm
+       INNER JOIN franchises f
+         ON f.league_id = srm.league_id
+        AND f.franchise_key = srm.franchise_key
+       WHERE srm.league_id = ?
+         AND srm.season_id = ?
+         AND srm.tmid_number = ?
+         AND srm.status = 'active'
+       LIMIT 1`,
+    )
+    .bind(leagueId, seasonId, tmidNumber)
+    .first();
+
+  if (!row) return null;
+
+  return {
+    membershipId: String(row.membership_id),
+    franchiseKey: String(row.franchise_key),
+    franchiseName: String(row.display_name),
+    franchiseShortName: String(row.short_name ?? ""),
+    roleKey: String(row.role_key),
   };
 }
 
@@ -330,15 +367,23 @@ async function getActivityContext(request, env, leagueId) {
   ]);
 
   const player = publicPlayer(playerRow);
-  const registration =
+  const [registration, roster] =
     activeSeason && player?.tmidNumber != null
-      ? await getSeasonRegistration(
-          db,
-          leagueId,
-          activeSeason.seasonId,
-          player.tmidNumber,
-        )
-      : null;
+      ? await Promise.all([
+          getSeasonRegistration(
+            db,
+            leagueId,
+            activeSeason.seasonId,
+            player.tmidNumber,
+          ),
+          getActiveRosterMembership(
+            db,
+            leagueId,
+            activeSeason.seasonId,
+            player.tmidNumber,
+          ),
+        ])
+      : [null, null];
 
   return jsonNoStore({
     guildId: auth.principal.guildId,
@@ -349,10 +394,12 @@ async function getActivityContext(request, env, leagueId) {
           tmid: player.tmid,
           tmName: player.tmName,
           displayName: player.displayName,
+          membershipStatus: player.membershipStatus,
         }
       : null,
     activeSeason,
     registration,
+    roster,
     registrationWindow: registrationWindowState(
       activeSeason,
       Math.floor(Date.now() / 1000),
@@ -422,6 +469,9 @@ async function registerForActiveSeason(request, env, leagueId) {
   const player = publicPlayer(playerRow);
   if (!player?.tmidNumber) {
     return jsonError("player_registration_required", 409);
+  }
+  if (player.membershipStatus !== "active") {
+    return jsonError("league_membership_required", 403);
   }
   if (!activeSeason) {
     return jsonError("no_active_season", 409);
