@@ -6,6 +6,7 @@ import {
   getActiveStaffAssignments,
   hasLeagueAdminAuthority,
 } from "./staff-access.js";
+import { requireTmidForDiscord } from "./player-identity.js";
 import {
   listStaffInbox,
   updateStaffInboxItem,
@@ -133,7 +134,8 @@ function registrationWindowState(season, now) {
 async function appendAudit(db, {
   leagueId,
   eventType,
-  actorDiscordUserId,
+  actorDiscordUserId = null,
+  actorTmidNumber = null,
   request = null,
   result = null,
 }) {
@@ -141,9 +143,10 @@ async function appendAudit(db, {
   await db
     .prepare(
       `INSERT INTO ops_audit_events (
-        event_id, league_id, event_type, event_at, actor_discord_user_id,
+        event_id, league_id, event_type, event_at,
+        actor_discord_user_id, actor_tmid_number,
         source, request_json, result_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       crypto.randomUUID(),
@@ -151,6 +154,7 @@ async function appendAudit(db, {
       eventType,
       now,
       actorDiscordUserId,
+      actorTmidNumber,
       "activity",
       request == null ? null : JSON.stringify(request),
       result == null ? null : JSON.stringify(result),
@@ -169,19 +173,23 @@ async function requireLeagueAdmin(request, env, leagueId) {
   const auth = await activityPrincipal(request, env);
   if (!auth.ok) return auth;
 
-  const authorized = await hasLeagueAdminAuthority(
-    requireDb(env),
-    leagueId,
-    auth.principal.userId,
-  );
-  if (!authorized) {
+  const db = requireDb(env);
+  const [authorized, identity] = await Promise.all([
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    requireTmidForDiscord(db, leagueId, auth.principal.userId),
+  ]);
+
+  if (!authorized || !identity.ok) {
     return {
       ok: false,
       response: jsonError("league_admin_required", 403),
     };
   }
 
-  return auth;
+  return {
+    ...auth,
+    tmidNumber: identity.tmidNumber,
+  };
 }
 
 async function getActivityContext(request, env, leagueId) {
@@ -331,6 +339,7 @@ async function registerForActiveSeason(request, env, leagueId) {
     leagueId,
     eventType: "season.registration.activated",
     actorDiscordUserId: auth.principal.userId,
+    actorTmidNumber: player.tmidNumber,
     request: { seasonId: activeSeason.seasonId, tmid: player.tmid },
     result: { status: "active" },
   });
@@ -522,7 +531,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       request,
       requireDb(env),
       leagueId,
-      auth.principal.userId,
+      auth.tmidNumber,
     );
   }
 
@@ -581,7 +590,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       request,
       requireDb(env),
       leagueId,
-      auth.principal.userId,
+      auth.tmidNumber,
     );
   }
 
