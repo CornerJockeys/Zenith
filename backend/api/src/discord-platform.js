@@ -1,4 +1,4 @@
-import platform from "../../../config/leagues/Zenith/platform.json";
+import platform from "../../../config/leagues/Zenith/platform.json" with { type: "json" };
 
 export const DISCORD_APPLICATION_ID = String(
   platform?.discord?.applicationId ?? "",
