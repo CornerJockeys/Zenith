@@ -49,6 +49,10 @@ export class OpsControlStore {
     const sessionId = requireText(session?.sessionId, "session_id");
     const leagueId = requireText(session?.leagueId, "league_id");
     const discordUserId = requireText(session?.actor?.discordUserId, "discord_user_id");
+    const tmidNumber =
+      session?.actor?.tmidNumber == null
+        ? null
+        : requireInteger(session.actor.tmidNumber, "tmid_number");
     const tmAccountId = optionalText(session?.actor?.tmAccountId);
     const source = requireText(session?.source, "source");
     const scopesJson = encodeJson(session?.scopes ?? [], "scopes");
@@ -60,12 +64,14 @@ export class OpsControlStore {
     await this.db
       .prepare(
         `INSERT INTO ops_sessions (
-          session_id, league_id, discord_user_id, tm_account_id, source, scopes_json,
-          issued_at, last_activity_at, expires_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          session_id, league_id, discord_user_id, tmid_number, tm_account_id,
+          source, scopes_json, issued_at, last_activity_at, expires_at,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(session_id) DO UPDATE SET
           league_id = excluded.league_id,
           discord_user_id = excluded.discord_user_id,
+          tmid_number = excluded.tmid_number,
           tm_account_id = excluded.tm_account_id,
           source = excluded.source,
           scopes_json = excluded.scopes_json,
@@ -77,6 +83,7 @@ export class OpsControlStore {
         sessionId,
         leagueId,
         discordUserId,
+        tmidNumber,
         tmAccountId,
         source,
         scopesJson,
@@ -94,7 +101,7 @@ export class OpsControlStore {
     const row = await this.db
       .prepare(
         `SELECT
-          session_id, league_id, discord_user_id, tm_account_id, source, scopes_json,
+          session_id, league_id, discord_user_id, tmid_number, tm_account_id, source, scopes_json,
           issued_at, last_activity_at, expires_at, revoked_at,
           revoked_by_discord_user_id, revoke_reason
         FROM ops_sessions
@@ -117,6 +124,8 @@ export class OpsControlStore {
       leagueId: row.league_id,
       actor: {
         discordUserId: row.discord_user_id,
+        tmidNumber: row.tmid_number == null ? null : Number(row.tmid_number),
+        tmid: row.tmid_number == null ? "" : `TM${Number(row.tmid_number)}`,
         tmAccountId: row.tm_account_id ?? "",
       },
       source: row.source,
@@ -160,10 +169,10 @@ export class OpsControlStore {
       .prepare(
         `INSERT INTO ops_audit_events (
           event_id, league_id, session_id, operation_id, event_type, event_at,
-          actor_discord_user_id, actor_tm_account_id, source, scopes_json,
-          provider, provider_account_id, club_id, request_json, result_json,
-          failure_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          actor_discord_user_id, actor_tmid_number, actor_tm_account_id,
+          source, scopes_json, provider, provider_account_id, club_id,
+          request_json, result_json, failure_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         eventId,
@@ -173,6 +182,9 @@ export class OpsControlStore {
         eventType,
         eventAt,
         optionalText(event?.actor?.discordUserId),
+        event?.actor?.tmidNumber == null
+          ? null
+          : requireInteger(event.actor.tmidNumber, "actor_tmid_number"),
         optionalText(event?.actor?.tmAccountId),
         optionalText(event?.source),
         event?.scopes == null ? null : encodeJson(event.scopes, "scopes"),
