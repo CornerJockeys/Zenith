@@ -14,7 +14,7 @@ import {
 import { getOpsControlStoreState } from "./ops-control-store.js";
 
 const SERVICE_NAME = "tm-league-api";
-const PLAYER_IDENTITY_SCHEMA_VERSION = 1;
+const PLAYER_IDENTITY_SCHEMA_VERSION = 2;
 
 function jsonError(error, status = 500, extra = {}) {
   return Response.json(

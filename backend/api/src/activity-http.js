@@ -1,0 +1,1433 @@
+import {
+  authenticateActivityRequest,
+  exchangeActivityCode,
+} from "./activity-auth.js";
+import {
+  canAccessDepartmentItem,
+  getActiveStaffAssignments,
+  hasLeagueAdminAuthority,
+} from "./staff-access.js";
+import { requireTmidForDiscord } from "./player-identity.js";
+import {
+  listStaffInbox,
+  updateStaffInboxItem,
+} from "./staff-inbox.js";
+import {
+  activateSeason,
+  createSeason,
+  getAdminConfig,
+  removeSeasonMap,
+  setSeasonMap,
+  setSeasonRegistrationWindow,
+  upsertMap,
+} from "./admin-config.js";
+import {
+  createScheduleProposal,
+  forceScheduleMatch,
+  listMatchesForActor,
+  respondToScheduleProposal,
+} from "./match-scheduling.js";
+import {
+  deleteLeagueLabel,
+  getAdminLeagueConfig,
+  getLeagueSetting,
+  getPublicLeagueConfig,
+  upsertApplicationQuestion,
+  upsertLeagueLabel,
+  upsertLeagueSetting,
+} from "./league-config.js";
+import {
+  getApplicationForReview,
+  getMyApplication,
+  reviewApplication,
+  saveApplicationDraft,
+  submitApplication,
+  withdrawApplication,
+} from "./applications.js";
+import {
+  clearQuarantineCase,
+  getMyQuarantineState,
+  getQuarantineCaseForReview,
+  openManualQuarantineCase,
+  submitQuarantineRecoveryAttempt,
+} from "./quarantine.js";
+import {
+  assignFranchiseStaff,
+  assignRosterMember,
+  createMatch,
+  endFranchiseStaffAssignment,
+  endRosterMembership,
+  getFranchiseAdminConfig,
+  upsertFranchise,
+} from "./franchise-admin.js";
+import {
+  assignLeagueStaff,
+  bootstrapLeagueAdmin,
+  canBootstrapLeagueAdmin,
+  endLeagueStaffAssignment,
+  getStaffAdminConfig,
+  grantLeagueAdmin,
+  revokeLeagueAdmin,
+  upsertStaffDepartment,
+} from "./staff-admin.js";
+import {
+  reconcileAllDiscordRoles,
+  reconcileRoleMappingChange,
+} from "./discord-role-sync.js";
+import { getLeagueOverview } from "./league-public.js";
+
+function jsonNoStore(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+function jsonError(error, status = 500, extra = {}) {
+  return jsonNoStore({ status: "error", error, ...extra }, status);
+}
+
+function requireDb(env) {
+  const db = env?.OPS_CONTROL_DB;
+  if (!db) throw new Error("OPS_CONTROL_DB is required");
+  return db;
+}
+
+function methodNotAllowed() {
+  return jsonError("method_not_allowed", 405);
+}
+
+function publicPlayer(row) {
+  if (!row) return null;
+  const tmidNumber = Number(row.tmid_number);
+
+  return {
+    tmid: Number.isSafeInteger(tmidNumber) ? `TM${tmidNumber}` : null,
+    tmidNumber: Number.isSafeInteger(tmidNumber) ? tmidNumber : null,
+    tmName: String(row.tm_name ?? ""),
+    displayName: String(row.tm_name ?? row.discord_name ?? ""),
+    membershipStatus: String(row.membership_status ?? "inactive"),
+  };
+}
+
+async function getPlayerForDiscord(db, leagueId, discordUserId) {
+  return db
+    .prepare(
+      `SELECT tmid_number, discord_name, tm_name, membership_status
+       FROM player_records
+       WHERE league_id = ? AND discord_user_id = ?`,
+    )
+    .bind(leagueId, discordUserId)
+    .first();
+}
+
+async function getActiveSeason(db, leagueId) {
+  const row = await db
+    .prepare(
+      `SELECT season_id, name, status, starts_at, ends_at,
+              registration_opens_at, registration_closes_at
+       FROM seasons
+       WHERE league_id = ? AND status = 'active'
+       LIMIT 1`,
+    )
+    .bind(leagueId)
+    .first();
+
+  if (!row) return null;
+
+  return {
+    seasonId: String(row.season_id),
+    name: String(row.name),
+    status: String(row.status),
+    startsAt: row.starts_at == null ? null : Number(row.starts_at),
+    endsAt: row.ends_at == null ? null : Number(row.ends_at),
+    registrationOpensAt:
+      row.registration_opens_at == null ? null : Number(row.registration_opens_at),
+    registrationClosesAt:
+      row.registration_closes_at == null ? null : Number(row.registration_closes_at),
+  };
+}
+
+async function getActiveRosterMembership(
+  db,
+  leagueId,
+  seasonId,
+  tmidNumber,
+) {
+  if (!seasonId || !Number.isSafeInteger(tmidNumber)) return null;
+
+  const row = await db
+    .prepare(
+      `SELECT srm.membership_id, srm.franchise_key, srm.role_key,
+              f.display_name, f.short_name
+       FROM season_roster_memberships srm
+       INNER JOIN franchises f
+         ON f.league_id = srm.league_id
+        AND f.franchise_key = srm.franchise_key
+       WHERE srm.league_id = ?
+         AND srm.season_id = ?
+         AND srm.tmid_number = ?
+         AND srm.status = 'active'
+       LIMIT 1`,
+    )
+    .bind(leagueId, seasonId, tmidNumber)
+    .first();
+
+  if (!row) return null;
+
+  return {
+    membershipId: String(row.membership_id),
+    franchiseKey: String(row.franchise_key),
+    franchiseName: String(row.display_name),
+    franchiseShortName: String(row.short_name ?? ""),
+    roleKey: String(row.role_key),
+  };
+}
+
+async function getSeasonRegistration(db, leagueId, seasonId, tmidNumber) {
+  if (!seasonId || !Number.isSafeInteger(tmidNumber)) return null;
+
+  const row = await db
+    .prepare(
+      `SELECT status, registered_at, withdrawn_at, updated_at
+       FROM season_registrations
+       WHERE league_id = ? AND season_id = ? AND tmid_number = ?`,
+    )
+    .bind(leagueId, seasonId, tmidNumber)
+    .first();
+
+  if (!row) return null;
+
+  return {
+    status: String(row.status),
+    registeredAt: Number(row.registered_at),
+    withdrawnAt: row.withdrawn_at == null ? null : Number(row.withdrawn_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+function registrationWindowState(season, now) {
+  if (!season) return "no_active_season";
+  if (season.registrationOpensAt != null && now < season.registrationOpensAt) {
+    return "not_open";
+  }
+  if (season.registrationClosesAt != null && now > season.registrationClosesAt) {
+    return "closed";
+  }
+  return "open";
+}
+
+async function appendAudit(db, {
+  leagueId,
+  eventType,
+  actorDiscordUserId = null,
+  actorTmidNumber = null,
+  request = null,
+  result = null,
+}) {
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO ops_audit_events (
+        event_id, league_id, event_type, event_at,
+        actor_discord_user_id, actor_tmid_number,
+        source, request_json, result_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      leagueId,
+      eventType,
+      now,
+      actorDiscordUserId,
+      actorTmidNumber,
+      "activity",
+      request == null ? null : JSON.stringify(request),
+      result == null ? null : JSON.stringify(result),
+      now,
+    )
+    .run();
+}
+
+async function activityPrincipal(request, env) {
+  const auth = await authenticateActivityRequest(request, env);
+  if (!auth.ok) return auth;
+  return auth;
+}
+
+async function requireLeagueAdmin(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth;
+
+  const db = requireDb(env);
+  const [authorized, identity] = await Promise.all([
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    requireTmidForDiscord(db, leagueId, auth.principal.userId),
+  ]);
+
+  if (!authorized || !identity.ok) {
+    return {
+      ok: false,
+      response: jsonError("league_admin_required", 403),
+    };
+  }
+
+  return {
+    ...auth,
+    tmidNumber: identity.tmidNumber,
+  };
+}
+
+async function requireAdministrationStaff(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth;
+
+  const db = requireDb(env);
+  const [assignments, isAdmin, identity] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, auth.principal.userId),
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    requireTmidForDiscord(db, leagueId, auth.principal.userId),
+  ]);
+
+  if (
+    !identity.ok ||
+    !canAccessDepartmentItem(
+      assignments,
+      "administration",
+      "member",
+      isAdmin,
+    )
+  ) {
+    return {
+      ok: false,
+      response: jsonError("administration_staff_required", 403),
+    };
+  }
+
+  return {
+    ...auth,
+    tmidNumber: identity.tmidNumber,
+  };
+}
+
+async function requireSecurityStaff(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth;
+
+  const db = requireDb(env);
+  const [assignments, isAdmin, identity] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, auth.principal.userId),
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    requireTmidForDiscord(db, leagueId, auth.principal.userId),
+  ]);
+
+  if (
+    !identity.ok ||
+    !canAccessDepartmentItem(
+      assignments,
+      "security",
+      "member",
+      isAdmin,
+    )
+  ) {
+    return {
+      ok: false,
+      response: jsonError("security_staff_required", 403),
+    };
+  }
+
+  return {
+    ...auth,
+    tmidNumber: identity.tmidNumber,
+  };
+}
+
+async function getActivityContext(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [
+    playerRow,
+    staffAssignments,
+    activeSeason,
+    isAdmin,
+    canBootstrapAdmin,
+  ] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveStaffAssignments(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    canBootstrapLeagueAdmin(
+      env,
+      db,
+      leagueId,
+      auth.principal.userId,
+    ),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  const [registration, roster] =
+    activeSeason && player?.tmidNumber != null
+      ? await Promise.all([
+          getSeasonRegistration(
+            db,
+            leagueId,
+            activeSeason.seasonId,
+            player.tmidNumber,
+          ),
+          getActiveRosterMembership(
+            db,
+            leagueId,
+            activeSeason.seasonId,
+            player.tmidNumber,
+          ),
+        ])
+      : [null, null];
+
+  return jsonNoStore({
+    guildId: auth.principal.guildId,
+    userId: auth.principal.userId,
+    displayName: auth.principal.displayName,
+    player: player
+      ? {
+          tmid: player.tmid,
+          tmName: player.tmName,
+          displayName: player.displayName,
+          membershipStatus: player.membershipStatus,
+        }
+      : null,
+    activeSeason,
+    registration,
+    roster,
+    registrationWindow: registrationWindowState(
+      activeSeason,
+      Math.floor(Date.now() / 1000),
+    ),
+    staff: {
+      assignments: staffAssignments,
+      isStaff: staffAssignments.length > 0,
+      isAdmin,
+      canBootstrapAdmin,
+    },
+  });
+}
+
+async function getMyRegistration(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [playerRow, activeSeason] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (!activeSeason) {
+    return jsonNoStore({
+      activeSeason: null,
+      registration: null,
+      registrationWindow: "no_active_season",
+    });
+  }
+
+  if (!player?.tmidNumber) {
+    return jsonNoStore({
+      activeSeason,
+      registration: null,
+      registrationWindow: registrationWindowState(activeSeason, now),
+      playerRegistered: false,
+    });
+  }
+
+  return jsonNoStore({
+    activeSeason,
+    registration: await getSeasonRegistration(
+      db,
+      leagueId,
+      activeSeason.seasonId,
+      player.tmidNumber,
+    ),
+    registrationWindow: registrationWindowState(activeSeason, now),
+    playerRegistered: true,
+  });
+}
+
+async function registerForActiveSeason(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [playerRow, activeSeason] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  if (!player?.tmidNumber) {
+    return jsonError("player_registration_required", 409);
+  }
+  if (player.membershipStatus !== "active") {
+    return jsonError("league_membership_required", 403);
+  }
+  if (!activeSeason) {
+    return jsonError("no_active_season", 409);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const window = registrationWindowState(activeSeason, now);
+  if (window !== "open") {
+    return jsonError(`registration_${window}`, 409, { registrationWindow: window });
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO season_registrations (
+        league_id, season_id, tmid_number, status,
+        registered_at, withdrawn_at, updated_at
+      ) VALUES (?, ?, ?, 'active', ?, NULL, ?)
+      ON CONFLICT(league_id, season_id, tmid_number) DO UPDATE SET
+        status = 'active',
+        registered_at = excluded.registered_at,
+        withdrawn_at = NULL,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      leagueId,
+      activeSeason.seasonId,
+      player.tmidNumber,
+      now,
+      now,
+    )
+    .run();
+
+  const registration = await getSeasonRegistration(
+    db,
+    leagueId,
+    activeSeason.seasonId,
+    player.tmidNumber,
+  );
+
+  await appendAudit(db, {
+    leagueId,
+    eventType: "season.registration.activated",
+    actorDiscordUserId: auth.principal.userId,
+    actorTmidNumber: player.tmidNumber,
+    request: { seasonId: activeSeason.seasonId, tmid: player.tmid },
+    result: { status: "active" },
+  });
+
+  return jsonNoStore({ status: "ok", activeSeason, registration });
+}
+
+async function withdrawFromActiveSeason(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth.response;
+
+  const db = requireDb(env);
+  const [playerRow, activeSeason] = await Promise.all([
+    getPlayerForDiscord(db, leagueId, auth.principal.userId),
+    getActiveSeason(db, leagueId),
+  ]);
+
+  const player = publicPlayer(playerRow);
+  if (!player?.tmidNumber) {
+    return jsonError("player_registration_required", 409);
+  }
+  if (!activeSeason) {
+    return jsonError("no_active_season", 409);
+  }
+
+  const existing = await getSeasonRegistration(
+    db,
+    leagueId,
+    activeSeason.seasonId,
+    player.tmidNumber,
+  );
+  if (!existing || existing.status !== "active") {
+    return jsonNoStore({
+      status: "ok",
+      activeSeason,
+      registration: existing,
+      changed: false,
+    });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `UPDATE season_registrations
+       SET status = 'withdrawn', withdrawn_at = ?, updated_at = ?
+       WHERE league_id = ? AND season_id = ? AND tmid_number = ?`,
+    )
+    .bind(
+      now,
+      now,
+      leagueId,
+      activeSeason.seasonId,
+      player.tmidNumber,
+    )
+    .run();
+
+  const registration = await getSeasonRegistration(
+    db,
+    leagueId,
+    activeSeason.seasonId,
+    player.tmidNumber,
+  );
+
+  await appendAudit(db, {
+    leagueId,
+    eventType: "season.registration.withdrawn",
+    actorDiscordUserId: auth.principal.userId,
+    request: { seasonId: activeSeason.seasonId, tmid: player.tmid },
+    result: { status: "withdrawn" },
+  });
+
+  return jsonNoStore({
+    status: "ok",
+    activeSeason,
+    registration,
+    changed: true,
+  });
+}
+
+export async function handleActivityApi(request, url, env, leagueId) {
+  if (url.pathname === "/api/activity/token") {
+    return request.method === "POST"
+      ? exchangeActivityCode(request, env)
+      : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/context") {
+    return request.method === "GET"
+      ? getActivityContext(request, env, leagueId)
+      : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/quarantine") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return getMyQuarantineState(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/quarantine/recovery") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return submitQuarantineRecoveryAttempt(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/security/quarantine") {
+    const auth = await requireSecurityStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return openManualQuarantineCase(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const quarantineReview = url.pathname.match(
+    /^\/api\/activity\/security\/quarantine\/([^/]+)$/,
+  );
+  if (quarantineReview) {
+    const auth = await requireSecurityStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    let caseId;
+    try {
+      caseId = decodeURIComponent(quarantineReview[1]);
+    } catch {
+      return jsonError("invalid_quarantine_case_id", 400);
+    }
+
+    return getQuarantineCaseForReview(
+      requireDb(env),
+      leagueId,
+      caseId,
+    );
+  }
+
+  const quarantineClear = url.pathname.match(
+    /^\/api\/activity\/security\/quarantine\/([^/]+)\/clear$/,
+  );
+  if (quarantineClear) {
+    const auth = await requireSecurityStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let caseId;
+    try {
+      caseId = decodeURIComponent(quarantineClear[1]);
+    } catch {
+      return jsonError("invalid_quarantine_case_id", 400);
+    }
+
+    return clearQuarantineCase(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      caseId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/application") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+
+    const db = requireDb(env);
+    if (request.method === "GET") {
+      return getMyApplication(db, leagueId, auth.principal.userId);
+    }
+    if (request.method === "PUT") {
+      return saveApplicationDraft(
+        request,
+        db,
+        leagueId,
+        auth.principal.userId,
+        auth.principal.displayName,
+      );
+    }
+    if (request.method === "POST") {
+      return submitApplication(
+        request,
+        db,
+        leagueId,
+        auth.principal.userId,
+        auth.principal.displayName,
+        env,
+      );
+    }
+    if (request.method === "DELETE") {
+      return withdrawApplication(
+        db,
+        leagueId,
+        auth.principal.userId,
+      );
+    }
+    return methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/config") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return jsonNoStore(
+      await getPublicLeagueConfig(requireDb(env), leagueId),
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/bootstrap") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return bootstrapLeagueAdmin(
+      env,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/staff") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return getStaffAdminConfig(
+      requireDb(env),
+      leagueId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/departments") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return upsertStaffDepartment(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const departmentStaff = url.pathname.match(
+    /^\/api\/activity\/admin\/departments\/([^/]+)\/staff$/,
+  );
+  if (departmentStaff) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let departmentKey;
+    try {
+      departmentKey = decodeURIComponent(departmentStaff[1]);
+    } catch {
+      return jsonError("invalid_department_key", 400);
+    }
+
+    return assignLeagueStaff(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      departmentKey,
+    );
+  }
+
+  const staffAssignmentEnd = url.pathname.match(
+    /^\/api\/activity\/admin\/staff-assignments\/([^/]+)$/,
+  );
+  if (staffAssignmentEnd) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    let assignmentId;
+    try {
+      assignmentId = decodeURIComponent(staffAssignmentEnd[1]);
+    } catch {
+      return jsonError("invalid_assignment_id", 400);
+    }
+
+    return endLeagueStaffAssignment(
+      env,
+      requireDb(env),
+      leagueId,
+      assignmentId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/league-admins") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return grantLeagueAdmin(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const leagueAdminRevoke = url.pathname.match(
+    /^\/api\/activity\/admin\/league-admins\/([1-9]\d*)$/,
+  );
+  if (leagueAdminRevoke) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    return revokeLeagueAdmin(
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      Number(leagueAdminRevoke[1]),
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/role-sync") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    const result = await reconcileAllDiscordRoles(
+      env,
+      requireDb(env),
+      leagueId,
+    );
+
+    return jsonNoStore({
+      status: "ok",
+      ...result,
+    });
+  }
+
+  if (url.pathname === "/api/activity/admin/presentation") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return jsonNoStore(
+      await getAdminLeagueConfig(requireDb(env), leagueId),
+    );
+  }
+
+  const adminSetting = url.pathname.match(
+    /^\/api\/activity\/admin\/settings\/([^/]+)$/,
+  );
+  if (adminSetting) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "PUT") return methodNotAllowed();
+
+    let settingKey;
+    try {
+      settingKey = decodeURIComponent(adminSetting[1]);
+    } catch {
+      return jsonError("invalid_setting_key", 400);
+    }
+
+    const db = requireDb(env);
+    const previousValue = await getLeagueSetting(
+      db,
+      leagueId,
+      settingKey,
+    );
+
+    const response = await upsertLeagueSetting(
+      request,
+      db,
+      leagueId,
+      auth.tmidNumber,
+      settingKey,
+    );
+
+    if (response.ok && settingKey.startsWith("discord.role.")) {
+      const nextValue = await getLeagueSetting(
+        db,
+        leagueId,
+        settingKey,
+      );
+      await reconcileRoleMappingChange(
+        env,
+        db,
+        leagueId,
+        settingKey,
+        previousValue,
+        nextValue,
+      );
+    }
+
+    return response;
+  }
+
+  const adminLabel = url.pathname.match(
+    /^\/api\/activity\/admin\/labels\/([^/]+)$/,
+  );
+  if (adminLabel) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    let labelKey;
+    try {
+      labelKey = decodeURIComponent(adminLabel[1]);
+    } catch {
+      return jsonError("invalid_label_key", 400);
+    }
+
+    if (request.method === "PUT") {
+      return upsertLeagueLabel(
+        request,
+        requireDb(env),
+        leagueId,
+        auth.tmidNumber,
+        labelKey,
+      );
+    }
+
+    if (request.method === "DELETE") {
+      return deleteLeagueLabel(
+        requireDb(env),
+        leagueId,
+        labelKey,
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  const adminQuestion = url.pathname.match(
+    /^\/api\/activity\/admin\/application-questions\/([^/]+)$/,
+  );
+  if (adminQuestion) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "PUT") return methodNotAllowed();
+
+    let questionKey;
+    try {
+      questionKey = decodeURIComponent(adminQuestion[1]);
+    } catch {
+      return jsonError("invalid_question_key", 400);
+    }
+
+    return upsertApplicationQuestion(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      questionKey,
+    );
+  }
+
+  if (url.pathname === "/api/activity/league") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return getLeagueOverview(
+      requireDb(env),
+      leagueId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/matches") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return listMatchesForActor(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      url,
+    );
+  }
+
+  const matchProposal = url.pathname.match(
+    /^\/api\/activity\/matches\/([^/]+)\/schedule-proposals$/,
+  );
+  if (matchProposal) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let matchId;
+    try {
+      matchId = decodeURIComponent(matchProposal[1]);
+    } catch {
+      return jsonError("invalid_match_id", 400);
+    }
+
+    return createScheduleProposal(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      matchId,
+    );
+  }
+
+  const proposalResponse = url.pathname.match(
+    /^\/api\/activity\/schedule-proposals\/([^/]+)\/respond$/,
+  );
+  if (proposalResponse) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let proposalId;
+    try {
+      proposalId = decodeURIComponent(proposalResponse[1]);
+    } catch {
+      return jsonError("invalid_proposal_id", 400);
+    }
+
+    return respondToScheduleProposal(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      proposalId,
+    );
+  }
+
+  const forceSchedule = url.pathname.match(
+    /^\/api\/activity\/matches\/([^/]+)\/force-schedule$/,
+  );
+  if (forceSchedule) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let matchId;
+    try {
+      matchId = decodeURIComponent(forceSchedule[1]);
+    } catch {
+      return jsonError("invalid_match_id", 400);
+    }
+
+    return forceScheduleMatch(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      matchId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/franchises") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    if (request.method === "GET") {
+      return getFranchiseAdminConfig(
+        requireDb(env),
+        leagueId,
+      );
+    }
+
+    if (request.method === "POST") {
+      return upsertFranchise(
+        request,
+        requireDb(env),
+        leagueId,
+        auth.tmidNumber,
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  const franchiseRoster = url.pathname.match(
+    /^\/api\/activity\/admin\/franchises\/([^/]+)\/roster$/,
+  );
+  if (franchiseRoster) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let franchiseKey;
+    try {
+      franchiseKey = decodeURIComponent(franchiseRoster[1]);
+    } catch {
+      return jsonError("invalid_franchise_key", 400);
+    }
+
+    return assignRosterMember(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      franchiseKey,
+    );
+  }
+
+  const rosterMembershipEnd = url.pathname.match(
+    /^\/api\/activity\/admin\/roster-memberships\/([^/]+)$/,
+  );
+  if (rosterMembershipEnd) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    let membershipId;
+    try {
+      membershipId = decodeURIComponent(rosterMembershipEnd[1]);
+    } catch {
+      return jsonError("invalid_roster_membership_id", 400);
+    }
+
+    return endRosterMembership(
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      membershipId,
+    );
+  }
+
+  const franchiseStaff = url.pathname.match(
+    /^\/api\/activity\/admin\/franchises\/([^/]+)\/staff$/,
+  );
+  if (franchiseStaff) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let franchiseKey;
+    try {
+      franchiseKey = decodeURIComponent(franchiseStaff[1]);
+    } catch {
+      return jsonError("invalid_franchise_key", 400);
+    }
+
+    return assignFranchiseStaff(
+      request,
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      franchiseKey,
+    );
+  }
+
+  const franchiseStaffEnd = url.pathname.match(
+    /^\/api\/activity\/admin\/franchise-staff\/([^/]+)$/,
+  );
+  if (franchiseStaffEnd) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    let assignmentId;
+    try {
+      assignmentId = decodeURIComponent(franchiseStaffEnd[1]);
+    } catch {
+      return jsonError("invalid_assignment_id", 400);
+    }
+
+    return endFranchiseStaffAssignment(
+      env,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      assignmentId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/matches") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    return createMatch(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/config") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+    return getAdminConfig(requireDb(env), leagueId);
+  }
+
+  if (url.pathname === "/api/activity/admin/seasons") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return createSeason(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const seasonActivate = url.pathname.match(
+    /^\/api\/activity\/admin\/seasons\/([^/]+)\/activate$/,
+  );
+  if (seasonActivate) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let seasonId;
+    try {
+      seasonId = decodeURIComponent(seasonActivate[1]);
+    } catch {
+      return jsonError("invalid_season_id", 400);
+    }
+
+    return activateSeason(
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      seasonId,
+    );
+  }
+
+  const seasonRegistrationWindow = url.pathname.match(
+    /^\/api\/activity\/admin\/seasons\/([^/]+)\/registration-window$/,
+  );
+  if (seasonRegistrationWindow) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "PUT") return methodNotAllowed();
+
+    let seasonId;
+    try {
+      seasonId = decodeURIComponent(seasonRegistrationWindow[1]);
+    } catch {
+      return jsonError("invalid_season_id", 400);
+    }
+
+    return setSeasonRegistrationWindow(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      seasonId,
+    );
+  }
+
+  if (url.pathname === "/api/activity/admin/maps") {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+    return upsertMap(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+    );
+  }
+
+  const seasonMap = url.pathname.match(
+    /^\/api\/activity\/admin\/seasons\/([^/]+)\/maps\/([^/]+)$/,
+  );
+  if (seasonMap) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    let seasonId;
+    let mapId;
+    try {
+      seasonId = decodeURIComponent(seasonMap[1]);
+      mapId = decodeURIComponent(seasonMap[2]);
+    } catch {
+      return jsonError("invalid_season_map_path", 400);
+    }
+
+    if (request.method === "PUT") {
+      return setSeasonMap(
+        request,
+        requireDb(env),
+        leagueId,
+        auth.tmidNumber,
+        seasonId,
+        mapId,
+      );
+    }
+
+    if (request.method === "DELETE") {
+      return removeSeasonMap(
+        requireDb(env),
+        leagueId,
+        auth.tmidNumber,
+        seasonId,
+        mapId,
+        String(url.searchParams.get("round") ?? ""),
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  const staffApplication = url.pathname.match(
+    /^\/api\/activity\/staff\/applications\/([^/]+)$/,
+  );
+  if (staffApplication) {
+    const auth = await requireAdministrationStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    let applicationId;
+    try {
+      applicationId = decodeURIComponent(staffApplication[1]);
+    } catch {
+      return jsonError("invalid_application_id", 400);
+    }
+
+    if (request.method === "GET") {
+      return getApplicationForReview(
+        requireDb(env),
+        leagueId,
+        applicationId,
+      );
+    }
+
+    if (request.method === "POST") {
+      return reviewApplication(
+        request,
+        env,
+        requireDb(env),
+        leagueId,
+        auth.principal.userId,
+        auth.tmidNumber,
+        applicationId,
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/staff/inbox") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return listStaffInbox(
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      url,
+    );
+  }
+
+  const staffInboxAction = url.pathname.match(
+    /^\/api\/activity\/staff\/inbox\/([^/]+)\/(claim|waiting|escalate|resolve)$/,
+  );
+  if (staffInboxAction) {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let itemId;
+    try {
+      itemId = decodeURIComponent(staffInboxAction[1]);
+    } catch {
+      return jsonError("invalid_staff_inbox_item_id", 400);
+    }
+
+    return updateStaffInboxItem(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.principal.userId,
+      itemId,
+      staffInboxAction[2],
+    );
+  }
+
+  if (url.pathname === "/api/activity/registration") {
+    if (request.method === "GET") {
+      return getMyRegistration(request, env, leagueId);
+    }
+    if (request.method === "PUT") {
+      return registerForActiveSeason(request, env, leagueId);
+    }
+    if (request.method === "DELETE") {
+      return withdrawFromActiveSeason(request, env, leagueId);
+    }
+    return methodNotAllowed();
+  }
+
+  return jsonError("activity_route_not_found", 404);
+}

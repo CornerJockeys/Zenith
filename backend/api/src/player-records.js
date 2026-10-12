@@ -1,3 +1,5 @@
+import { syncLeagueMemberRole } from "./discord-role-sync.js";
+
 const TMIO_BASE_URL = "https://trackmania.io";
 const MAX_REGISTRATION_BODY_BYTES = 16 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -121,6 +123,17 @@ export async function resolveTmioProfile(tmioLink, fetchImpl = fetch, env = {}) 
   };
 }
 
+function safePlayer(row) {
+  if (!row) return null;
+  const tmidNumber = Number(row.tmid_number);
+  return {
+    tmid: `TM${tmidNumber}`,
+    tmidNumber,
+    tmName: String(row.tm_name),
+    membershipStatus: String(row.membership_status ?? "inactive"),
+  };
+}
+
 function publicPlayer(row) {
   if (!row) return null;
   const tmidNumber = Number(row.tmid_number);
@@ -133,9 +146,31 @@ function publicPlayer(row) {
     tmioLink: String(row.tmio_url),
     accountId: String(row.tm_account_id),
     tmAccountId: String(row.tm_account_id),
+    membershipStatus: String(row.membership_status ?? "active"),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
+}
+
+function hasServiceReadAccess(request, env) {
+  const expected = String(env?.ZENITH_BOT_SERVICE_TOKEN ?? "").trim();
+  if (!expected) return false;
+
+  const authorization = String(
+    request.headers.get("Authorization") ?? "",
+  );
+  if (!authorization.startsWith("Bearer ")) return false;
+
+  const supplied = authorization.slice("Bearer ".length).trim();
+  if (supplied.length !== expected.length) return false;
+
+  let difference = 0;
+  for (let index = 0; index < supplied.length; index += 1) {
+    difference |=
+      supplied.charCodeAt(index) ^
+      expected.charCodeAt(index);
+  }
+  return difference === 0;
 }
 
 function parseTmid(value) {
@@ -324,7 +359,14 @@ async function readJsonBody(request) {
   }
 }
 
-async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl = fetch) {
+export async function registerPlayer(
+  request,
+  env,
+  leagueId,
+  actorDiscordId,
+  fetchImpl = fetch,
+  { activateMembership = true } = {},
+) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
@@ -366,21 +408,47 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
       await db
         .prepare(
           `UPDATE player_records
-           SET discord_name = ?, tm_name = ?, tmio_url = ?, updated_at = ?
+           SET discord_name = ?,
+               tm_name = ?,
+               tmio_url = ?,
+               membership_status = CASE
+                 WHEN ? = 1 THEN 'active'
+                 ELSE membership_status
+               END,
+               updated_at = ?
            WHERE league_id = ? AND tmid_number = ?`,
         )
         .bind(
           discordName,
           tmio.profile.tmName,
           tmio.profile.tmioLink,
+          activateMembership ? 1 : 0,
           now,
           leagueId,
           existingDiscord.tmid_number,
         )
         .run();
 
-      const refreshed = await getPlayerByTmid(db, leagueId, Number(existingDiscord.tmid_number));
-      return jsonNoStore({ status: "ok", created: false, player: publicPlayer(refreshed) });
+      if (activateMembership) {
+        await syncLeagueMemberRole(
+          env,
+          db,
+          leagueId,
+          Number(existingDiscord.tmid_number),
+          true,
+        );
+      }
+
+      const refreshed = await getPlayerByTmid(
+        db,
+        leagueId,
+        Number(existingDiscord.tmid_number),
+      );
+      return jsonNoStore({
+        status: "ok",
+        created: false,
+        player: publicPlayer(refreshed),
+      });
     }
 
     if (existingDiscord) {
@@ -412,8 +480,8 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
         `INSERT INTO player_records (
           league_id, tmid_number, discord_user_id, discord_name,
           tm_name, tmio_url, tm_account_id, created_by_discord_user_id,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          membership_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         leagueId,
@@ -424,6 +492,7 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
         tmio.profile.tmioLink,
         tmio.profile.accountId,
         actorDiscordId,
+        activateMembership ? "active" : "inactive",
         now,
         now,
       )
@@ -443,8 +512,21 @@ async function registerPlayer(request, env, leagueId, actorDiscordId, fetchImpl 
     await advanceTmidSequencePast(db, leagueId, requestedTmidNumber);
   }
 
+  if (activateMembership) {
+    await syncLeagueMemberRole(
+      env,
+      db,
+      leagueId,
+      tmidNumber,
+      true,
+    );
+  }
+
   const inserted = await getPlayerByTmid(db, leagueId, tmidNumber);
-  return jsonNoStore({ status: "ok", created: true, player: publicPlayer(inserted) }, 201);
+  return jsonNoStore(
+    { status: "ok", created: true, player: publicPlayer(inserted) },
+    201,
+  );
 }
 
 async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
@@ -452,22 +534,33 @@ async function unregisterPlayerByTmid(env, leagueId, tmidNumber) {
   const existing = await getPlayerByTmid(db, leagueId, tmidNumber);
   if (!existing) return jsonError("player_not_found", 404);
 
+  const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
-      `DELETE FROM player_records
+      `UPDATE player_records
+       SET membership_status = 'inactive',
+           updated_at = ?
        WHERE league_id = ? AND tmid_number = ?`,
     )
-    .bind(leagueId, tmidNumber)
+    .bind(now, leagueId, tmidNumber)
     .run();
 
-  const nextTmidNumber = await releaseTailTmid(db, leagueId, tmidNumber);
+  await syncLeagueMemberRole(
+    env,
+    db,
+    leagueId,
+    tmidNumber,
+    false,
+  );
+
+  const updated = await getPlayerByTmid(db, leagueId, tmidNumber);
 
   return jsonNoStore({
     status: "ok",
-    deleted: true,
-    player: publicPlayer(existing),
-    nextTmidNumber,
-    nextTmid: `TM${nextTmidNumber}`,
+    deleted: false,
+    deactivated: true,
+    player: publicPlayer(updated),
+    nextTmidNumber: await readNextTmidNumber(db, leagueId),
   });
 }
 
@@ -491,7 +584,7 @@ async function searchPlayers(db, leagueId, query, limit) {
     .bind(leagueId, like, like, like.toUpperCase(), safeLimit)
     .all();
 
-  return (result?.results ?? []).map(publicPlayer);
+  return (result?.results ?? []).map(safePlayer);
 }
 
 export function getPlayerRecordStoreState(env) {
@@ -564,6 +657,15 @@ export async function handlePlayerRecordRequest(
   if (parts.length !== 4) return null;
 
   const lookupType = parts[2];
+  const serviceRead = hasServiceReadAccess(request, env);
+
+  if (
+    (lookupType === "discord" || lookupType === "account") &&
+    !serviceRead
+  ) {
+    return jsonError("service_access_required", 403);
+  }
+
   let lookupValue;
   try {
     lookupValue = decodeURIComponent(parts[3]);
@@ -589,5 +691,7 @@ export async function handlePlayerRecordRequest(
   }
 
   if (!row) return null;
-  return jsonNoStore(publicPlayer(row));
+  return jsonNoStore(
+    serviceRead ? publicPlayer(row) : safePlayer(row),
+  );
 }

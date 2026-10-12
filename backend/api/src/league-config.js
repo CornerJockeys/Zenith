@@ -1,0 +1,450 @@
+export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "discord.channel.scheduling": {
+    label: "Scheduling channel ID",
+    type: "discord_channel_id",
+    defaultValue: "",
+  },
+  "discord.role.quarantine": {
+    label: "Quarantine role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.league_member": {
+    label: "League Member role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.member": {
+    label: "Staff Member role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.lead": {
+    label: "Staff Lead role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.head": {
+    label: "Staff Head role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.temp": {
+    label: "Temporary Staff role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.league_admin": {
+    label: "League Admin role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.franchise.gm": {
+    label: "Franchise GM role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.franchise.agm": {
+    label: "Franchise AGM role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.franchise.captain": {
+    label: "Franchise Captain role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+});
+
+export const DEFAULT_LABELS = Object.freeze({
+  "franchise.position.gm": "GM",
+  "franchise.position.agm": "AGM",
+  "franchise.position.captain": "Captain",
+  "staff.position.member": "Member",
+  "staff.position.lead": "Lead",
+  "staff.position.head": "Head",
+  "staff.designation.2ic": "2IC",
+  "roster.role.player": "Player",
+});
+
+export const DEFAULT_APPLICATION_QUESTIONS = Object.freeze([
+  {
+    questionKey: "question_1",
+    prompt: "Question 1",
+    inputType: "textarea",
+    required: true,
+    enabled: true,
+    displayOrder: 10,
+  },
+  {
+    questionKey: "question_2",
+    prompt: "Question 2",
+    inputType: "textarea",
+    required: true,
+    enabled: true,
+    displayOrder: 20,
+  },
+  {
+    questionKey: "question_3",
+    prompt: "Question 3",
+    inputType: "textarea",
+    required: true,
+    enabled: true,
+    displayOrder: 30,
+  },
+]);
+
+function jsonNoStore(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+function jsonError(error, status = 500, extra = {}) {
+  return jsonNoStore({ status: "error", error, ...extra }, status);
+}
+
+function normalizeLabelKey(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,127}$/.test(normalized) ? normalized : "";
+}
+
+function normalizeQuestionKey(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(normalized) ? normalized : "";
+}
+
+function normalizeInputType(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return new Set(["text", "textarea", "number", "yes_no"]).has(normalized)
+    ? normalized
+    : "";
+}
+
+function text(value, max) {
+  const normalized = String(value ?? "").trim();
+  if (!normalized || normalized.length > max) return "";
+  return normalized;
+}
+
+async function readJsonBody(request) {
+  try {
+    return { ok: true, value: await request.json() };
+  } catch {
+    return { ok: false, response: jsonError("invalid_json", 400) };
+  }
+}
+
+export async function getLeagueSettings(db, leagueId) {
+  const result = await db
+    .prepare(
+      `SELECT setting_key, setting_json
+       FROM league_settings
+       WHERE league_id = ?`,
+    )
+    .bind(leagueId)
+    .all();
+
+  const settings = {};
+  for (const [key, definition] of Object.entries(KNOWN_RUNTIME_SETTINGS)) {
+    settings[key] = definition.defaultValue;
+  }
+
+  for (const row of result?.results ?? []) {
+    try {
+      settings[String(row.setting_key)] = JSON.parse(String(row.setting_json));
+    } catch {
+      settings[String(row.setting_key)] = null;
+    }
+  }
+
+  return settings;
+}
+
+export async function getLeagueSetting(db, leagueId, settingKey) {
+  const settings = await getLeagueSettings(db, leagueId);
+  return settings[settingKey] ?? null;
+}
+
+function validateRuntimeSetting(key, value) {
+  const definition = KNOWN_RUNTIME_SETTINGS[key];
+  if (!definition) return { ok: false, error: "unknown_setting_key" };
+
+  if (
+    definition.type === "discord_role_id" ||
+    definition.type === "discord_channel_id"
+  ) {
+    const normalized = String(value ?? "").trim();
+    if (normalized && !/^\d{10,25}$/.test(normalized)) {
+      return {
+        ok: false,
+        error:
+          definition.type === "discord_role_id"
+            ? "invalid_discord_role_id"
+            : "invalid_discord_channel_id",
+      };
+    }
+    return { ok: true, value: normalized };
+  }
+
+  return { ok: true, value };
+}
+
+export async function upsertLeagueSetting(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+  settingKey,
+) {
+  const key = normalizeLabelKey(settingKey);
+  if (!key || !KNOWN_RUNTIME_SETTINGS[key]) {
+    return jsonError("unknown_setting_key", 404);
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const validation = validateRuntimeSetting(key, body.value?.value);
+  if (!validation.ok) {
+    return jsonError(validation.error, 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO league_settings (
+        league_id, setting_key, setting_json, updated_by_tmid_number, updated_at
+      ) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(league_id, setting_key) DO UPDATE SET
+        setting_json = excluded.setting_json,
+        updated_by_tmid_number = excluded.updated_by_tmid_number,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      leagueId,
+      key,
+      JSON.stringify(validation.value),
+      actorTmidNumber,
+      now,
+    )
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    settingKey: key,
+    value: validation.value,
+  });
+}
+
+export async function getLeagueLabels(db, leagueId) {
+  const result = await db
+    .prepare(
+      `SELECT label_key, label_value
+       FROM league_labels
+       WHERE league_id = ?`,
+    )
+    .bind(leagueId)
+    .all();
+
+  const labels = { ...DEFAULT_LABELS };
+  for (const row of result?.results ?? []) {
+    labels[String(row.label_key)] = String(row.label_value);
+  }
+  return labels;
+}
+
+export async function getApplicationQuestions(db, leagueId) {
+  const result = await db
+    .prepare(
+      `SELECT question_key, prompt, input_type, required, enabled, display_order
+       FROM application_questions
+       WHERE league_id = ?
+       ORDER BY display_order, question_key`,
+    )
+    .bind(leagueId)
+    .all();
+
+  const rows = result?.results ?? [];
+  const configured = new Map(
+    rows.map((row) => [
+      String(row.question_key),
+      {
+        questionKey: String(row.question_key),
+        prompt: String(row.prompt),
+        inputType: String(row.input_type),
+        required: Number(row.required) === 1,
+        enabled: Number(row.enabled) === 1,
+        displayOrder: Number(row.display_order),
+      },
+    ]),
+  );
+
+  const questions = DEFAULT_APPLICATION_QUESTIONS.map((question) =>
+    configured.get(question.questionKey) ?? { ...question },
+  );
+
+  for (const [questionKey, question] of configured.entries()) {
+    if (!DEFAULT_APPLICATION_QUESTIONS.some((item) => item.questionKey === questionKey)) {
+      questions.push(question);
+    }
+  }
+
+  return questions.sort(
+    (left, right) =>
+      left.displayOrder - right.displayOrder ||
+      left.questionKey.localeCompare(right.questionKey),
+  );
+}
+
+export async function getPublicLeagueConfig(db, leagueId) {
+  const [labels, questions] = await Promise.all([
+    getLeagueLabels(db, leagueId),
+    getApplicationQuestions(db, leagueId),
+  ]);
+
+  return {
+    labels,
+    applicationQuestions: questions.filter((question) => question.enabled),
+  };
+}
+
+export async function getAdminLeagueConfig(db, leagueId) {
+  const [labels, applicationQuestions, settings] = await Promise.all([
+    getLeagueLabels(db, leagueId),
+    getApplicationQuestions(db, leagueId),
+    getLeagueSettings(db, leagueId),
+  ]);
+
+  return {
+    labels,
+    applicationQuestions,
+    settings,
+    settingDefinitions: KNOWN_RUNTIME_SETTINGS,
+  };
+}
+
+export async function upsertLeagueLabel(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+  labelKey,
+) {
+  const key = normalizeLabelKey(labelKey);
+  if (!key) return jsonError("invalid_label_key", 400);
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const value = text(body.value?.value, 120);
+  if (!value) return jsonError("invalid_label_value", 400);
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO league_labels (
+        league_id, label_key, label_value, updated_by_tmid_number, updated_at
+      ) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(league_id, label_key) DO UPDATE SET
+        label_value = excluded.label_value,
+        updated_by_tmid_number = excluded.updated_by_tmid_number,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(leagueId, key, value, actorTmidNumber, now)
+    .run();
+
+  return jsonNoStore({ status: "ok", labelKey: key, value });
+}
+
+export async function deleteLeagueLabel(
+  db,
+  leagueId,
+  labelKey,
+) {
+  const key = normalizeLabelKey(labelKey);
+  if (!key) return jsonError("invalid_label_key", 400);
+
+  await db
+    .prepare(
+      `DELETE FROM league_labels
+       WHERE league_id = ? AND label_key = ?`,
+    )
+    .bind(leagueId, key)
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    labelKey: key,
+    revertedToDefault: Object.hasOwn(DEFAULT_LABELS, key),
+    value: DEFAULT_LABELS[key] ?? null,
+  });
+}
+
+export async function upsertApplicationQuestion(
+  request,
+  db,
+  leagueId,
+  actorTmidNumber,
+  questionKey,
+) {
+  const key = normalizeQuestionKey(questionKey);
+  if (!key) return jsonError("invalid_question_key", 400);
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const prompt = text(body.value?.prompt, 500);
+  const inputType = normalizeInputType(body.value?.inputType);
+  const displayOrder = Number(body.value?.displayOrder ?? 0);
+  const required = body.value?.required !== false;
+  const enabled = body.value?.enabled !== false;
+
+  if (!prompt) return jsonError("invalid_question_prompt", 400);
+  if (!inputType) return jsonError("invalid_question_input_type", 400);
+  if (!Number.isSafeInteger(displayOrder) || displayOrder < 0 || displayOrder > 9999) {
+    return jsonError("invalid_question_display_order", 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO application_questions (
+        league_id, question_key, prompt, input_type, required, enabled,
+        display_order, updated_by_tmid_number, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(league_id, question_key) DO UPDATE SET
+        prompt = excluded.prompt,
+        input_type = excluded.input_type,
+        required = excluded.required,
+        enabled = excluded.enabled,
+        display_order = excluded.display_order,
+        updated_by_tmid_number = excluded.updated_by_tmid_number,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      leagueId,
+      key,
+      prompt,
+      inputType,
+      required ? 1 : 0,
+      enabled ? 1 : 0,
+      displayOrder,
+      actorTmidNumber,
+      now,
+    )
+    .run();
+
+  return jsonNoStore({
+    status: "ok",
+    question: {
+      questionKey: key,
+      prompt,
+      inputType,
+      required,
+      enabled,
+      displayOrder,
+    },
+  });
+}

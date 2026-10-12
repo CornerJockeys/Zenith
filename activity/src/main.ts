@@ -1,0 +1,665 @@
+import { DiscordSDK } from '@discord/embedded-app-sdk';
+import { mountAdminPanel } from './admin';
+import { mountMatchesPanel } from './matches';
+import { mountApplicationPanel } from './application';
+import { mountApplicationReview } from './application-review';
+import { mountQuarantineReview } from './quarantine-review';
+import { mountTeamsPanel } from './teams';
+import './style.css';
+
+type StaffAssignment = {
+  assignmentId: string;
+  department: string;
+  position: string;
+  is2ic: boolean;
+  scopeType: string;
+  scopeKey: string | null;
+  temporary: boolean;
+  startsAt: number;
+  endsAt: number | null;
+};
+
+type ActivityContext = {
+  guildId: string;
+  userId: string;
+  displayName: string;
+  player: {
+    tmid: string | null;
+    tmName: string;
+    displayName: string;
+    membershipStatus: string;
+  } | null;
+  activeSeason: {
+    seasonId: string;
+    name: string;
+    status: string;
+    startsAt: number | null;
+    endsAt: number | null;
+    registrationOpensAt: number | null;
+    registrationClosesAt: number | null;
+  } | null;
+  registration: {
+    status: 'active' | 'withdrawn';
+    registeredAt: number;
+    withdrawnAt: number | null;
+    updatedAt: number;
+  } | null;
+  roster: {
+    membershipId: string;
+    franchiseKey: string;
+    franchiseName: string;
+    franchiseShortName: string;
+    roleKey: string;
+  } | null;
+  registrationWindow: 'open' | 'not_open' | 'closed' | 'no_active_season';
+  staff: {
+    assignments: StaffAssignment[];
+    isStaff: boolean;
+    isAdmin: boolean;
+    canBootstrapAdmin: boolean;
+  };
+};
+
+type StaffInboxItem = {
+  itemId: string;
+  category: string;
+  ownerDepartment: string;
+  minimumPosition: string;
+  urgency: 'low' | 'normal' | 'high' | 'critical';
+  status: 'open' | 'claimed' | 'waiting' | 'escalated' | 'resolved';
+  entityType: string | null;
+  entityId: string | null;
+  title: string;
+  summary: string;
+  claimedByTmidNumber: number | null;
+  waitingReason: string | null;
+  createdAt: number;
+};
+
+type BetaView = {
+  id: string;
+  label: string;
+  staffOnly?: boolean;
+  adminOnly?: boolean;
+};
+
+const allViews: BetaView[] = [
+  { id: 'me', label: 'My Zenith' },
+  { id: 'apply', label: 'Apply' },
+  { id: 'registration', label: 'Season Registration' },
+  { id: 'teams', label: 'Teams' },
+  { id: 'matches', label: 'Matches' },
+  { id: 'staff-inbox', label: 'Staff Inbox', staffOnly: true },
+  { id: 'admin', label: 'Admin', adminOnly: true },
+];
+
+function requireApp(): HTMLElement {
+  const value = document.querySelector<HTMLElement>('#app');
+  if (!value) throw new Error('Missing #app root');
+  return value;
+}
+
+const app = requireApp();
+
+const clientId = String(import.meta.env.VITE_DISCORD_CLIENT_ID ?? '').trim();
+let discord: DiscordSDK | null = null;
+let accessToken = '';
+let guildId = '';
+let context: ActivityContext | null = null;
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>'"]/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;',
+  })[character] ?? character);
+}
+
+async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+  if (guildId) headers.set('X-Zenith-Guild-Id', guildId);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(path, { ...init, headers });
+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+
+  if (!response.ok) {
+    const code = typeof payload.error === 'string' ? payload.error : `http_${response.status}`;
+    throw new Error(code);
+  }
+
+  return payload as T;
+}
+
+function availableViews(): BetaView[] {
+  return allViews.filter((view) => {
+    if (view.adminOnly && !context?.staff.isAdmin) return false;
+    if (view.staffOnly && !context?.staff.isStaff && !context?.staff.isAdmin) return false;
+    return true;
+  });
+}
+
+
+function registrationMarkup(): string {
+  const season = context?.activeSeason;
+  if (!season) {
+    return '<p>There is no active Zenith season to register for yet.</p>';
+  }
+
+  if (!context?.player) {
+    return '<p>Your Zenith player identity must be registered before you can enter a season.</p>';
+  }
+
+  if (context.player.membershipStatus !== 'active') {
+    return '<p>Your Zenith identity is linked, but League Membership must be active before you can register for a season.</p>';
+  }
+
+  if (context.registration?.status === 'active') {
+    return `
+      <div class="action-card">
+        <p>You are registered to play in <strong>${escapeHtml(season.name)}</strong>.</p>
+        <button type="button" class="action secondary" id="withdraw-season">Withdraw from Season</button>
+        <p class="hint">Withdrawing from the season does not remove your Zenith membership.</p>
+      </div>
+    `;
+  }
+
+  if (context.registrationWindow === 'not_open') {
+    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> has not opened yet.</p>`;
+  }
+
+  if (context.registrationWindow === 'closed') {
+    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> is closed.</p>`;
+  }
+
+  return `
+    <div class="action-card">
+      <p>Register to play in <strong>${escapeHtml(season.name)}</strong>.</p>
+      <button type="button" class="action primary" id="register-season">Register to Play</button>
+    </div>
+  `;
+}
+
+async function refreshContext(): Promise<void> {
+  context = await api<ActivityContext>('/api/activity/context');
+}
+
+function wireRegistrationControls(): void {
+  const register = document.querySelector<HTMLButtonElement>('#register-season');
+  register?.addEventListener('click', async () => {
+    register.disabled = true;
+    register.textContent = 'Registering…';
+    try {
+      await api('/api/activity/registration', { method: 'PUT' });
+      await refreshContext();
+      renderView('registration');
+    } catch (error) {
+      register.disabled = false;
+      register.textContent = 'Register to Play';
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  const withdraw = document.querySelector<HTMLButtonElement>('#withdraw-season');
+  withdraw?.addEventListener('click', async () => {
+    if (!window.confirm('Withdraw from this season? You will remain a Zenith member.')) {
+      return;
+    }
+
+    withdraw.disabled = true;
+    withdraw.textContent = 'Withdrawing…';
+    try {
+      await api('/api/activity/registration', { method: 'DELETE' });
+      await refreshContext();
+      renderView('registration');
+    } catch (error) {
+      withdraw.disabled = false;
+      withdraw.textContent = 'Withdraw from Season';
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  });
+}
+
+
+function hasSecurityAccess(): boolean {
+  if (context?.staff.isAdmin) return true;
+  return (context?.staff.assignments ?? []).some(
+    (assignment) => assignment.department.trim().toLowerCase() === 'security',
+  );
+}
+
+function formatAge(timestamp: number): string {
+  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - timestamp);
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function inboxItemMarkup(item: StaffInboxItem): string {
+  return `
+    <article class="queue-item" data-item-id="${escapeHtml(item.itemId)}">
+      <div class="queue-heading">
+        <div>
+          <span class="queue-meta">${escapeHtml(item.ownerDepartment)} · ${escapeHtml(item.category)} · ${escapeHtml(item.urgency)}</span>
+          <h3>${escapeHtml(item.title)}</h3>
+        </div>
+        <span class="queue-status">${escapeHtml(item.status)}</span>
+      </div>
+      <p>${escapeHtml(item.summary)}</p>
+      ${item.waitingReason ? `<p class="queue-note">Waiting: ${escapeHtml(item.waitingReason)}</p>` : ''}
+      <div class="queue-footer">
+        <span>${formatAge(item.createdAt)}</span>
+        <div class="queue-actions">
+          ${item.entityType === 'application' && item.entityId
+            ? `<button type="button" class="mini-action resolve" data-review-application="${escapeHtml(item.entityId)}">Review</button>`
+            : ''}
+          ${item.entityType === 'quarantine_case' && item.entityId
+            ? `<button type="button" class="mini-action resolve" data-review-quarantine="${escapeHtml(item.entityId)}">Review</button>`
+            : ''}
+          <button type="button" class="mini-action" data-inbox-action="claim">Claim</button>
+          <button type="button" class="mini-action" data-inbox-action="waiting">Waiting</button>
+          <button type="button" class="mini-action" data-inbox-action="escalate">Escalate</button>
+          ${!['application', 'quarantine_case'].includes(item.entityType ?? '')
+            ? '<button type="button" class="mini-action resolve" data-inbox-action="resolve">Resolve</button>'
+            : ''}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+async function runInboxAction(itemId: string, action: string): Promise<void> {
+  let body: Record<string, string> | undefined;
+
+  if (action === 'waiting') {
+    const reason = window.prompt('What are we waiting on?')?.trim();
+    if (!reason) return;
+    body = { reason };
+  } else if (action === 'escalate') {
+    const note = window.prompt('Optional escalation note:')?.trim() ?? '';
+    body = { note };
+  } else if (action === 'resolve') {
+    const note = window.prompt('Resolution note:')?.trim();
+    if (!note) return;
+    body = { note };
+  }
+
+  await api(
+    `/api/activity/staff/inbox/${encodeURIComponent(itemId)}/${encodeURIComponent(action)}`,
+    {
+      method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    },
+  );
+}
+
+async function loadStaffInbox(): Promise<void> {
+  const panel = document.querySelector<HTMLElement>('#view-panel');
+  if (!panel) return;
+
+  try {
+    const response = await api<{ items: StaffInboxItem[] }>('/api/activity/staff/inbox');
+    panel.innerHTML = `
+      <h2>Staff Inbox</h2>
+      ${hasSecurityAccess() ? `
+        <section class="staff-tool">
+          <h3>Manual quarantine</h3>
+          <p>Apply the configured Quarantine role and open a TMID-backed security case.</p>
+          <form id="manual-quarantine-form" class="inline-form">
+            <label>
+              Zenith ID
+              <input name="tmid" required placeholder="TM17" />
+            </label>
+            <label>
+              Reason
+              <input name="reason" required maxlength="1000" />
+            </label>
+            <button type="submit" class="action primary">Quarantine</button>
+          </form>
+        </section>
+      ` : ''}
+      <div class="queue-list">
+        ${response.items.length > 0
+          ? response.items.map(inboxItemMarkup).join('')
+          : '<p>No staff items need attention right now.</p>'}
+      </div>
+    `;
+
+    panel.querySelector<HTMLFormElement>('#manual-quarantine-form')?.addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget as HTMLFormElement;
+        const values = new FormData(form);
+        const tmid = String(values.get('tmid') ?? '').trim().toUpperCase();
+        const match = tmid.match(/^TM([1-9]\d*)$/);
+        const reason = String(values.get('reason') ?? '').trim();
+        if (!match || !reason) {
+          window.alert('Enter a valid TMID and reason.');
+          return;
+        }
+
+        if (!window.confirm(`Apply quarantine to ${tmid}?`)) return;
+
+        try {
+          await api('/api/activity/security/quarantine', {
+            method: 'POST',
+            body: JSON.stringify({
+              tmidNumber: Number(match[1]),
+              reason,
+            }),
+          });
+          await loadStaffInbox();
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-review-quarantine]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const caseId = button.dataset.reviewQuarantine;
+        if (!caseId) return;
+
+        mountQuarantineReview(
+          panel,
+          api,
+          caseId,
+          async () => {
+            await loadStaffInbox();
+          },
+        );
+      });
+    });
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-review-application]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const applicationId = button.dataset.reviewApplication;
+        if (!applicationId) return;
+
+        mountApplicationReview(
+          panel,
+          api,
+          applicationId,
+          async () => {
+            await loadStaffInbox();
+          },
+        );
+      });
+    });
+
+    panel.querySelectorAll<HTMLButtonElement>('[data-inbox-action]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const item = button.closest<HTMLElement>('[data-item-id]');
+        const itemId = item?.dataset.itemId;
+        const action = button.dataset.inboxAction;
+        if (!itemId || !action) return;
+
+        button.disabled = true;
+        try {
+          await runInboxAction(itemId, action);
+          await loadStaffInbox();
+        } catch (error) {
+          button.disabled = false;
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
+      });
+    });
+  } catch (error) {
+    panel.innerHTML = `
+      <h2>Staff Inbox</h2>
+      <p>Could not load staff work: ${escapeHtml(error instanceof Error ? error.message : String(error))}</p>
+    `;
+  }
+}
+
+function wireBootstrapAdmin(): void {
+  const button = document.querySelector<HTMLButtonElement>('#bootstrap-admin');
+  button?.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Claiming…';
+    try {
+      await api('/api/activity/admin/bootstrap', { method: 'POST' });
+      await refreshContext();
+      renderShell();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Claim League Admin';
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  });
+}
+
+function renderView(viewId: string): void {
+  const views = availableViews();
+  const view = views.find((candidate) => candidate.id === viewId) ?? views[0];
+  const panel = document.querySelector<HTMLElement>('#view-panel');
+  if (!panel || !view) return;
+
+  let body = '<p>This section is scaffolded for the beta build.</p>';
+
+  if (view.id === 'me') {
+    const player = context?.player;
+    const season = context?.activeSeason;
+    const assignments = context?.staff.assignments ?? [];
+
+    body = `
+      <dl class="summary-grid">
+        <div>
+          <dt>Discord</dt>
+          <dd>${escapeHtml(context?.displayName ?? 'Unknown')}</dd>
+        </div>
+        <div>
+          <dt>Zenith ID</dt>
+          <dd>${escapeHtml(player?.tmid ?? 'Not registered')}</dd>
+        </div>
+        <div>
+          <dt>Trackmania</dt>
+          <dd>${escapeHtml(player?.tmName || 'Not linked')}</dd>
+        </div>
+        <div>
+          <dt>Membership</dt>
+          <dd>${escapeHtml(player?.membershipStatus ?? 'Not linked')}</dd>
+        </div>
+        <div>
+          <dt>Season</dt>
+          <dd>${escapeHtml(season?.name ?? 'No active season')}</dd>
+        </div>
+        <div>
+          <dt>Franchise</dt>
+          <dd>${escapeHtml(context?.roster?.franchiseName ?? 'Not rostered')}</dd>
+        </div>
+        <div>
+          <dt>Season Registration</dt>
+          <dd>${context?.registration?.status === 'active' ? 'Playing' : 'Not registered'}</dd>
+        </div>
+      </dl>
+      ${context?.staff.canBootstrapAdmin ? `
+        <div class="subsection">
+          <h3>Initial league setup</h3>
+          <p>Your Discord account is authorized to claim the first Zenith League Admin grant.</p>
+          <button type="button" class="action primary" id="bootstrap-admin">
+            Claim League Admin
+          </button>
+        </div>
+      ` : ''}
+      ${assignments.length > 0 ? `
+        <div class="subsection">
+          <h3>Staff assignments</h3>
+          <ul>
+            ${assignments.map((assignment) => `
+              <li>
+                ${escapeHtml(assignment.department)} · ${escapeHtml(assignment.position)}
+                ${assignment.is2ic ? ' · 2IC' : ''}
+                ${assignment.temporary ? ' · Temp' : ''}
+              </li>
+            `).join('')}
+          </ul>
+        </div>
+      ` : ''}
+    `;
+  } else if (view.id === 'apply') {
+    body = '<p>Loading your application…</p>';
+  } else if (view.id === 'registration') {
+    body = registrationMarkup();
+  } else if (view.id === 'teams') {
+    body = '<p>Loading franchises…</p>';
+  } else if (view.id === 'staff-inbox') {
+    body = '<p id="staff-inbox-loading">Loading staff work…</p>';
+  } else if (view.id === 'admin') {
+    body = '<p>Loading league configuration…</p>';
+  } else if (view.id === 'matches') {
+    body = '<p>Loading matches…</p>';
+  }
+
+  panel.innerHTML = `<h2>${escapeHtml(view.label)}</h2>${body}`;
+
+  if (view.id === 'me') {
+    wireBootstrapAdmin();
+  }
+  if (view.id === 'apply') {
+    mountApplicationPanel(panel, api);
+  }
+  if (view.id === 'registration') {
+    wireRegistrationControls();
+  }
+  if (view.id === 'teams') {
+    mountTeamsPanel(panel, api);
+  }
+  if (view.id === 'staff-inbox') {
+    void loadStaffInbox();
+  }
+  if (view.id === 'admin') {
+    mountAdminPanel(panel, api, refreshContext);
+  }
+  if (view.id === 'matches') {
+    mountMatchesPanel(
+      panel,
+      api,
+      context?.activeSeason?.seasonId ?? null,
+      refreshContext,
+    );
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
+    const active = button.dataset.view === view.id;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function renderShell(): void {
+  const views = availableViews();
+
+  app.innerHTML = `
+    <section class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
+          <h1>Beta Operations</h1>
+        </div>
+        <div class="identity">
+          <strong>${escapeHtml(context?.displayName ?? 'Zenith Member')}</strong>
+          <span>${escapeHtml(context?.player?.tmid ?? 'Unregistered')}</span>
+        </div>
+      </header>
+
+      <nav class="tabs" aria-label="Zenith beta sections">
+        ${views.map((view, index) => `
+          <button
+            type="button"
+            class="tab${index === 0 ? ' active' : ''}"
+            data-view="${view.id}"
+            aria-pressed="${index === 0 ? 'true' : 'false'}"
+          >${escapeHtml(view.label)}</button>
+        `).join('')}
+      </nav>
+
+      <section id="view-panel" class="panel" aria-live="polite"></section>
+    </section>
+  `;
+
+  document.querySelectorAll<HTMLButtonElement>('.tab').forEach((button) => {
+    button.addEventListener('click', () => renderView(button.dataset.view ?? 'me'));
+  });
+
+  renderView(views[0]?.id ?? 'me');
+}
+
+async function setupDiscord(): Promise<void> {
+  if (!clientId) throw new Error('VITE_DISCORD_CLIENT_ID is not configured.');
+
+  discord = new DiscordSDK(clientId);
+  await discord.ready();
+
+  const authorization = await discord.commands.authorize({
+    client_id: clientId,
+    response_type: 'code',
+    state: '',
+    prompt: 'none',
+    scope: ['identify', 'applications.commands', 'guilds.members.read'],
+  });
+
+  const tokenResponse = await fetch('/api/activity/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: authorization.code }),
+  });
+
+  const tokenBody = await tokenResponse.json() as {
+    access_token?: string;
+    error?: string;
+  };
+
+  if (!tokenResponse.ok || !tokenBody.access_token) {
+    throw new Error(tokenBody.error ?? 'Discord authorization failed.');
+  }
+
+  accessToken = tokenBody.access_token;
+
+  const authenticated = await discord.commands.authenticate({
+    access_token: accessToken,
+  });
+  if (!authenticated) throw new Error('Discord authentication failed.');
+
+  guildId = discord.guildId ?? '';
+  if (!guildId) throw new Error('Open Zenith from inside the league Discord server.');
+
+  context = await api<ActivityContext>('/api/activity/context');
+}
+
+async function start(): Promise<void> {
+  app.innerHTML = `
+    <section class="shell">
+      <div class="panel startup">
+        <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
+        <h1>Connecting…</h1>
+        <p>Verifying your Discord session.</p>
+      </div>
+    </section>
+  `;
+
+  try {
+    await setupDiscord();
+    renderShell();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    app.innerHTML = `
+      <section class="shell">
+        <div class="panel startup">
+          <p class="eyebrow">ZENITH TRACKMANIA LEAGUE</p>
+          <h1>Could not start Zenith</h1>
+          <p>${escapeHtml(message)}</p>
+        </div>
+      </section>
+    `;
+  }
+}
+
+void start();

@@ -1,3 +1,5 @@
+import { getPlayerIdentityByDiscord } from "./player-identity.js";
+
 const SESSION_VERSION = 1;
 const SESSION_PREFIX = "tmcap1";
 const SESSION_TTL_SECONDS = 60 * 60;
@@ -180,6 +182,10 @@ async function verifyCapability(token, env) {
     typeof claims?.sessionId !== "string" ||
     typeof claims?.leagueId !== "string" ||
     !normalizeDiscordUserId(claims?.actor?.discordUserId) ||
+    (claims?.actor?.tmid != null && !/^TM[1-9]\d*$/.test(String(claims.actor.tmid))) ||
+    (claims?.actor?.tmidNumber != null &&
+      (!Number.isSafeInteger(Number(claims.actor.tmidNumber)) ||
+        Number(claims.actor.tmidNumber) < 1)) ||
     !normalizeSource(claims?.source) ||
     !normalizeScopes(claims?.scopes) ||
     !Number.isFinite(claims?.issuedAt) ||
@@ -203,6 +209,8 @@ function publicSession(claims) {
     leagueId: claims.leagueId,
     actor: {
       discordUserId: claims.actor.discordUserId,
+      tmid: claims.actor.tmid ?? "",
+      tmidNumber: claims.actor.tmidNumber ?? null,
       tmAccountId: claims.actor.tmAccountId ?? "",
     },
     source: claims.source,
@@ -224,6 +232,8 @@ function logSecurityEvent(event, claims, extra = {}) {
       leagueId: claims.leagueId,
       actor: {
         discordUserId: claims.actor.discordUserId,
+        tmid: claims.actor.tmid ?? "",
+        tmidNumber: claims.actor.tmidNumber ?? null,
         tmAccountId: claims.actor.tmAccountId ?? "",
       },
       source: claims.source,
@@ -284,6 +294,25 @@ async function handleIssueSession(request, env, leagueId) {
   const tmAccountId = normalizeTmAccountId(rawTmAccountId);
   if (rawTmAccountId && !tmAccountId) return jsonError("invalid_tm_account_id", 400);
 
+  let linkedIdentity = null;
+  if (env?.OPS_CONTROL_DB && typeof env.OPS_CONTROL_DB.prepare === "function") {
+    linkedIdentity = await getPlayerIdentityByDiscord(
+      env.OPS_CONTROL_DB,
+      leagueId,
+      discordUserId,
+    );
+
+    if (
+      linkedIdentity &&
+      tmAccountId &&
+      linkedIdentity.tmAccountId.toLowerCase() !== tmAccountId.toLowerCase()
+    ) {
+      return jsonError("tm_account_identity_mismatch", 409, {
+        tmid: linkedIdentity.tmid,
+      });
+    }
+  }
+
   const source = normalizeSource(body.value?.source);
   if (!source) return jsonError("invalid_session_source", 400);
 
@@ -297,7 +326,15 @@ async function handleIssueSession(request, env, leagueId) {
     leagueId,
     actor: {
       discordUserId,
-      ...(tmAccountId ? { tmAccountId } : {}),
+      ...(linkedIdentity
+        ? {
+            tmid: linkedIdentity.tmid,
+            tmidNumber: linkedIdentity.tmidNumber,
+            tmAccountId: linkedIdentity.tmAccountId,
+          }
+        : tmAccountId
+          ? { tmAccountId }
+          : {}),
     },
     source,
     scopes,

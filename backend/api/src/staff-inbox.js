@@ -1,0 +1,340 @@
+import {
+  canAccessDepartmentItem,
+  getActiveStaffAssignments,
+  hasLeagueAdminAuthority,
+  visibleDepartments,
+} from "./staff-access.js";
+import { requireTmidForDiscord } from "./player-identity.js";
+
+function jsonNoStore(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+function jsonError(error, status = 500, extra = {}) {
+  return jsonNoStore({ status: "error", error, ...extra }, status);
+}
+
+function parseActions(value) {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function publicItem(row) {
+  return {
+    itemId: String(row.item_id),
+    category: String(row.category),
+    ownerDepartment: String(row.owner_department),
+    minimumPosition: String(row.minimum_position),
+    urgency: String(row.urgency),
+    status: String(row.status),
+    entityType: row.entity_type == null ? null : String(row.entity_type),
+    entityId: row.entity_id == null ? null : String(row.entity_id),
+    title: String(row.title),
+    summary: String(row.summary),
+    actions: parseActions(row.actions_json),
+    claimedByTmidNumber:
+      row.claimed_by_tmid_number == null
+        ? null
+        : Number(row.claimed_by_tmid_number),
+    claimedAt: row.claimed_at == null ? null : Number(row.claimed_at),
+    waitingReason: row.waiting_reason == null ? null : String(row.waiting_reason),
+    resolutionNote: row.resolution_note == null ? null : String(row.resolution_note),
+    resolvedByTmidNumber:
+      row.resolved_by_tmid_number == null
+        ? null
+        : Number(row.resolved_by_tmid_number),
+    resolvedAt: row.resolved_at == null ? null : Number(row.resolved_at),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+async function getItem(db, leagueId, itemId) {
+  return db
+    .prepare(
+      `SELECT *
+       FROM staff_inbox_items
+       WHERE league_id = ? AND item_id = ?`,
+    )
+    .bind(leagueId, itemId)
+    .first();
+}
+
+async function appendAudit(
+  db,
+  {
+    leagueId,
+    eventType,
+    actorDiscordUserId = null,
+    actorTmidNumber = null,
+    request = null,
+    result = null,
+  },
+) {
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO ops_audit_events (
+        event_id, league_id, event_type, event_at,
+        actor_discord_user_id, actor_tmid_number,
+        source, request_json, result_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      leagueId,
+      eventType,
+      now,
+      actorDiscordUserId,
+      actorTmidNumber,
+      "activity",
+      request == null ? null : JSON.stringify(request),
+      result == null ? null : JSON.stringify(result),
+      now,
+    )
+    .run();
+}
+
+async function readJsonBody(request) {
+  try {
+    return { ok: true, value: await request.json() };
+  } catch {
+    return { ok: false, response: jsonError("invalid_json", 400) };
+  }
+}
+
+function textField(value, { required = false, max = 500 } = {}) {
+  const normalized = String(value ?? "").trim();
+  if (required && !normalized) return null;
+  if (normalized.length > max) return null;
+  return normalized;
+}
+
+async function authorizeItem(db, leagueId, actorDiscordId, itemId) {
+  const [assignments, isAdmin, row] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, actorDiscordId),
+    hasLeagueAdminAuthority(db, leagueId, actorDiscordId),
+    getItem(db, leagueId, itemId),
+  ]);
+
+  if (!row) {
+    return { ok: false, response: jsonError("staff_inbox_item_not_found", 404) };
+  }
+
+  if (
+    !canAccessDepartmentItem(
+      assignments,
+      row.owner_department,
+      row.minimum_position,
+      isAdmin,
+    )
+  ) {
+    return { ok: false, response: jsonError("forbidden", 403) };
+  }
+
+  return { ok: true, assignments, row };
+}
+
+export async function listStaffInbox(
+  db,
+  leagueId,
+  actorDiscordId,
+  url,
+) {
+  const [assignments, isAdmin] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, actorDiscordId),
+    hasLeagueAdminAuthority(db, leagueId, actorDiscordId),
+  ]);
+
+  if (assignments.length === 0 && !isAdmin) {
+    return jsonError("staff_access_required", 403);
+  }
+
+  const requestedStatus = String(url.searchParams.get("status") ?? "")
+    .trim()
+    .toLowerCase();
+  const allowedStatuses = new Set([
+    "open",
+    "claimed",
+    "waiting",
+    "escalated",
+    "resolved",
+  ]);
+
+  const departments = visibleDepartments(assignments, isAdmin);
+  let query = "SELECT * FROM staff_inbox_items WHERE league_id = ?";
+  const bindings = [leagueId];
+
+  if (requestedStatus) {
+    if (!allowedStatuses.has(requestedStatus)) {
+      return jsonError("invalid_staff_inbox_status", 400);
+    }
+    query += " AND status = ?";
+    bindings.push(requestedStatus);
+  } else {
+    query += " AND status <> 'resolved'";
+  }
+
+  if (departments !== null) {
+    if (departments.length === 0) {
+      return jsonNoStore({ items: [], admin: false });
+    }
+    query += ` AND LOWER(owner_department) IN (${departments.map(() => "?").join(", ")})`;
+    bindings.push(...departments);
+  }
+
+  query += `
+    ORDER BY
+      CASE urgency
+        WHEN 'critical' THEN 1
+        WHEN 'high' THEN 2
+        WHEN 'normal' THEN 3
+        ELSE 4
+      END,
+      created_at ASC
+    LIMIT 200`;
+
+  const result = await db.prepare(query).bind(...bindings).all();
+
+  const items = (result?.results ?? [])
+    .filter((row) =>
+      canAccessDepartmentItem(
+        assignments,
+        row.owner_department,
+        row.minimum_position,
+        isAdmin,
+      ),
+    )
+    .map(publicItem);
+
+  return jsonNoStore({
+    items,
+    admin: isAdmin,
+  });
+}
+
+export async function updateStaffInboxItem(
+  request,
+  db,
+  leagueId,
+  actorDiscordId,
+  itemId,
+  action,
+) {
+  const [authorization, identity] = await Promise.all([
+    authorizeItem(
+      db,
+      leagueId,
+      actorDiscordId,
+      itemId,
+    ),
+    requireTmidForDiscord(db, leagueId, actorDiscordId),
+  ]);
+  if (!authorization.ok) return authorization.response;
+  if (!identity.ok) return jsonError("zenith_identity_required", 403);
+  const actorTmidNumber = identity.tmidNumber;
+
+  if (authorization.row.status === "resolved" && action !== "reopen") {
+    return jsonError("staff_inbox_item_resolved", 409);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  let body = {};
+  if (["waiting", "resolve", "escalate"].includes(action)) {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return parsed.response;
+    body = parsed.value ?? {};
+  }
+
+  if (action === "claim") {
+    await db
+      .prepare(
+        `UPDATE staff_inbox_items
+         SET status = 'claimed',
+             claimed_by_tmid_number = ?,
+             claimed_at = ?,
+             waiting_reason = NULL,
+             updated_at = ?
+         WHERE league_id = ? AND item_id = ?`,
+      )
+      .bind(actorTmidNumber, now, now, leagueId, itemId)
+      .run();
+  } else if (action === "waiting") {
+    const reason = textField(body.reason, { required: true, max: 500 });
+    if (!reason) return jsonError("waiting_reason_required", 400);
+
+    await db
+      .prepare(
+        `UPDATE staff_inbox_items
+         SET status = 'waiting',
+             waiting_reason = ?,
+             updated_at = ?
+         WHERE league_id = ? AND item_id = ?`,
+      )
+      .bind(reason, now, leagueId, itemId)
+      .run();
+  } else if (action === "escalate") {
+    const note = textField(body.note, { required: false, max: 500 });
+    if (note === null) return jsonError("invalid_escalation_note", 400);
+
+    await db
+      .prepare(
+        `UPDATE staff_inbox_items
+         SET status = 'escalated',
+             waiting_reason = ?,
+             updated_at = ?
+         WHERE league_id = ? AND item_id = ?`,
+      )
+      .bind(note || null, now, leagueId, itemId)
+      .run();
+  } else if (action === "resolve") {
+    const resolutionNote = textField(body.note, { required: true, max: 500 });
+    if (!resolutionNote) return jsonError("resolution_note_required", 400);
+
+    await db
+      .prepare(
+        `UPDATE staff_inbox_items
+         SET status = 'resolved',
+             resolution_note = ?,
+             resolved_by_tmid_number = ?,
+             resolved_at = ?,
+             updated_at = ?
+         WHERE league_id = ? AND item_id = ?`,
+      )
+      .bind(
+        resolutionNote,
+        actorTmidNumber,
+        now,
+        now,
+        leagueId,
+        itemId,
+      )
+      .run();
+  } else {
+    return jsonError("staff_inbox_action_not_found", 404);
+  }
+
+  const updated = await getItem(db, leagueId, itemId);
+
+  await appendAudit(db, {
+    leagueId,
+    eventType: `staff.inbox.${action}`,
+    actorDiscordUserId: actorDiscordId,
+    actorTmidNumber,
+    request: { itemId, action },
+    result: updated ? publicItem(updated) : null,
+  });
+
+  return jsonNoStore({
+    status: "ok",
+    item: publicItem(updated),
+  });
+}

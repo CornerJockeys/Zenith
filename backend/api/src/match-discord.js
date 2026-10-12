@@ -1,0 +1,278 @@
+import { getLeagueSetting } from "./league-config.js";
+
+const DISCORD_API_BASE = "https://discord.com/api/v10";
+
+async function schedulingChannelId(db, leagueId) {
+  const value = await getLeagueSetting(
+    db,
+    leagueId,
+    "discord.channel.scheduling",
+  );
+  const channelId = String(value ?? "").trim();
+  return /^\d{10,25}$/.test(channelId) ? channelId : "";
+}
+
+async function getMatchDisplay(db, leagueId, matchId) {
+  const row = await db
+    .prepare(
+      `SELECT m.match_id, m.round_key, m.division,
+              m.home_team_key, m.away_team_key,
+              home.display_name AS home_name,
+              away.display_name AS away_name
+       FROM matches m
+       INNER JOIN franchises home
+         ON home.league_id = m.league_id
+        AND home.franchise_key = m.home_team_key
+       INNER JOIN franchises away
+         ON away.league_id = m.league_id
+        AND away.franchise_key = m.away_team_key
+       WHERE m.league_id = ? AND m.match_id = ?`,
+    )
+    .bind(leagueId, matchId)
+    .first();
+
+  if (!row) return null;
+
+  return {
+    matchId: String(row.match_id),
+    roundKey: String(row.round_key),
+    division: row.division == null ? null : String(row.division),
+    homeTeamKey: String(row.home_team_key),
+    awayTeamKey: String(row.away_team_key),
+    homeName: String(row.home_name),
+    awayName: String(row.away_name),
+  };
+}
+
+async function createNotificationFailure(
+  db,
+  leagueId,
+  matchId,
+  message,
+) {
+  const now = Math.floor(Date.now() / 1000);
+  const itemId = `schedule-notify:${matchId}:${now}`;
+
+  await db
+    .prepare(
+      `INSERT INTO staff_inbox_items (
+        item_id, league_id, category, owner_department, minimum_position,
+        urgency, status, entity_type, entity_id, title, summary,
+        created_at, updated_at
+      ) VALUES (?, ?, 'system_errors', 'dev', 'member',
+                'high', 'open', 'match', ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      itemId,
+      leagueId,
+      matchId,
+      "Discord scheduling notification failed",
+      String(message).slice(0, 700),
+      now,
+      now,
+    )
+    .run();
+}
+
+async function postSchedulingMessage(
+  env,
+  db,
+  leagueId,
+  matchId,
+  content,
+) {
+  const channelId = await schedulingChannelId(db, leagueId);
+  if (!channelId) {
+    return { posted: false, skipped: true };
+  }
+
+  const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
+  if (!token) {
+    await createNotificationFailure(
+      db,
+      leagueId,
+      matchId,
+      "DISCORD_BOT_TOKEN is not configured.",
+    );
+    return { posted: false, skipped: false };
+  }
+
+  try {
+    const response = await fetch(
+      `${DISCORD_API_BASE}/channels/${channelId}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bot ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          content,
+          allowed_mentions: { parse: [] },
+        }),
+      },
+    );
+
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(
+        `Discord API returned ${response.status}: ${body.slice(0, 300)}`,
+      );
+    }
+
+    return { posted: true, skipped: false };
+  } catch (error) {
+    console.error("Scheduling Discord notification failed", error);
+    await createNotificationFailure(
+      db,
+      leagueId,
+      matchId,
+      error instanceof Error ? error.message : String(error),
+    );
+    return { posted: false, skipped: false };
+  }
+}
+
+function matchHeading(match) {
+  const division = match.division ? ` · ${match.division}` : "";
+  return `**${match.homeName} vs ${match.awayName}** — ${match.roundKey}${division}`;
+}
+
+export async function notifyScheduleProposal(
+  env,
+  db,
+  leagueId,
+  {
+    matchId,
+    proposalId,
+    proposedStartAt,
+    proposerTeamKey,
+    proposedByTmidNumber,
+  },
+) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+
+  const proposer =
+    proposerTeamKey === "league"
+      ? "League staff"
+      : proposerTeamKey === match.homeTeamKey
+        ? match.homeName
+        : proposerTeamKey === match.awayTeamKey
+          ? match.awayName
+          : proposerTeamKey;
+
+  return postSchedulingMessage(
+    env,
+    db,
+    leagueId,
+    matchId,
+    [
+      "### Match time proposed",
+      matchHeading(match),
+      `Time: <t:${Number(proposedStartAt)}:F>`,
+      `Proposed by: ${proposer} (TM${Number(proposedByTmidNumber)})`,
+      `Proposal: ${proposalId}`,
+      "Open the Zenith Activity → Matches to accept or reject this time.",
+    ].join("\n"),
+  );
+}
+
+export async function notifyScheduleRejected(
+  env,
+  db,
+  leagueId,
+  {
+    matchId,
+    proposalId,
+    proposedStartAt,
+    rejectedByTmidNumber,
+  },
+) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+
+  return postSchedulingMessage(
+    env,
+    db,
+    leagueId,
+    matchId,
+    [
+      "### Match time rejected",
+      matchHeading(match),
+      `Time: <t:${Number(proposedStartAt)}:F>`,
+      `Rejected by: TM${Number(rejectedByTmidNumber)}`,
+      `Proposal: ${proposalId}`,
+    ].join("\n"),
+  );
+}
+
+export async function notifyScheduleCommitted(
+  env,
+  db,
+  leagueId,
+  {
+    matchId,
+    proposalId,
+    scheduledStartAt,
+    acceptedByTmidNumbers = [],
+  },
+) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+
+  const acceptedBy = [
+    ...new Set(
+      acceptedByTmidNumbers
+        .map(Number)
+        .filter((value) => Number.isSafeInteger(value) && value >= 1),
+    ),
+  ]
+    .map((value) => `TM${value}`)
+    .join(", ");
+
+  return postSchedulingMessage(
+    env,
+    db,
+    leagueId,
+    matchId,
+    [
+      "### Match scheduled",
+      matchHeading(match),
+      `Official time: <t:${Number(scheduledStartAt)}:F>`,
+      acceptedBy ? `Accepted by: ${acceptedBy}` : null,
+      proposalId ? `Proposal: ${proposalId}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+
+export async function notifyScheduleOverride(
+  env,
+  db,
+  leagueId,
+  {
+    matchId,
+    scheduledStartAt,
+    actorTmidNumber,
+    reason,
+  },
+) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+
+  return postSchedulingMessage(
+    env,
+    db,
+    leagueId,
+    matchId,
+    [
+      "### Match time set by league staff",
+      matchHeading(match),
+      `Official time: <t:${Number(scheduledStartAt)}:F>`,
+      `Set by: TM${Number(actorTmidNumber)}`,
+      `Reason: ${String(reason).slice(0, 500)}`,
+    ].join("\n"),
+  );
+}

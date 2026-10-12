@@ -149,7 +149,10 @@ export class PlayerRegistryApi {
 
   private async get(path: string): Promise<PlayerRecord | null> {
     const response = await fetch(`${this.baseUrl}${path}`, {
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${this.serviceToken}`,
+      },
     });
     const body = await this.readResponse(response);
     if (response.status === 404) return null;

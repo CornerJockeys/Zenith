@@ -1,0 +1,863 @@
+import { registerPlayer, resolveTmioProfile } from "./player-records.js";
+import { getApplicationQuestions } from "./league-config.js";
+import { getPlayerIdentityByDiscord } from "./player-identity.js";
+import { syncLeagueMemberRole } from "./discord-role-sync.js";
+
+const MINIMUM_ELIGIBLE_AGE = 16;
+const MAX_ANSWER_LENGTH = 4000;
+
+function jsonNoStore(body, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+function jsonError(error, status = 500, extra = {}) {
+  return jsonNoStore({ status: "error", error, ...extra }, status);
+}
+
+async function readJsonBody(request) {
+  try {
+    return { ok: true, value: await request.json() };
+  } catch {
+    return { ok: false, response: jsonError("invalid_json", 400) };
+  }
+}
+
+function normalizeAge(value) {
+  const age = Number(value);
+  return Number.isInteger(age) && age >= 0 && age <= 120 ? age : null;
+}
+
+function publicApplication(row) {
+  if (!row) return null;
+
+  const underageDecision =
+    row.status === "declined" &&
+    row.eligibility_hold_until != null;
+
+  return {
+    applicationId: String(row.application_id),
+    status: String(row.status),
+    submittedAt: row.submitted_at == null ? null : Number(row.submitted_at),
+    reviewedAt: row.reviewed_at == null ? null : Number(row.reviewed_at),
+    updatedAt: Number(row.updated_at),
+    acceptedTmid:
+      row.accepted_tmid_number == null
+        ? null
+        : `TM${Number(row.accepted_tmid_number)}`,
+    ...(underageDecision
+      ? {
+          decision: "eligibility_requirements_not_met",
+          reapplyAfter: Number(row.eligibility_hold_until),
+        }
+      : {}),
+  };
+}
+
+function draftApplication(row) {
+  if (!row) return null;
+
+  let answers = {};
+  let questionSchema = [];
+  try {
+    answers = row.answers_json ? JSON.parse(row.answers_json) : {};
+  } catch {
+    answers = {};
+  }
+  try {
+    questionSchema = row.question_schema_json
+      ? JSON.parse(row.question_schema_json)
+      : [];
+  } catch {
+    questionSchema = [];
+  }
+
+  return {
+    ...publicApplication(row),
+    age: row.age_years == null ? null : Number(row.age_years),
+    tmioLink: String(row.tmio_link ?? ""),
+    tmName: String(row.tm_name ?? ""),
+    answers,
+    questionSchema,
+  };
+}
+
+function validateAnswers(questions, rawAnswers, enforceRequired = true) {
+  const answers =
+    rawAnswers && typeof rawAnswers === "object" && !Array.isArray(rawAnswers)
+      ? rawAnswers
+      : {};
+
+  const normalized = {};
+  for (const question of questions.filter((item) => item.enabled)) {
+    const value = answers[question.questionKey];
+
+    if (question.inputType === "yes_no") {
+      if (enforceRequired && question.required && typeof value !== "boolean") {
+        return {
+          ok: false,
+          error: "required_application_answer_missing",
+          questionKey: question.questionKey,
+        };
+      }
+      if (typeof value === "boolean") normalized[question.questionKey] = value;
+      continue;
+    }
+
+    if (question.inputType === "number") {
+      if (value == null || value === "") {
+        if (enforceRequired && question.required) {
+          return {
+            ok: false,
+            error: "required_application_answer_missing",
+            questionKey: question.questionKey,
+          };
+        }
+        continue;
+      }
+
+      const number = Number(value);
+      if (!Number.isFinite(number)) {
+        return {
+          ok: false,
+          error: "invalid_application_answer",
+          questionKey: question.questionKey,
+        };
+      }
+      normalized[question.questionKey] = number;
+      continue;
+    }
+
+    const text = String(value ?? "").trim();
+    if (enforceRequired && question.required && !text) {
+      return {
+        ok: false,
+        error: "required_application_answer_missing",
+        questionKey: question.questionKey,
+      };
+    }
+    if (text.length > MAX_ANSWER_LENGTH) {
+      return {
+        ok: false,
+        error: "application_answer_too_long",
+        questionKey: question.questionKey,
+      };
+    }
+    if (text) normalized[question.questionKey] = text;
+  }
+
+  return { ok: true, answers: normalized };
+}
+
+async function getLatestApplication(db, leagueId, discordUserId) {
+  return db
+    .prepare(
+      `SELECT *
+       FROM applications
+       WHERE league_id = ? AND discord_user_id = ?
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    )
+    .bind(leagueId, discordUserId)
+    .first();
+}
+
+async function getOpenApplication(db, leagueId, discordUserId) {
+  return db
+    .prepare(
+      `SELECT *
+       FROM applications
+       WHERE league_id = ?
+         AND discord_user_id = ?
+         AND status IN ('draft', 'submitted', 'under_review', 'changes_requested')
+       ORDER BY created_at DESC
+       LIMIT 1`,
+    )
+    .bind(leagueId, discordUserId)
+    .first();
+}
+
+function applicationDelaySeconds() {
+  const roll = Math.random();
+  if (roll < 0.75) return 15 * 60 + Math.floor(Math.random() * (15 * 60 + 1));
+  if (roll < 0.95) return 30 * 60 + Math.floor(Math.random() * (15 * 60 + 1));
+  return 45 * 60 + Math.floor(Math.random() * (15 * 60 + 1));
+}
+
+function estimateEligibilityHoldUntil(age, now) {
+  const months = Math.max(0, 6 + Math.max(0, 15 - age) * 12);
+  const secondsPerMonth = Math.round(30.4375 * 24 * 60 * 60);
+  return now + months * secondsPerMonth;
+}
+
+async function createInboxItem(db, leagueId, applicationId, discordUserId, now) {
+  await db
+    .prepare(
+      `INSERT INTO staff_inbox_items (
+        item_id, league_id, category, owner_department, minimum_position,
+        urgency, status, entity_type, entity_id, title, summary,
+        created_at, updated_at
+      ) VALUES (?, ?, 'applications', 'administration', 'member',
+                'normal', 'open', 'application', ?, ?, ?, ?, ?)
+      ON CONFLICT(item_id) DO UPDATE SET
+        status = 'open',
+        claimed_by_tmid_number = NULL,
+        claimed_at = NULL,
+        waiting_reason = NULL,
+        resolution_note = NULL,
+        resolved_by_tmid_number = NULL,
+        resolved_at = NULL,
+        summary = excluded.summary,
+        updated_at = excluded.updated_at`,
+    )
+    .bind(
+      `application:${applicationId}`,
+      leagueId,
+      applicationId,
+      `Application ${applicationId}`,
+      `Zenith application submitted by Discord user ${discordUserId}.`,
+      now,
+      now,
+    )
+    .run();
+}
+
+export async function getMyApplication(db, leagueId, discordUserId) {
+  const [row, questions] = await Promise.all([
+    getLatestApplication(db, leagueId, discordUserId),
+    getApplicationQuestions(db, leagueId),
+  ]);
+
+  return jsonNoStore({
+    application: row ? draftApplication(row) : null,
+    questions: questions.filter((question) => question.enabled),
+  });
+}
+
+export async function saveApplicationDraft(
+  request,
+  db,
+  leagueId,
+  discordUserId,
+  discordName = "",
+) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const age = normalizeAge(body.value?.age);
+  if (age == null) return jsonError("invalid_age", 400);
+
+  const tmioLink = String(body.value?.tmioLink ?? "").trim();
+  if (!tmioLink || tmioLink.length > 300) {
+    return jsonError("invalid_tmio_link", 400);
+  }
+
+  const questions = await getApplicationQuestions(db, leagueId);
+  const validation = validateAnswers(questions, body.value?.answers, false);
+  if (!validation.ok) {
+    return jsonError(validation.error, 400, {
+      questionKey: validation.questionKey,
+    });
+  }
+
+  const existing = await getOpenApplication(db, leagueId, discordUserId);
+  if (existing && !["draft", "changes_requested"].includes(String(existing.status))) {
+    return jsonError("application_not_editable", 409, {
+      application: publicApplication(existing),
+    });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const applicationId = existing?.application_id ?? crypto.randomUUID();
+  const questionSchema = questions.filter((question) => question.enabled);
+
+  if (existing) {
+    await db
+      .prepare(
+        `UPDATE applications
+         SET discord_name = ?,
+             tmio_link = ?,
+             age_years = ?,
+             answers_json = ?,
+             question_schema_json = ?,
+             updated_at = ?
+         WHERE application_id = ?`,
+      )
+      .bind(
+        String(discordName ?? "").trim() || null,
+        tmioLink,
+        age,
+        JSON.stringify(validation.answers),
+        JSON.stringify(questionSchema),
+        now,
+        applicationId,
+      )
+      .run();
+  } else {
+    await db
+      .prepare(
+        `INSERT INTO applications (
+          application_id, league_id, discord_user_id, discord_name, tmio_link,
+          age_years, answers_json, question_schema_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+      )
+      .bind(
+        applicationId,
+        leagueId,
+        discordUserId,
+        String(discordName ?? "").trim() || null,
+        tmioLink,
+        age,
+        JSON.stringify(validation.answers),
+        JSON.stringify(questionSchema),
+        now,
+        now,
+      )
+      .run();
+  }
+
+  const saved = await getLatestApplication(db, leagueId, discordUserId);
+  return jsonNoStore({ status: "ok", application: draftApplication(saved) });
+}
+
+export async function submitApplication(
+  request,
+  db,
+  leagueId,
+  discordUserId,
+  discordName = "",
+  env = {},
+) {
+  const saved = await saveApplicationDraft(
+    request,
+    db,
+    leagueId,
+    discordUserId,
+    discordName,
+  );
+  if (!saved.ok) return saved;
+
+  const payload = await saved.clone().json();
+  const applicationId = payload?.application?.applicationId;
+  if (!applicationId) return jsonError("application_save_failed", 500);
+
+  const row = await getOpenApplication(db, leagueId, discordUserId);
+  if (!row || String(row.application_id) !== String(applicationId)) {
+    return jsonError("application_not_found", 404);
+  }
+
+  const questions = await getApplicationQuestions(db, leagueId);
+  let storedAnswers = {};
+  try {
+    storedAnswers = row.answers_json ? JSON.parse(row.answers_json) : {};
+  } catch {
+    storedAnswers = {};
+  }
+  const strictValidation = validateAnswers(
+    questions,
+    storedAnswers,
+    true,
+  );
+  if (!strictValidation.ok) {
+    return jsonError(strictValidation.error, 400, {
+      questionKey: strictValidation.questionKey,
+    });
+  }
+
+  const tmio = await resolveTmioProfile(row.tmio_link, fetch, env);
+  if (!tmio.ok) {
+    return jsonError(tmio.error, tmio.status ?? 400);
+  }
+
+  await db
+    .prepare(
+      `UPDATE applications
+       SET tmio_link = ?,
+           tm_account_id = ?,
+           tm_name = ?,
+           updated_at = ?
+       WHERE application_id = ?`,
+    )
+    .bind(
+      tmio.profile.tmioLink,
+      tmio.profile.accountId,
+      tmio.profile.tmName,
+      Math.floor(Date.now() / 1000),
+      applicationId,
+    )
+    .run();
+
+  const now = Math.floor(Date.now() / 1000);
+  const age = Number(row.age_years);
+
+  if (age < MINIMUM_ELIGIBLE_AGE) {
+    const automaticDecisionAt = now + applicationDelaySeconds();
+    const eligibilityHoldUntil = estimateEligibilityHoldUntil(age, now);
+
+    await db
+      .prepare(
+        `UPDATE applications
+         SET status = 'under_review',
+             submitted_at = ?,
+             eligibility_hold_until = ?,
+             automatic_decision_at = ?,
+             sensitive_purge_after = ?,
+             updated_at = ?
+         WHERE application_id = ?`,
+      )
+      .bind(
+        now,
+        eligibilityHoldUntil,
+        automaticDecisionAt,
+        automaticDecisionAt + 7 * 24 * 60 * 60,
+        now,
+        applicationId,
+      )
+      .run();
+  } else {
+    await db
+      .prepare(
+        `UPDATE applications
+         SET status = 'submitted',
+             submitted_at = ?,
+             eligibility_hold_until = NULL,
+             automatic_decision_at = NULL,
+             sensitive_purge_after = NULL,
+             updated_at = ?
+         WHERE application_id = ?`,
+      )
+      .bind(now, now, applicationId)
+      .run();
+
+    await createInboxItem(
+      db,
+      leagueId,
+      applicationId,
+      discordUserId,
+      now,
+    );
+  }
+
+  const updated = await getLatestApplication(db, leagueId, discordUserId);
+  return jsonNoStore({
+    status: "ok",
+    application: publicApplication(updated),
+  });
+}
+
+export async function withdrawApplication(
+  db,
+  leagueId,
+  discordUserId,
+) {
+  const row = await getOpenApplication(db, leagueId, discordUserId);
+  if (!row) {
+    return jsonNoStore({ status: "ok", changed: false, application: null });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE applications
+         SET status = 'withdrawn',
+             automatic_decision_at = NULL,
+             updated_at = ?
+         WHERE application_id = ?`,
+      )
+      .bind(now, row.application_id),
+    db
+      .prepare(
+        `UPDATE staff_inbox_items
+         SET status = 'resolved',
+             resolution_note = 'Application withdrawn by applicant',
+             resolved_at = ?,
+             updated_at = ?
+         WHERE league_id = ?
+           AND item_id = ?
+           AND status <> 'resolved'`,
+      )
+      .bind(
+        now,
+        now,
+        leagueId,
+        `application:${row.application_id}`,
+      ),
+  ]);
+
+  const updated = await getLatestApplication(db, leagueId, discordUserId);
+  return jsonNoStore({
+    status: "ok",
+    changed: true,
+    application: publicApplication(updated),
+  });
+}
+
+export async function processAutomaticApplicationDecisions(env, leagueId) {
+  const db = env?.OPS_CONTROL_DB;
+  if (!db) return;
+
+  const now = Math.floor(Date.now() / 1000);
+  const due = await db
+    .prepare(
+      `SELECT application_id
+       FROM applications
+       WHERE league_id = ?
+         AND status = 'under_review'
+         AND automatic_decision_at IS NOT NULL
+         AND automatic_decision_at <= ?
+       LIMIT 100`,
+    )
+    .bind(leagueId, now)
+    .all();
+
+  for (const row of due?.results ?? []) {
+    await db
+      .prepare(
+        `UPDATE applications
+         SET status = 'declined',
+             reviewed_at = ?,
+             review_note = 'eligibility_requirements_not_met',
+             automatic_decision_at = NULL,
+             updated_at = ?
+         WHERE application_id = ?
+           AND status = 'under_review'`,
+      )
+      .bind(now, now, row.application_id)
+      .run();
+  }
+
+  await db
+    .prepare(
+      `UPDATE applications
+       SET age_years = NULL,
+           answers_json = NULL,
+           question_schema_json = NULL,
+           updated_at = ?
+       WHERE league_id = ?
+         AND sensitive_purge_after IS NOT NULL
+         AND sensitive_purge_after <= ?
+         AND status IN ('declined', 'withdrawn')`,
+    )
+    .bind(now, leagueId, now)
+    .run();
+}
+
+async function getApplicationById(db, leagueId, applicationId) {
+  return db
+    .prepare(
+      `SELECT *
+       FROM applications
+       WHERE league_id = ? AND application_id = ?`,
+    )
+    .bind(leagueId, applicationId)
+    .first();
+}
+
+function reviewApplicationPayload(row) {
+  if (!row) return null;
+
+  let answers = {};
+  let questionSchema = [];
+  try {
+    answers = row.answers_json ? JSON.parse(row.answers_json) : {};
+  } catch {
+    answers = {};
+  }
+  try {
+    questionSchema = row.question_schema_json
+      ? JSON.parse(row.question_schema_json)
+      : [];
+  } catch {
+    questionSchema = [];
+  }
+
+  return {
+    applicationId: String(row.application_id),
+    status: String(row.status),
+    discordUserId: String(row.discord_user_id),
+    discordName: String(row.discord_name ?? ""),
+    tmioLink: String(row.tmio_link ?? ""),
+    tmName: String(row.tm_name ?? ""),
+    age: row.age_years == null ? null : Number(row.age_years),
+    answers,
+    questionSchema,
+    submittedAt: row.submitted_at == null ? null : Number(row.submitted_at),
+    acceptedTmid:
+      row.accepted_tmid_number == null
+        ? null
+        : `TM${Number(row.accepted_tmid_number)}`,
+  };
+}
+
+async function resolveApplicationInbox(
+  db,
+  leagueId,
+  applicationId,
+  reviewerTmidNumber,
+  note,
+) {
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `UPDATE staff_inbox_items
+       SET status = 'resolved',
+           resolution_note = ?,
+           resolved_by_tmid_number = ?,
+           resolved_at = ?,
+           updated_at = ?
+       WHERE league_id = ?
+         AND item_id = ?
+         AND status <> 'resolved'`,
+    )
+    .bind(
+      note,
+      reviewerTmidNumber,
+      now,
+      now,
+      leagueId,
+      `application:${applicationId}`,
+    )
+    .run();
+}
+
+export async function getApplicationForReview(
+  db,
+  leagueId,
+  applicationId,
+) {
+  const row = await getApplicationById(db, leagueId, applicationId);
+  if (!row) return jsonError("application_not_found", 404);
+  return jsonNoStore({ application: reviewApplicationPayload(row) });
+}
+
+export async function reviewApplication(
+  request,
+  env,
+  db,
+  leagueId,
+  reviewerDiscordUserId,
+  reviewerTmidNumber,
+  applicationId,
+) {
+  const row = await getApplicationById(db, leagueId, applicationId);
+  if (!row) return jsonError("application_not_found", 404);
+
+  const status = String(row.status);
+  if (!["submitted", "changes_requested"].includes(status)) {
+    return jsonError("application_not_reviewable", 409, {
+      application: publicApplication(row),
+    });
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const action = String(body.value?.action ?? "").trim().toLowerCase();
+  const note = String(body.value?.note ?? "").trim();
+  if (!["accept", "decline", "request_changes"].includes(action)) {
+    return jsonError("invalid_application_review_action", 400);
+  }
+  if (action !== "accept" && (!note || note.length > 1000)) {
+    return jsonError("application_review_note_required", 400);
+  }
+  if (action === "accept" && note.length > 1000) {
+    return jsonError("application_review_note_too_long", 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+
+  if (action === "request_changes") {
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE applications
+           SET status = 'changes_requested',
+               reviewed_by_tmid_number = ?,
+               reviewed_at = ?,
+               review_note = ?,
+               updated_at = ?
+           WHERE application_id = ?`,
+        )
+        .bind(
+          reviewerTmidNumber,
+          now,
+          note,
+          now,
+          applicationId,
+        ),
+      db
+        .prepare(
+          `UPDATE staff_inbox_items
+           SET status = 'waiting',
+               waiting_reason = ?,
+               updated_at = ?
+           WHERE league_id = ? AND item_id = ?`,
+        )
+        .bind(
+          note,
+          now,
+          leagueId,
+          `application:${applicationId}`,
+        ),
+    ]);
+
+    const updated = await getApplicationById(db, leagueId, applicationId);
+    return jsonNoStore({
+      status: "ok",
+      application: reviewApplicationPayload(updated),
+    });
+  }
+
+  if (action === "decline") {
+    await db
+      .prepare(
+        `UPDATE applications
+         SET status = 'declined',
+             reviewed_by_tmid_number = ?,
+             reviewed_at = ?,
+             review_note = ?,
+             updated_at = ?
+         WHERE application_id = ?`,
+      )
+      .bind(
+        reviewerTmidNumber,
+        now,
+        note,
+        now,
+        applicationId,
+      )
+      .run();
+
+    await resolveApplicationInbox(
+      db,
+      leagueId,
+      applicationId,
+      reviewerTmidNumber,
+      "Application declined",
+    );
+
+    const updated = await getApplicationById(db, leagueId, applicationId);
+    return jsonNoStore({
+      status: "ok",
+      application: reviewApplicationPayload(updated),
+    });
+  }
+
+  const existingIdentity = await getPlayerIdentityByDiscord(
+    db,
+    leagueId,
+    String(row.discord_user_id),
+  );
+
+  let acceptedTmidNumber = null;
+  if (existingIdentity) {
+    if (
+      row.tm_account_id &&
+      existingIdentity.tmAccountId.toLowerCase() !==
+        String(row.tm_account_id).toLowerCase()
+    ) {
+      return jsonError("application_identity_conflict", 409, {
+        tmid: existingIdentity.tmid,
+      });
+    }
+    acceptedTmidNumber = existingIdentity.tmidNumber;
+
+    await db
+      .prepare(
+        `UPDATE player_records
+         SET membership_status = 'active',
+             discord_name = COALESCE(?, discord_name),
+             tm_name = COALESCE(?, tm_name),
+             tmio_url = COALESCE(?, tmio_url),
+             updated_at = ?
+         WHERE league_id = ? AND tmid_number = ?`,
+      )
+      .bind(
+        row.discord_name || null,
+        row.tm_name || null,
+        row.tmio_link || null,
+        now,
+        leagueId,
+        acceptedTmidNumber,
+      )
+      .run();
+
+    await syncLeagueMemberRole(
+      env,
+      db,
+      leagueId,
+      acceptedTmidNumber,
+      true,
+    );
+  } else {
+    const registrationRequest = new Request(
+      "https://zenith.internal/v1/players",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          discordId: String(row.discord_user_id),
+          discordName: String(row.discord_name ?? "").trim() || "Zenith Member",
+          tmioLink: String(row.tmio_link ?? ""),
+        }),
+      },
+    );
+
+    const registration = await registerPlayer(
+      registrationRequest,
+      env,
+      leagueId,
+      reviewerDiscordUserId,
+    );
+    const registrationBody = await registration.json().catch(() => ({}));
+    if (!registration.ok) {
+      return jsonError(
+        String(registrationBody?.error ?? "application_identity_creation_failed"),
+        registration.status,
+      );
+    }
+    acceptedTmidNumber = Number(registrationBody?.player?.tmidNumber);
+  }
+
+  if (!Number.isSafeInteger(acceptedTmidNumber)) {
+    return jsonError("application_identity_creation_failed", 500);
+  }
+
+  await db
+    .prepare(
+      `UPDATE applications
+       SET status = 'accepted',
+           accepted_tmid_number = ?,
+           reviewed_by_tmid_number = ?,
+           reviewed_at = ?,
+           review_note = ?,
+           updated_at = ?
+       WHERE application_id = ?`,
+    )
+    .bind(
+      acceptedTmidNumber,
+      reviewerTmidNumber,
+      now,
+      note || null,
+      now,
+      applicationId,
+    )
+    .run();
+
+  await resolveApplicationInbox(
+    db,
+    leagueId,
+    applicationId,
+    reviewerTmidNumber,
+    `Application accepted as TM${acceptedTmidNumber}`,
+  );
+
+  const updated = await getApplicationById(db, leagueId, applicationId);
+  return jsonNoStore({
+    status: "ok",
+    application: reviewApplicationPayload(updated),
+  });
+}

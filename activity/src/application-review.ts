@@ -1,0 +1,165 @@
+export type ActivityApi = <T>(
+  path: string,
+  init?: RequestInit,
+) => Promise<T>;
+
+type Question = {
+  questionKey: string;
+  prompt: string;
+  inputType: string;
+  required: boolean;
+  enabled: boolean;
+  displayOrder: number;
+};
+
+type ReviewApplication = {
+  applicationId: string;
+  status: string;
+  discordUserId: string;
+  discordName: string;
+  tmioLink: string;
+  tmName: string;
+  age: number | null;
+  answers: Record<string, unknown>;
+  questionSchema: Question[];
+  submittedAt: number | null;
+  acceptedTmid: string | null;
+};
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>'"]/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;',
+  })[character] ?? character);
+}
+
+function answerText(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (value == null || value === '') return '—';
+  return String(value);
+}
+
+export function mountApplicationReview(
+  panel: HTMLElement,
+  api: ActivityApi,
+  applicationId: string,
+  back: () => Promise<void>,
+): void {
+  const load = async (): Promise<void> => {
+    panel.innerHTML = '<h2>Application Review</h2><p>Loading application…</p>';
+
+    try {
+      const response = await api<{ application: ReviewApplication }>(
+        `/api/activity/staff/applications/${encodeURIComponent(applicationId)}`,
+      );
+      const application = response.application;
+
+      panel.innerHTML = `
+        <div class="review-heading">
+          <div>
+            <button type="button" class="mini-action" id="application-review-back">← Staff Inbox</button>
+            <h2>Application Review</h2>
+          </div>
+          <span class="queue-status">${escapeHtml(application.status)}</span>
+        </div>
+
+        <dl class="summary-grid">
+          <div>
+            <dt>Discord</dt>
+            <dd>${escapeHtml(application.discordName || application.discordUserId)}</dd>
+          </div>
+          <div>
+            <dt>Trackmania</dt>
+            <dd>${escapeHtml(application.tmName || 'Unverified')}</dd>
+          </div>
+          <div>
+            <dt>Age</dt>
+            <dd>${application.age == null ? '—' : escapeHtml(String(application.age))}</dd>
+          </div>
+          <div>
+            <dt>TMIO</dt>
+            <dd>${escapeHtml(application.tmioLink || '—')}</dd>
+          </div>
+        </dl>
+
+        <section class="review-answers">
+          <h3>Answers</h3>
+          ${application.questionSchema.map((question) => `
+            <article class="answer-card">
+              <strong>${escapeHtml(question.prompt)}</strong>
+              <p>${escapeHtml(answerText(application.answers[question.questionKey]))}</p>
+            </article>
+          `).join('')}
+        </section>
+
+        ${['submitted', 'changes_requested'].includes(application.status) ? `
+          <section class="review-actions">
+            <label class="form-field">
+              <span>Review note</span>
+              <textarea id="application-review-note" rows="4" maxlength="1000"></textarea>
+            </label>
+            <div class="application-actions">
+              <button type="button" class="action primary" data-review-action="accept">Accept</button>
+              <button type="button" class="action secondary" data-review-action="request_changes">Request changes</button>
+              <button type="button" class="action secondary" data-review-action="decline">Decline</button>
+            </div>
+          </section>
+        ` : ''}
+      `;
+
+      panel.querySelector<HTMLButtonElement>('#application-review-back')?.addEventListener(
+        'click',
+        () => { void back(); },
+      );
+
+      panel.querySelectorAll<HTMLButtonElement>('[data-review-action]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const action = button.dataset.reviewAction;
+          if (!action) return;
+
+          const note =
+            panel.querySelector<HTMLTextAreaElement>('#application-review-note')?.value.trim() ?? '';
+
+          if (action !== 'accept' && !note) {
+            window.alert('Enter a review note.');
+            return;
+          }
+
+          if (action === 'accept' && !window.confirm('Accept this application and create/link the permanent Zenith TMID?')) {
+            return;
+          }
+
+          button.disabled = true;
+          try {
+            await api(
+              `/api/activity/staff/applications/${encodeURIComponent(applicationId)}`,
+              {
+                method: 'POST',
+                body: JSON.stringify({ action, note }),
+              },
+            );
+            await back();
+          } catch (error) {
+            button.disabled = false;
+            window.alert(error instanceof Error ? error.message : String(error));
+          }
+        });
+      });
+    } catch (error) {
+      panel.innerHTML = `
+        <h2>Application Review</h2>
+        <p>Could not load this application: ${escapeHtml(error instanceof Error ? error.message : String(error))}</p>
+        <button type="button" class="mini-action" id="application-review-back">Back</button>
+      `;
+      panel.querySelector<HTMLButtonElement>('#application-review-back')?.addEventListener(
+        'click',
+        () => { void back(); },
+      );
+    }
+  };
+
+  void load();
+}

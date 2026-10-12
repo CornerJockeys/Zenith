@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/**"
+      - "activity/**"
       - "scripts/check-backend-readiness-signals.mjs"
       - "scripts/smoke-backend-api.mjs"
       - "scripts/test-capability-sessions.mjs"
@@ -13,6 +14,14 @@ on:
       - "scripts/test-player-records.mjs"
       - "scripts/validate-ops-control-migration.mjs"
       - "scripts/validate-player-registry-migration.mjs"
+      - "scripts/validate-beta-operations-migration.mjs"
+      - "scripts/test-quarantine.mjs"
+      - "scripts/test-discord-role-sync.mjs"
+      - "scripts/test-player-registry-privacy.mjs"
+      - "scripts/test-applications.mjs"
+      - "scripts/test-match-scheduling.mjs"
+      - "scripts/register-beta-commands.mjs"
+      - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
 
   workflow_dispatch:
@@ -30,8 +39,68 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Check beta Discord command registration syntax
+        run: node --check scripts/register-beta-commands.mjs
+
+      - name: Check ticket panel setup syntax
+        run: node --check scripts/setup-ticket-panel.mjs
+
       - name: Check Worker entry syntax
         run: node --check backend/api/src/entry.js
+
+      - name: Check Discord interaction syntax
+        run: node --check backend/api/src/discord-interactions.js
+
+      - name: Check Discord platform config syntax
+        run: node --check backend/api/src/discord-platform.js
+
+      - name: Check Discord role sync syntax
+        run: node --check backend/api/src/discord-role-sync.js
+
+      - name: Check ticket interaction syntax
+        run: node --check backend/api/src/ticket-interactions.js
+
+      - name: Check Activity auth syntax
+        run: node --check backend/api/src/activity-auth.js
+
+      - name: Check Activity API syntax
+        run: node --check backend/api/src/activity-http.js
+
+      - name: Check staff access syntax
+        run: node --check backend/api/src/staff-access.js
+
+      - name: Check staff admin syntax
+        run: node --check backend/api/src/staff-admin.js
+
+      - name: Check staff inbox syntax
+        run: node --check backend/api/src/staff-inbox.js
+
+      - name: Check admin config syntax
+        run: node --check backend/api/src/admin-config.js
+
+      - name: Check league config syntax
+        run: node --check backend/api/src/league-config.js
+
+      - name: Check league overview syntax
+        run: node --check backend/api/src/league-public.js
+
+      - name: Check application workflow syntax
+        run: node --check backend/api/src/applications.js
+
+      - name: Check quarantine workflow syntax
+        run: node --check backend/api/src/quarantine.js
+
+      - name: Check franchise access syntax
+        run: node --check backend/api/src/franchise-access.js
+
+      - name: Check franchise admin syntax
+        run: node --check backend/api/src/franchise-admin.js
+
+      - name: Check match scheduling syntax
+        run: node --check backend/api/src/match-scheduling.js
+
+      - name: Check match Discord notification syntax
+        run: node --check backend/api/src/match-discord.js
 
       - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
@@ -60,8 +129,26 @@ jobs:
       - name: Validate player registry migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-player-registry-migration.mjs
 
+      - name: Validate beta operations migration
+        run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+
+      - name: Test quarantine workflow contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-quarantine.mjs
+
+      - name: Test Discord role sync contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-discord-role-sync.mjs
+
       - name: Test OPS control store contract
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
+
+      - name: Test application workflow contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-applications.mjs
+
+      - name: Test match scheduling contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-match-scheduling.mjs
+
+      - name: Test player registry privacy contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-player-registry-privacy.mjs
 
       - name: Test TMIO player identity resolution
         run: node scripts/test-player-records.mjs
@@ -73,6 +160,17 @@ jobs:
       - name: Check backend readiness signals
         timeout-minutes: 2
         run: node scripts/check-backend-readiness-signals.mjs
+
+      - name: Install Activity dependencies
+        run: npm install --prefix activity
+
+      - name: Typecheck Activity
+        run: npm run --prefix activity check
+
+      - name: Build Activity
+        env:
+          VITE_DISCORD_CLIENT_ID: "1551850500184612884"
+        run: npm run --prefix activity build
 
       - name: Check Cloudflare deployment credential
         id: cloudflare-auth
@@ -86,6 +184,17 @@ jobs:
             echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN as a repository secret."
           fi
 
+      - name: Require Discord Activity credentials
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        env:
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+        run: |
+          if [ -z "$DISCORD_PUBLIC_KEY" ] || [ -z "$DISCORD_CLIENT_SECRET" ]; then
+            echo "::error::DISCORD_PUBLIC_KEY and DISCORD_CLIENT_SECRET must be configured as repository Actions secrets."
+            exit 1
+          fi
+
       - name: Require Zenith bot service credential
         if: steps.cloudflare-auth.outputs.configured == 'true'
         env:
@@ -94,6 +203,32 @@ jobs:
           if [ -z "$ZENITH_BOT_SERVICE_TOKEN" ]; then
             echo "::error::ZENITH_BOT_SERVICE_TOKEN must be configured as a repository Actions secret."
             exit 1
+          fi
+
+      - name: Check bootstrap Admin credential
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        id: bootstrap-admin
+        env:
+          ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID: ${{ secrets.ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID }}
+        run: |
+          if [ -n "$ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No bootstrap Admin Discord ID configured; initial Admin must already exist in D1."
+          fi
+
+      - name: Check Discord bot credential
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        id: discord-bot
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          if [ -n "$DISCORD_BOT_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Discord command registration and outbound bot REST actions are disabled until DISCORD_BOT_TOKEN is configured."
           fi
 
       - name: Apply Zenith D1 migrations
@@ -111,12 +246,51 @@ jobs:
           ZENITH_BOT_SERVICE_TOKEN: ${{ secrets.ZENITH_BOT_SERVICE_TOKEN }}
         run: printf '%s' "$ZENITH_BOT_SERVICE_TOKEN" | npx wrangler@4.125.0 secret put ZENITH_BOT_SERVICE_TOKEN
 
+      - name: Sync Discord Activity credentials
+        if: steps.cloudflare-auth.outputs.configured == 'true'
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+        run: |
+          printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler@4.125.0 secret put DISCORD_PUBLIC_KEY
+          printf '%s' "$DISCORD_CLIENT_SECRET" | npx wrangler@4.125.0 secret put DISCORD_CLIENT_SECRET
+
+      - name: Sync bootstrap Admin credential
+        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.bootstrap-admin.outputs.configured == 'true'
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID: ${{ secrets.ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID }}
+        run: printf '%s' "$ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID" | npx wrangler@4.125.0 secret put ZENITH_BOOTSTRAP_ADMIN_DISCORD_ID
+
+      - name: Sync Discord bot credential
+        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
+        working-directory: backend/api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: printf '%s' "$DISCORD_BOT_TOKEN" | npx wrangler@4.125.0 secret put DISCORD_BOT_TOKEN
+
       - name: Deploy Zenith API Worker
         if: steps.cloudflare-auth.outputs.configured == 'true'
         working-directory: backend/api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx wrangler@4.125.0 deploy
+
+      - name: Register Zenith Discord commands
+        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: node scripts/register-beta-commands.mjs
+
+      - name: Ensure Zenith ticket panel
+        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: node scripts/setup-ticket-panel.mjs
 
       - name: Check Zenith API health URL
         if: steps.cloudflare-auth.outputs.configured == 'true'

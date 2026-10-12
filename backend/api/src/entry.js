@@ -2,6 +2,10 @@ import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
 import { handlePlayerRecordRequest } from "./player-records.js";
 import { handleTicketRecordRequest } from "./ticket-records.js";
+import { handleDiscordInteraction } from "./discord-interactions.js";
+import { handleActivityApi } from "./activity-http.js";
+import { processAutomaticApplicationDecisions } from "./applications.js";
+import { processExpiredAssignments } from "./discord-role-sync.js";
 
 const TM_ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -39,9 +43,6 @@ function shouldTryPlayerRegistry(request, url) {
     return false;
   }
 
-  // Existing snapshot lookup routes accept any path value and return a normal
-  // player_not_found response. Only intercept syntactically valid TM account
-  // UUIDs so the compatibility behavior remains unchanged.
   return TM_ACCOUNT_ID_PATTERN.test(accountId);
 }
 
@@ -66,8 +67,37 @@ async function authorizePlayerRegistration(request, env) {
 }
 
 export default {
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(
+      Promise.all([
+        processAutomaticApplicationDecisions(
+          env,
+          ACTIVE_LEAGUE_ID,
+        ),
+        processExpiredAssignments(
+          env,
+          env?.OPS_CONTROL_DB,
+          ACTIVE_LEAGUE_ID,
+        ),
+      ]),
+    );
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    if (request.method === "POST" && url.pathname === "/interactions") {
+      return handleDiscordInteraction(request, env, ACTIVE_LEAGUE_ID, ctx);
+    }
+
+    if (url.pathname.startsWith("/api/activity/")) {
+      try {
+        return await handleActivityApi(request, url, env, ACTIVE_LEAGUE_ID);
+      } catch (error) {
+        console.error("Zenith Activity API error", error);
+        return jsonError("activity_unavailable", 503);
+      }
+    }
 
     if (url.pathname === "/v1/tickets" || url.pathname.startsWith("/v1/tickets/")) {
       try {
@@ -98,9 +128,6 @@ export default {
       } catch (error) {
         console.error("TM League player registry error", error);
 
-        // Local/dev environments may not have D1 migrations applied yet. Preserve
-        // the repository-snapshot read routes in that case, but never silently
-        // fall back for a registration mutation.
         if (request.method !== "GET") {
           return jsonError("player_registry_unavailable", 503);
         }
