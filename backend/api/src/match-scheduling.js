@@ -92,6 +92,7 @@ function publicMatch(row) {
       row.scheduled_by_discord_user_id == null
         ? null
         : String(row.scheduled_by_discord_user_id),
+    scheduleVersion: Number(row.schedule_version ?? 0),
   };
 }
 
@@ -104,6 +105,7 @@ function publicProposal(row, acknowledgements = []) {
     proposerTeamKey: String(row.proposer_team_key),
     status: String(row.status),
     createdAt: Number(row.created_at),
+    baseScheduleVersion: Number(row.base_schedule_version ?? 0),
     resolvedAt: row.resolved_at == null ? null : Number(row.resolved_at),
     resolutionNote:
       row.resolution_note == null ? null : String(row.resolution_note),
@@ -268,8 +270,9 @@ export async function createScheduleProposal(
       .prepare(
         `INSERT INTO match_schedule_proposals (
           proposal_id, league_id, match_id, proposed_start_at,
-          proposed_by_discord_user_id, proposer_team_key, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`,
+          proposed_by_discord_user_id, proposer_team_key, base_schedule_version,
+          status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
       )
       .bind(
         proposalId,
@@ -278,6 +281,7 @@ export async function createScheduleProposal(
         proposedStartAt,
         actorDiscordUserId,
         proposer.teamKey,
+        Number(match.schedule_version ?? 0),
         now,
       ),
     db
@@ -456,7 +460,29 @@ export async function respondToScheduleProposal(
     });
   }
 
-  await db.batch([
+  const commitResults = await db.batch([
+    db
+      .prepare(
+        `UPDATE matches
+         SET status = 'scheduled',
+             scheduled_start_at = ?,
+             scheduled_by_discord_user_id = ?,
+             schedule_version = schedule_version + 1,
+             schedule_commit_token = ?,
+             updated_at = ?
+         WHERE league_id = ?
+           AND match_id = ?
+           AND schedule_version = ?`,
+      )
+      .bind(
+        proposal.proposed_start_at,
+        actorDiscordUserId,
+        proposalId,
+        now,
+        leagueId,
+        proposal.match_id,
+        Number(proposal.base_schedule_version ?? 0),
+      ),
     db
       .prepare(
         `UPDATE match_schedule_proposals
@@ -464,9 +490,24 @@ export async function respondToScheduleProposal(
              resolved_at = ?,
              resolved_by_discord_user_id = ?,
              resolution_note = 'Accepted by both franchises'
-         WHERE proposal_id = ? AND status = 'open'`,
+         WHERE proposal_id = ?
+           AND status = 'open'
+           AND EXISTS (
+             SELECT 1
+             FROM matches
+             WHERE league_id = ?
+               AND match_id = ?
+               AND schedule_commit_token = ?
+           )`,
       )
-      .bind(now, actorDiscordUserId, proposalId),
+      .bind(
+        now,
+        actorDiscordUserId,
+        proposalId,
+        leagueId,
+        proposal.match_id,
+        proposalId,
+      ),
     db
       .prepare(
         `UPDATE match_schedule_proposals
@@ -477,7 +518,14 @@ export async function respondToScheduleProposal(
          WHERE league_id = ?
            AND match_id = ?
            AND proposal_id <> ?
-           AND status = 'open'`,
+           AND status = 'open'
+           AND EXISTS (
+             SELECT 1
+             FROM matches
+             WHERE league_id = ?
+               AND match_id = ?
+               AND schedule_commit_token = ?
+           )`,
       )
       .bind(
         now,
@@ -485,24 +533,27 @@ export async function respondToScheduleProposal(
         leagueId,
         proposal.match_id,
         proposalId,
-      ),
-    db
-      .prepare(
-        `UPDATE matches
-         SET status = 'scheduled',
-             scheduled_start_at = ?,
-             scheduled_by_discord_user_id = ?,
-             updated_at = ?
-         WHERE league_id = ? AND match_id = ?`,
-      )
-      .bind(
-        proposal.proposed_start_at,
-        actorDiscordUserId,
-        now,
         leagueId,
         proposal.match_id,
+        proposalId,
       ),
   ]);
+
+  if (Number(commitResults?.[0]?.meta?.changes ?? 0) === 0) {
+    await db
+      .prepare(
+        `UPDATE match_schedule_proposals
+         SET status = 'superseded',
+             resolved_at = ?,
+             resolved_by_discord_user_id = ?,
+             resolution_note = 'Match scheduling state changed before this proposal committed'
+         WHERE proposal_id = ? AND status = 'open'`,
+      )
+      .bind(now, actorDiscordUserId, proposalId)
+      .run();
+
+    return jsonError("schedule_proposal_stale", 409);
+  }
 
   await appendAudit(db, {
     leagueId,
