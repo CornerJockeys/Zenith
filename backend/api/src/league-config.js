@@ -9,6 +9,31 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
     type: "discord_role_id",
     defaultValue: "",
   },
+  "discord.role.staff.member": {
+    label: "Staff Member role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.lead": {
+    label: "Staff Lead role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.head": {
+    label: "Staff Head role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.staff.temp": {
+    label: "Temporary Staff role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
+  "discord.role.league_admin": {
+    label: "League Admin role ID",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
   "discord.role.franchise.gm": {
     label: "Franchise GM role ID",
     type: "discord_role_id",
