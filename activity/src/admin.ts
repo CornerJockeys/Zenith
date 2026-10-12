@@ -78,6 +78,22 @@ type AdminConfig = {
   seasonMaps: SeasonMap[];
 };
 
+
+type SeasonRegistrationAdminData = {
+  activeSeason: Season | null;
+  registrations: Array<{
+    tmid: string;
+    tmidNumber: number;
+    tmName: string;
+    status: string;
+    registeredAt: number;
+    updatedAt: number;
+    franchiseKey: string | null;
+    franchiseName: string | null;
+    franchiseShortName: string | null;
+  }>;
+};
+
 const configurableLabelKeys = [
   ['franchise.position.gm', 'Franchise GM title'],
   ['franchise.position.agm', 'Franchise AGM title'],
@@ -122,6 +138,51 @@ function unixFromLocal(value: string): number | null {
   const milliseconds = new Date(normalized).getTime();
   if (!Number.isFinite(milliseconds)) return null;
   return Math.floor(milliseconds / 1000);
+}
+
+
+function formatRegisteredAt(timestamp: number): string {
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(timestamp * 1000));
+}
+
+function registrationListMarkup(data: SeasonRegistrationAdminData): string {
+  if (!data.activeSeason) {
+    return '<p>No active season is available for registrations.</p>';
+  }
+
+  return `
+    <div class="admin-subsection">
+      <div class="admin-section-heading">
+        <div>
+          <h4>Registered Players — ${escapeHtml(data.activeSeason.name)}</h4>
+          <p>${data.registrations.length} player${data.registrations.length === 1 ? '' : 's'} currently registered.</p>
+        </div>
+      </div>
+      <div class="map-list">
+        ${data.registrations.length > 0
+          ? data.registrations.map((registration) => `
+            <article class="map-row">
+              <div>
+                <strong>
+                  ${escapeHtml(registration.tmid)} ·
+                  ${escapeHtml(registration.tmName || 'Unknown Trackmania player')}
+                </strong>
+                <span>
+                  Registered ${escapeHtml(formatRegisteredAt(registration.registeredAt))}
+                  ${registration.franchiseName
+                    ? ` · ${escapeHtml(registration.franchiseName)}`
+                    : ' · Unrostered'}
+                </span>
+              </div>
+            </article>
+          `).join('')
+          : '<p>No players have registered for the active season yet.</p>'}
+      </div>
+    </div>
+  `;
 }
 
 function seasonCard(season: Season): string {
@@ -279,11 +340,18 @@ export function mountAdminPanel(
     panel.innerHTML = '<h2>Admin</h2><p>Loading league configuration…</p>';
 
     try {
-      const [config, presentation, franchiseAdmin, staffAdmin] = await Promise.all([
+      const [
+        config,
+        presentation,
+        franchiseAdmin,
+        staffAdmin,
+        registrationAdmin,
+      ] = await Promise.all([
         api<AdminConfig>('/api/activity/admin/config'),
         api<LeaguePresentationConfig>('/api/activity/admin/presentation'),
         api<FranchiseAdminData>('/api/activity/admin/franchises'),
         api<StaffAdminData>('/api/activity/admin/staff'),
+        api<SeasonRegistrationAdminData>('/api/activity/admin/registrations'),
       ]);
       const activeSeason = config.seasons.find((season) => season.status === 'active') ?? null;
       const activeMaps = config.maps.filter((map) => map.status === 'active');
@@ -389,6 +457,8 @@ export function mountAdminPanel(
               ? config.seasons.map(seasonCard).join('')
               : '<p>No seasons have been created yet.</p>'}
           </div>
+
+          ${registrationListMarkup(registrationAdmin)}
         </section>
 
         ${staffAdminMarkup(
