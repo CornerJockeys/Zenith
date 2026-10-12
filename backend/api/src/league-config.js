@@ -59,6 +59,7 @@ export const DEFAULT_LABELS = Object.freeze({
   "staff.position.lead": "Lead",
   "staff.position.head": "Head",
   "staff.designation.2ic": "2IC",
+  "roster.role.player": "Player",
 });
 
 export const DEFAULT_APPLICATION_QUESTIONS = Object.freeze([
