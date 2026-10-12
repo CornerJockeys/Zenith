@@ -189,3 +189,45 @@ h1 {
     text-align: left;
   }
 }
+
+.action-card {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 620px;
+}
+
+.action {
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 10px 16px;
+  border: 1px solid #374151;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.action.primary {
+  background: #f3f4f6;
+  color: #111827;
+  border-color: #f3f4f6;
+}
+
+.action.secondary {
+  background: #182131;
+  color: #f3f4f6;
+}
+
+.action:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.action:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.hint {
+  margin-bottom: 0;
+  font-size: 0.88rem;
+}
