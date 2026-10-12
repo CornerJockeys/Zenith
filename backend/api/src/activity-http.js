@@ -3,6 +3,7 @@ import {
   exchangeActivityCode,
 } from "./activity-auth.js";
 import {
+  canAccessDepartmentItem,
   getActiveStaffAssignments,
   hasLeagueAdminAuthority,
 } from "./staff-access.js";
@@ -33,7 +34,9 @@ import {
   upsertLeagueLabel,
 } from "./league-config.js";
 import {
+  getApplicationForReview,
   getMyApplication,
+  reviewApplication,
   saveApplicationDraft,
   submitApplication,
   withdrawApplication,
@@ -195,6 +198,38 @@ async function requireLeagueAdmin(request, env, leagueId) {
     return {
       ok: false,
       response: jsonError("league_admin_required", 403),
+    };
+  }
+
+  return {
+    ...auth,
+    tmidNumber: identity.tmidNumber,
+  };
+}
+
+async function requireAdministrationStaff(request, env, leagueId) {
+  const auth = await activityPrincipal(request, env);
+  if (!auth.ok) return auth;
+
+  const db = requireDb(env);
+  const [assignments, isAdmin, identity] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, auth.principal.userId),
+    hasLeagueAdminAuthority(db, leagueId, auth.principal.userId),
+    requireTmidForDiscord(db, leagueId, auth.principal.userId),
+  ]);
+
+  if (
+    !identity.ok ||
+    !canAccessDepartmentItem(
+      assignments,
+      "administration",
+      "member",
+      isAdmin,
+    )
+  ) {
+    return {
+      ok: false,
+      response: jsonError("administration_staff_required", 403),
     };
   }
 
@@ -746,6 +781,43 @@ export async function handleActivityApi(request, url, env, leagueId) {
         seasonId,
         mapId,
         String(url.searchParams.get("round") ?? ""),
+      );
+    }
+
+    return methodNotAllowed();
+  }
+
+  const staffApplication = url.pathname.match(
+    /^\/api\/activity\/staff\/applications\/([^/]+)$/,
+  );
+  if (staffApplication) {
+    const auth = await requireAdministrationStaff(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+
+    let applicationId;
+    try {
+      applicationId = decodeURIComponent(staffApplication[1]);
+    } catch {
+      return jsonError("invalid_application_id", 400);
+    }
+
+    if (request.method === "GET") {
+      return getApplicationForReview(
+        requireDb(env),
+        leagueId,
+        applicationId,
+      );
+    }
+
+    if (request.method === "POST") {
+      return reviewApplication(
+        request,
+        env,
+        requireDb(env),
+        leagueId,
+        auth.principal.userId,
+        auth.tmidNumber,
+        applicationId,
       );
     }
 
