@@ -1,7 +1,7 @@
 import {
   canAccessDepartmentItem,
   getActiveStaffAssignments,
-  hasAdminAuthority,
+  hasLeagueAdminAuthority,
   visibleDepartments,
 } from "./staff-access.js";
 
@@ -109,8 +109,9 @@ function textField(value, { required = false, max = 500 } = {}) {
 }
 
 async function authorizeItem(db, leagueId, actorDiscordId, itemId) {
-  const [assignments, row] = await Promise.all([
+  const [assignments, isAdmin, row] = await Promise.all([
     getActiveStaffAssignments(db, leagueId, actorDiscordId),
+    hasLeagueAdminAuthority(db, leagueId, actorDiscordId),
     getItem(db, leagueId, itemId),
   ]);
 
@@ -123,6 +124,7 @@ async function authorizeItem(db, leagueId, actorDiscordId, itemId) {
       assignments,
       row.owner_department,
       row.minimum_position,
+      isAdmin,
     )
   ) {
     return { ok: false, response: jsonError("forbidden", 403) };
@@ -137,13 +139,12 @@ export async function listStaffInbox(
   actorDiscordId,
   url,
 ) {
-  const assignments = await getActiveStaffAssignments(
-    db,
-    leagueId,
-    actorDiscordId,
-  );
+  const [assignments, isAdmin] = await Promise.all([
+    getActiveStaffAssignments(db, leagueId, actorDiscordId),
+    hasLeagueAdminAuthority(db, leagueId, actorDiscordId),
+  ]);
 
-  if (assignments.length === 0) {
+  if (assignments.length === 0 && !isAdmin) {
     return jsonError("staff_access_required", 403);
   }
 
@@ -158,7 +159,7 @@ export async function listStaffInbox(
     "resolved",
   ]);
 
-  const departments = visibleDepartments(assignments);
+  const departments = visibleDepartments(assignments, isAdmin);
   let query = "SELECT * FROM staff_inbox_items WHERE league_id = ?";
   const bindings = [leagueId];
 
@@ -199,13 +200,14 @@ export async function listStaffInbox(
         assignments,
         row.owner_department,
         row.minimum_position,
+        isAdmin,
       ),
     )
     .map(publicItem);
 
   return jsonNoStore({
     items,
-    admin: hasAdminAuthority(assignments),
+    admin: isAdmin,
   });
 }
 
