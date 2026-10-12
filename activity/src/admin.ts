@@ -80,6 +80,7 @@ const configurableLabelKeys = [
   ['staff.position.lead', 'Department Lead title'],
   ['staff.position.head', 'Department Head title'],
   ['staff.designation.2ic', '2IC designation'],
+  ['roster.role.player', 'Roster player title'],
 ] as const;
 
 function escapeHtml(value: string): string {
