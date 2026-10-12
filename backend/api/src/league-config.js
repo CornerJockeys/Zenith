@@ -132,6 +132,18 @@ export async function getPublicLeagueConfig(db, leagueId) {
   };
 }
 
+export async function getAdminLeagueConfig(db, leagueId) {
+  const [labels, applicationQuestions] = await Promise.all([
+    getLeagueLabels(db, leagueId),
+    getApplicationQuestions(db, leagueId),
+  ]);
+
+  return {
+    labels,
+    applicationQuestions,
+  };
+}
+
 export async function upsertLeagueLabel(
   request,
   db,
