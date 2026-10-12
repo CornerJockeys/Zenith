@@ -1,0 +1,370 @@
+export type ActivityApi = <T>(
+  path: string,
+  init?: RequestInit,
+) => Promise<T>;
+
+export type AdminSeasonOption = {
+  seasonId: string;
+  name: string;
+  status: string;
+};
+
+export type FranchiseAdminData = {
+  franchises: Array<{
+    franchiseKey: string;
+    displayName: string;
+    shortName: string;
+    status: string;
+  }>;
+  assignments: Array<{
+    assignmentId: string;
+    tmid: string;
+    tmidNumber: number;
+    tmName: string;
+    discordName: string;
+    franchiseKey: string;
+    position: 'gm' | 'agm' | 'captain';
+    temporary: boolean;
+    startsAt: number;
+    endsAt: number | null;
+    status: string;
+  }>;
+  matches: Array<{
+    matchId: string;
+    seasonId: string;
+    stage: string;
+    roundKey: string;
+    division: string | null;
+    homeTeamKey: string;
+    awayTeamKey: string;
+    status: string;
+    scheduledStartAt: number | null;
+  }>;
+};
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>'"]/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;',
+  })[character] ?? character);
+}
+
+function labelForPosition(
+  labels: Record<string, string>,
+  position: 'gm' | 'agm' | 'captain',
+): string {
+  return labels[`franchise.position.${position}`] ??
+    (position === 'gm' ? 'GM' : position === 'agm' ? 'AGM' : 'Captain');
+}
+
+function franchiseCard(
+  franchise: FranchiseAdminData['franchises'][number],
+  data: FranchiseAdminData,
+  labels: Record<string, string>,
+): string {
+  const assignments = data.assignments.filter(
+    (assignment) => assignment.franchiseKey === franchise.franchiseKey,
+  );
+
+  return `
+    <article class="admin-card" data-franchise-key="${escapeHtml(franchise.franchiseKey)}">
+      <div class="admin-card-heading">
+        <div>
+          <span class="queue-meta">${escapeHtml(franchise.franchiseKey)}</span>
+          <h3>${escapeHtml(franchise.displayName)}</h3>
+        </div>
+        <span class="queue-status">${escapeHtml(franchise.status)}</span>
+      </div>
+
+      <div class="assignment-list">
+        ${assignments.length > 0
+          ? assignments.map((assignment) => `
+            <div class="map-row" data-assignment-id="${escapeHtml(assignment.assignmentId)}">
+              <div>
+                <strong>${escapeHtml(labelForPosition(labels, assignment.position))} · ${escapeHtml(assignment.tmid)}</strong>
+                <span>${escapeHtml(assignment.tmName || assignment.discordName || 'Unknown player')}${assignment.temporary ? ' · Temp' : ''}</span>
+              </div>
+              <button type="button" class="mini-action" data-end-franchise-assignment>End</button>
+            </div>
+          `).join('')
+          : '<p>No franchise staff assignments yet.</p>'}
+      </div>
+
+      <form class="inline-form" data-assign-franchise-staff>
+        <label>
+          Zenith ID
+          <input name="tmid" placeholder="TM17" required />
+        </label>
+        <label>
+          Position
+          <select name="position">
+            <option value="gm">${escapeHtml(labelForPosition(labels, 'gm'))}</option>
+            <option value="agm">${escapeHtml(labelForPosition(labels, 'agm'))}</option>
+            <option value="captain">${escapeHtml(labelForPosition(labels, 'captain'))}</option>
+          </select>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" name="temporary" data-temp-toggle />
+          Temporary
+        </label>
+        <label>
+          Ends
+          <input type="datetime-local" name="endsAt" data-temp-end disabled />
+        </label>
+        <button type="submit" class="action primary">Assign</button>
+      </form>
+    </article>
+  `;
+}
+
+export function franchiseAdminMarkup(
+  data: FranchiseAdminData,
+  labels: Record<string, string>,
+  seasons: AdminSeasonOption[],
+): string {
+  const activeFranchises = data.franchises.filter((franchise) => franchise.status === 'active');
+
+  return `
+    <section class="admin-section">
+      <div class="admin-section-heading">
+        <div>
+          <h3>Franchises</h3>
+          <p>Create teams and assign the TMID-backed franchise staff who may schedule for them.</p>
+        </div>
+      </div>
+
+      <form id="create-franchise-form" class="inline-form">
+        <label>
+          Franchise key
+          <input name="franchiseKey" required maxlength="64" placeholder="summit" />
+        </label>
+        <label>
+          Display name
+          <input name="displayName" required maxlength="100" placeholder="Summit" />
+        </label>
+        <label>
+          Short name
+          <input name="shortName" maxlength="20" placeholder="SUM" />
+        </label>
+        <button type="submit" class="action primary">Save franchise</button>
+      </form>
+
+      <div class="admin-grid">
+        ${activeFranchises.length > 0
+          ? activeFranchises.map((franchise) => franchiseCard(franchise, data, labels)).join('')
+          : '<p>No franchises are configured yet.</p>'}
+      </div>
+    </section>
+
+    <section class="admin-section">
+      <div class="admin-section-heading">
+        <div>
+          <h3>Matches</h3>
+          <p>Create the match records that franchise staff will schedule through the Matches tab.</p>
+        </div>
+      </div>
+
+      ${activeFranchises.length >= 2 && seasons.length > 0 ? `
+        <form id="create-match-form" class="inline-form">
+          <label>
+            Season
+            <select name="seasonId" required>
+              ${seasons.map((season) => `
+                <option value="${escapeHtml(season.seasonId)}" ${season.status === 'active' ? 'selected' : ''}>
+                  ${escapeHtml(season.name)}
+                </option>
+              `).join('')}
+            </select>
+          </label>
+          <label>
+            Round
+            <input name="roundKey" required maxlength="80" placeholder="week-1" />
+          </label>
+          <label>
+            Division / format
+            <input name="division" maxlength="80" placeholder="2v2" />
+          </label>
+          <label>
+            Home
+            <select name="homeTeamKey" required>
+              ${activeFranchises.map((franchise) => `
+                <option value="${escapeHtml(franchise.franchiseKey)}">${escapeHtml(franchise.displayName)}</option>
+              `).join('')}
+            </select>
+          </label>
+          <label>
+            Away
+            <select name="awayTeamKey" required>
+              ${activeFranchises.map((franchise) => `
+                <option value="${escapeHtml(franchise.franchiseKey)}">${escapeHtml(franchise.displayName)}</option>
+              `).join('')}
+            </select>
+          </label>
+          <button type="submit" class="action primary">Create match</button>
+        </form>
+      ` : '<p>Create an active season and at least two franchises before creating matches.</p>'}
+
+      <div class="map-list">
+        ${data.matches.length > 0
+          ? data.matches.slice(0, 50).map((match) => `
+            <article class="map-row">
+              <div>
+                <strong>${escapeHtml(match.homeTeamKey)} vs ${escapeHtml(match.awayTeamKey)}</strong>
+                <span>${escapeHtml(match.seasonId)} · ${escapeHtml(match.roundKey)}${match.division ? ` · ${escapeHtml(match.division)}` : ''} · ${escapeHtml(match.status)}</span>
+              </div>
+            </article>
+          `).join('')
+          : '<p>No matches are configured yet.</p>'}
+      </div>
+    </section>
+  `;
+}
+
+function parseTmid(value: FormDataEntryValue | null): number | null {
+  const match = String(value ?? '').trim().toUpperCase().match(/^TM([1-9]\d*)$/);
+  return match ? Number(match[1]) : null;
+}
+
+function unixFromLocal(value: string): number | null {
+  if (!value.trim()) return null;
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) ? Math.floor(timestamp / 1000) : null;
+}
+
+export function wireFranchiseAdmin(
+  panel: HTMLElement,
+  api: ActivityApi,
+  reload: () => Promise<void>,
+): void {
+  panel.querySelector<HTMLFormElement>('#create-franchise-form')?.addEventListener(
+    'submit',
+    async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const values = new FormData(form);
+
+      try {
+        await api('/api/activity/admin/franchises', {
+          method: 'POST',
+          body: JSON.stringify({
+            franchiseKey: String(values.get('franchiseKey') ?? '').trim(),
+            displayName: String(values.get('displayName') ?? '').trim(),
+            shortName: String(values.get('shortName') ?? '').trim(),
+          }),
+        });
+        await reload();
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  panel.querySelectorAll<HTMLElement>('[data-franchise-key]').forEach((card) => {
+    const franchiseKey = card.dataset.franchiseKey;
+    if (!franchiseKey) return;
+
+    const tempToggle = card.querySelector<HTMLInputElement>('[data-temp-toggle]');
+    const tempEnd = card.querySelector<HTMLInputElement>('[data-temp-end]');
+    tempToggle?.addEventListener('change', () => {
+      if (tempEnd) {
+        tempEnd.disabled = !tempToggle.checked;
+        if (!tempToggle.checked) tempEnd.value = '';
+      }
+    });
+
+    card.querySelector<HTMLFormElement>('[data-assign-franchise-staff]')?.addEventListener(
+      'submit',
+      async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        const tmidNumber = parseTmid(values.get('tmid'));
+        if (!tmidNumber) {
+          window.alert('Enter a valid TMID.');
+          return;
+        }
+
+        const temporary = values.get('temporary') === 'on';
+        const endsAt = temporary
+          ? unixFromLocal(String(values.get('endsAt') ?? ''))
+          : null;
+        if (temporary && endsAt == null) {
+          window.alert('Choose an end time for the temporary assignment.');
+          return;
+        }
+
+        try {
+          await api(
+            `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/staff`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                tmidNumber,
+                position: String(values.get('position') ?? ''),
+                temporary,
+                endsAt,
+              }),
+            },
+          );
+          await reload();
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+  });
+
+  panel.querySelectorAll<HTMLButtonElement>('[data-end-franchise-assignment]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const row = button.closest<HTMLElement>('[data-assignment-id]');
+      const assignmentId = row?.dataset.assignmentId;
+      if (!assignmentId) return;
+
+      try {
+        await api(
+          `/api/activity/admin/franchise-staff/${encodeURIComponent(assignmentId)}`,
+          { method: 'DELETE' },
+        );
+        await reload();
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : String(error));
+      }
+    });
+  });
+
+  panel.querySelector<HTMLFormElement>('#create-match-form')?.addEventListener(
+    'submit',
+    async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const values = new FormData(form);
+
+      const homeTeamKey = String(values.get('homeTeamKey') ?? '');
+      const awayTeamKey = String(values.get('awayTeamKey') ?? '');
+      if (homeTeamKey === awayTeamKey) {
+        window.alert('Home and away franchises must be different.');
+        return;
+      }
+
+      try {
+        await api('/api/activity/admin/matches', {
+          method: 'POST',
+          body: JSON.stringify({
+            seasonId: String(values.get('seasonId') ?? ''),
+            stage: 'regular',
+            roundKey: String(values.get('roundKey') ?? '').trim(),
+            division: String(values.get('division') ?? '').trim(),
+            homeTeamKey,
+            awayTeamKey,
+          }),
+        });
+        await reload();
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+}
