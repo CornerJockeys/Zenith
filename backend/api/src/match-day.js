@@ -1,6 +1,6 @@
 import { getSchedulingAccess } from "./franchise-access.js";
 import { getLeagueSetting } from "./league-config.js";
-import { notifyMatchCheckinDue } from "./match-discord.js";
+import { notifyMatchCheckinDue, notifyNcpRequested, notifyNcpDecision } from "./match-discord.js";
 
 const DEFAULT_GRACE_MINUTES = 15;
 
@@ -168,7 +168,7 @@ export async function recordMatchConfirmation(request, db, leagueId, userId, mat
   return readMatchDayState(db, leagueId, matchId);
 }
 
-export async function initiateNcp(request, db, leagueId, userId, matchId) {
+export async function initiateNcp(request, db, leagueId, userId, matchId, env = null) {
   const match = await matchRow(db, leagueId, matchId);
   if (!match) return error("match_not_found", 404);
   if (!scheduledMatchAllowed(match)) return error("match_not_scheduled", 409);
@@ -208,10 +208,11 @@ export async function initiateNcp(request, db, leagueId, userId, matchId) {
   }
   await appendAudit(db, leagueId, "match.ncp.initiated", userId, actor.tmidNumber,
     { matchId, caseId, penalizedTeamKey: penalized, teamKey: actor.teamKey, reason });
+  if (env) await notifyNcpRequested(env, db, leagueId, { matchId, caseId, penalizedTeamKey: penalized });
   return readMatchDayState(db, leagueId, matchId);
 }
 
-export async function respondToNcp(request, db, leagueId, userId, matchId) {
+export async function respondToNcp(request, db, leagueId, userId, matchId, env = null) {
   const match = await matchRow(db, leagueId, matchId);
   if (!match) return error("match_not_found", 404);
   const body = await bodyJson(request);
@@ -229,7 +230,7 @@ export async function respondToNcp(request, db, leagueId, userId, matchId) {
   if (await matchOutcome(db, leagueId, matchId)) return error("match_already_resolved", 409);
 
   const now = Math.floor(Date.now() / 1000);
-  await db.batch([
+  const changes = await db.batch([
     db.prepare(
       "INSERT INTO match_ncp_votes (case_id,league_id,team_key,actor_tmid_number,response,responded_at) " +
       "SELECT ?,?,?,?, ?,? WHERE EXISTS (SELECT 1 FROM match_ncp_cases WHERE case_id=? AND status='pending' AND schedule_version=?) " +
@@ -254,6 +255,9 @@ export async function respondToNcp(request, db, leagueId, userId, matchId) {
   ]);
   await appendAudit(db, leagueId, "match.ncp.responded", userId, actor.tmidNumber,
     { matchId, caseId, teamKey: actor.teamKey, response: body.response });
+  const outcome = changes?.[2]?.meta?.changes ? "processed" :
+    changes?.[1]?.meta?.changes ? "rejected" : "";
+  if (outcome && env) await notifyNcpDecision(env, db, leagueId, { matchId, caseId, status: outcome });
   return readMatchDayState(db, leagueId, matchId);
 }
 
@@ -267,6 +271,7 @@ export async function processDueMatchCheckins(env, db, leagueId, now = Math.floo
     "AND NOT EXISTS (SELECT 1 FROM match_checkin_prompts p WHERE p.league_id=m.league_id AND p.match_id=m.match_id AND p.schedule_version=m.schedule_version) " +
     "AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id) " +
     "AND NOT EXISTS (SELECT 1 FROM match_ncp_cases c WHERE c.league_id=m.league_id AND c.match_id=m.match_id AND c.status='pending' AND c.schedule_version=m.schedule_version) " +
+    "AND (SELECT COUNT(*) FROM match_play_confirmations x WHERE x.league_id=m.league_id AND x.match_id=m.match_id AND x.schedule_version=m.schedule_version AND x.response='played' AND x.team_key IN (m.home_team_key,m.away_team_key)) < 2 " +
     "LIMIT 50"
   ).bind(leagueId, grace, now, now - 86400).all();
   let prompted = 0;
@@ -277,7 +282,7 @@ export async function processDueMatchCheckins(env, db, leagueId, now = Math.floo
       Number(match.scheduled_start_at) + grace, now).run();
     if (!saved.meta?.changes) continue;
     const notice = await notifyMatchCheckinDue(env, db, leagueId, {
-      matchId: match.match_id, dueAt: Number(match.scheduled_start_at) + grace,
+      matchId: match.match_id, dueAt: Number(match.scheduled_start_at) + grace, graceMinutes: grace / 60,
     });
     const delivery = notice?.posted ? "sent" : notice?.skipped ? "skipped" : "failed";
     await db.prepare(
