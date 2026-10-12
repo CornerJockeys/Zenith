@@ -155,10 +155,30 @@ export function mountStaffAdminPanel(
                 targets: number;
                 added: number;
                 failures: number;
+                leaguePresence?: {
+                  checked: number;
+                  missing: string[];
+                  errors: Array<{
+                    tmid: string;
+                    status?: number;
+                    message: string;
+                  }>;
+                };
               }>(
                 '/api/activity/admin/role-sync/staff',
                 { method: 'POST' },
               );
+
+              const presence = result.leaguePresence;
+              const details = [
+                ...(presence?.missing ?? []).map(
+                  (tmid) => `Warning · ${tmid} is not in the league server.`,
+                ),
+                ...(presence?.errors ?? []).map(
+                  (error) =>
+                    `Warning · ${error.tmid} league-server check${error.status ? ` HTTP ${error.status}` : ''} · ${error.message}`,
+                ),
+              ];
 
               showActionMessage(
                 button,
@@ -166,9 +186,13 @@ export function mountStaffAdminPanel(
                   'Staff Discord sync completed.',
                   `${result.targets} role target${result.targets === 1 ? '' : 's'} checked.`,
                   `${result.added} role assignment${result.added === 1 ? '' : 's'} applied.`,
+                  presence
+                    ? `${presence.checked} active staff/admin account${presence.checked === 1 ? '' : 's'} checked for league-server membership.`
+                    : '',
                   result.failures > 0
                     ? `${result.failures} Discord action${result.failures === 1 ? '' : 's'} failed.`
                     : '',
+                  details.length > 0 ? `\n${details.join('\n')}` : '',
                 ].filter(Boolean).join(' '),
                 result.failures > 0 ? 'error' : 'success',
               );
