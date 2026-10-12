@@ -7,7 +7,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -30,6 +30,7 @@ const requiredTables = [
   'staff_departments',
   'staff_assignments',
   'franchises',
+  'franchise_discord_sync_state',
   'franchise_staff_assignments',
   'season_roster_memberships',
   'league_admins',
@@ -87,6 +88,14 @@ const auditTmidColumn = db
   .prepare("SELECT name FROM pragma_table_info('ops_audit_events') WHERE name = 'actor_tmid_number'")
   .get();
 assert(auditTmidColumn?.name === 'actor_tmid_number', 'audit TMID actor column missing');
+
+const franchiseDiscordRoleColumn = db
+  .prepare("SELECT name FROM pragma_table_info('franchises') WHERE name = 'discord_role_id'")
+  .get();
+assert(
+  franchiseDiscordRoleColumn?.name === 'discord_role_id',
+  'franchise discord_role_id column missing',
+);
 
 db.prepare(
   `INSERT INTO seasons (
