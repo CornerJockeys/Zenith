@@ -32,13 +32,13 @@ function safeKey(value, max = 96) {
 
 async function appendAudit(
   db,
-  { leagueId, eventType, actorDiscordUserId, request = null, result = null },
+  { leagueId, eventType, actorTmidNumber, request = null, result = null },
 ) {
   const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
       `INSERT INTO ops_audit_events (
-        event_id, league_id, event_type, event_at, actor_discord_user_id,
+        event_id, league_id, event_type, event_at, actor_tmid_number,
         source, request_json, result_json, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
@@ -47,7 +47,7 @@ async function appendAudit(
       leagueId,
       eventType,
       now,
-      actorDiscordUserId,
+      actorTmidNumber,
       "activity",
       request == null ? null : JSON.stringify(request),
       result == null ? null : JSON.stringify(result),
@@ -156,7 +156,7 @@ export async function createSeason(
   request,
   db,
   leagueId,
-  actorDiscordUserId,
+  actorTmidNumber,
 ) {
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return parsed.response;
@@ -178,14 +178,14 @@ export async function createSeason(
     .prepare(
       `INSERT INTO seasons (
         league_id, season_id, name, status,
-        created_by_discord_user_id, created_at, updated_at
+        created_by_tmid_number, created_at, updated_at
       ) VALUES (?, ?, ?, 'planned', ?, ?, ?)`,
     )
     .bind(
       leagueId,
       seasonId,
       name,
-      actorDiscordUserId,
+      actorTmidNumber,
       now,
       now,
     )
@@ -196,7 +196,7 @@ export async function createSeason(
   await appendAudit(db, {
     leagueId,
     eventType: "admin.season.created",
-    actorDiscordUserId,
+    actorTmidNumber,
     request: { seasonId, name },
     result: publicSeason(season),
   });
@@ -207,7 +207,7 @@ export async function createSeason(
 export async function activateSeason(
   db,
   leagueId,
-  actorDiscordUserId,
+  actorTmidNumber,
   seasonId,
 ) {
   const target = await getSeason(db, leagueId, seasonId);
@@ -236,7 +236,7 @@ export async function activateSeason(
   await appendAudit(db, {
     leagueId,
     eventType: "admin.season.activated",
-    actorDiscordUserId,
+    actorTmidNumber,
     request: {
       seasonId,
       previousStatus: String(target.status),
@@ -251,7 +251,7 @@ export async function setSeasonRegistrationWindow(
   request,
   db,
   leagueId,
-  actorDiscordUserId,
+  actorTmidNumber,
   seasonId,
 ) {
   const target = await getSeason(db, leagueId, seasonId);
@@ -292,7 +292,7 @@ export async function setSeasonRegistrationWindow(
   await appendAudit(db, {
     leagueId,
     eventType: "admin.season.registration_window_changed",
-    actorDiscordUserId,
+    actorTmidNumber,
     request: { seasonId, opensAt, closesAt },
     result: publicSeason(season),
   });
@@ -304,7 +304,7 @@ export async function upsertMap(
   request,
   db,
   leagueId,
-  actorDiscordUserId,
+  actorTmidNumber,
 ) {
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return parsed.response;
@@ -321,7 +321,7 @@ export async function upsertMap(
     .prepare(
       `INSERT INTO league_maps (
         league_id, map_id, map_uid, name, status,
-        created_by_discord_user_id, created_at, updated_at
+        created_by_tmid_number, created_at, updated_at
       ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
       ON CONFLICT(league_id, map_id) DO UPDATE SET
         map_uid = excluded.map_uid,
@@ -334,7 +334,7 @@ export async function upsertMap(
       mapId,
       mapUid,
       name,
-      actorDiscordUserId,
+      actorTmidNumber,
       now,
       now,
     )
@@ -345,7 +345,7 @@ export async function upsertMap(
   await appendAudit(db, {
     leagueId,
     eventType: "admin.map.upserted",
-    actorDiscordUserId,
+    actorTmidNumber,
     request: { mapUid, name },
     result: publicMap(map),
   });
@@ -357,7 +357,7 @@ export async function setSeasonMap(
   request,
   db,
   leagueId,
-  actorDiscordUserId,
+  actorTmidNumber,
   seasonId,
   mapId,
 ) {
@@ -386,12 +386,12 @@ export async function setSeasonMap(
     .prepare(
       `INSERT INTO season_maps (
         league_id, season_id, map_id, round_key, slot_order, status,
-        assigned_by_discord_user_id, assigned_at, updated_at
+        assigned_by_tmid_number, assigned_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)
       ON CONFLICT(league_id, season_id, map_id, round_key) DO UPDATE SET
         slot_order = excluded.slot_order,
         status = 'active',
-        assigned_by_discord_user_id = excluded.assigned_by_discord_user_id,
+        assigned_by_tmid_number = excluded.assigned_by_tmid_number,
         updated_at = excluded.updated_at`,
     )
     .bind(
@@ -400,7 +400,7 @@ export async function setSeasonMap(
       mapId,
       roundKey,
       slotOrder,
-      actorDiscordUserId,
+      actorTmidNumber,
       now,
       now,
     )
@@ -409,7 +409,7 @@ export async function setSeasonMap(
   await appendAudit(db, {
     leagueId,
     eventType: "admin.season_map.assigned",
-    actorDiscordUserId,
+    actorTmidNumber,
     request: { seasonId, mapId, roundKey, slotOrder },
     result: { status: "active" },
   });
@@ -423,7 +423,7 @@ export async function setSeasonMap(
 export async function removeSeasonMap(
   db,
   leagueId,
-  actorDiscordUserId,
+  actorTmidNumber,
   seasonId,
   mapId,
   roundKey,
@@ -448,7 +448,7 @@ export async function removeSeasonMap(
   await appendAudit(db, {
     leagueId,
     eventType: "admin.season_map.removed",
-    actorDiscordUserId,
+    actorTmidNumber,
     request: { seasonId, mapId, roundKey },
     result: { status: "removed" },
   });
