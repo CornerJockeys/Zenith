@@ -4,6 +4,7 @@ import { mountMatchesPanel } from './matches';
 import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
+import { mountTeamsPanel } from './teams';
 import './style.css';
 
 type StaffAssignment = {
@@ -78,6 +79,7 @@ const allViews: BetaView[] = [
   { id: 'me', label: 'My Zenith' },
   { id: 'apply', label: 'Apply' },
   { id: 'registration', label: 'Season Registration' },
+  { id: 'teams', label: 'Teams' },
   { id: 'matches', label: 'Matches' },
   { id: 'staff-inbox', label: 'Staff Inbox', staffOnly: true },
   { id: 'admin', label: 'Admin', adminOnly: true },
@@ -486,6 +488,8 @@ function renderView(viewId: string): void {
     body = '<p>Loading your application…</p>';
   } else if (view.id === 'registration') {
     body = registrationMarkup();
+  } else if (view.id === 'teams') {
+    body = '<p>Loading franchises…</p>';
   } else if (view.id === 'staff-inbox') {
     body = '<p id="staff-inbox-loading">Loading staff work…</p>';
   } else if (view.id === 'admin') {
@@ -504,6 +508,9 @@ function renderView(viewId: string): void {
   }
   if (view.id === 'registration') {
     wireRegistrationControls();
+  }
+  if (view.id === 'teams') {
+    mountTeamsPanel(panel, api);
   }
   if (view.id === 'staff-inbox') {
     void loadStaffInbox();
