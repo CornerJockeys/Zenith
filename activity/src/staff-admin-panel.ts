@@ -14,6 +14,7 @@ type RuntimeSettingDefinition = {
   label: string;
   type: string;
   defaultValue: unknown;
+  serverScope?: 'league' | 'staff';
 };
 
 type StaffPresentationConfig = {
@@ -21,14 +22,6 @@ type StaffPresentationConfig = {
   settings: Record<string, unknown>;
   settingDefinitions: Record<string, RuntimeSettingDefinition>;
 };
-
-const staffRuntimeSettingKeys = new Set([
-  'discord.role.league_admin',
-  'discord.role.staff.member',
-  'discord.role.staff.lead',
-  'discord.role.staff.head',
-  'discord.role.staff.temp',
-]);
 
 const staffLabelKeys = [
   ['staff.position.member', 'Department Member title'],
@@ -49,7 +42,7 @@ function escapeHtml(value: string): string {
 
 function runtimeSettingsMarkup(config: StaffPresentationConfig): string {
   return Object.entries(config.settingDefinitions)
-    .filter(([key]) => staffRuntimeSettingKeys.has(key))
+    .filter(([, definition]) => definition.serverScope === 'staff')
     .map(([key, definition]) => {
       const value = config.settings[key] ?? definition.defaultValue ?? '';
       return `
