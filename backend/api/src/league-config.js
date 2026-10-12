@@ -227,18 +227,35 @@ export async function getApplicationQuestions(db, leagueId) {
     .all();
 
   const rows = result?.results ?? [];
-  if (rows.length === 0) {
-    return DEFAULT_APPLICATION_QUESTIONS.map((question) => ({ ...question }));
+  const configured = new Map(
+    rows.map((row) => [
+      String(row.question_key),
+      {
+        questionKey: String(row.question_key),
+        prompt: String(row.prompt),
+        inputType: String(row.input_type),
+        required: Number(row.required) === 1,
+        enabled: Number(row.enabled) === 1,
+        displayOrder: Number(row.display_order),
+      },
+    ]),
+  );
+
+  const questions = DEFAULT_APPLICATION_QUESTIONS.map((question) =>
+    configured.get(question.questionKey) ?? { ...question },
+  );
+
+  for (const [questionKey, question] of configured.entries()) {
+    if (!DEFAULT_APPLICATION_QUESTIONS.some((item) => item.questionKey === questionKey)) {
+      questions.push(question);
+    }
   }
 
-  return rows.map((row) => ({
-    questionKey: String(row.question_key),
-    prompt: String(row.prompt),
-    inputType: String(row.input_type),
-    required: Number(row.required) === 1,
-    enabled: Number(row.enabled) === 1,
-    displayOrder: Number(row.display_order),
-  }));
+  return questions.sort(
+    (left, right) =>
+      left.displayOrder - right.displayOrder ||
+      left.questionKey.localeCompare(right.questionKey),
+  );
 }
 
 export async function getPublicLeagueConfig(db, leagueId) {
