@@ -53,8 +53,10 @@ import {
 } from "./quarantine.js";
 import {
   assignFranchiseStaff,
+  assignRosterMember,
   createMatch,
   endFranchiseStaffAssignment,
+  endRosterMembership,
   getFranchiseAdminConfig,
   upsertFranchise,
 } from "./franchise-admin.js";
@@ -1044,6 +1046,53 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
 
     return methodNotAllowed();
+  }
+
+  const franchiseRoster = url.pathname.match(
+    /^\/api\/activity\/admin\/franchises\/([^/]+)\/roster$/,
+  );
+  if (franchiseRoster) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "POST") return methodNotAllowed();
+
+    let franchiseKey;
+    try {
+      franchiseKey = decodeURIComponent(franchiseRoster[1]);
+    } catch {
+      return jsonError("invalid_franchise_key", 400);
+    }
+
+    return assignRosterMember(
+      request,
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      franchiseKey,
+    );
+  }
+
+  const rosterMembershipEnd = url.pathname.match(
+    /^\/api\/activity\/admin\/roster-memberships\/([^/]+)$/,
+  );
+  if (rosterMembershipEnd) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "DELETE") return methodNotAllowed();
+
+    let membershipId;
+    try {
+      membershipId = decodeURIComponent(rosterMembershipEnd[1]);
+    } catch {
+      return jsonError("invalid_roster_membership_id", 400);
+    }
+
+    return endRosterMembership(
+      requireDb(env),
+      leagueId,
+      auth.tmidNumber,
+      membershipId,
+    );
   }
 
   const franchiseStaff = url.pathname.match(
