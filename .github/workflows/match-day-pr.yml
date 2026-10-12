@@ -1,0 +1,37 @@
+name: Check Match-Day Workflows
+
+on:
+  pull_request:
+    paths:
+      - "backend/api/**"
+      - "activity/**"
+      - "scripts/test-match-day.mjs"
+      - "scripts/test-match-scheduling.mjs"
+      - "scripts/validate-beta-operations-migration.mjs"
+      - ".github/workflows/match-day-pr.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Syntax
+        run: |
+          node --check backend/api/src/match-day.js
+          node --check backend/api/src/entry.js
+          node --check backend/api/src/activity-http.js
+          node --check backend/api/src/discord-interactions.js
+          node --check scripts/register-beta-commands.mjs
+      - name: Validate D1 schema
+        run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+      - name: Test scheduling and bilateral NCP
+        run: |
+          node --disable-warning=ExperimentalWarning scripts/test-match-scheduling.mjs
+          node --disable-warning=ExperimentalWarning scripts/test-match-day.mjs
+      - name: Typecheck Activity
+        run: |
+          npm install --prefix activity
+          npm run --prefix activity check
