@@ -2,6 +2,10 @@ import {
   getPlayerIdentityByDiscord,
   getPlayerIdentityByTmid,
 } from "./player-identity.js";
+import {
+  syncLeagueAdminRole,
+  syncStaffAssignmentRoles,
+} from "./discord-role-sync.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -149,6 +153,14 @@ export async function bootstrapLeagueAdmin(
     )
     .run();
 
+  await syncLeagueAdminRole(
+    env,
+    db,
+    leagueId,
+    identity.tmidNumber,
+    true,
+  );
+
   return jsonNoStore({
     status: "ok",
     tmid: identity.tmid,
@@ -267,6 +279,7 @@ export async function upsertStaffDepartment(
 
 export async function assignLeagueStaff(
   request,
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -357,6 +370,14 @@ export async function assignLeagueStaff(
     return jsonError("staff_assignment_conflict", 409);
   }
 
+  await syncStaffAssignmentRoles(
+    env,
+    db,
+    leagueId,
+    assignmentId,
+    true,
+  );
+
   const row = await db
     .prepare(
       `SELECT sa.*, p.tm_name, p.discord_name
@@ -376,6 +397,7 @@ export async function assignLeagueStaff(
 }
 
 export async function endLeagueStaffAssignment(
+  env,
   db,
   leagueId,
   assignmentId,
@@ -398,11 +420,20 @@ export async function endLeagueStaffAssignment(
     return jsonError("staff_assignment_not_found", 404);
   }
 
+  await syncStaffAssignmentRoles(
+    env,
+    db,
+    leagueId,
+    assignmentId,
+    false,
+  );
+
   return jsonNoStore({ status: "ok", assignmentId });
 }
 
 export async function grantLeagueAdmin(
   request,
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -450,6 +481,14 @@ export async function grantLeagueAdmin(
     )
     .run();
 
+  await syncLeagueAdminRole(
+    env,
+    db,
+    leagueId,
+    tmidNumber,
+    true,
+  );
+
   return jsonNoStore({
     status: "ok",
     tmid: `TM${tmidNumber}`,
@@ -457,6 +496,7 @@ export async function grantLeagueAdmin(
 }
 
 export async function revokeLeagueAdmin(
+  env,
   db,
   leagueId,
   actorTmidNumber,
@@ -491,6 +531,14 @@ export async function revokeLeagueAdmin(
   if (Number(result?.meta?.changes ?? 0) === 0) {
     return jsonError("league_admin_not_found", 404);
   }
+
+  await syncLeagueAdminRole(
+    env,
+    db,
+    leagueId,
+    targetTmidNumber,
+    false,
+  );
 
   return jsonNoStore({
     status: "ok",
