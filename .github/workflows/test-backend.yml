@@ -53,6 +53,9 @@ jobs:
       - name: Check staff inbox syntax
         run: node --check backend/api/src/staff-inbox.js
 
+      - name: Check admin config syntax
+        run: node --check backend/api/src/admin-config.js
+
       - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
 
