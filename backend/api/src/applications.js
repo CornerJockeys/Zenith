@@ -201,10 +201,13 @@ async function createInboxItem(db, leagueId, applicationId, discordUserId, now) 
       ) VALUES (?, ?, 'applications', 'administration', 'member',
                 'normal', 'open', 'application', ?, ?, ?, ?, ?)
       ON CONFLICT(item_id) DO UPDATE SET
-        status = CASE
-          WHEN staff_inbox_items.status = 'resolved' THEN 'open'
-          ELSE staff_inbox_items.status
-        END,
+        status = 'open',
+        claimed_by_tmid_number = NULL,
+        claimed_at = NULL,
+        waiting_reason = NULL,
+        resolution_note = NULL,
+        resolved_by_tmid_number = NULL,
+        resolved_at = NULL,
         summary = excluded.summary,
         updated_at = excluded.updated_at`,
     )
