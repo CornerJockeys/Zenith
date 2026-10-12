@@ -28,6 +28,7 @@ const requiredTables = [
   'applications',
   'season_registrations',
   'staff_assignments',
+  'franchises',
   'franchise_staff_assignments',
   'league_admins',
   'staff_inbox_items',
@@ -158,6 +159,20 @@ try {
   tempWithoutEndRejected = true;
 }
 assert(tempWithoutEndRejected, 'temporary assignment without end time was allowed');
+
+db.prepare(
+  `INSERT INTO franchises (
+    league_id, franchise_key, display_name, short_name, status,
+    created_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+).run('Zenith', 'team-a', 'Team A', 'A', 1, now, now);
+
+db.prepare(
+  `INSERT INTO franchises (
+    league_id, franchise_key, display_name, short_name, status,
+    created_by_tmid_number, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+).run('Zenith', 'team-b', 'Team B', 'B', 1, now, now);
 
 db.prepare(
   `INSERT INTO franchise_staff_assignments (
