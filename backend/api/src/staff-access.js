@@ -16,11 +16,6 @@ export function meetsMinimumPosition(position, minimumPosition) {
   return positionRank(position) >= positionRank(minimumPosition);
 }
 
-export function isAdminDepartment(department) {
-  const normalized = normalize(department);
-  return normalized === "admin" || normalized === "administration";
-}
-
 export async function getActiveStaffAssignments(
   db,
   leagueId,
@@ -55,12 +50,29 @@ export async function getActiveStaffAssignments(
   }));
 }
 
-export function hasAdminAuthority(assignments) {
-  return assignments.some((assignment) => isAdminDepartment(assignment.department));
+export async function hasLeagueAdminAuthority(db, leagueId, discordUserId) {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS authorized
+       FROM league_admins
+       WHERE league_id = ?
+         AND discord_user_id = ?
+         AND status = 'active'
+       LIMIT 1`,
+    )
+    .bind(leagueId, discordUserId)
+    .first();
+
+  return Boolean(row?.authorized);
 }
 
-export function canAccessDepartmentItem(assignments, department, minimumPosition = "member") {
-  if (hasAdminAuthority(assignments)) return true;
+export function canAccessDepartmentItem(
+  assignments,
+  department,
+  minimumPosition = "member",
+  isAdmin = false,
+) {
+  if (isAdmin) return true;
 
   const target = normalize(department);
   return assignments.some(
@@ -70,8 +82,8 @@ export function canAccessDepartmentItem(assignments, department, minimumPosition
   );
 }
 
-export function visibleDepartments(assignments) {
-  if (hasAdminAuthority(assignments)) return null;
+export function visibleDepartments(assignments, isAdmin = false) {
+  if (isAdmin) return null;
 
   return [
     ...new Set(
