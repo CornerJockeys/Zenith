@@ -965,6 +965,65 @@ async function targetTmidsForFranchise(
   return [...result];
 }
 
+export async function removeFranchiseDiscordRoleFromMembers(
+  env,
+  db,
+  leagueId,
+  franchiseKey,
+  roleId,
+) {
+  const normalizedRoleId = validRoleId(roleId);
+  if (!normalizedRoleId) {
+    return { members: 0, rolesRemoved: 0, failures: 0 };
+  }
+
+  const tmids = await targetTmidsForFranchise(
+    db,
+    leagueId,
+    franchiseKey,
+  );
+
+  let rolesRemoved = 0;
+  let failures = 0;
+
+  for (const tmidNumber of tmids) {
+    const identity = await getPlayerIdentityByTmid(
+      db,
+      leagueId,
+      tmidNumber,
+    );
+    if (!identity?.discordUserId) continue;
+
+    const result = await changeRole(
+      env,
+      identity.discordUserId,
+      normalizedRoleId,
+      false,
+    );
+
+    if (result.ok || result.status === 404) {
+      rolesRemoved += 1;
+      continue;
+    }
+
+    failures += 1;
+    await recordFailure(db, leagueId, {
+      entityType: "player",
+      entityId: `TM${tmidNumber}`,
+      title: `Discord franchise role migration failed — TM${tmidNumber}`,
+      summary:
+        `Could not remove old franchise role ${normalizedRoleId} ` +
+        `(${result.status}): ${result.body.slice(0, 400)}`,
+    });
+  }
+
+  return {
+    members: tmids.length,
+    rolesRemoved,
+    failures,
+  };
+}
+
 export async function reconcileFranchiseDiscord(
   env,
   db,
