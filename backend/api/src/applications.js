@@ -1,5 +1,6 @@
-import { resolveTmioProfile } from "./player-records.js";
+import { registerPlayer, resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
+import { getPlayerIdentityByDiscord } from "./player-identity.js";
 
 const MINIMUM_ELIGIBLE_AGE = 16;
 const MAX_ANSWER_LENGTH = 4000;
@@ -538,4 +539,313 @@ export async function processAutomaticApplicationDecisions(env, leagueId) {
     )
     .bind(now, leagueId, now)
     .run();
+}
+
+async function getApplicationById(db, leagueId, applicationId) {
+  return db
+    .prepare(
+      `SELECT *
+       FROM applications
+       WHERE league_id = ? AND application_id = ?`,
+    )
+    .bind(leagueId, applicationId)
+    .first();
+}
+
+function reviewApplicationPayload(row) {
+  if (!row) return null;
+
+  let answers = {};
+  let questionSchema = [];
+  try {
+    answers = row.answers_json ? JSON.parse(row.answers_json) : {};
+  } catch {
+    answers = {};
+  }
+  try {
+    questionSchema = row.question_schema_json
+      ? JSON.parse(row.question_schema_json)
+      : [];
+  } catch {
+    questionSchema = [];
+  }
+
+  return {
+    applicationId: String(row.application_id),
+    status: String(row.status),
+    discordUserId: String(row.discord_user_id),
+    discordName: String(row.discord_name ?? ""),
+    tmioLink: String(row.tmio_link ?? ""),
+    tmName: String(row.tm_name ?? ""),
+    age: row.age_years == null ? null : Number(row.age_years),
+    answers,
+    questionSchema,
+    submittedAt: row.submitted_at == null ? null : Number(row.submitted_at),
+    acceptedTmid:
+      row.accepted_tmid_number == null
+        ? null
+        : `TM${Number(row.accepted_tmid_number)}`,
+  };
+}
+
+async function resolveApplicationInbox(
+  db,
+  leagueId,
+  applicationId,
+  reviewerTmidNumber,
+  note,
+) {
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `UPDATE staff_inbox_items
+       SET status = 'resolved',
+           resolution_note = ?,
+           resolved_by_tmid_number = ?,
+           resolved_at = ?,
+           updated_at = ?
+       WHERE league_id = ?
+         AND item_id = ?
+         AND status <> 'resolved'`,
+    )
+    .bind(
+      note,
+      reviewerTmidNumber,
+      now,
+      now,
+      leagueId,
+      `application:${applicationId}`,
+    )
+    .run();
+}
+
+export async function getApplicationForReview(
+  db,
+  leagueId,
+  applicationId,
+) {
+  const row = await getApplicationById(db, leagueId, applicationId);
+  if (!row) return jsonError("application_not_found", 404);
+  return jsonNoStore({ application: reviewApplicationPayload(row) });
+}
+
+export async function reviewApplication(
+  request,
+  env,
+  db,
+  leagueId,
+  reviewerDiscordUserId,
+  reviewerTmidNumber,
+  applicationId,
+) {
+  const row = await getApplicationById(db, leagueId, applicationId);
+  if (!row) return jsonError("application_not_found", 404);
+
+  const status = String(row.status);
+  if (!["submitted", "changes_requested"].includes(status)) {
+    return jsonError("application_not_reviewable", 409, {
+      application: publicApplication(row),
+    });
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return body.response;
+
+  const action = String(body.value?.action ?? "").trim().toLowerCase();
+  const note = String(body.value?.note ?? "").trim();
+  if (!["accept", "decline", "request_changes"].includes(action)) {
+    return jsonError("invalid_application_review_action", 400);
+  }
+  if (action !== "accept" && (!note || note.length > 1000)) {
+    return jsonError("application_review_note_required", 400);
+  }
+  if (action === "accept" && note.length > 1000) {
+    return jsonError("application_review_note_too_long", 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+
+  if (action === "request_changes") {
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE applications
+           SET status = 'changes_requested',
+               reviewed_by_tmid_number = ?,
+               reviewed_at = ?,
+               review_note = ?,
+               updated_at = ?
+           WHERE application_id = ?`,
+        )
+        .bind(
+          reviewerTmidNumber,
+          now,
+          note,
+          now,
+          applicationId,
+        ),
+      db
+        .prepare(
+          `UPDATE staff_inbox_items
+           SET status = 'waiting',
+               waiting_reason = ?,
+               updated_at = ?
+           WHERE league_id = ? AND item_id = ?`,
+        )
+        .bind(
+          note,
+          now,
+          leagueId,
+          `application:${applicationId}`,
+        ),
+    ]);
+
+    const updated = await getApplicationById(db, leagueId, applicationId);
+    return jsonNoStore({
+      status: "ok",
+      application: reviewApplicationPayload(updated),
+    });
+  }
+
+  if (action === "decline") {
+    await db
+      .prepare(
+        `UPDATE applications
+         SET status = 'declined',
+             reviewed_by_tmid_number = ?,
+             reviewed_at = ?,
+             review_note = ?,
+             updated_at = ?
+         WHERE application_id = ?`,
+      )
+      .bind(
+        reviewerTmidNumber,
+        now,
+        note,
+        now,
+        applicationId,
+      )
+      .run();
+
+    await resolveApplicationInbox(
+      db,
+      leagueId,
+      applicationId,
+      reviewerTmidNumber,
+      "Application declined",
+    );
+
+    const updated = await getApplicationById(db, leagueId, applicationId);
+    return jsonNoStore({
+      status: "ok",
+      application: reviewApplicationPayload(updated),
+    });
+  }
+
+  const existingIdentity = await getPlayerIdentityByDiscord(
+    db,
+    leagueId,
+    String(row.discord_user_id),
+  );
+
+  let acceptedTmidNumber = null;
+  if (existingIdentity) {
+    if (
+      row.tm_account_id &&
+      existingIdentity.tmAccountId.toLowerCase() !==
+        String(row.tm_account_id).toLowerCase()
+    ) {
+      return jsonError("application_identity_conflict", 409, {
+        tmid: existingIdentity.tmid,
+      });
+    }
+    acceptedTmidNumber = existingIdentity.tmidNumber;
+
+    await db
+      .prepare(
+        `UPDATE player_records
+         SET membership_status = 'active',
+             discord_name = COALESCE(?, discord_name),
+             tm_name = COALESCE(?, tm_name),
+             tmio_url = COALESCE(?, tmio_url),
+             updated_at = ?
+         WHERE league_id = ? AND tmid_number = ?`,
+      )
+      .bind(
+        row.discord_name || null,
+        row.tm_name || null,
+        row.tmio_link || null,
+        now,
+        leagueId,
+        acceptedTmidNumber,
+      )
+      .run();
+  } else {
+    const registrationRequest = new Request(
+      "https://zenith.internal/v1/players",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          discordId: String(row.discord_user_id),
+          discordName: String(row.discord_name ?? "").trim() || "Zenith Member",
+          tmioLink: String(row.tmio_link ?? ""),
+        }),
+      },
+    );
+
+    const registration = await registerPlayer(
+      registrationRequest,
+      env,
+      leagueId,
+      reviewerDiscordUserId,
+    );
+    const registrationBody = await registration.json().catch(() => ({}));
+    if (!registration.ok) {
+      return jsonError(
+        String(registrationBody?.error ?? "application_identity_creation_failed"),
+        registration.status,
+      );
+    }
+    acceptedTmidNumber = Number(registrationBody?.player?.tmidNumber);
+  }
+
+  if (!Number.isSafeInteger(acceptedTmidNumber)) {
+    return jsonError("application_identity_creation_failed", 500);
+  }
+
+  await db
+    .prepare(
+      `UPDATE applications
+       SET status = 'accepted',
+           accepted_tmid_number = ?,
+           reviewed_by_tmid_number = ?,
+           reviewed_at = ?,
+           review_note = ?,
+           updated_at = ?
+       WHERE application_id = ?`,
+    )
+    .bind(
+      acceptedTmidNumber,
+      reviewerTmidNumber,
+      now,
+      note || null,
+      now,
+      applicationId,
+    )
+    .run();
+
+  await resolveApplicationInbox(
+    db,
+    leagueId,
+    applicationId,
+    reviewerTmidNumber,
+    `Application accepted as TM${acceptedTmidNumber}`,
+  );
+
+  const updated = await getApplicationById(db, leagueId, applicationId);
+  return jsonNoStore({
+    status: "ok",
+    application: reviewApplicationPayload(updated),
+  });
 }
