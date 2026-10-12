@@ -715,3 +715,72 @@ h1 {
     grid-template-columns: 1fr;
   }
 }
+
+.team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.team-card {
+  display: grid;
+  gap: 16px;
+  border: 1px solid #273244;
+  border-radius: 14px;
+  padding: 16px;
+  background: #0b1220;
+}
+
+.team-card-heading,
+.section-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.team-card-heading h3,
+.section-heading h2 {
+  margin: 4px 0 0;
+}
+
+.team-card-section {
+  display: grid;
+  gap: 8px;
+}
+
+.team-card-section h4 {
+  margin: 0;
+}
+
+.team-person-list {
+  display: grid;
+  gap: 7px;
+}
+
+.team-person {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #273244;
+  padding-top: 9px;
+  color: #cbd5e1;
+}
+
+.team-person > div {
+  display: grid;
+  gap: 2px;
+}
+
+.team-person span {
+  color: #9ca3af;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 640px) {
+  .team-card-heading,
+  .section-heading,
+  .team-person {
+    flex-direction: column;
+  }
+}
