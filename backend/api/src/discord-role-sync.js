@@ -508,3 +508,321 @@ export async function processExpiredAssignments(
     );
   }
 }
+
+function normalizeRoleId(value) {
+  const roleId = String(value ?? "").trim();
+  return /^\d{10,25}$/.test(roleId) ? roleId : "";
+}
+
+async function targetTmidsForRoleSetting(
+  db,
+  leagueId,
+  settingKey,
+) {
+  const now = Math.floor(Date.now() / 1000);
+  let sql = "";
+  let values = [leagueId];
+
+  if (settingKey === "discord.role.league_member") {
+    sql = `
+      SELECT DISTINCT tmid_number
+      FROM player_records
+      WHERE league_id = ?
+        AND membership_status = 'active'`;
+  } else if (settingKey === "discord.role.league_admin") {
+    sql = `
+      SELECT DISTINCT tmid_number
+      FROM league_admins
+      WHERE league_id = ?
+        AND status = 'active'`;
+  } else if (
+    ["member", "lead", "head"].some(
+      (position) => settingKey === `discord.role.staff.${position}`,
+    )
+  ) {
+    const position = settingKey.slice("discord.role.staff.".length);
+    sql = `
+      SELECT DISTINCT tmid_number
+      FROM staff_assignments
+      WHERE league_id = ?
+        AND position = ?
+        AND status = 'active'
+        AND (ends_at IS NULL OR ends_at > ?)`;
+    values = [leagueId, position, now];
+  } else if (settingKey === "discord.role.staff.temp") {
+    sql = `
+      SELECT DISTINCT tmid_number
+      FROM (
+        SELECT tmid_number
+        FROM staff_assignments
+        WHERE league_id = ?
+          AND is_temporary = 1
+          AND status = 'active'
+          AND (ends_at IS NULL OR ends_at > ?)
+        UNION
+        SELECT tmid_number
+        FROM franchise_staff_assignments
+        WHERE league_id = ?
+          AND is_temporary = 1
+          AND status = 'active'
+          AND (ends_at IS NULL OR ends_at > ?)
+      )`;
+    values = [leagueId, now, leagueId, now];
+  } else if (
+    ["gm", "agm", "captain"].some(
+      (position) => settingKey === `discord.role.franchise.${position}`,
+    )
+  ) {
+    const position = settingKey.slice("discord.role.franchise.".length);
+    sql = `
+      SELECT DISTINCT tmid_number
+      FROM franchise_staff_assignments
+      WHERE league_id = ?
+        AND position = ?
+        AND status = 'active'
+        AND (ends_at IS NULL OR ends_at > ?)`;
+    values = [leagueId, position, now];
+  } else if (settingKey === "discord.role.quarantine") {
+    sql = `
+      SELECT DISTINCT tmid_number
+      FROM quarantine_cases
+      WHERE league_id = ?
+        AND status IN ('open', 'identity_verified')`;
+  } else {
+    return [];
+  }
+
+  const result = await db.prepare(sql).bind(...values).all();
+  return (result?.results ?? [])
+    .map((row) => Number(row.tmid_number))
+    .filter((tmidNumber) => Number.isSafeInteger(tmidNumber) && tmidNumber >= 1);
+}
+
+export async function reconcileRoleMappingChange(
+  env,
+  db,
+  leagueId,
+  settingKey,
+  previousRoleId,
+  nextRoleId,
+) {
+  const previous = normalizeRoleId(previousRoleId);
+  const next = normalizeRoleId(nextRoleId);
+  if (previous === next) {
+    return { targets: 0, removed: 0, added: 0 };
+  }
+
+  const targets = await targetTmidsForRoleSetting(
+    db,
+    leagueId,
+    settingKey,
+  );
+
+  let removed = 0;
+  let added = 0;
+
+  for (const tmidNumber of targets) {
+    if (previous) {
+      const result = await syncRole({
+        env,
+        db,
+        leagueId,
+        tmidNumber,
+        roleId: previous,
+        add: false,
+        entityType: "role_mapping",
+        entityId: settingKey,
+      });
+      if (result.changed) removed += 1;
+    }
+
+    if (next) {
+      const result = await syncRole({
+        env,
+        db,
+        leagueId,
+        tmidNumber,
+        roleId: next,
+        add: true,
+        entityType: "role_mapping",
+        entityId: settingKey,
+      });
+      if (result.changed) added += 1;
+    }
+  }
+
+  return {
+    targets: targets.length,
+    removed,
+    added,
+  };
+}
+
+export async function reconcileDepartmentRoleChange(
+  env,
+  db,
+  leagueId,
+  departmentKey,
+  previousRoleId,
+  nextRoleId,
+) {
+  const previous = normalizeRoleId(previousRoleId);
+  const next = normalizeRoleId(nextRoleId);
+  if (previous === next) {
+    return { targets: 0, removed: 0, added: 0 };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const result = await db
+    .prepare(
+      `SELECT DISTINCT tmid_number
+       FROM staff_assignments
+       WHERE league_id = ?
+         AND department = ?
+         AND status = 'active'
+         AND (ends_at IS NULL OR ends_at > ?)`,
+    )
+    .bind(leagueId, departmentKey, now)
+    .all();
+
+  const targets = (result?.results ?? [])
+    .map((row) => Number(row.tmid_number))
+    .filter((tmidNumber) => Number.isSafeInteger(tmidNumber) && tmidNumber >= 1);
+
+  let removed = 0;
+  let added = 0;
+  for (const tmidNumber of targets) {
+    if (previous) {
+      const removal = await syncRole({
+        env,
+        db,
+        leagueId,
+        tmidNumber,
+        roleId: previous,
+        add: false,
+        entityType: "staff_department",
+        entityId: departmentKey,
+      });
+      if (removal.changed) removed += 1;
+    }
+
+    if (next) {
+      const addition = await syncRole({
+        env,
+        db,
+        leagueId,
+        tmidNumber,
+        roleId: next,
+        add: true,
+        entityType: "staff_department",
+        entityId: departmentKey,
+      });
+      if (addition.changed) added += 1;
+    }
+  }
+
+  return {
+    targets: targets.length,
+    removed,
+    added,
+  };
+}
+
+export async function reconcileAllDiscordRoles(
+  env,
+  db,
+  leagueId,
+) {
+  const settingKeys = [
+    "discord.role.league_member",
+    "discord.role.league_admin",
+    "discord.role.staff.member",
+    "discord.role.staff.lead",
+    "discord.role.staff.head",
+    "discord.role.staff.temp",
+    "discord.role.franchise.gm",
+    "discord.role.franchise.agm",
+    "discord.role.franchise.captain",
+    "discord.role.quarantine",
+  ];
+
+  let targets = 0;
+  let added = 0;
+
+  for (const settingKey of settingKeys) {
+    const roleId = await mappedRoleId(db, leagueId, settingKey);
+    if (!roleId) continue;
+
+    const tmids = await targetTmidsForRoleSetting(
+      db,
+      leagueId,
+      settingKey,
+    );
+    targets += tmids.length;
+
+    for (const tmidNumber of tmids) {
+      const result = await syncRole({
+        env,
+        db,
+        leagueId,
+        tmidNumber,
+        roleId,
+        add: true,
+        entityType: "role_reconcile",
+        entityId: settingKey,
+      });
+      if (result.changed) added += 1;
+    }
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const departments = await db
+    .prepare(
+      `SELECT department_key, discord_role_id
+       FROM staff_departments
+       WHERE league_id = ?
+         AND status = 'active'
+         AND discord_role_id IS NOT NULL`,
+    )
+    .bind(leagueId)
+    .all();
+
+  for (const department of departments?.results ?? []) {
+    const roleId = normalizeRoleId(department.discord_role_id);
+    if (!roleId) continue;
+
+    const assignments = await db
+      .prepare(
+        `SELECT DISTINCT tmid_number
+         FROM staff_assignments
+         WHERE league_id = ?
+           AND department = ?
+           AND status = 'active'
+           AND (ends_at IS NULL OR ends_at > ?)`,
+      )
+      .bind(
+        leagueId,
+        String(department.department_key),
+        now,
+      )
+      .all();
+
+    for (const row of assignments?.results ?? []) {
+      const tmidNumber = Number(row.tmid_number);
+      targets += 1;
+      const result = await syncRole({
+        env,
+        db,
+        leagueId,
+        tmidNumber,
+        roleId,
+        add: true,
+        entityType: "role_reconcile",
+        entityId: `department:${String(department.department_key)}`,
+      });
+      if (result.changed) added += 1;
+    }
+  }
+
+  return { targets, added };
+}
