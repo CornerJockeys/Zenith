@@ -672,6 +672,7 @@ export async function reconcileRoleMappingChange(
         entityId: settingKey,
       });
       if (result.changed) added += 1;
+      if (result.failed) failures += 1;
     }
   }
 
@@ -772,6 +773,7 @@ export async function reconcileAllDiscordRoles(
 
   let targets = 0;
   let added = 0;
+  let failures = 0;
 
   for (const settingKey of settingKeys) {
     const roleId = await mappedRoleId(db, leagueId, settingKey);
@@ -796,6 +798,7 @@ export async function reconcileAllDiscordRoles(
         entityId: settingKey,
       });
       if (result.changed) added += 1;
+      if (result.failed) failures += 1;
     }
   }
 
@@ -845,6 +848,7 @@ export async function reconcileAllDiscordRoles(
         entityId: `department:${String(department.department_key)}`,
       });
       if (result.changed) added += 1;
+      if (result.failed) failures += 1;
     }
   }
 
@@ -860,6 +864,7 @@ export async function reconcileAllDiscordRoles(
   return {
     targets,
     added,
+    failures,
     franchise,
   };
 }
