@@ -121,6 +121,8 @@ export async function readMatchDayState(db, leagueId, matchId) {
     deadline == null || now < deadline ? "awaiting_start" : "awaiting_confirmation";
   return reply({
     matchId,
+    homeTeamKey: String(match.home_team_key),
+    awayTeamKey: String(match.away_team_key),
     scheduleVersion: Number(match.schedule_version),
     deadlineAt: deadline,
     graceMinutes: grace / 60,
