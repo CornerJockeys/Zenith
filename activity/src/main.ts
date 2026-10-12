@@ -47,6 +47,7 @@ type ActivityContext = {
     assignments: StaffAssignment[];
     isStaff: boolean;
     isAdmin: boolean;
+    canBootstrapAdmin: boolean;
   };
 };
 
@@ -404,6 +405,23 @@ async function loadStaffInbox(): Promise<void> {
   }
 }
 
+function wireBootstrapAdmin(): void {
+  const button = document.querySelector<HTMLButtonElement>('#bootstrap-admin');
+  button?.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Claiming…';
+    try {
+      await api('/api/activity/admin/bootstrap', { method: 'POST' });
+      await refreshContext();
+      renderShell();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Claim League Admin';
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  });
+}
+
 function renderView(viewId: string): void {
   const views = availableViews();
   const view = views.find((candidate) => candidate.id === viewId) ?? views[0];
@@ -440,6 +458,15 @@ function renderView(viewId: string): void {
           <dd>${context?.registration?.status === 'active' ? 'Playing' : 'Not registered'}</dd>
         </div>
       </dl>
+      ${context?.staff.canBootstrapAdmin ? `
+        <div class="subsection">
+          <h3>Initial league setup</h3>
+          <p>Your Discord account is authorized to claim the first Zenith League Admin grant.</p>
+          <button type="button" class="action primary" id="bootstrap-admin">
+            Claim League Admin
+          </button>
+        </div>
+      ` : ''}
       ${assignments.length > 0 ? `
         <div class="subsection">
           <h3>Staff assignments</h3>
@@ -469,6 +496,9 @@ function renderView(viewId: string): void {
 
   panel.innerHTML = `<h2>${escapeHtml(view.label)}</h2>${body}`;
 
+  if (view.id === 'me') {
+    wireBootstrapAdmin();
+  }
   if (view.id === 'apply') {
     mountApplicationPanel(panel, api);
   }
