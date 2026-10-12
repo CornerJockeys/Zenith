@@ -1,3 +1,8 @@
+import {
+  runButtonAction,
+  showActionMessage,
+} from './ui-actions';
+
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -152,7 +157,17 @@ function matchMarkup(match: MatchRecord): string {
       ` : ''}
 
       ${match.access.canForce ? `
-        <button type="button" class="mini-action" data-force-schedule>Staff override time</button>
+        <form class="schedule-form staff-override-form" data-force-schedule>
+          <label>
+            Staff override time
+            <input type="datetime-local" name="time" required />
+          </label>
+          <label>
+            Reason
+            <input type="text" name="reason" maxlength="500" required />
+          </label>
+          <button type="submit" class="action secondary">Set official time</button>
+        </form>
       ` : ''}
 
       <div class="proposal-list">
@@ -204,26 +219,32 @@ export function mountMatchesPanel(
           const selectedTeam = String(values.get('proposerTeamKey') ?? '').trim();
 
           if (proposedStartAt == null) {
-            window.alert('Choose a valid match time.');
+            showActionMessage(form, 'Choose a valid match time.', 'error');
             return;
           }
 
-          try {
-            await api(
-              `/api/activity/matches/${encodeURIComponent(matchId)}/schedule-proposals`,
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  proposedStartAt,
-                  ...(selectedTeam ? { proposerTeamKey: selectedTeam } : {}),
-                }),
-              },
-            );
-            form.reset();
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          const submitter = event.submitter as HTMLButtonElement | null;
+          if (!submitter) return;
+
+          await runButtonAction(
+            submitter,
+            'Proposing…',
+            async () => {
+              await api(
+                `/api/activity/matches/${encodeURIComponent(matchId)}/schedule-proposals`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    proposedStartAt,
+                    ...(selectedTeam ? { proposerTeamKey: selectedTeam } : {}),
+                  }),
+                },
+              );
+              form.reset();
+              await load();
+            },
+            { scope: form },
+          );
         });
       });
 
@@ -239,58 +260,72 @@ export function mountMatchesPanel(
 
           if (!proposalId || !teamKey || !responseValue) return;
 
-          try {
-            const result = await api<{ committed?: boolean }>(
-              `/api/activity/schedule-proposals/${encodeURIComponent(proposalId)}/respond`,
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  teamKey,
-                  response: responseValue,
-                }),
-              },
-            );
+          await runButtonAction(
+            button,
+            responseValue === 'accepted' ? 'Accepting…' : 'Rejecting…',
+            async () => {
+              const result = await api<{ committed?: boolean }>(
+                `/api/activity/schedule-proposals/${encodeURIComponent(proposalId)}/respond`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    teamKey,
+                    response: responseValue,
+                  }),
+                },
+              );
 
-            if (result.committed) {
-              await onChanged();
-            }
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+              if (result.committed) {
+                await onChanged();
+              }
+              await load();
+            },
+            { scope: proposalRow ?? button },
+          );
         });
       });
 
-      panel.querySelectorAll<HTMLButtonElement>('[data-force-schedule]').forEach((button) => {
-        button.addEventListener('click', async () => {
-          const card = button.closest<HTMLElement>('[data-match-id]');
+      panel.querySelectorAll<HTMLFormElement>('[data-force-schedule]').forEach((form) => {
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const card = form.closest<HTMLElement>('[data-match-id]');
           const matchId = card?.dataset.matchId;
           if (!matchId) return;
 
-          const time = window.prompt('Enter local date/time (YYYY-MM-DD HH:MM):')?.trim();
-          if (!time) return;
-          const scheduledStartAt = localInputToUnix(time.replace(' ', 'T'));
+          const values = new FormData(form);
+          const scheduledStartAt = localInputToUnix(
+            String(values.get('time') ?? ''),
+          );
+          const reason = String(values.get('reason') ?? '').trim();
+
           if (scheduledStartAt == null) {
-            window.alert('That time is invalid.');
+            showActionMessage(form, 'Choose a valid override time.', 'error');
+            return;
+          }
+          if (!reason) {
+            showActionMessage(form, 'Enter a reason for the override.', 'error');
             return;
           }
 
-          const reason = window.prompt('Reason for the scheduling override:')?.trim();
-          if (!reason) return;
+          const submitter = event.submitter as HTMLButtonElement | null;
+          if (!submitter) return;
 
-          try {
-            await api(
-              `/api/activity/matches/${encodeURIComponent(matchId)}/force-schedule`,
-              {
-                method: 'POST',
-                body: JSON.stringify({ scheduledStartAt, reason }),
-              },
-            );
-            await onChanged();
-            await load();
-          } catch (error) {
-            window.alert(error instanceof Error ? error.message : String(error));
-          }
+          await runButtonAction(
+            submitter,
+            'Setting…',
+            async () => {
+              await api(
+                `/api/activity/matches/${encodeURIComponent(matchId)}/force-schedule`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({ scheduledStartAt, reason }),
+                },
+              );
+              await onChanged();
+              await load();
+            },
+            { scope: form },
+          );
         });
       });
     } catch (error) {
