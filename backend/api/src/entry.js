@@ -6,6 +6,7 @@ import { handleDiscordInteraction } from "./discord-interactions.js";
 import { handleActivityApi } from "./activity-http.js";
 import { processAutomaticApplicationDecisions } from "./applications.js";
 import { processExpiredAssignments } from "./discord-role-sync.js";
+import { processDueMatchCheckins } from "./match-day.js";
 
 const TM_ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -79,6 +80,7 @@ export default {
           env?.OPS_CONTROL_DB,
           ACTIVE_LEAGUE_ID,
         ),
+        processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
       ]),
     );
   },
