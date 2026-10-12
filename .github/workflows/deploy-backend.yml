@@ -73,6 +73,9 @@ jobs:
       - name: Check application workflow syntax
         run: node --check backend/api/src/applications.js
 
+      - name: Check quarantine workflow syntax
+        run: node --check backend/api/src/quarantine.js
+
       - name: Check franchise access syntax
         run: node --check backend/api/src/franchise-access.js
 
