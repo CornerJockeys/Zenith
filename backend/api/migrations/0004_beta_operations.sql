@@ -73,6 +73,20 @@ CREATE TABLE IF NOT EXISTS season_maps (
 CREATE INDEX IF NOT EXISTS idx_season_maps_round
   ON season_maps (league_id, season_id, round_key, slot_order);
 
+CREATE TABLE IF NOT EXISTS league_settings (
+  league_id TEXT NOT NULL,
+  setting_key TEXT NOT NULL,
+  setting_json TEXT NOT NULL,
+  updated_by_tmid_number INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (league_id, setting_key),
+  FOREIGN KEY (league_id, updated_by_tmid_number)
+    REFERENCES player_records(league_id, tmid_number),
+  CHECK (length(league_id) > 0),
+  CHECK (length(setting_key) > 0),
+  CHECK (length(setting_json) > 0)
+);
+
 CREATE TABLE IF NOT EXISTS league_labels (
   league_id TEXT NOT NULL,
   label_key TEXT NOT NULL,
