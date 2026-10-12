@@ -20,6 +20,7 @@ export type FranchiseAdminData = {
     displayName: string;
     shortName: string;
     status: string;
+    discordRoleId: string;
   }>;
   assignments: Array<{
     assignmentId: string;
@@ -128,12 +129,23 @@ function franchiseCard(
             Short name
             <input
               name="shortName"
+              required
               maxlength="20"
               value="${escapeHtml(franchise.shortName)}"
             />
           </label>
           <button type="submit" class="action secondary">Save team details</button>
         </form>
+        <div class="admin-actions">
+          <button type="button" class="mini-action resolve" data-sync-franchise-discord>
+            Sync Discord
+          </button>
+          <span class="queue-meta">
+            ${franchise.discordRoleId
+              ? `Discord role linked · ${escapeHtml(franchise.discordRoleId)}`
+              : 'Discord role not linked yet'}
+          </span>
+        </div>
       </div>
 
       <div class="admin-subsection">
@@ -249,7 +261,7 @@ export function franchiseAdminMarkup(
         </label>
         <label>
           Short name
-          <input name="shortName" maxlength="20" placeholder="SUM" />
+          <input name="shortName" required maxlength="20" placeholder="SUM" />
         </label>
         <button type="submit" class="action primary">Save franchise</button>
       </form>
@@ -412,6 +424,51 @@ export function wireFranchiseAdmin(
             await reload();
           },
           { scope: form },
+        );
+      },
+    );
+
+    card.querySelector<HTMLButtonElement>('[data-sync-franchise-discord]')?.addEventListener(
+      'click',
+      async (event) => {
+        const button = event.currentTarget as HTMLButtonElement;
+
+        await runButtonAction(
+          button,
+          'Syncing…',
+          async () => {
+            const result = await api<{
+              members: number;
+              rolesCreated: number;
+              rolesAdded: number;
+              rolesRemoved: number;
+              nicknamesChanged: number;
+              failures: number;
+            }>(
+              `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/discord-sync`,
+              { method: 'POST' },
+            );
+
+            showActionMessage(
+              card,
+              [
+                `Synced ${result.members} member${result.members === 1 ? '' : 's'}.`,
+                `${result.rolesCreated} role${result.rolesCreated === 1 ? '' : 's'} created,`,
+                `${result.rolesAdded} added,`,
+                `${result.rolesRemoved} removed,`,
+                `${result.nicknamesChanged} nickname${result.nicknamesChanged === 1 ? '' : 's'} updated.`,
+                result.failures > 0
+                  ? `${result.failures} Discord action${result.failures === 1 ? '' : 's'} failed.`
+                  : '',
+              ].filter(Boolean).join(' '),
+              result.failures > 0 ? 'error' : 'success',
+            );
+
+            if (result.rolesCreated > 0) {
+              await reload();
+            }
+          },
+          { scope: card },
         );
       },
     );
