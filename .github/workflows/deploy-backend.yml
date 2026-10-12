@@ -16,6 +16,7 @@ on:
       - "scripts/validate-player-registry-migration.mjs"
       - "scripts/validate-beta-operations-migration.mjs"
       - "scripts/register-beta-commands.mjs"
+      - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
 
   workflow_dispatch:
@@ -36,11 +37,20 @@ jobs:
       - name: Check beta Discord command registration syntax
         run: node --check scripts/register-beta-commands.mjs
 
+      - name: Check ticket panel setup syntax
+        run: node --check scripts/setup-ticket-panel.mjs
+
       - name: Check Worker entry syntax
         run: node --check backend/api/src/entry.js
 
       - name: Check Discord interaction syntax
         run: node --check backend/api/src/discord-interactions.js
+
+      - name: Check Discord platform config syntax
+        run: node --check backend/api/src/discord-platform.js
+
+      - name: Check ticket interaction syntax
+        run: node --check backend/api/src/ticket-interactions.js
 
       - name: Check Activity auth syntax
         run: node --check backend/api/src/activity-auth.js
@@ -210,6 +220,12 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
         run: node scripts/register-beta-commands.mjs
+
+      - name: Ensure Zenith ticket panel
+        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: node scripts/setup-ticket-panel.mjs
 
       - name: Check Zenith API health URL
         if: steps.cloudflare-auth.outputs.configured == 'true'
