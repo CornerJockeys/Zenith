@@ -47,6 +47,12 @@ jobs:
       - name: Check Activity API syntax
         run: node --check backend/api/src/activity-http.js
 
+      - name: Check staff access syntax
+        run: node --check backend/api/src/staff-access.js
+
+      - name: Check staff inbox syntax
+        run: node --check backend/api/src/staff-inbox.js
+
       - name: Check legacy backend router syntax
         run: node --check backend/api/src/index.js
 
