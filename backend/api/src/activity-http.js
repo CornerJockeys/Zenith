@@ -74,6 +74,7 @@ import {
   reconcileAllDiscordRoles,
   reconcileRoleMappingChange,
 } from "./discord-role-sync.js";
+import { getLeagueOverview } from "./league-public.js";
 
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
@@ -938,6 +939,17 @@ export async function handleActivityApi(request, url, env, leagueId) {
       leagueId,
       auth.tmidNumber,
       questionKey,
+    );
+  }
+
+  if (url.pathname === "/api/activity/league") {
+    const auth = await activityPrincipal(request, env);
+    if (!auth.ok) return auth.response;
+    if (request.method !== "GET") return methodNotAllowed();
+
+    return getLeagueOverview(
+      requireDb(env),
+      leagueId,
     );
   }
 
