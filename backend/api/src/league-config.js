@@ -1,4 +1,6 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "verification.enforce_eligibility": { serverScope: "league", label: "Enforce player eligibility", type: "boolean", defaultValue: false },
+  "verification.enforce_usage": { serverScope: "league", label: "Enforce player usage limits", type: "boolean", defaultValue: false },
   "verification.enforce_skill_divisions": {
     serverScope: "league",
     label: "Enforce skill divisions in match verification",
