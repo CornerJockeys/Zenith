@@ -17,6 +17,14 @@ if (!applicationId || !botToken) {
 
 const commands = [
   {
+    name: "dev-replay", description: "Dry-run a Trackmania JSON match export (no writes).", type: 1,
+    default_member_permissions: "0",
+    options: [
+      { type: 11, name: "file", description: "Trackmania match-export JSON attachment.", required: true },
+      { type: 4, name: "participants", description: "Expected racing participants (omit to infer).", required: false, min_value: 1, max_value: 128 },
+    ],
+  },
+  {
     name: "player",
     description: "Zenith player identity tools.",
     type: 1,
@@ -149,6 +157,7 @@ function normalizeCommand(command) {
     name: String(command?.name ?? ""),
     description: String(command?.description ?? ""),
     type: Number(command?.type),
+    ...(command?.default_member_permissions != null ? { default_member_permissions: String(command.default_member_permissions) } : {}),
   };
 
   if (command?.handler != null) {
