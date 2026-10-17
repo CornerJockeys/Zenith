@@ -17,6 +17,8 @@ export function parseMatchExport(input,config={}) {
   if(!config||typeof config!=="object")throw new TypeError("invalid_parser_config");
   const cutoff=config.warmupNonFinishFraction??0.5;
   if(typeof cutoff!=="number"||cutoff<0||cutoff>1)throw new TypeError("invalid_warmup_threshold");
+  // Warmups are a single match-opening prefix, never independently restarted per map.
+  let competitionStarted=false;
   const maps=input.maps.map((map,mapIndex)=>{
     if(!map||!Array.isArray(map.rounds))throw new TypeError("invalid_map_rounds");
     const expected=expectedFor(map,mapIndex,config);
@@ -34,7 +36,9 @@ export function parseMatchExport(input,config={}) {
       const players=Array.isArray(round.players)?round.players:[];
       const finishers=players.filter(p=>p.finished===true).length;
       const nonFinishers=Math.max(0,expected.count-finishers);
-      const kind=round.isOnPodium?"podium":expected.count===0?"needs_expected_participants":nonFinishers/expected.count>=cutoff?"warmup":"scoring";
+      const isOpeningWarmup=!competitionStarted && expected.count>0 && nonFinishers/expected.count>=cutoff;
+      const kind=round.isOnPodium?"podium":expected.count===0?"needs_expected_participants":isOpeningWarmup?"warmup":"scoring";
+      if(kind==="scoring")competitionStarted=true;
       const active=kind==="scoring"?players.filter(progress):[];
       for(const p of active){
         const name=String(p.name??"").trim();if(!name)continue;activity.add(name);
