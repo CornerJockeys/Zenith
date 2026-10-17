@@ -17,3 +17,11 @@ Raw sessions go to Zenith's Discord evidence dump through authenticated backend 
 
 ## Status
 **Initial isolated plugin scaffold**, not a functional match recorder. Callback and checkpoint API integration, installation, plugin compilation, full requirements verification against the S3 checklist, and live tests are pending. The old plugin is left untouched.
+
+## Capture core progress
+
+The independent `CaptureJournal.as`, `RaceEvents.as` and `CheckpointSpeed.as` modules now define a session-scoped append-only event journal, per-round checkpoints, finishes, respawns and explicit speed provenance. Each session gets a distinct local JSON filename, preventing normal subsequent recordings from overwriting previous sessions.
+
+**Not yet attached to real game hooks:** the modules expose capture-event entry points, but the Openplanet/MLFeed callback wiring is not yet validated or implemented. The checkpoint-speed recorder accepts observed km/h from an authoritative event adapter, rather than manufacturing speeds. It has not been compiled or tested inside Trackmania. Without game hook integration, no gameplay data is captured yet.
+
+Standard rooms are supported as potential evidence sources. Nadeo competition-room API results are optional external evidence, never required for plugin capture. Room provisioning is deferred.
