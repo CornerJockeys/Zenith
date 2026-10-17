@@ -40,13 +40,23 @@ export function parseMatchExport(input,config={}) {
       const kind=round.isOnPodium?"podium":expected.count===0?"needs_expected_participants":isOpeningWarmup?"warmup":"scoring";
       if(kind==="scoring")competitionStarted=true;
       const active=kind==="scoring"?players.filter(progress):[];
+      // Position is inferred from recorded finish time, never awarded points.
+      // Equal times remain tied rather than arbitrarily breaking the tie.
+      const timed=active.filter(p=>p.finished===true&&Number.isFinite(Number(p.bestTime))&&Number(p.bestTime)>0)
+        .sort((a,b)=>Number(a.bestTime)-Number(b.bestTime));
+      const placements=new Map();
+      for(const p of timed){
+        const time=Number(p.bestTime);
+        const position=1+timed.filter(q=>Number(q.bestTime)<time).length;
+        placements.set(p,{position,tied:timed.some(q=>q!==p&&Number(q.bestTime)===time)});
+      }
       for(const p of active){
         const name=String(p.name??"").trim();if(!name)continue;activity.add(name);
         const s=summary.get(name)??{name,team:p.team??null,roundsParticipated:0,finishes:0,dnfs:0,pointsAwarded:0,respawns:0};
         s.roundsParticipated++;s.finishes+=p.finished===true?1:0;s.dnfs+=p.dnf===true?1:0;s.pointsAwarded+=num(p.roundPoints);s.respawns+=num(p.nbRespawns);summary.set(name,s);
       }
       return {roundIndex,kind,finishers,nonFinishers,expectedParticipants:expected.count,endTime:round.endTime??null,
-        players:active.map(p=>({name:p.name,team:p.team??null,finished:!!p.finished,dnf:!!p.dnf,roundPoints:num(p.roundPoints),cumulativePoints:num(p.points),checkpointTimes:p.cpTimes??[],checkpointSpeeds:speeds(p),respawns:num(p.nbRespawns),respawnTimes:p.respawnTimes??[]}))};
+        players:active.map(p=>({name:p.name,team:p.team??null,finished:!!p.finished,dnf:!!p.dnf,finishTimeMs:p.finished===true&&Number(p.bestTime)>0?Number(p.bestTime):null,finishPosition:placements.get(p)?.position??null,finishPositionTied:placements.get(p)?.tied??false,roundPoints:num(p.roundPoints),cumulativePoints:num(p.points),checkpointTimes:p.cpTimes??[],checkpointSpeeds:speeds(p),respawns:num(p.nbRespawns),respawnTimes:p.respawnTimes??[]}))};
     });
     const warnings=[];
     if(expected.count===0)warnings.push("expected_participants_unknown");
