@@ -331,6 +331,14 @@ export function mountLeagueAdminPanel(
   api: ActivityApi,
   onChanged: () => Promise<void>,
 ): void {
+  type AdminTab = 'overview' | 'league' | 'teams' | 'competition' | 'players' | 'admissions' | 'discord';
+  let activeTab: AdminTab = 'overview';
+  const tabs: Array<{key: AdminTab; label: string}> = [
+    {key:'overview',label:'Overview'}, {key:'league',label:'League'},
+    {key:'teams',label:'Teams'}, {key:'competition',label:'Competition'},
+    {key:'players',label:'Players'}, {key:'admissions',label:'Admissions'},
+    {key:'discord',label:'Discord'},
+  ];
   const load = async (): Promise<void> => {
     panel.innerHTML = '<h2>League Admin</h2><p>Loading league-server configuration…</p>';
 
@@ -514,6 +522,101 @@ export function mountLeagueAdminPanel(
         </section>
       `;
 
+
+      // Existing feature forms and handlers are kept intact; tabs only change visibility.
+      const sections = Array.from(panel.children).filter(
+        (node): node is HTMLElement => node instanceof HTMLElement && node.classList.contains('admin-section'),
+      );
+      const areaFor = (heading: string): AdminTab => {
+        if (heading.includes('Discord')) return 'discord';
+        if (heading.includes('terminology') || heading === 'Seasons') return 'league';
+        if (heading.includes('Franchises')) return 'teams';
+        if (heading === 'Maps') return 'competition';
+        if (heading.includes('Application questions')) return 'admissions';
+        return 'overview';
+      };
+      for (const section of sections) {
+        const heading = section.querySelector('h3')?.textContent?.trim() ?? '';
+        section.dataset.adminArea = areaFor(heading);
+      }
+      const navigation = document.createElement('nav');
+      navigation.className = 'admin-tab-nav';
+      navigation.setAttribute('aria-label', 'Admin sections');
+      navigation.innerHTML = tabs.map(tab =>
+        `<button type="button" class="mini-action" data-admin-tab="${tab.key}">${tab.label}</button>`
+      ).join('');
+      panel.querySelector('h2')?.after(navigation);
+      const dashboard = document.createElement('section');
+      dashboard.className = 'admin-section';
+      dashboard.dataset.adminArea = 'overview';
+      dashboard.innerHTML = `
+        <div class="admin-section-heading"><div><h3>Overview</h3>
+          <p>Current league status and administration shortcuts.</p></div></div>
+        <div class="admin-grid">
+          <article class="admin-card"><h4>Active season</h4>
+            <p>${escapeHtml(activeSeason?.name ?? 'No active season')}</p></article>
+          <article class="admin-card"><h4>Teams</h4>
+            <p>${franchiseAdmin.franchises.filter(team => team.status === 'active').length} active franchises</p></article>
+          <article class="admin-card"><h4>Active maps</h4>
+            <p>${activeMaps.length} maps available</p></article>
+          <article class="admin-card"><h4>Registered players</h4>
+            <p>${registrationAdmin.registrations.length} registrations</p></article>
+        </div>`;
+      navigation.after(dashboard);
+      const players = document.createElement('section');
+      players.className = 'admin-section';
+      players.dataset.adminArea = 'players';
+      players.innerHTML = `<div class="admin-section-heading"><div><h3>Players</h3>
+        <p>Season registration records are managed from the League section. Detailed player identity, eligibility, and roster management will be connected here as those Admin endpoints become available.</p></div></div>`;
+      panel.append(players);
+      const admissions = document.createElement('section');
+      admissions.className = 'admin-section';
+      admissions.dataset.adminArea = 'admissions';
+      admissions.innerHTML = `<div class="admin-section-heading"><div><h3>Admission decisions</h3>
+        <p>Question configuration is available below. Applicant review, Discord username, submitted answers, and Approve / Deny / Defer actions require a dedicated authorized application queue before they can be enabled.</p></div></div>`;
+      panel.append(admissions);
+      const competition = document.createElement('section');
+      competition.className = 'admin-section';
+      competition.dataset.adminArea = 'competition';
+      competition.innerHTML = `<div class="admin-section-heading"><div><h3>Match verification and publication</h3>
+        <p>Match-specific evidence and publication controls will appear here once the verifier integration and publication projections are tested. No unverified match can be published from this interface.</p></div></div>`;
+      panel.append(competition);
+      // Route match format and verifier toggles to Competition, not Discord.
+      const discordSettings = sections.find(section =>
+        section.querySelector('h3')?.textContent?.includes('Discord mappings'));
+      if (discordSettings) {
+        const verificationSettings = document.createElement('section');
+        verificationSettings.className = 'admin-section';
+        verificationSettings.dataset.adminArea = 'competition';
+        verificationSettings.innerHTML = `<div class="admin-section-heading"><div>
+          <h3>Competition format & verification rules</h3>
+          <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Settings apply to newly locked match snapshots; historical snapshots must not change retroactively.</p>
+          </div></div><div class="config-list"></div>`;
+        const target = verificationSettings.querySelector('.config-list');
+        discordSettings.querySelectorAll<HTMLElement>('[data-setting-key]').forEach(row => {
+          const key = row.dataset.settingKey ?? '';
+          if (key.startsWith('match.') || key.startsWith('verification.')) target?.append(row);
+        });
+        panel.append(verificationSettings);
+      }
+      const applyTab = () => {
+        panel.querySelectorAll<HTMLElement>('[data-admin-area]').forEach(section => {
+          section.hidden = section.dataset.adminArea !== activeTab;
+          section.style.display = section.hidden ? 'none' : '';
+        });
+        navigation.querySelectorAll<HTMLButtonElement>('[data-admin-tab]').forEach(button => {
+          const selected = button.dataset.adminTab === activeTab;
+          button.setAttribute('aria-pressed', String(selected));
+          button.classList.toggle('resolve', selected);
+        });
+      };
+      navigation.querySelectorAll<HTMLButtonElement>('[data-admin-tab]').forEach(button => {
+        button.addEventListener('click', () => {
+          activeTab = button.dataset.adminTab as AdminTab;
+          applyTab();
+        });
+      });
+      applyTab();
 
       panel.querySelector<HTMLButtonElement>('#resync-discord-roles')?.addEventListener(
         'click',
