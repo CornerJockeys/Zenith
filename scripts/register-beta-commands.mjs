@@ -17,6 +17,11 @@ if (!applicationId || !botToken) {
 
 const commands = [
   {
+    name: "help",
+    description: "Show Zenith commands and where to find league tools.",
+    type: 1,
+  },
+  {
     name: "player",
     description: "Zenith player identity tools.",
     type: 1,

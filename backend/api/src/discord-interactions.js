@@ -602,6 +602,22 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
     }
 
     switch (interaction?.data?.name) {
+      case "help":
+        return interactionMessage(
+          [
+            "**Zenith Commands**",
+            "• `/player register tmio:<link>` — link your Trackmania identity.",
+            "• `/player show [user]` — view a registered player.",
+            "• `/team [franchise]` — list teams or view a roster.",
+            "• `/schedule` — view the active season schedule.",
+            "• `/quarantine status` — privately check your recovery status.",
+            "• `/quarantine verify account_id:<id>` — privately submit a recovery check.",
+            "",
+            "**Zenith Activity**",
+            "Use the Zenith Activity (Apps → Zenith, or the `/launch` entry) for applications, season registration, scheduling proposals, staff inbox and authorized administration.",
+            "Only use the official Zenith application for identity or recovery actions.",
+          ].join("\n"),
+        );
       case "player":
         return handlePlayerCommand(interaction, env, leagueId);
       case "quarantine":
