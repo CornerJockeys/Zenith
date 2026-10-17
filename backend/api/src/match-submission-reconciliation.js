@@ -21,6 +21,7 @@ export function reconcileMatchSubmissions(submissions,homeTeamKey,awayTeamKey) {
     receipts.push({submissionId:id,team,contentSha256:s.contentSha256??null});
     if(!id||!team){findings.push({code:"invalid_submission_receipt",severity:"block",submissionId:id});continue;}
     if(team!==homeTeamKey&&team!==awayTeamKey){findings.push({code:"unexpected_submitting_team",severity:"review",submissionId:id,team});continue;}
+    if(s.archived===false){findings.push({code:"submission_evidence_not_archived",severity:"block",submissionId:id,team});continue;}
     if(!s.parsed||!Array.isArray(s.parsed.maps)){findings.push({code:"submission_not_parsed",severity:"block",submissionId:id,team});continue;}
     const group=credited.get(team)??[];group.push(s);credited.set(team,group);
   }
