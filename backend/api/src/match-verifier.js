@@ -34,8 +34,8 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
     if(!credited.has(home)||!credited.has(away))add("submission_quorum_missing","block",{teamsPresent:[...credited].filter(Boolean)});
     for(const team of credited)if(team&&team!==home&&team!==away)add("unexpected_submitting_team","review",{team});
   }
-  if(!config.playerEligibilityKnown)add("eligibility_not_configured","block");
-  if(!config.usageKnown)add("usage_not_configured","block");
+  if(config.enforceEligibility===true&&!config.playerEligibilityKnown)add("eligibility_not_configured","block");
+  if(config.enforceUsage===true&&!config.usageKnown)add("usage_not_configured","block");
   if(!config.formatKnown)add("format_not_configured","block");
   const expectedCount=Number(config.expectedParticipants);
   if(!Number.isInteger(expectedCount)||expectedCount<1)add("expected_participants_unknown","block");
@@ -55,8 +55,8 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
       rosterSeen.add(identifier);
       if(entry.franchiseKey!==home&&entry.franchiseKey!==away)add("unexpected_franchise","block",{player:identifier,franchiseKey:entry.franchiseKey});
       if(divisionEnabled&&entry.division!==match.division)add("division_mismatch","block",{player:identifier,division:entry.division});
-      if(entry.eligible!==true)add("ineligible_player","block",{player:identifier});
-      if(entry.usageAllowed!==true)add("usage_not_allowed","block",{player:identifier});
+      if(config.enforceEligibility===true&&entry.eligible!==true)add("ineligible_player","block",{player:identifier});
+      if(config.enforceUsage===true&&entry.usageAllowed!==true)add("usage_not_allowed","block",{player:identifier});
     }
   }
   if(Number.isInteger(config.mapCount)&&parsed.maps.length!==config.mapCount)add("map_count_mismatch","review",{actual:parsed.maps.length,expected:config.mapCount});
