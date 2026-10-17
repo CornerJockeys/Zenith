@@ -13,6 +13,8 @@ test("resolver leaves unknown requirements explicitly unconfigured",async()=>{
  const db=dbFixture();
  const snapshot=await resolveMatchVerificationSnapshot(db,"Zenith","m1");
  assert.equal(snapshot.rules.enforceSkillDivisions,false);
+ assert.equal(snapshot.rules.enforceEligibility,false);
+ assert.equal(snapshot.rules.enforceUsage,false);
  assert.equal(snapshot.version,null);
  assert.equal(snapshot.players.length,1);
  assert.equal(snapshot.players[0].franchiseKey,"a");
