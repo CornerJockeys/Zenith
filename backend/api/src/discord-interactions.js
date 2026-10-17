@@ -1,3 +1,4 @@
+import { handleReplaySubmit } from "./replay-manual-interactions.js";
 import { getLeagueOverview } from "./league-public.js";
 import { getLeagueLabels } from "./league-config.js";
 import {
@@ -626,6 +627,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
         return handleTeamCommand(interaction, env, leagueId);
       case "schedule":
         return handleScheduleCommand(interaction, env, leagueId);
+      case "replay":
+        return Response.json(await handleReplaySubmit(interaction,env,leagueId,ctx));
       case "match":
         return handleMatchCommand(interaction, env, leagueId);
       default:

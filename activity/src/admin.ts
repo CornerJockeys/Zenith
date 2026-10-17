@@ -253,7 +253,7 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
         ${definition.type === 'boolean'
           ? `<input type="checkbox" data-setting-value ${value === true ? 'checked' : ''} />`
           : `<input
-          type="text"
+          type="${definition.type === 'map_count' ? 'number' : 'text'}"
           value="${escapeHtml(String(value ?? ''))}"
           placeholder="Not configured"
           data-setting-value
@@ -594,7 +594,7 @@ export function mountLeagueAdminPanel(
 
         row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener('click', async () => {
           const settingInput = row.querySelector<HTMLInputElement>('[data-setting-value]');
-          const value = settingInput?.type === 'checkbox' ? settingInput.checked : settingInput?.value.trim() ?? '';
+          const value = settingInput?.type === 'checkbox' ? settingInput.checked : settingInput?.type === 'number' ? Number(settingInput.value) : settingInput?.value.trim() ?? '';
           const button = row.querySelector<HTMLButtonElement>('[data-save-setting]');
           if (!button) return;
           await runButtonAction(
