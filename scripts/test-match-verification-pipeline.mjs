@@ -23,7 +23,7 @@ test("pipeline blocks disagreement before any outcome publication",async()=>{
  assert.equal(result.stored,false);
 });
 test("pipeline blocks absent historical snapshot",async()=>{
- const db={prepare(){return {bind(){return {async first(){return null}}}}}};
+ const db={prepare:()=>({bind:()=>({first:async()=>null})})};
  const result=await evaluateMatchSubmissions(db,{leagueId:"Zenith",matchId:"m1",submissions});
  assert.equal(result.reason,"locked_verification_snapshot_missing");
 });
