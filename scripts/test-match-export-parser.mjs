@@ -27,9 +27,9 @@ test("3v3 filters majority-nonfinish warmups and omits spectators from scoring r
  assert.equal(map.rounds[2].players[0].checkpointSpeeds,null);
 });
 test("DNF with checkpoint progress counts as a participant in scoring rounds",()=>{
- const players=[player("winner",1,true,1,[0,100]),player("dnf",2,false,0,[0,90]),player("spectator",2,false,0,[0])];
- const r=parseMatchExport({maps:[{uid:"m",rounds:[{players}]}]},{expectedParticipants:2});
- assert.deepEqual(r.maps[0].participants.map(p=>p.name),["winner","dnf"]);
+ const players=[player("winner",1,true,1,[0,100]),player("second",1,true,1,[0,105]),player("dnf",2,false,0,[0,90]),player("spectator",2,false,0,[0])];
+ const r=parseMatchExport({maps:[{uid:"m",rounds:[{players}]}]},{expectedParticipants:3});
+ assert.deepEqual(r.maps[0].participants.map(p=>p.name),["winner","second","dnf"]);
  assert.deepEqual(r.maps[0].spectators.map(p=>p.name),["spectator"]);
 });
 test("supports 1v1 and optional recorder checkpoint speed",()=>{
