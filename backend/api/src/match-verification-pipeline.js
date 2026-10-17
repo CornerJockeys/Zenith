@@ -14,8 +14,8 @@ export async function evaluateMatchSubmissions(db,{leagueId,matchId,submissions,
   const reconciliation=reconcileMatchSubmissions(submissions,home,away);
   // Choose the first valid home-team recording when possible; never privilege an
   // uncredited upload. If it disagrees with any other upload, reconciliation blocks.
-  const primary=submissions.find(s=>s.submittingFranchiseKey===home&&s.parsed?.maps) ??
-    submissions.find(s=>s.submittingFranchiseKey===away&&s.parsed?.maps);
+  const primary=submissions.find(s=>s.submittingFranchiseKey===home&&s.archived!==false&&s.parsed?.maps) ??
+    submissions.find(s=>s.submittingFranchiseKey===away&&s.archived!==false&&s.parsed?.maps);
   if(!primary)return {status:"blocked",reason:"no_parsed_match_evidence",reconciliation,stored:false};
   const receipts=submissions.map(s=>({
     submittingFranchiseKey:s.submittingFranchiseKey,
