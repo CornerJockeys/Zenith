@@ -10,7 +10,7 @@ namespace CaptureJournal {
         sessionId = newSessionId;
         nextSequence = 0;
         @records = Json::Array();
-        fileName = "ZenithRecorder/session-current.json";
+        fileName = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now) + ".json";
         Flush();
     }
 
