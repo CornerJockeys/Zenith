@@ -16,6 +16,15 @@ export async function lockMatchVerificationSnapshot(db,{leagueId,matchId,snapsho
   if(snapshot.resolution?.unresolved?.length)throw new TypeError("unresolved_snapshot_configuration");
   if(!Array.isArray(snapshot.players)||!snapshot.players.length)throw new TypeError("missing_snapshot_roster");
   if(snapshot.rules?.formatKnown!==true||snapshot.rules?.usageKnown!==true||snapshot.rules?.playerEligibilityKnown!==true)throw new TypeError("incomplete_snapshot_rules");
+  if(!Array.isArray(snapshot.maps?.allowedUids)&&!Array.isArray(snapshot.maps?.orderedUids))throw new TypeError("missing_snapshot_maps");
+  if(!Number.isSafeInteger(snapshot.rules?.expectedParticipants)||snapshot.rules.expectedParticipants<1)throw new TypeError("missing_expected_participants");
+  if(snapshot.rules?.enforceSkillDivisions===true&&!snapshot.match?.division)throw new TypeError("missing_skill_division");
+  for(const player of snapshot.players){
+    if(!player||!player.franchiseKey||!(player.login||player.name))throw new TypeError("incomplete_roster_identity");
+    if(typeof player.eligible!=="boolean"||typeof player.usageAllowed!=="boolean")throw new TypeError("unresolved_player_permissions");
+    if(snapshot.rules.enforceSkillDivisions===true&&!player.division)throw new TypeError("unresolved_player_division");
+  }
+
   const next=await db.prepare(`SELECT COALESCE(MAX(version),0)+1 AS next_version FROM match_verification_snapshots
     WHERE league_id=? AND match_id=?`).bind(leagueId,matchId).first();
   const version=Number(next?.next_version);
