@@ -581,6 +581,24 @@ export function mountLeagueAdminPanel(
       competition.innerHTML = `<div class="admin-section-heading"><div><h3>Match verification and publication</h3>
         <p>Match-specific evidence and publication controls will appear here once the verifier integration and publication projections are tested. No unverified match can be published from this interface.</p></div></div>`;
       panel.append(competition);
+      // Route match format and verifier toggles to Competition, not Discord.
+      const discordSettings = sections.find(section =>
+        section.querySelector('h3')?.textContent?.includes('Discord mappings'));
+      if (discordSettings) {
+        const verificationSettings = document.createElement('section');
+        verificationSettings.className = 'admin-section';
+        verificationSettings.dataset.adminArea = 'competition';
+        verificationSettings.innerHTML = `<div class="admin-section-heading"><div>
+          <h3>Competition format & verification rules</h3>
+          <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Settings apply to newly locked match snapshots; historical snapshots must not change retroactively.</p>
+          </div></div><div class="config-list"></div>`;
+        const target = verificationSettings.querySelector('.config-list');
+        discordSettings.querySelectorAll<HTMLElement>('[data-setting-key]').forEach(row => {
+          const key = row.dataset.settingKey ?? '';
+          if (key.startsWith('match.') || key.startsWith('verification.')) target?.append(row);
+        });
+        panel.append(verificationSettings);
+      }
       const applyTab = () => {
         panel.querySelectorAll<HTMLElement>('[data-admin-area]').forEach(section => {
           section.hidden = section.dataset.adminArea !== activeTab;
