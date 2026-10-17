@@ -2,6 +2,7 @@ import {
   runButtonAction,
   showActionMessage,
 } from './ui-actions';
+import { installMatchDayControls } from './match-day';
 
 export type ActivityApi = <T>(
   path: string,
@@ -206,6 +207,8 @@ export function mountMatchesPanel(
             : '<p>No matches are configured for this season yet.</p>'}
         </div>
       `;
+
+      installMatchDayControls(panel, api);
 
       panel.querySelectorAll<HTMLFormElement>('[data-propose-time]').forEach((form) => {
         form.addEventListener('submit', async (event) => {

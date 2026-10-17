@@ -1,4 +1,10 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "match.checkin_grace_minutes": {
+    serverScope: "league",
+    label: "Match check-in grace (minutes)",
+    type: "integer_minutes",
+    defaultValue: 15,
+  },
   "discord.channel.scheduling": {
     serverScope: "league",
     label: "Scheduling channel ID",
@@ -197,6 +203,13 @@ function validateRuntimeSetting(key, value) {
       };
     }
     return { ok: true, value: normalized };
+  }
+
+  if (definition.type === "integer_minutes") {
+    if (!Number.isSafeInteger(value) || value < 1 || value > 120) {
+      return { ok: false, error: "invalid_grace_minutes" };
+    }
+    return { ok: true, value };
   }
 
   return { ok: true, value };

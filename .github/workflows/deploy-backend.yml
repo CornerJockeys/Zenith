@@ -21,6 +21,7 @@ on:
       - "scripts/test-player-registry-privacy.mjs"
       - "scripts/test-applications.mjs"
       - "scripts/test-match-scheduling.mjs"
+      - "scripts/test-match-day.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
@@ -107,6 +108,9 @@ jobs:
       - name: Check match scheduling syntax
         run: node --check backend/api/src/match-scheduling.js
 
+      - name: Check match-day workflow syntax
+        run: node --check backend/api/src/match-day.js
+
       - name: Check match Discord notification syntax
         run: node --check backend/api/src/match-discord.js
 
@@ -154,6 +158,9 @@ jobs:
 
       - name: Test match scheduling contract
         run: node --disable-warning=ExperimentalWarning scripts/test-match-scheduling.mjs
+
+      - name: Test match-day and NCP contract
+        run: node --disable-warning=ExperimentalWarning scripts/test-match-day.mjs
 
       - name: Test player registry privacy contract
         run: node --disable-warning=ExperimentalWarning scripts/test-player-registry-privacy.mjs

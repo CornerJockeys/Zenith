@@ -97,6 +97,45 @@ const commands = [
     name: "schedule",
     description: "View the active Zenith season schedule.",
     type: 1,
+  },
+  {
+    name: "match",
+    description: "Zenith match-day check-in and non-compete tools.",
+    type: 1,
+    options: [
+      {
+        type: 1, name: "status", description: "Show match-day status and NCP votes.",
+        options: [{type: 3, name: "match", description: "Match ID", required: true}],
+      },
+      {
+        type: 1, name: "checkin", description: "Confirm whether a scheduled match was played.",
+        options: [
+          {type: 3, name: "match", description: "Match ID", required: true},
+          {type: 3, name: "response", description: "Did your team play?", required: true,
+            choices: [{name:"Played",value:"played"}, {name:"Not played",value:"not_played"}]},
+          {type: 3, name: "team", description: "Your franchise key (if needed)", required: false},
+        ],
+      },
+      {
+        type: 1, name: "ncp", description: "Request a Non-Compete Penalty after the grace period.",
+        options: [
+          {type: 3, name: "match", description: "Match ID", required: true},
+          {type: 3, name: "penalized", description: "Franchise receiving the NCP", required: true},
+          {type: 3, name: "reason", description: "Reason for NCP", required: true, max_length: 500},
+          {type: 3, name: "team", description: "Your franchise key (if needed)", required: false},
+        ],
+      },
+      {
+        type: 1, name: "ncp-respond", description: "Approve or reject an outstanding NCP request.",
+        options: [
+          {type: 3, name: "match", description: "Match ID", required: true},
+          {type: 3, name: "case", description: "NCP case ID", required: true},
+          {type: 3, name: "response", description: "Your team's decision", required: true,
+            choices: [{name:"Accept",value:"accepted"}, {name:"Reject",value:"rejected"}]},
+          {type: 3, name: "team", description: "Your franchise key (if needed)", required: false},
+        ],
+      },
+    ],
   }
 ];
 
@@ -212,7 +251,12 @@ async function discordFetch(endpoint, init, label) {
   throw new Error(`${label} remained rate limited after 5 attempts.`);
 }
 
+const leagueGuildId = String(platform?.discord?.leagueGuildId ?? "");
 for (const guildId of guildIds) {
+  // Match-day tools are league-facing, never registered in the staff server.
+  const guildCommands = guildId === leagueGuildId
+    ? commands
+    : commands.filter((command) => command.name !== "match");
   const endpoint =
     `https://discord.com/api/v10/applications/${applicationId}/guilds/${guildId}/commands`;
   const headers = {
@@ -241,7 +285,7 @@ for (const guildId of guildIds) {
     currentCommands = [];
   }
 
-  if (sameCommandSet(currentCommands, commands)) {
+  if (sameCommandSet(currentCommands, guildCommands)) {
     console.log(
       `Zenith guild commands for ${guildId} are already current; skipping registration.`,
     );
@@ -253,7 +297,7 @@ for (const guildId of guildIds) {
     {
       method: "PUT",
       headers,
-      body: JSON.stringify(commands),
+      body: JSON.stringify(guildCommands),
     },
     `Register Discord commands for guild ${guildId}`,
   );
@@ -267,7 +311,7 @@ for (const guildId of guildIds) {
   }
 
   console.log(
-    `Registered ${commands.length} Zenith command(s) for guild ${guildId}.`,
+    `Registered ${guildCommands.length} Zenith command(s) for guild ${guildId}.`,
   );
 }
 

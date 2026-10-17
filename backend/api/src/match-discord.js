@@ -276,3 +276,45 @@ export async function notifyScheduleOverride(
     ].join("\n"),
   );
 }
+
+export async function notifyMatchCheckinDue(env, db, leagueId, { matchId, dueAt, graceMinutes = 15 }) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+  return postSchedulingMessage(
+    env, db, leagueId, matchId,
+    [
+      "### Match check-in due",
+      matchHeading(match),
+      String(graceMinutes) + "-minute match-day check-in reached: <t:" + Number(dueAt) + ":t>.",
+      "Both teams: open Zenith Activity → Matches to confirm whether this match was played.",
+      "If a team cannot field its roster, either team can request an NCP; both franchises must agree before it is processed.",
+      "If played, submit your own independent recording. No NCP is automatic.",
+    ].join("\n")
+  );
+}
+
+export async function notifyNcpRequested(env, db, leagueId, { matchId, caseId, penalizedTeamKey }) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+  return postSchedulingMessage(env, db, leagueId, matchId, [
+    "### Non-Compete Penalty requested",
+    matchHeading(match),
+    "Proposed penalty: **" + penalizedTeamKey + "**",
+    "Case: " + caseId,
+    "No penalty has been applied. Both franchises must explicitly agree.",
+    "Use /match ncp-respond or Zenith Activity → Matches.",
+  ].join("\n"));
+}
+
+export async function notifyNcpDecision(env, db, leagueId, { matchId, caseId, status }) {
+  const match = await getMatchDisplay(db, leagueId, matchId);
+  if (!match) return { posted: false, skipped: true };
+  return postSchedulingMessage(env, db, leagueId, matchId, [
+    "### NCP " + (status === "processed" ? "confirmed" : "rejected"),
+    matchHeading(match),
+    "Case: " + caseId,
+    status === "processed"
+      ? "Both teams agreed. The NCP outcome is recorded for future standings/usage processing."
+      : "The NCP was not accepted. No penalty was applied.",
+  ].join("\n"));
+}
