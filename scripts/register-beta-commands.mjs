@@ -17,6 +17,14 @@ if (!applicationId || !botToken) {
 
 const commands = [
   {
+    name: "replay",description: "Submit Trackmania match export evidence.",type:1,
+    options:[{type:1,name:"submit",description:"Submit your team's replay JSON for a match.",options:[
+      {type:3,name:"match",description:"Scheduled match ID",required:true},
+      {type:3,name:"team",description:"Your participating franchise key",required:true},
+      {type:11,name:"file",description:"Trackmania JSON export",required:true},
+    ]}],
+  },
+  {
     name: "help",
     description: "Show Zenith commands and where to find league tools.",
     type: 1,
