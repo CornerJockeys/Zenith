@@ -1,3 +1,4 @@
+import { authorizeDevReplay, processDevReplay } from "./dev-replay.js";
 import { getLeagueOverview } from "./league-public.js";
 import { getLeagueLabels } from "./league-config.js";
 import {
@@ -532,6 +533,11 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
     }
 
     switch (interaction?.data?.name) {
+      case "dev-replay":
+        if (!authorizeDevReplay(interaction)) return interactionMessage("This development command is restricted to league-server administrators.");
+        if (!ctx?.waitUntil) return interactionMessage("Development replay processing is unavailable.");
+        ctx.waitUntil(processDevReplay(interaction, env));
+        return Response.json({ type: 5, data: { flags: 64 } });
       case "player":
         return handlePlayerCommand(interaction, env, leagueId);
       case "quarantine":
