@@ -1,0 +1,41 @@
+import { getActiveFranchiseAssignments } from "./franchise-access.js";
+import { hasLeagueAdminAuthority } from "./staff-access.js";
+
+export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey,now=Math.floor(Date.now()/1000)}) {
+  if(!db||!leagueId||!matchId||!discordUserId||!franchiseKey) return {ok:false,reason:"invalid_request"};
+  const match=await db.prepare("SELECT season_id,home_team_key,away_team_key,status FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+  if(!match)return {ok:false,reason:"match_not_found"};
+  if(match.status==="cancelled")return {ok:false,reason:"match_cancelled"};
+  if(franchiseKey!==match.home_team_key&&franchiseKey!==match.away_team_key)return {ok:false,reason:"franchise_not_in_match"};
+  const admin=await hasLeagueAdminAuthority(db,leagueId,discordUserId);
+  if(admin)return {ok:true,role:"league_admin",franchiseKey,seasonId:match.season_id};
+  const roster=await db.prepare(`SELECT 1 AS member FROM season_roster_memberships rm
+    JOIN player_records p ON p.league_id=rm.league_id AND p.tmid_number=rm.tmid_number
+    WHERE rm.league_id=? AND rm.season_id=? AND rm.franchise_key=?
+      AND p.discord_user_id=? AND rm.status='active'
+      AND rm.joined_at<=? AND (rm.left_at IS NULL OR rm.left_at>?)
+    LIMIT 1`).bind(leagueId,match.season_id,franchiseKey,discordUserId,now,now).first();
+  if(roster)return {ok:true,role:"roster_member",franchiseKey,seasonId:match.season_id};
+  const assignments=await getActiveFranchiseAssignments(db,leagueId,discordUserId,now);
+  if(assignments.some(a=>a.franchiseKey===franchiseKey&&["gm","agm","captain"].includes(a.position)))
+    return {ok:true,role:"franchise_staff",franchiseKey,seasonId:match.season_id};
+  return {ok:false,reason:"not_on_submitting_team"};
+}
+// All real submission transports MUST call this receipt creator rather than
+// inserting direct D1 receipts or accepting a client-declared source franchise.
+export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId,franchiseKey,filename,source="manual",originalGuildId,originalChannelId,originalMessageId,originalAttachmentId}) {
+  if(source!=="manual"&&source!=="recorder")throw new TypeError("invalid_submission_source");
+  const access=await authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey});
+  if(!access.ok)return {ok:false,reason:access.reason};
+  if(!filename||!originalGuildId||!originalChannelId||!originalMessageId||!originalAttachmentId)
+    return {ok:false,reason:"missing_evidence_provenance"};
+  const submissionId=crypto.randomUUID(),now=Math.floor(Date.now()/1000);
+  await db.prepare(`INSERT INTO match_replay_submissions
+    (submission_id,league_id,match_id,source,submitting_discord_id,submitting_franchise_key,
+     original_filename,original_discord_guild_id,original_discord_channel_id,
+     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?)`)
+    .bind(submissionId,leagueId,matchId,source,discordUserId,franchiseKey,filename,
+      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,now,now).run();
+  return {ok:true,submissionId,creditedFranchiseKey:franchiseKey,role:access.role};
+}

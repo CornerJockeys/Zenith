@@ -250,12 +250,14 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
           <strong>${escapeHtml(definition.label)}</strong>
           <small>${escapeHtml(key)}</small>
         </span>
-        <input
+        ${definition.type === 'boolean'
+          ? `<input type="checkbox" data-setting-value ${value === true ? 'checked' : ''} />`
+          : `<input
           type="text"
           value="${escapeHtml(String(value ?? ''))}"
           placeholder="Not configured"
           data-setting-value
-        />
+        />`}
         <button type="button" class="mini-action resolve" data-save-setting>Save</button>
       </label>
     `;
@@ -591,7 +593,8 @@ export function mountLeagueAdminPanel(
         if (!key) return;
 
         row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener('click', async () => {
-          const value = row.querySelector<HTMLInputElement>('[data-setting-value]')?.value.trim() ?? '';
+          const settingInput = row.querySelector<HTMLInputElement>('[data-setting-value]');
+          const value = settingInput?.type === 'checkbox' ? settingInput.checked : settingInput?.value.trim() ?? '';
           const button = row.querySelector<HTMLButtonElement>('[data-save-setting]');
           if (!button) return;
           await runButtonAction(

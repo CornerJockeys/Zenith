@@ -1,3 +1,5 @@
+import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
+import { publishVerifiedMatch } from "./match-publication.js";
 import {
   authenticateActivityRequest,
   exchangeActivityCode,
@@ -820,6 +822,32 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return jsonNoStore(
       await getPublicLeagueConfig(requireDb(env), leagueId),
     );
+  }
+
+  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish))?$/);
+  if (verificationRoute) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    const matchId = decodeURIComponent(verificationRoute[1]);
+    if (!/^[A-Za-z0-9._:-]{1,96}$/.test(matchId)) return jsonError("invalid_match_id", 400);
+    const db = requireDb(env);
+    if (!verificationRoute[2]) {
+      if (request.method !== "GET") return methodNotAllowed();
+      const evaluation = await evaluateStoredMatchSubmissions(db, {leagueId, matchId, persist:false});
+      const storedCase = await db.prepare("SELECT case_id,status,revision,config_version,staff_inbox_item_id FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+      return jsonNoStore({matchId,evaluation,storedCase:storedCase??null});
+    }
+    if (request.method !== "POST") return methodNotAllowed();
+    const body=await request.json().catch(()=>null);
+    const expectedRevision=body?.expectedRevision;
+    if (!Number.isSafeInteger(expectedRevision)||expectedRevision<1 || body?.confirm !== true) return jsonError("confirmation_and_case_revision_required",400);
+    try {
+      const result=await publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,expectedRevision});
+      return jsonNoStore(result);
+    } catch(error) {
+      console.error("Match publication denied",error);
+      return jsonError("match_publication_conditions_not_met",409);
+    }
   }
 
   if (url.pathname === "/api/activity/admin/bootstrap") {

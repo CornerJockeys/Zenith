@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { verifyParsedMatch } from "../backend/api/src/match-verifier.js";
+const parsed={maps:[{uid:"map-a",expectedParticipants:2,rounds:[{kind:"warmup",players:[]},{kind:"scoring",roundIndex:1,players:[{name:"alice"},{name:"bob"}]}]}]};
+const snapshot={version:"s1-m1",match:{matchId:"m1",seasonId:"s1",division:"AL",homeTeamKey:"h",awayTeamKey:"a"},maps:{orderedUids:["map-a"]},rules:{enforceEligibility:true,enforceUsage:true,expectedParticipants:2,mapCount:1,scoringRoundsPerMap:1,formatKnown:true,usageKnown:true,playerEligibilityKnown:true},players:[{name:"alice",franchiseKey:"h",division:"AL",eligible:true,usageAllowed:true},{name:"bob",franchiseKey:"a",division:"AL",eligible:true,usageAllowed:true}]};
+const submissions=[{submittingFranchiseKey:"h"},{submittingFranchiseKey:"a"}];
+test("passes only when every requirement matches",()=>{assert.equal(verifyParsedMatch(parsed,snapshot,submissions).status,"pass")});
+test("ignores warmups and spectators",()=>{
+ const extra={maps:[{...parsed.maps[0],spectators:[{name:"outsider"}],rounds:[{kind:"warmup",players:[{name:"outsider"}]},...parsed.maps[0].rounds]}]};
+ assert.equal(verifyParsedMatch(extra,snapshot,submissions).status,"pass");
+});
+test("requires opposing-team submission quorum",()=>{const r=verifyParsedMatch(parsed,snapshot,[submissions[0],submissions[0]]);assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="submission_quorum_missing"))});
+test("flags unexpected map and ineligible racer",()=>{const bad={...snapshot,maps:{orderedUids:["map-b"]},players:[{...snapshot.players[0],eligible:false},snapshot.players[1]]};const r=verifyParsedMatch(parsed,bad,submissions);assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="map_order_mismatch"));assert.ok(r.findings.some(f=>f.code==="ineligible_player"))});
+test("missing configuration cannot silently pass",()=>{const r=verifyParsedMatch(parsed,{match:snapshot.match},submissions);assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="unversioned_configuration"))});
+
+test("BYOT without divisions passes when enforcement is disabled",()=>{
+ const s={...snapshot,match:{...snapshot.match,division:null},rules:{...snapshot.rules,enforceSkillDivisions:false},players:snapshot.players.map(p=>({...p,division:null}))};
+ assert.equal(verifyParsedMatch(parsed,s,submissions).status,"pass");
+});
+test("skill division enforcement only applies when enabled",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,enforceSkillDivisions:true},players:[{...snapshot.players[0],division:"CL"},snapshot.players[1]]};
+ const r=verifyParsedMatch(parsed,s,submissions);
+ assert.equal(r.status,"blocked");
+ assert.ok(r.findings.some(f=>f.code==="division_mismatch"));
+});
+test("enabled skill divisions require a match division",()=>{
+ const s={...snapshot,match:{...snapshot.match,division:null},rules:{...snapshot.rules,enforceSkillDivisions:true}};
+ assert.ok(verifyParsedMatch(parsed,s,submissions).findings.some(f=>f.code==="missing_match_config"&&f.field==="division"));
+});
+
+test("disabled eligibility and usage accept unknown permission values",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,enforceEligibility:false,enforceUsage:false,playerEligibilityKnown:false,usageKnown:false},players:snapshot.players.map(p=>({...p,eligible:null,usageAllowed:null}))};
+ assert.equal(verifyParsedMatch(parsed,s,submissions).status,"pass");
+});
+test("enabled checks fail closed when permissions are unknown",()=>{
+ const s={...snapshot,players:snapshot.players.map(p=>({...p,eligible:null,usageAllowed:null}))};
+ const r=verifyParsedMatch(parsed,s,submissions);
+ assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="ineligible_player"));assert.ok(r.findings.some(f=>f.code==="usage_not_allowed"));
+});
