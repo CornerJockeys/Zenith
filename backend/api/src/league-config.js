@@ -1,4 +1,10 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "verification.enforce_skill_divisions": {
+    serverScope: "league",
+    label: "Enforce skill divisions in match verification",
+    type: "boolean",
+    defaultValue: false,
+  },
   "match.checkin_grace_minutes": {
     serverScope: "league",
     label: "Match check-in grace (minutes)",
@@ -203,6 +209,11 @@ function validateRuntimeSetting(key, value) {
       };
     }
     return { ok: true, value: normalized };
+  }
+
+  if (definition.type === "boolean") {
+    if (typeof value !== "boolean") return { ok: false, error: "invalid_boolean_setting" };
+    return { ok: true, value };
   }
 
   if (definition.type === "integer_minutes") {
