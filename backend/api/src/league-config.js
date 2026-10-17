@@ -1,4 +1,6 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "match.format.mode": { serverScope: "league", label: "Expected room mode", type: "match_mode", defaultValue: "TMWT" },
+  "match.format.map_count": { serverScope: "league", label: "Maps per match", type: "map_count", defaultValue: 5 },
   "verification.enforce_eligibility": { serverScope: "league", label: "Enforce player eligibility", type: "boolean", defaultValue: false },
   "verification.enforce_usage": { serverScope: "league", label: "Enforce player usage limits", type: "boolean", defaultValue: false },
   "verification.enforce_skill_divisions": {
@@ -218,6 +220,14 @@ function validateRuntimeSetting(key, value) {
     return { ok: true, value };
   }
 
+  if (definition.type === "match_mode") {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]{2,32}$/.test(value)) return { ok: false, error: "invalid_match_mode" };
+    return { ok: true, value };
+  }
+  if (definition.type === "map_count") {
+    if (!Number.isSafeInteger(value) || value < 1 || value > 100) return { ok: false, error: "invalid_match_map_count" };
+    return { ok: true, value };
+  }
   if (definition.type === "integer_minutes") {
     if (!Number.isSafeInteger(value) || value < 1 || value > 120) {
       return { ok: false, error: "invalid_grace_minutes" };
