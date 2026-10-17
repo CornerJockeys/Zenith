@@ -39,6 +39,12 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   if(!config.formatKnown)add("format_not_configured","block");
   const expectedCount=Number(config.expectedParticipants);
   if(!Number.isInteger(expectedCount)||expectedCount<1)add("expected_participants_unknown","block");
+  if(config.expectedRoomMode){
+    const observed=normalized(parsed.gameMode);
+    if(!observed)add("room_mode_not_recorded","review",{expected:config.expectedRoomMode});
+    else if(observed.toLowerCase()!==normalized(config.expectedRoomMode).toLowerCase())
+      add("room_mode_mismatch","block",{expected:config.expectedRoomMode,observed});
+  }
   const rosterSeen=new Set();
   for(const [mapIndex,map] of parsed.maps.entries()){
     const uid=normalized(map.uid);
