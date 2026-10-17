@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { verifyParsedMatch } from "../backend/api/src/match-verifier.js";
 const parsed={maps:[{uid:"map-a",expectedParticipants:2,rounds:[{kind:"warmup",players:[]},{kind:"scoring",roundIndex:1,players:[{name:"alice"},{name:"bob"}]}]}]};
-const snapshot={version:"s1-m1",match:{matchId:"m1",seasonId:"s1",division:"AL",homeTeamKey:"h",awayTeamKey:"a"},maps:{orderedUids:["map-a"]},rules:{expectedParticipants:2,mapCount:1,scoringRoundsPerMap:1,formatKnown:true,usageKnown:true,playerEligibilityKnown:true},players:[{name:"alice",franchiseKey:"h",division:"AL",eligible:true,usageAllowed:true},{name:"bob",franchiseKey:"a",division:"AL",eligible:true,usageAllowed:true}]};
+const snapshot={version:"s1-m1",match:{matchId:"m1",seasonId:"s1",division:"AL",homeTeamKey:"h",awayTeamKey:"a"},maps:{orderedUids:["map-a"]},rules:{enforceEligibility:true,enforceUsage:true,expectedParticipants:2,mapCount:1,scoringRoundsPerMap:1,formatKnown:true,usageKnown:true,playerEligibilityKnown:true},players:[{name:"alice",franchiseKey:"h",division:"AL",eligible:true,usageAllowed:true},{name:"bob",franchiseKey:"a",division:"AL",eligible:true,usageAllowed:true}]};
 const submissions=[{submittingFranchiseKey:"h"},{submittingFranchiseKey:"a"}];
 test("passes only when every requirement matches",()=>{assert.equal(verifyParsedMatch(parsed,snapshot,submissions).status,"pass")});
 test("ignores warmups and spectators",()=>{
@@ -26,4 +26,14 @@ test("skill division enforcement only applies when enabled",()=>{
 test("enabled skill divisions require a match division",()=>{
  const s={...snapshot,match:{...snapshot.match,division:null},rules:{...snapshot.rules,enforceSkillDivisions:true}};
  assert.ok(verifyParsedMatch(parsed,s,submissions).findings.some(f=>f.code==="missing_match_config"&&f.field==="division"));
+});
+
+test("disabled eligibility and usage accept unknown permission values",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,enforceEligibility:false,enforceUsage:false,playerEligibilityKnown:false,usageKnown:false},players:snapshot.players.map(p=>({...p,eligible:null,usageAllowed:null}))};
+ assert.equal(verifyParsedMatch(parsed,s,submissions).status,"pass");
+});
+test("enabled checks fail closed when permissions are unknown",()=>{
+ const s={...snapshot,players:snapshot.players.map(p=>({...p,eligible:null,usageAllowed:null}))};
+ const r=verifyParsedMatch(parsed,s,submissions);
+ assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="ineligible_player"));assert.ok(r.findings.some(f=>f.code==="usage_not_allowed"));
 });
