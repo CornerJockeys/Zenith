@@ -15,3 +15,15 @@ The verifier consumes (1) parsed exports, (2) a versioned match-effective rules/
 - Resolve differing map/round scoring semantics across game modes.
 - Join the existing staff inbox and optional Discord notifications to review workflow.
 - Enforce final result authorization and publication only after independent cross-checks and staff resolution.
+
+## Submission processing and publication (in progress)
+
+Migration 0009 stores derived parsed JSON keyed to an existing Discord-backed receipt, plus one official publication per match. No raw replay blobs are stored in D1, and no R2 is used.
+
+`processStructuredReplaySubmission` parses JSON associated with a previously authenticated and recorded receipt, then saves derived data. This is a backend function only: the Discord upload adapter and recorder HTTP intake are **not** yet connected. Raw `.Replay.Gbx` parsing is not implemented by this JSON decoder.
+
+`evaluateStoredMatchSubmissions` loads receipts and stored parsed records for the coordinator. Unarchived evidence cannot satisfy independent-team reconciliation.
+
+`publishVerifiedMatch` is an **explicit** backend-only publication operation that checks active league admin membership, a passing case at an expected revision, locked configuration version, current parsed evidence, and `matches.status='played'`. It writes a single publication record derived from parsed scoring data and disallows repeated publication. There is not yet an authorized Activity endpoint, a staff approval interface, result-card generation, or standings projection. Do not enable autonomous publication yet.
+
+Schema migrations, load tests, local execution, and live Discord submission tests remain pending.
