@@ -29,7 +29,7 @@ export function parseMatchExport(input,config={}) {
     for(const r of [...podiums,...map.rounds.filter(r=>!r.isOnPodium)])for(const p of r.players??[]){
       const name=String(p?.name??"").trim();if(!name)continue;
       const prev=identities.get(name)??{};
-      identities.set(name,{name,login:prev.login??p.login??null,wsid:prev.wsid??p.wsid??null,team:prev.team??p.team??null});
+      identities.set(name,{name,login:prev.login??p.login??null,accountId:prev.accountId??p.accountId??null,wsid:prev.wsid??p.wsid??null,team:prev.team??p.team??null});
     }
     const summary=new Map(),activity=new Set();
     const rounds=map.rounds.map((round,roundIndex)=>{
@@ -56,7 +56,7 @@ export function parseMatchExport(input,config={}) {
         s.roundsParticipated++;s.finishes+=p.finished===true?1:0;s.dnfs+=p.dnf===true?1:0;s.pointsAwarded+=num(p.roundPoints);s.respawns+=num(p.nbRespawns);summary.set(name,s);
       }
       return {roundIndex,kind,finishers,nonFinishers,expectedParticipants:expected.count,endTime:round.endTime??null,
-        players:active.map(p=>({name:p.name,team:p.team??null,finished:!!p.finished,dnf:!!p.dnf,finishTimeMs:p.finished===true&&Number(p.bestTime)>0?Number(p.bestTime):null,finishPosition:placements.get(p)?.position??null,finishPositionTied:placements.get(p)?.tied??false,roundPoints:num(p.roundPoints),cumulativePoints:num(p.points),checkpointTimes:p.cpTimes??[],checkpointSpeeds:speeds(p),respawns:num(p.nbRespawns),respawnTimes:p.respawnTimes??[]}))};
+        players:active.map(p=>({name:p.name,team:p.team??null,finished:!!p.finished,dnf:!!p.dnf,finishTimeMs:p.finished===true&&Number(p.bestTime)>0?Number(p.bestTime):null,accountId:p.accountId??null,login:p.login??null,finishPosition:Number.isSafeInteger(p.finishPosition)&&p.finishPosition>0?p.finishPosition:(placements.get(p)?.position??null),finishPositionTied:placements.get(p)?.tied??false,roundPoints:num(p.roundPoints),cumulativePoints:num(p.points),checkpointTimes:p.cpTimes??[],checkpointSpeeds:speeds(p),respawns:num(p.nbRespawns),respawnTimes:p.respawnTimes??[]}))};
     });
     const warnings=[];
     if(expected.count===0)warnings.push("expected_participants_unknown");
