@@ -32,9 +32,6 @@ export async function recordMatchVerificationCase(db,{leagueId,matchId,verificat
     findings_json=excluded.findings_json,reconciliation_json=excluded.reconciliation_json,
     revision=excluded.revision,staff_inbox_item_id=excluded.staff_inbox_item_id,updated_at=excluded.updated_at`)
     .bind(caseId,leagueId,matchId,status,verification.configVersion??null,JSON.stringify(findings),JSON.stringify(reconciliation),revision,inboxId,now,now).run();
-  if(previous?.staff_inbox_item_id&&status==="pass"){
-    await db.prepare(`UPDATE staff_inbox_items SET status='resolved',resolution_note='Verification findings cleared',resolved_at=?,updated_at=? WHERE item_id=? AND status IN ('open','waiting','escalated')`)
-      .bind(now,now,previous.staff_inbox_item_id).run();
-  }
+  // Staff manually resolve review cases; clean reruns do not close their work items.
   return {caseId,matchId,status,revision,staffInboxItemId:inboxId,findingsCount:findings.length};
 }
