@@ -12,3 +12,18 @@ test("ignores warmups and spectators",()=>{
 test("requires opposing-team submission quorum",()=>{const r=verifyParsedMatch(parsed,snapshot,[submissions[0],submissions[0]]);assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="submission_quorum_missing"))});
 test("flags unexpected map and ineligible racer",()=>{const bad={...snapshot,maps:{orderedUids:["map-b"]},players:[{...snapshot.players[0],eligible:false},snapshot.players[1]]};const r=verifyParsedMatch(parsed,bad,submissions);assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="map_order_mismatch"));assert.ok(r.findings.some(f=>f.code==="ineligible_player"))});
 test("missing configuration cannot silently pass",()=>{const r=verifyParsedMatch(parsed,{match:snapshot.match},submissions);assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="unversioned_configuration"))});
+
+test("BYOT without divisions passes when enforcement is disabled",()=>{
+ const s={...snapshot,match:{...snapshot.match,division:null},rules:{...snapshot.rules,enforceSkillDivisions:false},players:snapshot.players.map(p=>({...p,division:null}))};
+ assert.equal(verifyParsedMatch(parsed,s,submissions).status,"pass");
+});
+test("skill division enforcement only applies when enabled",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,enforceSkillDivisions:true},players:[{...snapshot.players[0],division:"CL"},snapshot.players[1]]};
+ const r=verifyParsedMatch(parsed,s,submissions);
+ assert.equal(r.status,"blocked");
+ assert.ok(r.findings.some(f=>f.code==="division_mismatch"));
+});
+test("enabled skill divisions require a match division",()=>{
+ const s={...snapshot,match:{...snapshot.match,division:null},rules:{...snapshot.rules,enforceSkillDivisions:true}};
+ assert.ok(verifyParsedMatch(parsed,s,submissions).findings.some(f=>f.code==="missing_match_config"&&f.field==="division"));
+});
