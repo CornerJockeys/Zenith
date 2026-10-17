@@ -44,6 +44,10 @@
     },
     "franchiseSyncGuildId": "1551670368463495249",
     "leagueGuildId": "1551670368463495249",
-    "staffGuildId": "1545701594312474645"
+    "staffGuildId": "1545701594312474645",
+    "replayDump": {
+      "guildId": "1551670368463495249",
+      "channelId": "1560895245846315039"
+    }
   }
 }
