@@ -51,3 +51,28 @@ test("rejects malformed exports and unsafe participant counts",()=>{
  assert.throws(()=>parseMatchExport({maps:"bad"}),/invalid_match_export/);
  assert.throws(()=>parseMatchExport({maps:[{rounds:[]}]},{expectedParticipants:0}),/invalid_expected_participants/);
 });
+
+test("four DNFs after three maps are competitive, not warmup",()=>{
+ const full=Array.from({length:6},(_,i)=>player("p"+i,i<3?1:2,true,6-i,[0,100+i]));
+ const bad=full.map((p,i)=>i<2?p:{...p,finished:false,dnf:true,roundPoints:0,cpTimes:[0,90+i]});
+ const maps=[
+  {uid:"first",rounds:[{players:full.map(p=>({...p,finished:false,dnf:true,roundPoints:0}))},{players:full}]},
+  {uid:"second",rounds:[{players:full}]},
+  {uid:"third",rounds:[{players:full}]},
+  {uid:"fourth",rounds:[{players:bad}]}
+ ];
+ const parsed=parseMatchExport({maps},{expectedParticipants:6});
+ assert.deepEqual(parsed.maps.map(m=>m.rounds.map(r=>r.kind)),[
+  ["warmup","scoring"],["scoring"],["scoring"],["scoring"]
+ ]);
+ assert.equal(parsed.maps[3].rounds[0].finishers,2);
+ assert.equal(parsed.maps[3].rounds[0].players.length,6);
+});
+test("a DNF-heavy round immediately after the first competitive round stays competitive",()=>{
+ const full=[player("a",1,true,1),player("b",2,true,1)];
+ const result=parseMatchExport({maps:[{rounds:[
+  {players:full},
+  {players:full.map((p,i)=>({...p,finished:i===0,roundPoints:i===0?1:0}))}
+ ]}]},{expectedParticipants:2});
+ assert.deepEqual(result.maps[0].rounds.map(r=>r.kind),["scoring","scoring"]);
+});
