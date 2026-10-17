@@ -1,3 +1,4 @@
+import { verifyCupScoring } from "./cup-scoring.js";
 // Pure, side-effect-free verification: no parser calls, writes or Discord requests.
 // The supplied snapshot MUST be the authoritative match-effective configuration.
 const issue=(code,severity,details={})=>({code,severity,...details});
@@ -45,6 +46,8 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
     else if(observed.toLowerCase()!==normalized(config.expectedRoomMode).toLowerCase())
       add("room_mode_mismatch","block",{expected:config.expectedRoomMode,observed});
   }
+  const cupReport=config.expectedRoomMode?.toLowerCase()==="cup" ? verifyCupScoring(parsed,config.cup) : null;
+  if(cupReport) findings.push(...cupReport.findings);
   const rosterSeen=new Set();
   for(const [mapIndex,map] of parsed.maps.entries()){
     const uid=normalized(map.uid);
@@ -67,5 +70,5 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   }
   if(Number.isInteger(config.mapCount)&&parsed.maps.length!==config.mapCount)add("map_count_mismatch","review",{actual:parsed.maps.length,expected:config.mapCount});
   const status=findings.some(f=>f.severity==="block")?"blocked":findings.length?"review":"pass";
-  return {schema:"zenith.verification.v1",matchId:match.matchId??null,configVersion:snapshot.version??null,status,findings,summary:{maps:parsed.maps.length,participatingIdentities:rosterSeen.size,submissions:submissions.length}};
+  return {schema:"zenith.verification.v1",matchId:match.matchId??null,configVersion:snapshot.version??null,status,findings,summary:{maps:parsed.maps.length,participatingIdentities:rosterSeen.size,submissions:submissions.length,cupMaps:cupReport?.maps??null}};
 }
