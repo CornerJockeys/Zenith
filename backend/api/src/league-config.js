@@ -1,5 +1,9 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
-  "match.format.mode": { serverScope: "league", label: "Expected room mode", type: "match_mode", defaultValue: "TMWT" },
+  "match.format.mode": { serverScope: "league", label: "Expected room mode", type: "match_mode", defaultValue: "Cup" },
+  "match.cup.finalist_threshold": { serverScope:"league", label:"Cup finalist points threshold", type:"positive_integer", defaultValue:120 },
+  "match.cup.points_distribution": { serverScope:"league", label:"Cup points distribution (comma-separated)", type:"points_distribution", defaultValue:"10,6,4,3" },
+  "match.cup.finish_timeout": { serverScope:"league", label:"Cup finish timeout (seconds)", type:"nonnegative_integer", defaultValue:20 },
+  "match.cup.winners_required": { serverScope:"league", label:"Cup finalists required to win", type:"positive_integer", defaultValue:1 },
   "match.format.map_count": { serverScope: "league", label: "Maps per match", type: "map_count", defaultValue: 5 },
   "verification.enforce_eligibility": { serverScope: "league", label: "Enforce player eligibility", type: "boolean", defaultValue: false },
   "verification.enforce_usage": { serverScope: "league", label: "Enforce player usage limits", type: "boolean", defaultValue: false },
@@ -223,6 +227,15 @@ function validateRuntimeSetting(key, value) {
   if (definition.type === "match_mode") {
     if (typeof value !== "string" || !/^[A-Za-z0-9_-]{2,32}$/.test(value)) return { ok: false, error: "invalid_match_mode" };
     return { ok: true, value };
+  }
+  if (definition.type === "positive_integer" || definition.type === "nonnegative_integer") {
+    if (!Number.isSafeInteger(value) || value < (definition.type === "positive_integer" ? 1 : 0) || value > 10000) return {ok:false,error:"invalid_cup_integer"};
+    return {ok:true,value};
+  }
+  if (definition.type === "points_distribution") {
+    const text=String(value??"").replace(/\\s+/g,"");
+    if (!/^\\d+(,\\d+){1,15}$/.test(text) || text.split(",").some(x=>Number(x)>10000)) return {ok:false,error:"invalid_points_distribution"};
+    return {ok:true,value:text};
   }
   if (definition.type === "map_count") {
     if (!Number.isSafeInteger(value) || value < 1 || value > 100) return { ok: false, error: "invalid_match_map_count" };
