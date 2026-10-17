@@ -19,7 +19,7 @@ export function verifyCupScoring(parsed,cup={}) {
       const racers=(round.players??[]).filter(p=>key(p));
       const roundIndex=round.roundIndex;
       if(!racers.length){add("cup_round_missing_players","review",{mapIndex,roundIndex});continue;}
-      const entries=racers.map(p=>({id:key(p),points:Number(p.roundPoints),total:Number(p.cumulativePoints),finished:p.finished===true}));
+      const entries=racers.map(p=>({id:key(p),points:Number(p.roundPoints),total:Number(p.cumulativePoints),finished:p.finished===true,position:p.finishPosition,tied:p.finishPositionTied===true}));
       if(entries.some(p=>!Number.isFinite(p.points)||p.points<0||!Number.isFinite(p.total)||p.total<0)){
         add("cup_round_invalid_points","block",{mapIndex,roundIndex});continue;
       }
@@ -41,10 +41,11 @@ export function verifyCupScoring(parsed,cup={}) {
         totals.set(entry.id,entry.total);
       }
       checkableRounds++;
-      // Cup finalist means threshold ALREADY reached before this round.
-      // Winner must finish first after qualifying; the top points award
-      // is the only available proxy when position/time is not exported.
-      const firstPlace=entries.filter(e=>e.finished&&e.points===distribution[0]);
+      // Cup finalist must have qualified BEFORE the winning round.
+      // A points award cannot establish first place. Use the parsed race placement.
+      const firstPlace=entries.filter(e=>e.finished&&e.position===1&&!e.tied);
+      if(entries.some(e=>e.finished&&e.position==null)||entries.some(e=>e.position===1&&e.tied))
+        add("cup_finishing_order_unverified","review",{mapIndex,roundIndex});
       for(const racer of firstPlace){
         const before=racer.total-racer.points;
         if(before>=threshold)winners.add(racer.id);
