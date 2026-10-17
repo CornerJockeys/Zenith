@@ -1,3 +1,4 @@
+import { adaptRecorderSession } from "./recorder-session-adapter.js";
 // The bot/recorder adapters supply already authenticated submission provenance.
 // All raw uploads remain in Discord; D1 contains receipts and derived JSON only.
 import { parseMatchExport } from "./match-export-parser.js";
@@ -10,7 +11,8 @@ export async function processStructuredReplaySubmission(db,{leagueId,matchId,sub
     WHERE league_id=? AND match_id=? AND submission_id=?`).bind(leagueId,matchId,submissionId).first();
   if(!receipt)throw new Error("submission_receipt_not_found");
   // Parsing is deterministic and operates before any D1 mutation.
-  const parsed=parseMatchExport(exportData,parserConfig);
+  const normalized=exportData?.schemaVersion===1&&exportData?.session ? adaptRecorderSession(exportData) : exportData;
+  const parsed=parseMatchExport(normalized,parserConfig);
   const now=Math.floor(Date.now()/1000);
   await db.prepare(`INSERT INTO match_replay_parsed
     (submission_id,league_id,match_id,parser_version,parsed_json,parsed_at)
