@@ -37,13 +37,15 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const divisionEnabled=enforce===true;
   const enforceEligibility=(await getLeagueSetting(db,leagueId,"verification.enforce_eligibility"))===true;
   const enforceUsage=(await getLeagueSetting(db,leagueId,"verification.enforce_usage"))===true;
+  const mode=await getLeagueSetting(db,leagueId,"match.format.mode") ?? "TMWT";
+  const mapCount=await getLeagueSetting(db,leagueId,"match.format.map_count") ?? 5;
   const snapshot={
     version:null, // Never manufacture a historical configuration version.
     match:{matchId:match.match_id,seasonId:match.season_id,division:match.division,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key,stage:match.stage,roundKey:match.round_key},
-    rules:{enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown:false,playerEligibilityKnown:false,usageKnown:false,expectedParticipants:null},
-    maps:ordered.length?{orderedUids:ordered,allowedUids:[...new Set(ordered)]}:{},
+    rules:{enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown:true,expectedRoomMode:mode,playerEligibilityKnown:false,usageKnown:false,expectedParticipants:null,mapCount},
+    maps:ordered.length?{allowedUids:[...new Set(ordered)]}:{},
     players,
-    resolution:{source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,unresolved:["historical_config_version",...(enforceEligibility?["player_eligibility"]:[]),...(enforceUsage?["player_usage"]:[]),"event_format",...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[])]},
+    resolution:{source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,unresolved:["historical_config_version",...(enforceEligibility?["player_eligibility"]:[]),...(enforceUsage?["player_usage"]:[]),"participant_count",...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[])]},
   };
   return snapshot;
 }
