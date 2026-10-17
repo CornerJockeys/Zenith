@@ -1,0 +1,6 @@
+[meta]
+name = "Zenith Recorder"
+author = "Zenith"
+category = "Utilities"
+version = "0.0.1"
+description = "Independent Zenith Trackmania evidence recorder (development scaffold)"
