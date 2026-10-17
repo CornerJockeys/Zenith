@@ -40,7 +40,7 @@ function comparePlayers(findings, left, right, path) {
     // The parser explicitly records whether raw point fields existed; a
     // default zero must never masquerade as independently observed score data.
     for (const field of ["roundPointsRecorded","cumulativePointsRecorded"]) {
-      if (a[field] === false || b[field] === false)
+      if (a[field] !== true || b[field] !== true)
         findings.push(issue("source_score_field_missing","review",{path:at,field}));
     }
     if (a.finished === true || b.finished === true) {
