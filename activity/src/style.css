@@ -840,3 +840,26 @@ button[aria-busy="true"] {
 [data-temp-end-field][hidden] {
   display: none !important;
 }
+
+/* Seven-area league administration navigation. */
+.admin-tab-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+  margin: 1rem 0 1.25rem;
+  padding-bottom: .75rem;
+  border-bottom: 1px solid var(--border, rgba(128, 128, 128, .3));
+}
+.admin-tab-nav button {
+  min-height: 2.5rem;
+}
+.admin-tab-nav button[aria-pressed="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .35rem;
+}
+@media (max-width: 580px) {
+  .admin-tab-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-tab-nav button { width: 100%; }
+}
