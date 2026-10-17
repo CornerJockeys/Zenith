@@ -57,6 +57,8 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
     const bytes=await file.arrayBuffer();
     if(bytes.byteLength>MAX_BYTES)throw new Error("attachment_too_large");
     const exportData=JSON.parse(new TextDecoder().decode(bytes));
+    const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    const contentSha256=Array.from(hash,v=>v.toString(16).padStart(2,"0")).join("");
     // Parse locally first to reject malformed data before writing evidence or D1.
     const {parseMatchExport}=await import("./match-export-parser.js");
     parseMatchExport(exportData);
@@ -75,8 +77,8 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
     });
     if(!receipt.ok)throw new Error("receipt_denied_"+receipt.reason);
     await env.OPS_CONTROL_DB.prepare(`UPDATE match_replay_submissions
-      SET dump_discord_guild_id=?,dump_discord_channel_id=?,dump_discord_message_id=?,dump_discord_attachment_id=?,status='archived',updated_at=?
-      WHERE submission_id=?`).bind(DUMP_GUILD,DUMP_CHANNEL,String(archived.id),String(copy.id),Math.floor(Date.now()/1000),receipt.submissionId).run();
+      SET dump_discord_guild_id=?,dump_discord_channel_id=?,dump_discord_message_id=?,dump_discord_attachment_id=?,content_sha256=?,status='archived',updated_at=?
+      WHERE submission_id=?`).bind(DUMP_GUILD,DUMP_CHANNEL,String(archived.id),String(copy.id),contentSha256,Math.floor(Date.now()/1000),receipt.submissionId).run();
     const parsed=await processStructuredReplaySubmission(env.OPS_CONTROL_DB,{
       leagueId,matchId,submissionId:receipt.submissionId,exportData});
     let evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:false});
