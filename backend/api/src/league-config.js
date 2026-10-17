@@ -233,8 +233,8 @@ function validateRuntimeSetting(key, value) {
     return {ok:true,value};
   }
   if (definition.type === "points_distribution") {
-    const text=String(value??"").replace(/\\s+/g,"");
-    if (!/^\\d+(,\\d+){1,15}$/.test(text) || text.split(",").some(x=>Number(x)>10000)) return {ok:false,error:"invalid_points_distribution"};
+    const text=String(value??"").replace(/\s+/g,"");
+    if (!/^\d+(,\d+){1,15}$/.test(text) || text.split(",").some(x=>Number(x)>10000)) return {ok:false,error:"invalid_points_distribution"};
     return {ok:true,value:text};
   }
   if (definition.type === "map_count") {
