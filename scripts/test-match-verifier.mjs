@@ -37,3 +37,18 @@ test("enabled checks fail closed when permissions are unknown",()=>{
  const r=verifyParsedMatch(parsed,s,submissions);
  assert.equal(r.status,"blocked");assert.ok(r.findings.some(f=>f.code==="ineligible_player"));assert.ok(r.findings.some(f=>f.code==="usage_not_allowed"));
 });
+
+test("TMWT room mode is checked separately from map and round counts",()=>{
+ const p={...parsed,gameMode:"TMWT"};
+ const s={...snapshot,rules:{...snapshot.rules,expectedRoomMode:"TMWT",mapCount:1}};
+ assert.equal(verifyParsedMatch(p,s,submissions).status,"pass");
+ const wrong=verifyParsedMatch({...p,gameMode:"Rounds"},s,submissions);
+ assert.ok(wrong.findings.some(f=>f.code==="room_mode_mismatch"));
+ const unknown=verifyParsedMatch({...p,gameMode:null},s,submissions);
+ assert.ok(unknown.findings.some(f=>f.code==="room_mode_not_recorded"));
+});
+test("map count is configured, not hardcoded",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,mapCount:5}};
+ const result=verifyParsedMatch(parsed,s,submissions);
+ assert.ok(result.findings.some(f=>f.code==="map_count_mismatch"&&f.expected===5));
+});
