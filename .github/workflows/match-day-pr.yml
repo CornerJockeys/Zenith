@@ -6,6 +6,8 @@ on:
       - "backend/api/**"
       - "activity/**"
       - "scripts/test-match-day.mjs"
+      - "scripts/test-replay-r2-archive.mjs"
+      - "scripts/test-replay-manual-interactions.mjs"
       - "scripts/test-match-scheduling.mjs"
       - "scripts/validate-beta-operations-migration.mjs"
       - ".github/workflows/match-day-pr.yml"
@@ -31,6 +33,11 @@ jobs:
         run: |
           node --disable-warning=ExperimentalWarning scripts/test-match-scheduling.mjs
           node --disable-warning=ExperimentalWarning scripts/test-match-day.mjs
+      - name: Test replay R2 archive and manual intake
+        run: |
+          node --check backend/api/src/replay-r2-archive.js
+          node --check backend/api/src/replay-manual-interactions.js
+          node --disable-warning=ExperimentalWarning --test scripts/test-replay-r2-archive.mjs scripts/test-replay-manual-interactions.mjs
       - name: Typecheck Activity
         run: |
           npm install --prefix activity
