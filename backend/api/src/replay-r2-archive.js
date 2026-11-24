@@ -1,0 +1,57 @@
+// Private R2 evidence storage. Only authenticated intake adapters call this.
+export const MAX_REPLAY_BYTES = 5 * 1024 * 1024;
+const segment = value => {
+  const s = String(value ?? "");
+  if (!s || s.length > 200 || s === "." || s === "..") throw new TypeError("invalid_archive_identity");
+  return encodeURIComponent(s);
+};
+
+export function rawReplayKey({leagueId, seasonId, sessionType, sessionId, receiptId}) {
+  if (!["MATCH", "SCRIM"].includes(sessionType)) throw new TypeError("invalid_session_type");
+  return ["leagues",segment(leagueId),"seasons",segment(seasonId),
+    sessionType === "MATCH" ? "matches" : "scrims",segment(sessionId),"raw",
+    segment(receiptId)+".json"].join("/");
+}
+
+export async function archiveRawMatchReceipt(db, bucket, {leagueId, matchId, submissionId, bytes}) {
+  if (!db || !bucket) throw new Error("replay_archive_unavailable");
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0 || bytes.byteLength > MAX_REPLAY_BYTES)
+    throw new Error("invalid_replay_size");
+  // Derive season and match scope from the already-authorized receipt, not a client claim.
+  const row = await db.prepare(`SELECT s.raw_object_key,s.raw_byte_length,s.content_sha256,m.season_id
+    FROM match_replay_submissions s JOIN matches m ON m.league_id=s.league_id AND m.match_id=s.match_id
+    WHERE s.league_id=? AND s.match_id=? AND s.submission_id=?`).bind(leagueId,matchId,submissionId).first();
+  if (!row) throw new Error("submission_receipt_not_found");
+  const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+    b=>b.toString(16).padStart(2,"0")).join("");
+  const key = rawReplayKey({leagueId,seasonId:row.season_id,sessionType:"MATCH",sessionId:matchId,receiptId:submissionId});
+  if ((row.raw_object_key && row.raw_object_key !== key) ||
+      (row.content_sha256 && row.content_sha256 !== sha256) ||
+      (row.raw_byte_length != null && Number(row.raw_byte_length) !== bytes.byteLength))
+    throw new Error("receipt_evidence_conflict");
+  // Conditional creation keeps the original bytes immutable even on concurrent retries.
+  // Each receipt gets its own object, regardless of content hash.
+  let object = await bucket.head(key);
+  if (!object) {
+    object = await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},
+      httpMetadata:{contentType:"application/json"},
+      customMetadata:{sha256,receiptId:submissionId}});
+    if (!object) object = await bucket.head(key);
+  }
+  if (!object || object.size !== bytes.byteLength || object.customMetadata?.sha256 !== sha256 ||
+      object.customMetadata?.receiptId !== submissionId) throw new Error("archive_evidence_conflict");
+  if (!row.raw_object_key) {
+    const written = await db.prepare(`UPDATE match_replay_submissions
+      SET raw_object_key=?,raw_byte_length=?,content_sha256=?,updated_at=?
+      WHERE league_id=? AND match_id=? AND submission_id=? AND raw_object_key IS NULL
+        AND (content_sha256 IS NULL OR content_sha256=?)`)
+      .bind(key,bytes.byteLength,sha256,Math.floor(Date.now()/1000),leagueId,matchId,submissionId,sha256).run();
+    if (Number(written.meta?.changes ?? 0) !== 1) {
+      const current = await db.prepare(`SELECT raw_object_key,raw_byte_length,content_sha256 FROM match_replay_submissions
+        WHERE league_id=? AND match_id=? AND submission_id=?`).bind(leagueId,matchId,submissionId).first();
+      if (current?.raw_object_key !== key || current?.content_sha256 !== sha256 ||
+          Number(current?.raw_byte_length) !== bytes.byteLength) throw new Error("archive_receipt_update_failed");
+    }
+  }
+  return {key,sha256,byteLength:bytes.byteLength};
+}
