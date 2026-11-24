@@ -23,7 +23,7 @@ function fixture(){
   const bucket={async head(key){return objects.get(key)??null;},
     async put(key,bytes,opts){
       puts++;
-      assert.equal(opts.onlyIf.etagDoesNotMatch,"*");
+      assert.equal(opts.onlyIf.get("If-None-Match"),"*");
       if(objects.has(key))return null;
       const object={size:bytes.byteLength,customMetadata:opts.customMetadata,bytes:bytes.slice(0)};
       objects.set(key,object);return object;
