@@ -33,7 +33,7 @@ export async function archiveRawMatchReceipt(db, bucket, {leagueId, matchId, sub
   // Each receipt gets its own object, regardless of content hash.
   let object = await bucket.head(key);
   if (!object) {
-    object = await bucket.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},
+    object = await bucket.put(key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),
       httpMetadata:{contentType:"application/json"},
       customMetadata:{sha256,receiptId:submissionId}});
     if (!object) object = await bucket.head(key);
