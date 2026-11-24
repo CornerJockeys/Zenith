@@ -21,6 +21,12 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "RECORDINGS_BUCKET",
+      "bucket_name": "zenith-recordings"
+    }
+  ],
   "vars": {
     "DISCORD_APPLICATION_ID": "1551850500184612884",
     "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
