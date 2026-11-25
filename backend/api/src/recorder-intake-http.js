@@ -29,6 +29,7 @@ export async function readRecordingBytes(request){
 }
 
 export async function handleRecorderIntake(request,url,env,leagueId,ctx){
+ const receivedAt=Math.floor(Date.now()/1000);
  const route=url.pathname.match(/^\/v1\/recorder\/(matches|scrims)\/([A-Za-z0-9._:-]{1,120})\/recordings$/);
  if(!route||request.method!=="POST")return fail("recorder_route_not_found",404);
  const db=env?.OPS_CONTROL_DB,bucket=env?.RECORDINGS_BUCKET;
@@ -55,11 +56,11 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
    const receipt=await archiveScrimRecording(db,bucket,{leagueId,scrimId:route[2],actorTmid:actor.tmidNumber,uploadUuid,bytes});
    return reply({status:"archived",...receipt,processing:"queued"});
   }
-  const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId:route[2],discordUserId:actor.discordUserId,franchiseKey:team,filename,source:"recorder",retryKey:uploadUuid});
+  const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId:route[2],discordUserId:actor.discordUserId,franchiseKey:team,filename,source:"recorder",retryKey:uploadUuid,receivedAt});
   if(!receipt.ok)return fail(receipt.reason,receipt.reason==="retry_identity_conflict"?409:403);
   const archive=await archiveRawMatchReceipt(db,bucket,{leagueId,matchId:route[2],submissionId:receipt.submissionId,bytes});
   // Durable ack is independent of processing success. Queue only outstanding work.
-  await db.prepare("UPDATE match_replay_submissions SET recovery_due_at=? WHERE league_id=? AND submission_id=? AND status!='parsed' AND recovery_lease IS NULL AND (recovery_due_at IS NULL OR recovery_due_at>?)")
+  await db.prepare("UPDATE match_replay_submissions SET recovery_due_at=? WHERE league_id=? AND submission_id=? AND status NOT IN ('parsed','review') AND recovery_lease IS NULL AND (recovery_due_at IS NULL OR recovery_due_at>?)")
    .bind(Math.floor(Date.now()/1000),leagueId,receipt.submissionId,Math.floor(Date.now()/1000)).run();
   if(ctx?.waitUntil)ctx.waitUntil(recoverPendingMatchReceipts(db,bucket,leagueId).catch(()=>console.error("Recorder processing deferred")));
   return reply({status:"archived",archived:true,receiptId:receipt.submissionId,sha256:archive.sha256,byteLength:archive.byteLength,processing:"queued"});
