@@ -323,6 +323,7 @@ async function handleIssueSession(request, env, leagueId) {
 
   const source = normalizeSource(body.value?.source);
   if (!source) return jsonError("invalid_session_source", 400);
+  if (source === "recorder") return jsonError("recorder_pairing_required",403);
 
   const scopes = normalizeScopes(body.value?.scopes);
   if (!scopes) return jsonError("invalid_scopes", 400);
@@ -384,6 +385,9 @@ async function handleSessionActivity(request, env, leagueId) {
 
   if (verification.claims.leagueId !== leagueId) {
     return jsonError("capability_wrong_league", 403);
+  }
+  if (verification.claims.deviceId || verification.claims.source === "recorder") {
+    return jsonError("recorder_device_renewal_required",403);
   }
 
   const body = await parseJsonBody(request);
@@ -464,7 +468,8 @@ export async function handleCapabilitySessionRequest(request, url, env, leagueId
 
 // Caller must supply a server-authenticated Discord principal, never a client-declared ID.
 // This public-player flow cannot request staff or room-management scopes.
-export async function issueRecorderCapability(env,leagueId,discordUserId,deviceId=null){
+export async function issueRecorderCapability(env,leagueId,discordUserId,deviceId){
+ if(typeof deviceId!=="string"||! /^[0-9a-f]{32}$/.test(deviceId))return jsonError("recorder_pairing_required",403);
  const id=normalizeDiscordUserId(discordUserId);
  if(!id||!env?.OPS_CONTROL_DB)return jsonError("registered_player_required",403);
  const identity=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,id);
