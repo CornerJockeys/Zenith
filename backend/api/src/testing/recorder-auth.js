@@ -1,0 +1,50 @@
+import {isolatedTestBindings} from "./environment.js";
+import {createRecorderPairing,redeemRecorderPairing,handleRecorderDevice,approveRecorderPairing,listRecorderDevices,revokeOwnedRecorderDevice} from "../recorder-pairing.js";
+import {recorderAuthLimit,pruneRecorderAuthLimits} from "../recorder-auth-limits.js";
+import {handleRecorderIntake} from "../recorder-intake-http.js";
+const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
+const digest=async s=>new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
+async function authorized(request,secret){
+ const token=request.headers.get("authorization")??"";
+ if(!token.startsWith("Bearer ")||token.length>512)return false;
+ const a=await digest(token.slice(7)),b=await digest(secret);
+ let difference=0;for(let i=0;i<a.length;i++)difference|=a[i]^b[i];return difference===0;
+}
+export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
+ const isolated=isolatedTestBindings(raw);
+ const signing=String(raw.TEST_RECORDER_SIGNING_SECRET??"").trim(),operator=String(raw.TEST_RECORDER_OPERATOR_TOKEN??"").trim();
+ const commissioned=signing.length>=32&&operator.length>=32&&signing!==operator&&raw.TEST_RECORDER_ENABLED==="true";
+ if(url.pathname==="/v1/sandbox/health"&&request.method==="GET")return reply({status:"ok",environment:"testing",commissioned});
+ if(!commissioned)return reply({error:"sandbox_not_commissioned"},503);
+ const env={...isolated,TM_OPS_SESSION_SIGNING_SECRET:signing};
+ try{
+  // Operator-only approval for local smoke tests, not a replacement for production Discord OAuth.
+  const control=url.pathname.match(/^\/v1\/sandbox\/players\/([0-9]{5,32})\/recorder\/(approve|devices|revoke)$/);
+  if(control){
+   if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
+   const [,actor,action]=control;
+   if(action==="devices"&&request.method==="GET")return listRecorderDevices(env,leagueId,actor);
+   if(request.method!=="POST")return reply({error:"method_not_allowed"},405);
+   if(action==="approve")return approveRecorderPairing(env,leagueId,actor,request.headers.get("X-Zenith-Pairing-Code")??"");
+   if(action==="revoke"){
+    const id=request.headers.get("X-Zenith-Device-Id")??"";
+    if(!/^[0-9a-f]{32}$/.test(id))return reply({error:"invalid_device_id"},400);
+    return revokeOwnedRecorderDevice(env,leagueId,actor,id);
+   }
+   return reply({error:"method_not_allowed"},405);
+  }
+  if(request.method!=="POST")return reply({error:"sandbox_route_not_allowed"},404);
+  const redeem=url.pathname.match(/^\/v1\/recorder\/pairings\/([0-9a-f]{32})\/redeem$/);
+  const device=url.pathname.match(/^\/v1\/recorder\/devices\/([0-9a-f]{32})\/(renew|revoke)$/);
+  const route=url.pathname==="/v1/recorder/pairings"?"create":redeem?"redeem":device?device[2]:null;
+  if(route){
+   const limited=await recorderAuthLimit(request,env,leagueId,route);if(limited)return limited;
+   if(route==="create"){await pruneRecorderAuthLimits(env.OPS_CONTROL_DB);return createRecorderPairing(env,leagueId);}
+   if(redeem)return redeemRecorderPairing(request,env,leagueId,redeem[1]);
+   return handleRecorderDevice(request,env,leagueId,device[1],device[2]);
+  }
+  if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/recordings$/.test(url.pathname))
+   return handleRecorderIntake(request,url,env,leagueId,ctx);
+  return reply({error:"sandbox_route_not_allowed"},404);
+ }catch{return reply({error:"sandbox_recorder_unavailable"},503);}
+}
