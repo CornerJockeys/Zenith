@@ -24,6 +24,7 @@ namespace ZenithRecorder {
 void Main() {
     while (true) {
         yield();
+        RecorderPairing::Tick();
         ZenithRecorder::Tick();
     }
 }
