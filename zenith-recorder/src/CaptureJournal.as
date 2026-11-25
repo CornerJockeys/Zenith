@@ -6,6 +6,7 @@ namespace CaptureJournal {
     string fileName = "";
     string captureKey = "";
     uint nextSequence = 0;
+    string recordingId = "";
     uint checkpointNumber = 0;
     uint persistedCount = 0;
     bool diskError = false;
@@ -31,9 +32,11 @@ namespace CaptureJournal {
             captureKey = prefix + "-" + tostring(++suffix);
         }
         fileName = "";
+        recordingId = "";
         try {
             IO::CreateFolder(IO::FromStorageFolder("ZenithRecorder"));
         } catch {}
+        recordingId = RecordingDelivery::NewId(captureKey);
         Flush();
     }
 
@@ -45,6 +48,7 @@ namespace CaptureJournal {
         root["source"] = "zenith-recorder";
         root["sessionId"] = sessionId;
         root["captureKey"] = captureKey;
+        root["recordingId"] = recordingId;
         root["complete"] = closing;
         root["eventCount"] = records.Length;
         root["events"] = records;
@@ -98,6 +102,7 @@ namespace CaptureJournal {
         if (Flush(true)) {
             sessionId = "";
             closingRequested = false;
+            RecordingDelivery::Refresh();
         }
     }
 }
