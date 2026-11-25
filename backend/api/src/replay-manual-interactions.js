@@ -102,12 +102,12 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
       SET dump_discord_guild_id=?,dump_discord_channel_id=?,dump_discord_message_id=?,dump_discord_attachment_id=?,status='archived',updated_at=?
       WHERE submission_id=?`).bind(DUMP_GUILD,DUMP_CHANNEL,String(archived.id),String(copy.id),Math.floor(Date.now()/1000),receipt.submissionId).run();
     const parsed=await processStructuredReplaySubmission(env.OPS_CONTROL_DB,{
-      leagueId,matchId,submissionId:receipt.submissionId,exportData});
-    let evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:false});
+      leagueId,matchId,submissionId:receipt.submissionId,exportData,bucket:env.RECORDINGS_BUCKET});
+    let evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:false,bucket:env.RECORDINGS_BUCKET});
     // Don't create missing-evidence cases after just the first team's upload.
     // Once both teams have parsed archived evidence, save the verification case.
     if (evaluation.reconciliation?.creditedTeams?.length===2 && evaluation.verification) {
-      evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:true});
+      evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:true,bucket:env.RECORDINGS_BUCKET});
     }
     await reply("Replay archived and parsed for **"+teamKey+"**. Submission: `"+receipt.submissionId+"`\nMaps: "+parsed.mapCount+"\nVerification: "+evaluation.status+(evaluation.reason?" ("+evaluation.reason+")":"")+". Official results are not published automatically.");
   }catch(error){
