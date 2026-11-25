@@ -45,3 +45,24 @@ export async function redeemRecorderPairing(request,env,leagueId,pairingId){
  if(Number(results[0]?.meta?.changes??0)!==1||Number(results[1]?.meta?.changes??0)!==1)return reply({error:"pairing_not_available"},410);
  return reply({...payload,deviceId,deviceCredential:credential});
 }
+
+export async function handleRecorderDevice(request,env,leagueId,deviceId,action){
+ const db=env.OPS_CONTROL_DB;
+ if(!db)return reply({error:"device_registry_unavailable"},503);
+ const secret=request.headers.get("authorization")?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
+ if(!secret)return reply({error:"unauthorized"},401);
+ const digest=await hash(secret),t=now();
+ if(action==="revoke"){
+  // Idempotent for a valid credential, even if previously revoked.
+  const result=await db.prepare("UPDATE recorder_devices SET revoked_at=COALESCE(revoked_at,?) WHERE league_id=? AND device_id=? AND credential_hash=?").bind(t,leagueId,deviceId,digest).run();
+  return Number(result.meta?.changes??0)===1?reply({status:"revoked"}):reply({error:"invalid_device_credential"},401);
+ }
+ if(action!=="renew")return reply({error:"invalid_device_action"},400);
+ const row=await db.prepare("SELECT d.discord_user_id FROM recorder_devices d JOIN player_records p ON p.league_id=d.league_id AND p.tmid_number=d.tmid_number WHERE d.league_id=? AND d.device_id=? AND d.credential_hash=? AND d.revoked_at IS NULL AND p.discord_user_id=d.discord_user_id AND p.tm_account_id=d.tm_account_id").bind(leagueId,deviceId,digest).first();
+ if(!row)return reply({error:"invalid_device_credential"},401);
+ const response=await issueRecorderCapability(env,leagueId,row.discord_user_id,deviceId);
+ if(!response.ok)return response;
+ const updated=await db.prepare("UPDATE recorder_devices SET last_used_at=? WHERE league_id=? AND device_id=? AND credential_hash=? AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM player_records p WHERE p.league_id=recorder_devices.league_id AND p.tmid_number=recorder_devices.tmid_number AND p.discord_user_id=recorder_devices.discord_user_id AND p.tm_account_id=recorder_devices.tm_account_id)").bind(t,leagueId,deviceId,digest).run();
+ if(Number(updated.meta?.changes??0)!==1)return reply({error:"invalid_device_credential"},401);
+ return response;
+}
