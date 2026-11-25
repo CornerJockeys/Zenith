@@ -12,6 +12,7 @@ export const CAPABILITY_SCOPES = new Set([
   "room.provision",
   "room.deactivate",
   "submission.read",
+  "submission.upload",
   "submission.review",
   "submission.reparse",
   "match.read",
