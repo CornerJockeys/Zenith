@@ -1,3 +1,4 @@
+import {recorderAuthLimit,pruneRecorderAuthLimits} from "../backend/api/src/recorder-auth-limits.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +8,7 @@ import {authorizeCapabilityRequest,handleCapabilitySessionRequest} from "../back
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE player_records(league_id TEXT,tmid_number INTEGER,discord_user_id TEXT,discord_name TEXT,tm_name TEXT,tm_account_id TEXT,tmio_url TEXT,membership_status TEXT,created_at INTEGER,updated_at INTEGER,PRIMARY KEY(league_id,tmid_number)); INSERT INTO player_records VALUES('z',1,'12345','a','a','account-a','','active',1,1),('z',2,'23456','b','b','account-b','','active',1,1);");
- for(const name of ["0018_recorder_pairing.sql","0019_recorder_devices.sql"])sql.exec(readFileSync(new URL("../backend/api/migrations/"+name,import.meta.url),"utf8"));
+ for(const name of ["0018_recorder_pairing.sql","0019_recorder_devices.sql","0020_recorder_auth_limits.sql"])sql.exec(readFileSync(new URL("../backend/api/migrations/"+name,import.meta.url),"utf8"));
  const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},
  async batch(statements){sql.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.run());sql.exec("COMMIT");return results;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  return {sql,env:{OPS_CONTROL_DB:db,TM_OPS_SESSION_SIGNING_SECRET:"test-only-signing-secret-not-for-production",TM_OPS_SESSION_ISSUER_TOKEN:"test-only-issuer"}};
@@ -63,4 +64,20 @@ test("generic session renewal cannot extend a recorder token",async()=>{
  const url=new URL("https://fixture.invalid/v1/auth/session/activity");
  const request=new Request(url,{method:"POST",headers:{Authorization:"Bearer "+p.capability,"Content-Type":"application/json"},body:JSON.stringify({activityType:"interaction"})});
  assert.equal((await handleCapabilitySessionRequest(request,url,env,"z")).status,403);
+});
+
+test("recorder rate buckets isolate sources, operations, leagues and time windows",async()=>{
+ const {sql,env}=fixture();
+ const source=ip=>new Request("https://fixture.invalid/",{headers:{"CF-Connecting-IP":ip}});
+ const a=source("192.0.2.1"),b=source("192.0.2.2");
+ for(let i=0;i<10;i++)assert.equal(await recorderAuthLimit(a,env,"z","create",1000),null);
+ const limited=await recorderAuthLimit(a,env,"z","create",1000);
+ assert.equal(limited.status,429);assert.equal(limited.headers.get("Retry-After"),"200");
+ assert.equal(await recorderAuthLimit(b,env,"z","create",1000),null);
+ assert.equal(await recorderAuthLimit(a,env,"z","renew",1000),null);
+ assert.equal(await recorderAuthLimit(a,env,"other","create",1000),null);
+ assert.equal(await recorderAuthLimit(a,env,"z","create",1200),null);
+ for(const row of sql.prepare("SELECT source_hash FROM recorder_auth_limits").all())assert.match(row.source_hash,/^[0-9a-f]{64}$/);
+ await pruneRecorderAuthLimits(env.OPS_CONTROL_DB,2200);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM recorder_auth_limits").get().n,0);
 });
