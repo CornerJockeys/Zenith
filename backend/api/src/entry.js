@@ -1,3 +1,4 @@
+import { competitionEnvironment, isolatedTestBindings } from "./competition-environment.js";
 import { parsePendingScrimRecordings } from "./scrim-recording-intake.js";
 import { recoverPendingMatchReceipts } from "./replay-recovery.js";
 import baseWorker from "./index.js";
@@ -71,6 +72,7 @@ async function authorizePlayerRegistration(request, env) {
 
 export default {
   async scheduled(_controller, env, ctx) {
+    if (competitionEnvironment(env).mode === "testing") return; // Sandbox cron remains disabled until commissioned.
     ctx.waitUntil(
       Promise.all([
         processAutomaticApplicationDecisions(
@@ -92,7 +94,22 @@ export default {
   },
 
   async fetch(request, env, ctx) {
+    let mode;
+    try {
+      mode = competitionEnvironment(env).mode;
+      if (mode === "testing") env = isolatedTestBindings(env);
+    } catch {
+      return jsonError("competition_environment_unavailable", 503);
+    }
     const url = new URL(request.url);
+    // Sandbox is locked until identity/auth and external integration routing are commissioned.
+    // Do not let legacy routes or embedded production Discord configuration escape the boundary.
+    if (mode === "testing") {
+      if (request.method === "GET" && url.pathname === "/v1/sandbox/health") {
+        return Response.json({status:"ok",environment:"testing",commissioned:false},{headers:{"Cache-Control":"no-store"}});
+      }
+      return jsonError("sandbox_not_commissioned", 503);
+    }
 
     if (request.method === "POST" && url.pathname === "/interactions") {
       return handleDiscordInteraction(request, env, ACTIVE_LEAGUE_ID, ctx);
