@@ -55,3 +55,29 @@ export async function archiveRawMatchReceipt(db, bucket, {leagueId, matchId, sub
   }
   return {key,sha256,byteLength:bytes.byteLength};
 }
+
+/** Recover a previously authorized receipt, including an interrupted pointer write.
+ * Internal callers only; no client-provided object key is accepted.
+ */
+export async function recoverRawMatchReceipt(db,bucket,{leagueId,matchId,submissionId}) {
+  if(!db||!bucket)throw new Error("replay_archive_unavailable");
+  const row=await db.prepare(`SELECT s.raw_object_key,s.content_sha256,s.raw_byte_length,m.season_id
+    FROM match_replay_submissions s JOIN matches m ON m.league_id=s.league_id AND m.match_id=s.match_id
+    WHERE s.league_id=? AND s.match_id=? AND s.submission_id=?`).bind(leagueId,matchId,submissionId).first();
+  if(!row)throw new Error("submission_receipt_not_found");
+  const key=rawReplayKey({leagueId,seasonId:row.season_id,sessionType:"MATCH",sessionId:matchId,receiptId:submissionId});
+  if(row.raw_object_key&&row.raw_object_key!==key)throw new Error("receipt_evidence_conflict");
+  const object=await bucket.get(key);
+  if(!object){
+    if(row.raw_object_key)throw new Error("archived_object_missing");
+    return null;
+  }
+  if(!Number.isSafeInteger(object.size)||object.size<=0||object.size>MAX_REPLAY_BYTES||
+    object.customMetadata?.receiptId!==submissionId)throw new Error("archive_evidence_conflict");
+  const bytes=await object.arrayBuffer();
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  if(bytes.byteLength!==object.size||object.customMetadata?.sha256!==hash||
+    (row.content_sha256&&row.content_sha256!==hash))throw new Error("archive_evidence_conflict");
+  const archived=await archiveRawMatchReceipt(db,bucket,{leagueId,matchId,submissionId,bytes});
+  return {...archived,bytes};
+}
