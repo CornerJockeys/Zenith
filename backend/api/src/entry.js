@@ -1,3 +1,4 @@
+import { handleRecorderIntake } from "./recorder-intake-http.js";
 import { competitionEnvironment, isolatedTestBindings } from "./competition-environment.js";
 import { parsePendingScrimRecordings } from "./scrim-recording-intake.js";
 import { recoverPendingMatchReceipts } from "./replay-recovery.js";
@@ -109,6 +110,10 @@ export default {
         return Response.json({status:"ok",environment:"testing",commissioned:false},{headers:{"Cache-Control":"no-store"}});
       }
       return jsonError("sandbox_not_commissioned", 503);
+    }
+
+    if (url.pathname.startsWith("/v1/recorder/")) {
+      return handleRecorderIntake(request,url,env,ACTIVE_LEAGUE_ID,ctx);
     }
 
     if (request.method === "POST" && url.pathname === "/interactions") {
