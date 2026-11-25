@@ -27,3 +27,12 @@ void Main() {
         ZenithRecorder::Tick();
     }
 }
+
+void RenderMenu() {
+    if (UI::MenuItem("Zenith Recorder - Account", "", RecorderPairing::windowOpen))
+        RecorderPairing::windowOpen = !RecorderPairing::windowOpen;
+}
+
+void RenderInterface() {
+    RecorderPairing::Draw();
+}
