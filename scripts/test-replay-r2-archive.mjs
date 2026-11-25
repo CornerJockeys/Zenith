@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { archiveRawMatchReceipt, rawReplayKey, MAX_REPLAY_BYTES } from "../backend/api/src/replay-r2-archive.js";
+import { archiveRawMatchReceipt, recoverRawMatchReceipt, rawReplayKey, MAX_REPLAY_BYTES } from "../backend/api/src/replay-r2-archive.js";
 
 function fixture(){
   const sqlite=new DatabaseSync(":memory:");
@@ -21,6 +21,7 @@ function fixture(){
   };}};}};
   const objects=new Map();
   const bucket={async head(key){return objects.get(key)??null;},
+    async get(key){const object=objects.get(key);return object?{...object,arrayBuffer:async()=>object.bytes.slice(0)}:null;},
     async put(key,bytes,opts){
       puts++;
       assert.equal(opts.onlyIf.get("If-None-Match"),"*");
@@ -69,4 +70,24 @@ test("R2 failure leaves receipt without an evidence pointer",async()=>{
   await assert.rejects(archiveRawMatchReceipt(f.db,f.bucket,input("home-1")),/bucket unavailable/);
   assert.equal(f.sqlite.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id='home-1'").get().raw_object_key,null);
   assert.equal(f.counts().writes,0);
+});
+
+test("recovers an interrupted D1 pointer write without another R2 PUT",async()=>{
+  const f=fixture();
+  const a=await archiveRawMatchReceipt(f.db,f.bucket,input("home-1"));
+  f.sqlite.exec("UPDATE match_replay_submissions SET raw_object_key=NULL,raw_byte_length=NULL,content_sha256=NULL WHERE submission_id='home-1'");
+  const recovered=await recoverRawMatchReceipt(f.db,f.bucket,input("home-1"));
+  assert.equal(recovered.key,a.key);
+  assert.equal(recovered.sha256,a.sha256);
+  assert.equal(f.counts().puts,1);
+  assert.equal(f.sqlite.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id='home-1'").get().raw_object_key,a.key);
+});
+test("recovery never acknowledges an absent or corrupt object",async()=>{
+  const f=fixture();
+  assert.equal(await recoverRawMatchReceipt(f.db,f.bucket,input("home-1")),null);
+  const a=await archiveRawMatchReceipt(f.db,f.bucket,input("home-1"));
+  f.objects.get(a.key).bytes=bytes("corrupted");
+  await assert.rejects(recoverRawMatchReceipt(f.db,f.bucket,input("home-1")),/archive_evidence_conflict/);
+  f.objects.delete(a.key);
+  await assert.rejects(recoverRawMatchReceipt(f.db,f.bucket,input("home-1")),/archived_object_missing/);
 });
