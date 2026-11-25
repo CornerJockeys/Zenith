@@ -51,11 +51,11 @@ export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discord
   await db.prepare(`INSERT INTO match_replay_submissions
     (submission_id,league_id,match_id,source,submitting_discord_id,submitting_franchise_key,
      original_filename,original_discord_guild_id,original_discord_channel_id,
-     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at,retry_key)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?,?)
+     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at,retry_key,recovery_due_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?,?,?)
      ON CONFLICT(league_id,source,submitting_discord_id,retry_key) WHERE retry_key IS NOT NULL DO NOTHING`)
     .bind(submissionId,leagueId,matchId,source,discordUserId,franchiseKey,filename,
-      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,now,now,key).run();
+      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,now,now,key,now+900).run();
   const saved=await lookup();
   if(!saved)throw new Error("receipt_insert_not_confirmed");
   return result(saved);
