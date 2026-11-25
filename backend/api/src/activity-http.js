@@ -1,5 +1,4 @@
-import { approveRecorderPairing } from "./recorder-pairing.js";
-import { issueRecorderCapability } from "./capability-sessions.js";
+import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
 import { publishVerifiedMatch } from "./match-publication.js";
@@ -697,11 +696,18 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return approveRecorderPairing(env,leagueId,auth.principal.userId,code);
   }
 
-  if (url.pathname === "/api/activity/recorder/session") {
-    if (request.method !== "POST") return methodNotAllowed();
-    const auth = await authenticateActivityRequest(request, env, {requireFresh:true});
-    if (!auth.ok) return auth.response;
-    return issueRecorderCapability(env,leagueId,auth.principal.userId);
+  if (url.pathname === "/api/activity/recorder/devices") {
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    return listRecorderDevices(env,leagueId,auth.principal.userId);
+  }
+  const recorderDevice=url.pathname.match(/^\/api\/activity\/recorder\/devices\/([0-9a-f]{32})\/revoke$/);
+  if(recorderDevice){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    return revokeOwnedRecorderDevice(env,leagueId,auth.principal.userId,recorderDevice[1]);
   }
 
   if (url.pathname === "/api/activity/context") {
