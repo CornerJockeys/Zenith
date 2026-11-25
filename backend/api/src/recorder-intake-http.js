@@ -36,6 +36,7 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
  if(!db||!bucket)return fail("recording_storage_unavailable",503);
  const auth=await authorizeCapabilityRequest(request,env,leagueId,"submission.upload");
  if(!auth.ok)return auth.response;
+ if(auth.session.source!=="recorder"||!auth.session.deviceId)return fail("recorder_device_required",403);
  const actor=auth.session.actor;
  if(!Number.isSafeInteger(actor.tmidNumber)||actor.tmidNumber<1)return fail("registered_player_required",403);
  const identity=await db.prepare("SELECT tmid_number FROM player_records WHERE league_id=? AND discord_user_id=? AND tmid_number=?")
