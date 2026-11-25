@@ -1,3 +1,4 @@
+import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
 import { publishVerifiedMatch } from "./match-publication.js";
 import {
@@ -822,6 +823,30 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return jsonNoStore(
       await getPublicLeagueConfig(requireDb(env), leagueId),
     );
+  }
+
+  const completionRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([A-Za-z0-9._:-]{1,96})\/completion$/);
+  if (completionRoute) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    const matchId = completionRoute[1], db = requireDb(env);
+    if (request.method === "GET") {
+      const completion = await db.prepare("SELECT completed_at,source,recorded_at,revision,window_seconds FROM match_completion_observations WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+      return jsonNoStore({matchId,completion:completion??null});
+    }
+    if (request.method !== "POST") return methodNotAllowed();
+    const body = await request.json().catch(()=>null);
+    if (body?.confirm !== true) return jsonError("confirmation_required",400);
+    try {
+      return jsonNoStore(await recordStaffMatchCompletion(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,completedAt:body.completedAt,expectedRevision:body.expectedRevision,reason:body.reason}));
+    } catch(error) {
+      const code=error.message;
+      if(code==="invalid_completion_request")return jsonError(code,400);
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["completion_revision_conflict","match_not_completable"].includes(code))return jsonError(code,409);
+      console.error("Completion update failed");
+      return jsonError("completion_update_failed",503);
+    }
   }
 
   const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish))?$/);
