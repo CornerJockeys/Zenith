@@ -1,0 +1,70 @@
+import type { DatabasePool } from '../persistence/pool.js';
+
+export interface RecordingSyncOptions {
+  apiBaseUrl: string;
+  token: string;
+  seasonId: string;
+  leagueId: string;
+}
+
+// Beta integration deliberately defaults to development; never implicitly award competitive credit.
+export class RecordingIntakeSync {
+  private running = false;
+  private readonly base: URL;
+  constructor(private readonly pool: DatabasePool, private readonly options: RecordingSyncOptions) {
+    this.base = new URL(options.apiBaseUrl);
+    if (this.base.protocol !== 'https:' || this.base.username || this.base.password || options.token.length < 32)
+      throw new Error('Invalid recording coordinator configuration');
+    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(options.seasonId)) throw new Error('Invalid recording season');
+  }
+  async sweep(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      // Persist the context once. Reconcile from authoritative session rows rather than
+      // relying on an outbox event emitted after a separate transaction.
+      await this.pool.query(
+        `INSERT INTO scrim_recording_sync(scrim_id,season_id,policy)
+         SELECT id,$2,'development' FROM scrim_sessions
+         WHERE league_id=$1 AND started_at IS NOT NULL AND status IN ('active','submitted','verified')
+         ON CONFLICT(scrim_id) DO NOTHING`, [this.options.leagueId,this.options.seasonId]);
+      const due = await this.pool.query<{scrim_id:string;season_id:string;policy:string;queue_key:string;status:string;registered_at:Date|null;attempts:number;player_ids:string[]}>(
+        `SELECT r.scrim_id,r.season_id,r.policy,r.registered_at,r.attempts,s.queue_key,s.status,
+          ARRAY(SELECT p.player_id FROM scrim_participants p WHERE p.scrim_id=s.id ORDER BY p.slot) AS player_ids
+         FROM scrim_recording_sync r JOIN scrim_sessions s ON s.id=r.scrim_id
+         WHERE s.league_id=$1 AND r.next_attempt_at<=now() AND s.status IN ('active','submitted','verified')
+           AND (r.registered_at IS NULL OR (r.closed_at IS NULL AND s.status IN ('submitted','verified')))
+         ORDER BY r.next_attempt_at,r.scrim_id LIMIT 20`, [this.options.leagueId]);
+      for (const row of due.rows) {
+        try {
+          if (!row.registered_at) {
+            const tmids = row.player_ids.map(id => {
+              if (!/^TM[1-9]\d*$/.test(id)) throw new Error('invalid_player_identity');
+              const n=Number(id.slice(2));
+              if (!Number.isSafeInteger(n)) throw new Error('invalid_player_identity');
+              return n;
+            });
+            await this.send(row.scrim_id,'register',{seasonId:row.season_id,policy:row.policy,queueKey:row.queue_key,participantTmids:tmids});
+            await this.pool.query('UPDATE scrim_recording_sync SET registered_at=COALESCE(registered_at,now()),attempts=0,last_error=NULL,next_attempt_at=now() WHERE scrim_id=$1',[row.scrim_id]);
+          }
+          if (row.status==='submitted'||row.status==='verified') {
+            await this.send(row.scrim_id,'close',{});
+            await this.pool.query('UPDATE scrim_recording_sync SET closed_at=COALESCE(closed_at,now()),attempts=0,last_error=NULL WHERE scrim_id=$1',[row.scrim_id]);
+          }
+        } catch {
+          const delay=Math.min(3600,30*2**Math.min(row.attempts,7));
+          await this.pool.query("UPDATE scrim_recording_sync SET attempts=attempts+1,next_attempt_at=now()+($2*interval '1 second'),last_error='delivery_deferred' WHERE scrim_id=$1",[row.scrim_id,delay]);
+        }
+      }
+    } finally { this.running=false; }
+  }
+  private async send(id:string,action:'register'|'close',payload:object):Promise<void> {
+    const url=new URL('/v1/internal/scrim-intake/'+encodeURIComponent(id)+'/'+action,this.base);
+    const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+      headers:{Authorization:'Bearer '+this.options.token,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if (!response.ok) throw new Error('coordinator_delivery_failed');
+    const result=await response.json() as {scrimId?:string;status?:string};
+    if(result.scrimId!==id || !['collecting','closed'].includes(result.status??'') ||
+      (action==='close'&&result.status!=='closed'))throw new Error('coordinator_ack_invalid');
+  }
+}
