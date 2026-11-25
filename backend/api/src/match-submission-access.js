@@ -27,11 +27,20 @@ export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discord
   if(source!=="manual"&&source!=="recorder")throw new TypeError("invalid_submission_source");
   const access=await authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey});
   if(!access.ok)return {ok:false,reason:access.reason};
-  if(!filename||!originalGuildId||!originalChannelId||!originalMessageId||!originalAttachmentId)
-    return {ok:false,reason:"missing_evidence_provenance"};
+  if(typeof filename!=="string"||!filename.trim()||filename.length>255)
+    return {ok:false,reason:"invalid_filename"};
+  if(source==="manual"){
+    if(!originalGuildId||!originalChannelId||!originalMessageId||!originalAttachmentId)
+      return {ok:false,reason:"missing_evidence_provenance"};
+  }else{
+    // Recorder evidence has no Discord attachment. Reject invented provenance.
+    if([originalGuildId,originalChannelId,originalMessageId,originalAttachmentId].some(v=>v!=null))
+      return {ok:false,reason:"unexpected_discord_provenance"};
+    originalGuildId=originalChannelId=originalMessageId=originalAttachmentId=null;
+  }
   // Manual interactions use the signed Discord event identity. Recorder callers must
   // supply a stable client UUID after authenticating the actor independently.
-  const key=source==="manual"?JSON.stringify([originalGuildId,originalMessageId,originalAttachmentId]):retryKey;
+  const key=source==="manual"?JSON.stringify([originalGuildId,originalMessageId,originalAttachmentId]):typeof retryKey==="string"?retryKey.toLowerCase():null;
   if(source==="recorder"&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key??""))
     return {ok:false,reason:"invalid_retry_identity"};
   const lookup=()=>db.prepare(`SELECT submission_id,match_id,submitting_franchise_key,original_filename,
