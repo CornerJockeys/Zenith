@@ -1,3 +1,4 @@
+import { recorderAuthLimit, pruneRecorderAuthLimits } from "./recorder-auth-limits.js";
 import { createRecorderPairing, redeemRecorderPairing, handleRecorderDevice } from "./recorder-pairing.js";
 import { handleScrimCoordinator } from "./scrim-coordinator-http.js";
 import { handleRecorderIntake } from "./recorder-intake-http.js";
@@ -88,6 +89,7 @@ export default {
           ACTIVE_LEAGUE_ID,
         ),
         processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
+        pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
           ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID)]
@@ -119,17 +121,23 @@ export default {
     }
 
     if (url.pathname === "/v1/recorder/pairings" && request.method === "POST") {
+      const limited=await recorderAuthLimit(request,env,ACTIVE_LEAGUE_ID,"create");
+      if(limited)return limited;
       return createRecorderPairing(env,ACTIVE_LEAGUE_ID);
     }
     const redeemPairing=url.pathname.match(/^\/v1\/recorder\/pairings\/([0-9a-f]{32})\/redeem$/);
     if(redeemPairing && request.method==="POST"){
       if(!env.OPS_CONTROL_DB)return jsonError("pairing_unavailable",503);
+      const limited=await recorderAuthLimit(request,env,ACTIVE_LEAGUE_ID,"redeem");
+      if(limited)return limited;
       return redeemRecorderPairing(request,env,ACTIVE_LEAGUE_ID,redeemPairing[1]);
     }
     const recorderDevice=url.pathname.match(/^\/v1\/recorder\/devices\/([0-9a-f]{32})\/(renew|revoke)$/);
     if(recorderDevice){
       if(request.method!=="POST")return jsonError("method_not_allowed",405);
       try{
+        const limited=await recorderAuthLimit(request,env,ACTIVE_LEAGUE_ID,recorderDevice[2]);
+        if(limited)return limited;
         return await handleRecorderDevice(request,env,ACTIVE_LEAGUE_ID,recorderDevice[1],recorderDevice[2]);
       }catch{
         return jsonError("device_registry_unavailable",503);
