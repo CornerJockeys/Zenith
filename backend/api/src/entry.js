@@ -1,3 +1,4 @@
+import { createRecorderPairing, redeemRecorderPairing } from "./recorder-pairing.js";
 import { handleScrimCoordinator } from "./scrim-coordinator-http.js";
 import { handleRecorderIntake } from "./recorder-intake-http.js";
 import { competitionEnvironment, isolatedTestBindings } from "./competition-environment.js";
@@ -117,6 +118,14 @@ export default {
       return handleScrimCoordinator(request,url,env,ACTIVE_LEAGUE_ID);
     }
 
+    if (url.pathname === "/v1/recorder/pairings" && request.method === "POST") {
+      return createRecorderPairing(env,ACTIVE_LEAGUE_ID);
+    }
+    const redeemPairing=url.pathname.match(/^\/v1\/recorder\/pairings\/([0-9a-f]{32})\/redeem$/);
+    if(redeemPairing && request.method==="POST"){
+      if(!env.OPS_CONTROL_DB)return jsonError("pairing_unavailable",503);
+      return redeemRecorderPairing(request,env,ACTIVE_LEAGUE_ID,redeemPairing[1]);
+    }
     if (url.pathname.startsWith("/v1/recorder/")) {
       return handleRecorderIntake(request,url,env,ACTIVE_LEAGUE_ID,ctx);
     }
