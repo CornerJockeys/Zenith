@@ -1,4 +1,4 @@
-import { createRecorderPairing, redeemRecorderPairing } from "./recorder-pairing.js";
+import { createRecorderPairing, redeemRecorderPairing, handleRecorderDevice } from "./recorder-pairing.js";
 import { handleScrimCoordinator } from "./scrim-coordinator-http.js";
 import { handleRecorderIntake } from "./recorder-intake-http.js";
 import { competitionEnvironment, isolatedTestBindings } from "./competition-environment.js";
@@ -125,6 +125,15 @@ export default {
     if(redeemPairing && request.method==="POST"){
       if(!env.OPS_CONTROL_DB)return jsonError("pairing_unavailable",503);
       return redeemRecorderPairing(request,env,ACTIVE_LEAGUE_ID,redeemPairing[1]);
+    }
+    const recorderDevice=url.pathname.match(/^\/v1\/recorder\/devices\/([0-9a-f]{32})\/(renew|revoke)$/);
+    if(recorderDevice){
+      if(request.method!=="POST")return jsonError("method_not_allowed",405);
+      try{
+        return await handleRecorderDevice(request,env,ACTIVE_LEAGUE_ID,recorderDevice[1],recorderDevice[2]);
+      }catch{
+        return jsonError("device_registry_unavailable",503);
+      }
     }
     if (url.pathname.startsWith("/v1/recorder/")) {
       return handleRecorderIntake(request,url,env,ACTIVE_LEAGUE_ID,ctx);
