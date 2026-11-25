@@ -45,3 +45,39 @@ Individual match check-ins are distinct from team-level played/not-played confir
 Provide a dedicated Bye Weeks section, empty by default, with up to four explicitly configured league-wide bye weeks per season. Each entry selects a calendar week, optional label/reason (midseason break, event, playoff preparation, custom), and placement in the season timeline. Support a break between the final regular-season match week and the first playoff week. Reject duplicate/overlapping week entries and a fifth bye on the backend as well as in the UI. No implicit bye weeks are inserted. Default generation excludes regular competitive fixtures and sets the effective weekly quota to zero on designated bye weeks. Preserve the configured number of regular-season playing weeks by inserting breaks into the calendar timeline; distinguish calendar week, regular-season round number, and playoff stage. Event scheduling may use a bye week without counting toward regular competitive fixtures. Team-specific idle weeks caused by uneven opponent pools are separate from these four league-wide breaks.
 
 Make the Scheduling module the authoritative source of season calendar data. Expose a shared environment-scoped calendar read contract containing season ID, timezone, ordered week identifiers, calendar dates when known, stage, playable round number when applicable, week type (regular, bye, playoff), optional label, effective match quota, fixture references and revision. Schedule cards, bot reminders, availability, standings, eligibility, usage, events and other consumers must use this contract rather than recalculate week numbering or infer byes from missing fixtures. A bye is an explicit calendar entry, not a fake match. Schedule cards may show the bye and its label even with no fixtures. Changes to a published calendar require preview, audit, and explicit confirmation; never silently move existing scheduled/played fixtures, room assignments or check-ins. Preserve stable fixture and week identifiers across edits. Testing consumes the same calendar contract using isolated data. Acceptance: zero through four bye weeks supported, fifth rejected, midseason and pre-playoff breaks represented, generator skips byes, weekly quota zero on byes, downstream consumers can distinguish a bye from an incomplete schedule.
+
+
+## Approved additional scheduling backlog
+Priority is implementation priority, not a change to existing competition rules.
+
+| Feature | Priority | Requirement |
+| --- | --- | --- |
+| Schedule locking | High | Protect published and completed fixtures from accidental edits. Require authorized, audited correction paths; never silently replace completed results. |
+| Postponed matches | High | Retain original competitive week and independently track actual playing date/week. Preserve match ID and historical schedule versions. Usage attribution across weeks remains a competition-policy decision. |
+| Season date configuration | High | Define actual start/end dates of season weeks using America/New_York, with stable week IDs and unambiguous boundaries. Export season calendar, week dates/types, bye weeks, stages, fixture references and revisions to sanitized datasets so teams can build independent schedulers. |
+| Conflict detection | High | Detect overlapping team commitments, duplicate fixtures and overlapping room assignments. Distinguish a legitimate repeat opponent from a duplicate fixture. Flag unresolved time/room fields without rejecting incomplete drafts. |
+| Schedule revision history | High | Record who changed what and when; retain earlier published revisions and make changes detectable by downstream consumers including schedule cards and exports. |
+| Protected fixtures | Medium | Let admins lock selected fixtures, including rivalry or event matches, before generating or rerolling the remaining schedule. Validate protected fixtures against constraints; report conflicts rather than silently move them. |
+| Previous season reference | Medium | Optionally consider previous-season opponent distributions to reduce excessive repetition across seasons without overriding current hard constraints. |
+| Schedule templates | Medium | Save named reusable generation settings; copying a template must not copy season-specific fixture identities or publish automatically. |
+| Calendar export | Low | Provide personal calendar export (e.g. ICS) using the same authoritative season dates and fixtures as the dataset export above. Include stable event IDs and revision updates for rescheduling; omit private evidence and credentials. |
+
+### Shared calendar and dataset export
+Season date configuration and calendar export are related but distinct deliverables: the high-priority machine-readable dataset supports independent team schedulers, and the low-priority personal-calendar adapter consumes the same source. Include season/week identifiers, competitive round/stage, date boundaries and timezone, week type/bye labels, applicable weekly match quotas, fixture IDs and public fixture metadata, original competitive week, actual scheduled timestamp where known, status, and revision/update information. Use explicit null for unknown dates/times; do not invent times or expose private check-in provenance, internal room credentials or verification evidence. Public production datasets must never include sandbox records. Follow the existing public Data Hub CSV/JSON publication approach; no new external public storage or deployment is authorized here.
+
+## Approved additional testing backlog
+
+| Feature | Priority | Requirement |
+| --- | --- | --- |
+| Test scenario presets | High | Initialize reusable normal-match, missing-player/NCP, conflicting-recording, outage/catch-up, interrupted-upload, postponement and season-completion scenarios using the real domain services. |
+| Simulated clock | High | Inject an environment-scoped competition clock to advance deadlines without waiting. Never modify production time, authentication/security expiration or actual audit timestamps. |
+| Selective reset | High | Reset selected test subsystems with dependency-aware preview, confirmation and audit. Preserve unrelated test state and original raw evidence by default; never touch production. |
+| Module health dashboard | High | Show test integration availability, last successful run, failures and pending work without exposing secrets or implying unchecked services are healthy. |
+| Background job controls | High | Let authorized admins manually trigger test-only background jobs through existing processing entry points with normal leases, idempotency, bounds and audit. |
+| Notification routing | High | Allow only explicitly configured test destinations and dedicated test credentials; fail closed if routing is missing or unsafe. No production Discord/Nadeo side effects. |
+| Test data snapshots | Medium | Save and restore known test states with schema/version metadata and dependency consistency; restore preview and explicit confirmation; retain original evidence by default. |
+| Failure simulation | Medium | Inject scoped simulated outages, timeouts and failures into testing adapters without disrupting real production services. |
+| Test session history | Medium | Record scenario, operators, timing, environment, expected/observed outcomes, pass/fail status and evidence references. |
+| Simulated players | Medium | Create clearly marked sandbox-only synthetic identities to populate larger leagues. Never allocate or collide with real production TMIDs, impersonate real players, or contact production Discord accounts. |
+
+All future domain modules should expose controlled test invocation interfaces that use the same implementation as production while accepting isolated dependencies. These are approved backlog requirements, not completed implementation. No additional Cloudflare resource, migration application, or deployment is authorized by this backlog update.
