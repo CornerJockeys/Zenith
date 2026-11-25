@@ -36,32 +36,63 @@ export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmi
  return {receiptId,sha256:hash,archived:true};
 }
 
-// Parse only closed sessions; this does not verify, publish, or award Elo.
-export async function parsePendingScrimRecordings(db,bucket,leagueId,{limit=8}={}){
- if(!db||!bucket)return {parsed:0,review:0};
- const rows=await db.prepare(`SELECT r.*,s.season_id FROM scrim_recording_receipts r JOIN scrim_intake_sessions s
- ON s.league_id=r.league_id AND s.scrim_id=r.scrim_id WHERE r.league_id=? AND r.status='pending' AND r.archived_at IS NOT NULL AND s.status='closed'
- ORDER BY r.received_at,r.receipt_id LIMIT ?`).bind(leagueId,Math.max(1,Math.min(20,limit))).all();
- let parsed=0,review=0;
+// Recover interrupted archival independently of session closure. Parse only closed sessions.
+// The bounded hourly queue shares one lease per receipt, including recovery.
+export async function parsePendingScrimRecordings(db,bucket,leagueId,{limit=8,now=Math.floor(Date.now()/1000)}={}){
+ if(!db||!bucket)return {parsed:0,review:0,recovered:0,deferred:0};
+ const rows=await db.prepare(`SELECT r.*,s.season_id,s.status AS session_status FROM scrim_recording_receipts r JOIN scrim_intake_sessions s
+ ON s.league_id=r.league_id AND s.scrim_id=r.scrim_id WHERE r.league_id=? AND r.status='pending'
+ AND (r.recovery_due_at IS NULL OR r.recovery_due_at<=?)
+ AND (r.archived_at IS NULL OR s.status='closed') AND s.status!='cancelled'
+ ORDER BY COALESCE(r.recovery_due_at,r.received_at),r.receipt_id LIMIT ?`).bind(leagueId,now,Math.max(1,Math.min(20,limit))).all();
+ let parsed=0,review=0,recovered=0,deferred=0;
  for(const row of rows.results??[]){
- const object=await bucket.get(row.raw_object_key);
- if(!object){
- const result=await db.prepare("UPDATE scrim_recording_receipts SET status='review' WHERE receipt_id=? AND status='pending'").bind(row.receipt_id).run();
- review+=Number(result.meta?.changes??0);continue;
+  const lease=crypto.randomUUID();
+  const claim=await db.prepare(`UPDATE scrim_recording_receipts SET recovery_lease=?,recovery_due_at=?
+   WHERE receipt_id=? AND status='pending' AND (recovery_due_at IS NULL OR recovery_due_at<=?)`).bind(lease,now+900,row.receipt_id,now).run();
+  if(Number(claim.meta?.changes??0)!==1)continue;
+  let permanent=null;
+  try{
+   const expected=rawReplayKey({leagueId,seasonId:row.season_id,sessionType:"SCRIM",sessionId:row.scrim_id,receiptId:row.receipt_id});
+   if(expected!==row.raw_object_key){permanent="archive_identity_conflict";throw Error(permanent);}
+   const object=await bucket.get(expected);
+   if(!object)throw Error("raw_not_yet_available");
+   if(object.size!==Number(row.raw_byte_length)||object.size>MAX_REPLAY_BYTES||
+      object.customMetadata?.receiptId!==row.receipt_id||object.customMetadata?.sha256!==row.raw_sha256){
+     permanent="archive_evidence_conflict";throw Error(permanent);
+   }
+   const bytes=await object.arrayBuffer();
+   if(bytes.byteLength!==Number(row.raw_byte_length)||await sha(bytes)!==row.raw_sha256){
+     permanent="archive_evidence_conflict";throw Error(permanent);
+   }
+   const archived=await db.prepare("UPDATE scrim_recording_receipts SET archived_at=? WHERE receipt_id=? AND recovery_lease=? AND archived_at IS NULL")
+    .bind(now,row.receipt_id,lease).run();
+   recovered+=Number(archived.meta?.changes??0);
+   if(row.session_status!=="closed"){
+    await db.prepare("UPDATE scrim_recording_receipts SET recovery_lease=NULL,recovery_due_at=NULL,error_code=NULL WHERE receipt_id=? AND recovery_lease=?").bind(row.receipt_id,lease).run();
+    continue;
+   }
+   let value;
+   try{
+    value=parseMatchExport(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)));
+    if(!value.maps.length)throw Error("empty_recording");
+   }catch{permanent="invalid_recording";throw Error(permanent);}
+   const stored=await storeDerivedSessionJson(bucket,{leagueId,seasonId:row.season_id,sessionType:"SCRIM",sessionId:row.scrim_id,kind:"parsed",id:row.receipt_id,value:{...value,session_type:"SCRIM",session_id:row.scrim_id}});
+   const result=await db.prepare(`UPDATE scrim_recording_receipts SET status='parsed',parsed_object_key=?,parsed_sha256=?,recovery_lease=NULL,recovery_due_at=NULL,error_code=NULL
+    WHERE receipt_id=? AND status='pending' AND recovery_lease=?`).bind(stored.key,stored.sha256,row.receipt_id,lease).run();
+   parsed+=Number(result.meta?.changes??0);
+  }catch{
+   if(permanent){
+    const result=await db.prepare("UPDATE scrim_recording_receipts SET status='review',error_code=?,recovery_due_at=NULL,recovery_lease=NULL WHERE receipt_id=? AND recovery_lease=?")
+     .bind(permanent,row.receipt_id,lease).run();
+    review+=Number(result.meta?.changes??0);
+   }else{
+    const attempt=Number(row.recovery_attempts??0)+1;
+    const result=await db.prepare("UPDATE scrim_recording_receipts SET recovery_attempts=?,recovery_due_at=?,recovery_lease=NULL,error_code='recovery_deferred' WHERE receipt_id=? AND recovery_lease=?")
+     .bind(attempt,now+Math.min(86400,300*2**Math.min(attempt,8)),row.receipt_id,lease).run();
+    deferred+=Number(result.meta?.changes??0);
+   }
+  }
  }
- const bytes=await object.arrayBuffer();
- let value;
- try{
- if(bytes.byteLength!==Number(row.raw_byte_length)||await sha(bytes)!==row.raw_sha256)throw new Error("corrupt_raw");
- value=parseMatchExport(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)));
- if(!value.maps.length)throw new Error("empty_recording");
- }catch{
- const result=await db.prepare("UPDATE scrim_recording_receipts SET status='review' WHERE receipt_id=? AND status='pending'").bind(row.receipt_id).run();
- review+=Number(result.meta?.changes??0);continue;
- }
- const stored=await storeDerivedSessionJson(bucket,{leagueId,seasonId:row.season_id,sessionType:"SCRIM",sessionId:row.scrim_id,kind:"parsed",id:row.receipt_id,value:{...value,session_type:"SCRIM",session_id:row.scrim_id}});
- const result=await db.prepare("UPDATE scrim_recording_receipts SET status='parsed',parsed_object_key=?,parsed_sha256=? WHERE receipt_id=? AND status='pending'").bind(stored.key,stored.sha256,row.receipt_id).run();
- parsed+=Number(result.meta?.changes??0);
- }
- return {parsed,review};
+ return {parsed,review,recovered,deferred};
 }
