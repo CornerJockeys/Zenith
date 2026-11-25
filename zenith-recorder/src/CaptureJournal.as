@@ -1,44 +1,103 @@
-// Zenith-owned event journal. Every observation is append-only within a session.
-// Transport and official-round classification belong to the backend.
+// Immutable local checkpoint files: a failed write cannot overwrite a prior checkpoint.
+// Capture is independent of authentication, transport and official round classification.
 namespace CaptureJournal {
     Json::Value@ records = Json::Array();
     string sessionId = "";
     string fileName = "";
+    string captureKey = "";
     uint nextSequence = 0;
+    uint checkpointNumber = 0;
+    uint persistedCount = 0;
+    bool diskError = false;
+    bool finalized = false;
+    string status = "Idle";
 
     void Start(const string &in newSessionId) {
+        if (sessionId.Length > 0) {
+            status = "Existing recording must be closed first";
+            return;
+        }
         sessionId = newSessionId;
         nextSequence = 0;
+        checkpointNumber = 0;
+        persistedCount = 0;
+        diskError = false;
+        finalized = false;
         @records = Json::Array();
-        fileName = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now) + ".json";
+        string prefix = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now);
+        captureKey = prefix;
+        uint suffix = 0;
+        while (IO::FileExists(IO::FromStorageFolder(captureKey + "-0.json"))) {
+            captureKey = prefix + "-" + tostring(++suffix);
+        }
+        fileName = "";
+        try {
+            IO::CreateFolder(IO::FromStorageFolder("ZenithRecorder"));
+        } catch {}
         Flush();
     }
 
-    void Flush() {
-        if (fileName.Length == 0) return;
+    bool Flush(bool closing = false) {
+        if (sessionId.Length == 0 || finalized) return false;
+        if (!closing && fileName.Length > 0 && persistedCount == records.Length) return true;
         auto root = Json::Object();
         root["schemaVersion"] = 1;
         root["source"] = "zenith-recorder";
         root["sessionId"] = sessionId;
+        root["captureKey"] = captureKey;
+        root["complete"] = closing;
+        root["eventCount"] = records.Length;
         root["events"] = records;
-        Json::ToFile(IO::FromStorageFolder(fileName), root);
+        string candidate;
+        do {
+            candidate = captureKey + "-" + tostring(checkpointNumber++) + ".json";
+        } while (IO::FileExists(IO::FromStorageFolder(candidate)));
+        try {
+            string path = IO::FromStorageFolder(candidate);
+            Json::ToFile(path, root);
+            auto check = Json::FromFile(path);
+            if (string(check["captureKey"]) != captureKey ||
+                uint(check["eventCount"]) != records.Length ||
+                check["events"].Length != records.Length ||
+                bool(check["complete"]) != closing) {
+                throw("checkpoint readback failed");
+            }
+            fileName = candidate;
+            persistedCount = records.Length;
+            diskError = false;
+            finalized = closing;
+            status = closing ? "Final recording saved" : "Checkpoint saved";
+            return true;
+        } catch {
+            diskError = true;
+            status = "Recording write failed - evidence retained in memory";
+            return false;
+        }
     }
 
     void Append(const string &in kind, Json::Value@ payload) {
-        if (sessionId.Length == 0) return;
+        if (sessionId.Length == 0 || finalized) return;
         auto record = Json::Object();
         record["sequence"] = int(nextSequence++);
         record["kind"] = kind;
-        record["capturedAtMs"] = int(Time::Now);
+        record["capturedAtMs"] = tostring(Time::Now);
         record["data"] = payload;
         records.Add(record);
-        Flush();
+        // Commit at lifecycle boundaries, not each high-frequency checkpoint event.
+        if (kind == "session_open" || kind == "round_end" || kind == "podium") Flush();
     }
 
+    bool closingRequested = false;
     void Close() {
         if (sessionId.Length == 0) return;
-        auto end = Json::Object();
-        Append("capture_stopped", end);
-        sessionId = "";
+        if (!closingRequested) {
+            auto end = Json::Object();
+            Append("capture_stopped", end);
+            closingRequested = true;
+        }
+        if (Flush(true)) {
+            sessionId = "";
+            closingRequested = false;
+        }
     }
 }
