@@ -33,7 +33,7 @@ export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmi
  if(!object){object=await bucket.put(key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),httpMetadata:{contentType:"application/json"},customMetadata:{sha256:hash,receiptId}});if(!object)object=await bucket.head(key);}
  if(!object||object.size!==bytes.byteLength||object.customMetadata?.sha256!==hash||object.customMetadata?.receiptId!==receiptId)throw new Error("archive_evidence_conflict");
  await db.prepare("UPDATE scrim_recording_receipts SET archived_at=? WHERE receipt_id=? AND archived_at IS NULL").bind(Math.floor(Date.now()/1000),receiptId).run();
- return {receiptId,sha256:hash,archived:true};
+ return {receiptId,sha256:hash,byteLength:bytes.byteLength,archived:true};
 }
 
 // Recover interrupted archival independently of session closure. Parse only closed sessions.
