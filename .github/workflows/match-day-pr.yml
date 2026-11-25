@@ -5,6 +5,7 @@ on:
     paths:
       - "backend/api/**"
       - "activity/**"
+      - "scripts/test-competition-environment.mjs"
       - "scripts/test-match-day.mjs"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
@@ -29,6 +30,8 @@ jobs:
           node --check backend/api/src/activity-http.js
           node --check backend/api/src/discord-interactions.js
           node --check scripts/register-beta-commands.mjs
+      - name: Test competition environment isolation
+        run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema
         run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
       - name: Test scheduling and bilateral NCP
