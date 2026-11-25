@@ -25,6 +25,7 @@ void Main() {
     while (true) {
         yield();
         RecorderPairing::Tick();
+        RecordingDelivery::Tick();
         ZenithRecorder::Tick();
     }
 }
@@ -32,8 +33,11 @@ void Main() {
 void RenderMenu() {
     if (UI::MenuItem("Zenith Recorder - Account", "", RecorderPairing::windowOpen))
         RecorderPairing::windowOpen = !RecorderPairing::windowOpen;
+    if (UI::MenuItem("Zenith Recorder - Recordings", "", RecordingDelivery::windowOpen))
+        RecordingDelivery::windowOpen = !RecordingDelivery::windowOpen;
 }
 
 void RenderInterface() {
     RecorderPairing::Draw();
+    RecordingDelivery::Draw();
 }
