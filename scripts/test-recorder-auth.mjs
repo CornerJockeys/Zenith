@@ -1,3 +1,5 @@
+import {handleRecorderIntake,readRecordingBytes} from "../backend/api/src/recorder-intake-http.js";
+import {MAX_REPLAY_BYTES} from "../backend/api/src/replay-r2-archive.js";
 import {recorderAuthLimit,pruneRecorderAuthLimits} from "../backend/api/src/recorder-auth-limits.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -80,4 +82,35 @@ test("recorder rate buckets isolate sources, operations, leagues and time window
  for(const row of sql.prepare("SELECT source_hash FROM recorder_auth_limits").all())assert.match(row.source_hash,/^[0-9a-f]{64}$/);
  await pruneRecorderAuthLimits(env.OPS_CONTROL_DB,2200);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM recorder_auth_limits").get().n,0);
+});
+
+test("authenticated scrim delivery preserves original bytes and returns repeatable durable acknowledgment",async()=>{
+ const {sql,env}=fixture(),p=await pair(env);
+ sql.exec("CREATE TABLE seasons(league_id TEXT,season_id TEXT,PRIMARY KEY(league_id,season_id)); INSERT INTO seasons VALUES('z','s');");
+ sql.exec(readFileSync(new URL("../backend/api/migrations/0014_scrim_recording_intake.sql",import.meta.url),"utf8"));
+ sql.exec("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES('z','scrim1','s','test','development',1); INSERT INTO scrim_intake_participants VALUES('z','scrim1',1);");
+ const objects=new Map();
+ let puts=0,fail=true;
+ env.RECORDINGS_BUCKET={async head(k){return objects.get(k)??null;},async put(k,bytes,opts){if(fail)throw Error("test outage");puts++;assert.equal(opts.onlyIf.get("If-None-Match"),"*");const o={size:bytes.byteLength,customMetadata:opts.customMetadata,bytes:bytes.slice(0)};objects.set(k,o);return o;}};
+ const url=new URL("https://fixture.invalid/v1/recorder/scrims/scrim1/recordings");
+ const body=JSON.stringify({name:"évidence",maps:[]});
+ const send=(value=body,token=p.capability)=>handleRecorderIntake(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Recording-Id":"12345678-1234-8234-8234-123456789abc","X-Recording-Filename":"test.json"},body:value}),url,env,"z");
+ assert.equal((await send()).status,503);
+ assert.equal(sql.prepare("SELECT archived_at FROM scrim_recording_receipts").get().archived_at,null);
+ fail=false;
+ const first=await send();assert.equal(first.status,200);
+ const ack=await first.json();assert.equal(ack.archived,true);assert.equal(ack.byteLength,new TextEncoder().encode(body).byteLength);
+ assert.equal(ack.sha256,Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body))).toString("hex"));
+ assert.deepEqual(await (await send()).json(),ack);
+ assert.equal(puts,1);assert.equal(objects.size,1);
+ assert.equal((await send("changed")).status,409);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_recording_receipts").get().n,1);
+ await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
+ assert.equal((await send()).status,401);
+});
+test("recording body is bounded even without content-length",async()=>{
+ const make=body=>new Request("https://fixture.invalid",{method:"POST",body});
+ await assert.rejects(readRecordingBytes(make("")),/attachment_empty/);
+ await assert.rejects(readRecordingBytes(make(new Uint8Array(MAX_REPLAY_BYTES+1))),/attachment_too_large/);
+ assert.equal((await readRecordingBytes(make("é"))).byteLength,2);
 });
