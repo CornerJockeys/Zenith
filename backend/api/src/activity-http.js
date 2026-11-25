@@ -1,3 +1,4 @@
+import { issueRecorderCapability } from "./capability-sessions.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
 import { publishVerifiedMatch } from "./match-publication.js";
@@ -685,6 +686,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "POST"
       ? exchangeActivityCode(request, env)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/recorder/session") {
+    if (request.method !== "POST") return methodNotAllowed();
+    const auth = await authenticateActivityRequest(request, env, {requireFresh:true});
+    if (!auth.ok) return auth.response;
+    return issueRecorderCapability(env,leagueId,auth.principal.userId);
   }
 
   if (url.pathname === "/api/activity/context") {
