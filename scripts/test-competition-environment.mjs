@@ -33,3 +33,20 @@ test("Wrangler uses physically distinct resources and disables test cron",()=>{
  assert.deepEqual(t.routes,[]);
  assert.deepEqual(config.triggers.crons,["*/5 * * * *"]);
 });
+
+import {handleSandboxRecorder} from "../backend/api/src/testing/recorder-auth.js";
+test("sandbox routes remain locked until separately commissioned",async()=>{
+ const env={...sandbox,TM_OPS_SESSION_SIGNING_SECRET:"production-secret-not-to-be-used",DISCORD_BOT_TOKEN:"production-token"};
+ const call=(path,raw=env,method="GET",headers={})=>{const url=new URL("https://fixture.invalid"+path);return handleSandboxRecorder(new Request(url,{method,headers}),url,raw,"Zenith");};
+ assert.equal((await (await call("/v1/sandbox/health")).json()).commissioned,false);
+ assert.equal((await call("/v1/recorder/pairings",env,"POST")).status,503);
+ const enabled={...env,TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(64)};
+ assert.equal((await (await call("/v1/sandbox/health",enabled)).json()).commissioned,true);
+ for(const path of ["/interactions","/api/activity/token","/v1/auth/sessions","/v1/internal/scrim-intake/register","/v1/players"]){
+  assert.equal((await call(path,enabled,"POST")).status,404);
+ }
+ assert.equal((await call("/v1/sandbox/players/12345/recorder/approve",enabled,"POST",{Authorization:"Bearer production-token"})).status,401);
+ assert.equal((await call("/v1/sandbox/players/12345/recorder/approve",enabled,"POST",{Authorization:"Bearer "+"a".repeat(64)})).status,401);
+ assert.equal((await call("/v1/sandbox/players/12345/recorder/approve",enabled,"POST",{Authorization:"Bearer "+"b".repeat(64)})).status,400);
+ assert.equal((await (await call("/v1/sandbox/health",{...enabled,TEST_RECORDER_OPERATOR_TOKEN:enabled.TEST_RECORDER_SIGNING_SECRET})).json()).commissioned,false);
+});
