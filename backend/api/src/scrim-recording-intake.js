@@ -32,6 +32,7 @@ export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmi
  let object=await bucket.head(key);
  if(!object){object=await bucket.put(key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),httpMetadata:{contentType:"application/json"},customMetadata:{sha256:hash,receiptId}});if(!object)object=await bucket.head(key);}
  if(!object||object.size!==bytes.byteLength||object.customMetadata?.sha256!==hash||object.customMetadata?.receiptId!==receiptId)throw new Error("archive_evidence_conflict");
+ await db.prepare("UPDATE scrim_recording_receipts SET archived_at=? WHERE receipt_id=? AND archived_at IS NULL").bind(Math.floor(Date.now()/1000),receiptId).run();
  return {receiptId,sha256:hash,archived:true};
 }
 
@@ -39,12 +40,15 @@ export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmi
 export async function parsePendingScrimRecordings(db,bucket,leagueId,{limit=8}={}){
  if(!db||!bucket)return {parsed:0,review:0};
  const rows=await db.prepare(`SELECT r.*,s.season_id FROM scrim_recording_receipts r JOIN scrim_intake_sessions s
- ON s.league_id=r.league_id AND s.scrim_id=r.scrim_id WHERE r.league_id=? AND r.status='pending' AND s.status='closed'
+ ON s.league_id=r.league_id AND s.scrim_id=r.scrim_id WHERE r.league_id=? AND r.status='pending' AND r.archived_at IS NOT NULL AND s.status='closed'
  ORDER BY r.received_at,r.receipt_id LIMIT ?`).bind(leagueId,Math.max(1,Math.min(20,limit))).all();
  let parsed=0,review=0;
  for(const row of rows.results??[]){
  const object=await bucket.get(row.raw_object_key);
- if(!object)continue; // Upload is not yet durable; client must retry.
+ if(!object){
+ const result=await db.prepare("UPDATE scrim_recording_receipts SET status='review' WHERE receipt_id=? AND status='pending'").bind(row.receipt_id).run();
+ review+=Number(result.meta?.changes??0);continue;
+ }
  const bytes=await object.arrayBuffer();
  let value;
  try{
