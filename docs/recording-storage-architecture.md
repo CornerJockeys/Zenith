@@ -20,9 +20,13 @@ The manual adapter retains bounded original bytes before parsing. A private obje
 
 Enable R2 in the Cloudflare account and create the **private** Standard bucket named zenith-recordings (or adjust the Wrangler binding to an existing approved private bucket). Do not enable public access or add an expiration policy to raw evidence before league retention decisions. The Worker binding is RECORDINGS_BUCKET. Confirm deployment credentials, migration application, R2 conditional behavior and live authorized intake in a test environment before merging/deploying. The branch does not provision a bucket.
 
+### P0-1b — derived evidence storage
+
+Migration 0011 adds nullable object references and SHA-256 values to parsed and publication records. New writes use private content-addressed R2 objects and a compact '{}' placeholder in legacy NOT NULL JSON columns. Parsed evidence pointer and receipt status are committed together in a D1 batch. Legacy inline records remain readable when no object pointer exists; missing or corrupt referenced objects fail closed. Existing publication authorization and verification gates remain in place. Historical backfill, real bucket integration testing and publication concurrency review remain outstanding.
+
 ### Remaining P0-1 work
 
-- Move parsed match JSON and official publication detail out of D1 into R2; retain backward-compatible reads of historical rows and migrate only after verification. Switch verifier/publication to R2-backed evidence and remove mandatory Discord copies only after parity testing.
+- Backfill historical inline JSON only after verification. Remove mandatory Discord copies only after parity testing.
 - Add the shared scrim intake and authenticated recorder delivery; the recorder scaffold is not functional live capture/delivery yet.
 - Implement recovery/reconciliation for a receipt created before a failed R2 PUT, or an R2 object written before its receipt pointer update. Never delete evidence to resolve a failure.
 - Review receipt authorization and independent-source rules, including administrative submissions, and correction handling for malformed or conflicting evidence.
