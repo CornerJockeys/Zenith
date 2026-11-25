@@ -1,3 +1,4 @@
+import { recoverPendingMatchReceipts } from "./replay-recovery.js";
 import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
 import { handlePlayerRecordRequest } from "./player-records.js";
@@ -81,6 +82,7 @@ export default {
           ACTIVE_LEAGUE_ID,
         ),
         processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
+        recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
       ]),
     );
   },
