@@ -54,10 +54,15 @@ export interface BotEnvironment {
   databaseUrl: string;
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
+  recordingCoordinator?: {token:string;seasonId:string};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
+  const token=process.env.SCRIM_COORDINATOR_TOKEN?.trim();
+  const seasonId=process.env.SCRIM_RECORDING_SEASON_ID?.trim();
+  if(Boolean(token)!==Boolean(seasonId))throw new Error('SCRIM_COORDINATOR_TOKEN and SCRIM_RECORDING_SEASON_ID must be configured together');
   return {
+    recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     discordToken: required('DISCORD_TOKEN'),
     discordApplicationId: required('DISCORD_APPLICATION_ID'),
     discordGuildIds: discordGuildIds(),
