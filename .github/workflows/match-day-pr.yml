@@ -6,6 +6,7 @@ on:
       - "backend/api/**"
       - "activity/**"
       - "scripts/test-submission-timing.mjs"
+      - "scripts/test-recorder-auth.mjs"
       - "scripts/test-competition-environment.mjs"
       - "scripts/test-match-day.mjs"
       - "scripts/test-replay-r2-archive.mjs"
@@ -46,6 +47,8 @@ jobs:
           node --disable-warning=ExperimentalWarning --test scripts/test-replay-r2-archive.mjs scripts/test-replay-manual-interactions.mjs scripts/test-replay-derived-storage.mjs scripts/test-match-submission-processing.mjs
       - name: Test submission timing and completion corrections
         run: node --disable-warning=ExperimentalWarning --test scripts/test-submission-timing.mjs
+      - name: Test recorder authentication
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-recorder-auth.mjs
       - name: Typecheck Activity
         run: |
           npm install --prefix activity
