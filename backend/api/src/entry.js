@@ -1,3 +1,4 @@
+import { handleScrimCoordinator } from "./scrim-coordinator-http.js";
 import { handleRecorderIntake } from "./recorder-intake-http.js";
 import { competitionEnvironment, isolatedTestBindings } from "./competition-environment.js";
 import { parsePendingScrimRecordings } from "./scrim-recording-intake.js";
@@ -110,6 +111,10 @@ export default {
         return Response.json({status:"ok",environment:"testing",commissioned:false},{headers:{"Cache-Control":"no-store"}});
       }
       return jsonError("sandbox_not_commissioned", 503);
+    }
+
+    if (url.pathname.startsWith("/v1/internal/scrim-intake/")) {
+      return handleScrimCoordinator(request,url,env,ACTIVE_LEAGUE_ID);
     }
 
     if (url.pathname.startsWith("/v1/recorder/")) {
