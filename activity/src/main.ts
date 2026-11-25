@@ -597,6 +597,16 @@ function renderView(viewId: string): void {
           <dd>${context?.registration?.status === 'active' ? 'Playing' : 'Not registered'}</dd>
         </div>
       </dl>
+      ${player?.tmid ? `
+        <div class="subsection">
+          <h3>Link Zenith Recorder</h3>
+          <p>Only approve a code displayed in your own recorder. Never approve a code sent by another person.</p>
+          <form id="recorder-pairing-form" class="inline-form">
+            <label>Pairing code <input name="code" autocomplete="off" spellcheck="false" maxlength="19" required placeholder="XXXX-XXXX-XXXX-XXXX" /></label>
+            <button type="submit" class="action primary">Approve recorder</button>
+          </form>
+        </div>
+      ` : ''}
       ${context?.staff.canBootstrapAdmin ? `
         <div class="subsection">
           <h3>Initial league setup</h3>
@@ -641,6 +651,7 @@ function renderView(viewId: string): void {
 
   if (view.id === 'me') {
     wireBootstrapAdmin();
+    wireRecorderPairing();
   }
   if (view.id === 'apply') {
     mountApplicationPanel(panel, api);
@@ -785,3 +796,23 @@ async function start(): Promise<void> {
 }
 
 void start();
+
+function wireRecorderPairing(): void {
+  const form=document.querySelector<HTMLFormElement>('#recorder-pairing-form');
+  form?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const button=event.submitter as HTMLButtonElement|null;
+    if(!button)return;
+    const code=String(new FormData(form).get('code')??'').trim().toUpperCase().replace(/-/g,'');
+    if(!/^[0-9A-F]{16}$/.test(code)){
+      showActionMessage(form,'Enter the 16-character code shown in your recorder.','error');
+      return;
+    }
+    if(!requireSecondClick(button,'Click again to authorize your recorder'))return;
+    await runButtonAction(button,'Authorizing…',async()=>{
+      await api('/api/activity/recorder/pairing/approve',{method:'POST',headers:{'X-Zenith-Pairing-Code':code}});
+      form.reset();
+      showActionMessage(form,'Recorder approved. Return to Trackmania to finish linking.');
+    },{scope:form});
+  });
+}
