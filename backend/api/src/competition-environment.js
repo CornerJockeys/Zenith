@@ -5,7 +5,7 @@ export function competitionEnvironment(env){
  if(mode!=="production"&&mode!=="testing")throw new Error("invalid_competition_environment");
  if(mode==="production")return {mode,db:env?.OPS_CONTROL_DB,bucket:env?.RECORDINGS_BUCKET};
  const db=env?.TEST_CONTROL_DB,bucket=env?.TEST_RECORDINGS_BUCKET;
- if(!db||!bucket||db===env?.OPS_CONTROL_DB||bucket===env?.RECORDINGS_BUCKET)
+ if(!db||!bucket||env?.OPS_CONTROL_DB||env?.RECORDINGS_BUCKET)
   throw new Error("isolated_test_storage_required");
  return {mode,db,bucket};
 }
