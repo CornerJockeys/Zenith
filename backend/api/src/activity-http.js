@@ -833,7 +833,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const db = requireDb(env);
     if (!verificationRoute[2]) {
       if (request.method !== "GET") return methodNotAllowed();
-      const evaluation = await evaluateStoredMatchSubmissions(db, {leagueId, matchId, persist:false});
+      const evaluation = await evaluateStoredMatchSubmissions(db, {leagueId, matchId, persist:false,bucket:env.RECORDINGS_BUCKET});
       const storedCase = await db.prepare("SELECT case_id,status,revision,config_version,staff_inbox_item_id FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
       return jsonNoStore({matchId,evaluation,storedCase:storedCase??null});
     }
@@ -842,7 +842,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const expectedRevision=body?.expectedRevision;
     if (!Number.isSafeInteger(expectedRevision)||expectedRevision<1 || body?.confirm !== true) return jsonError("confirmation_and_case_revision_required",400);
     try {
-      const result=await publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,expectedRevision});
+      const result=await publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,expectedRevision,bucket:env.RECORDINGS_BUCKET});
       return jsonNoStore(result);
     } catch(error) {
       console.error("Match publication denied",error);
