@@ -29,9 +29,19 @@ export async function redeemRecorderPairing(request,env,leagueId,pairingId){
  const row=await db.prepare("SELECT approved_discord_id,approved_at,consumed_at FROM recorder_pairings WHERE league_id=? AND pairing_id=? AND secret_hash=? AND expires_at>?").bind(leagueId,pairingId,secretHash,t).first();
  if(!row||row.consumed_at!=null)return reply({error:"pairing_not_available"},410);
  if(!row.approved_at)return reply({status:"pending"},202);
- const capability=await issueRecorderCapability(env,leagueId,row.approved_discord_id);
+ const deviceId=pairingId;
+ const credential=randomHex(32);
+ const credentialHash=await hash(credential);
+ const capability=await issueRecorderCapability(env,leagueId,row.approved_discord_id,deviceId);
  if(!capability.ok)return capability;
- const consumed=await db.prepare("UPDATE recorder_pairings SET consumed_at=? WHERE league_id=? AND pairing_id=? AND secret_hash=? AND consumed_at IS NULL AND expires_at>?").bind(t,leagueId,pairingId,secretHash,t).run();
- if(Number(consumed.meta?.changes??0)!==1)return reply({error:"pairing_not_available"},410);
- return capability;
+ const payload=await capability.json();
+ const actor=payload.session.actor;
+ // Atomic device creation and pairing consumption. A concurrent redemption cannot
+ // replace an existing device credential, and a failed insert cannot consume the code.
+ const results=await db.batch([
+ db.prepare("INSERT INTO recorder_devices(league_id,device_id,discord_user_id,tmid_number,tm_account_id,credential_hash,created_at,last_used_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM recorder_pairings WHERE league_id=? AND pairing_id=? AND secret_hash=? AND approved_discord_id=? AND consumed_at IS NULL AND expires_at>?) ON CONFLICT(league_id,device_id) DO NOTHING").bind(leagueId,deviceId,actor.discordUserId,actor.tmidNumber,actor.tmAccountId,credentialHash,t,t,leagueId,pairingId,secretHash,row.approved_discord_id,t),
+ db.prepare("UPDATE recorder_pairings SET consumed_at=? WHERE league_id=? AND pairing_id=? AND secret_hash=? AND consumed_at IS NULL AND EXISTS(SELECT 1 FROM recorder_devices WHERE league_id=? AND device_id=? AND credential_hash=?)").bind(t,leagueId,pairingId,secretHash,leagueId,deviceId,credentialHash)
+ ]);
+ if(Number(results[0]?.meta?.changes??0)!==1||Number(results[1]?.meta?.changes??0)!==1)return reply({error:"pairing_not_available"},410);
+ return reply({...payload,deviceId,deviceCredential:credential});
 }
