@@ -1,3 +1,4 @@
+import { parsePendingScrimRecordings } from "./scrim-recording-intake.js";
 import { recoverPendingMatchReceipts } from "./replay-recovery.js";
 import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
@@ -83,6 +84,9 @@ export default {
         ),
         processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
+        ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
+          ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID)]
+          : []),
       ]),
     );
   },
