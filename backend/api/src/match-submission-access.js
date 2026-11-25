@@ -23,19 +23,40 @@ export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUser
 }
 // All real submission transports MUST call this receipt creator rather than
 // inserting direct D1 receipts or accepting a client-declared source franchise.
-export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId,franchiseKey,filename,source="manual",originalGuildId,originalChannelId,originalMessageId,originalAttachmentId}) {
+export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId,franchiseKey,filename,source="manual",originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,retryKey}) {
   if(source!=="manual"&&source!=="recorder")throw new TypeError("invalid_submission_source");
   const access=await authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey});
   if(!access.ok)return {ok:false,reason:access.reason};
   if(!filename||!originalGuildId||!originalChannelId||!originalMessageId||!originalAttachmentId)
     return {ok:false,reason:"missing_evidence_provenance"};
+  // Manual interactions use the signed Discord event identity. Recorder callers must
+  // supply a stable client UUID after authenticating the actor independently.
+  const key=source==="manual"?JSON.stringify([originalGuildId,originalMessageId,originalAttachmentId]):retryKey;
+  if(source==="recorder"&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key??""))
+    return {ok:false,reason:"invalid_retry_identity"};
+  const lookup=()=>db.prepare(`SELECT submission_id,match_id,submitting_franchise_key,original_filename,
+    original_discord_guild_id,original_discord_channel_id,original_discord_message_id,original_discord_attachment_id
+    FROM match_replay_submissions WHERE league_id=? AND source=? AND submitting_discord_id=? AND retry_key=?`)
+    .bind(leagueId,source,discordUserId,key).first();
+  const result=row=>{
+    if(row.match_id!==matchId||row.submitting_franchise_key!==franchiseKey||row.original_filename!==filename||
+      row.original_discord_guild_id!==originalGuildId||row.original_discord_channel_id!==originalChannelId||
+      row.original_discord_message_id!==originalMessageId||row.original_discord_attachment_id!==originalAttachmentId)
+      return {ok:false,reason:"retry_identity_conflict"};
+    return {ok:true,submissionId:row.submission_id,creditedFranchiseKey:franchiseKey,role:access.role};
+  };
+  const existing=await lookup();
+  if(existing)return result(existing);
   const submissionId=crypto.randomUUID(),now=Math.floor(Date.now()/1000);
   await db.prepare(`INSERT INTO match_replay_submissions
     (submission_id,league_id,match_id,source,submitting_discord_id,submitting_franchise_key,
      original_filename,original_discord_guild_id,original_discord_channel_id,
-     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?)`)
+     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at,retry_key)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?,?)
+     ON CONFLICT(league_id,source,submitting_discord_id,retry_key) WHERE retry_key IS NOT NULL DO NOTHING`)
     .bind(submissionId,leagueId,matchId,source,discordUserId,franchiseKey,filename,
-      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,now,now).run();
-  return {ok:true,submissionId,creditedFranchiseKey:franchiseKey,role:access.role};
+      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,now,now,key).run();
+  const saved=await lookup();
+  if(!saved)throw new Error("receipt_insert_not_confirmed");
+  return result(saved);
 }
