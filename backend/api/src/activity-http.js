@@ -1,3 +1,4 @@
+import { approveRecorderPairing } from "./recorder-pairing.js";
 import { issueRecorderCapability } from "./capability-sessions.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
@@ -686,6 +687,14 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return request.method === "POST"
       ? exchangeActivityCode(request, env)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/recorder/pairing/approve") {
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    const code=request.headers.get("X-Zenith-Pairing-Code")??"";
+    return approveRecorderPairing(env,leagueId,auth.principal.userId,code);
   }
 
   if (url.pathname === "/api/activity/recorder/session") {
