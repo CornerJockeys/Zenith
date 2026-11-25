@@ -6,11 +6,15 @@ const segment = v => {
 };
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 export async function storeDerivedMatchJson(bucket,{leagueId,seasonId,matchId,kind,id,value}){
+  return storeDerivedSessionJson(bucket,{leagueId,seasonId,sessionType:"MATCH",sessionId:matchId,kind,id,value});
+}
+export async function storeDerivedSessionJson(bucket,{leagueId,seasonId,sessionType,sessionId,kind,id,value}){
+  if(!["MATCH","SCRIM"].includes(sessionType))throw new Error("invalid_session_type");
   if(!bucket)throw new Error("derived_storage_unavailable");
   if(!["parsed","published"].includes(kind))throw new Error("invalid_derived_kind");
   const bytes=new TextEncoder().encode(JSON.stringify(value));
   const sha256=await digest(bytes);
-  const key=["leagues",segment(leagueId),"seasons",segment(seasonId),"matches",segment(matchId),kind,segment(id),sha256+".json"].join("/");
+  const key=["leagues",segment(leagueId),"seasons",segment(seasonId),sessionType==="MATCH"?"matches":"scrims",segment(sessionId),kind,segment(id),sha256+".json"].join("/");
   let object=await bucket.head(key);
   if(!object){
     object=await bucket.put(key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),httpMetadata:{contentType:"application/json"},customMetadata:{sha256}});
