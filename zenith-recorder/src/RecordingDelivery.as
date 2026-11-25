@@ -2,11 +2,11 @@
 namespace RecordingDelivery {
     bool windowOpen=false, initialized=false, busy=false;
     string status="Local recordings";
-    uint64 nextRetry=0;
-    uint retryDelay=5;
     class Item {
         string id, path, key, target, team, owner, origin, hash, receipt;
         uint count=0, bytes=0;
+        uint64 retryAt=0;
+        uint delay=5;
         bool complete=false, consent=false, declined=false, archived=false, blocked=false;
         string mode="matches";
     }
@@ -76,7 +76,7 @@ namespace RecordingDelivery {
     }
     void Refresh() {
         if(busy)return;
-        items.RemoveRange(0,items.Length);
+        items.Resize(0);
         try {
             const array<string>@ paths=IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false);
             for(uint i=0;i<paths.Length;i++){
@@ -121,7 +121,7 @@ namespace RecordingDelivery {
             v["owner"]=RecorderPairing::playerTmid;v["origin"]=RecorderPairing::baseUrl;
             v["sha256"]=Crypto::Sha256(body).ToLower();v["byteLength"]=body.Length;
             if(!SaveNew(Sidecar(item,"consent"),v)){status="Could not persist consent; no upload started";return;}
-            LoadState(item);nextRetry=0;retryDelay=5;
+            LoadState(item);item.retryAt=0;item.delay=5;
         }catch{status="Consent could not be saved; recording retained";}
     }
     void Decline(Item@ item){
@@ -132,7 +132,7 @@ namespace RecordingDelivery {
     Item@ Next(){
         for(uint i=0;i<items.Length;i++){
             auto item=items[i];
-            if(item.consent&&!item.archived&&!item.blocked&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderPairing::baseUrl)return item;
+            if(item.consent&&!item.archived&&!item.blocked&&Time::Stamp>=item.retryAt&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderPairing::baseUrl)return item;
         }
         return null;
     }
@@ -160,22 +160,22 @@ namespace RecordingDelivery {
                 throw("upload not confirmed");
             }
             auto ack=Json::Parse(req.String());
-            if(string(ack["status"])!="archived"||string(ack["sha256"])!=item.hash||uint(ack["byteLength"])!=item.bytes||string(ack["receiptId"]).Length==0)throw("invalid acknowledgment");
+            if(string(ack["status"])!="archived"||!bool(ack["archived"])||string(ack["sha256"])!=item.hash||uint(ack["byteLength"])!=item.bytes||string(ack["receiptId"]).Length==0)throw("invalid acknowledgment");
             auto receipt=Json::Object();
             receipt["archived"]=true;receipt["sha256"]=item.hash;receipt["byteLength"]=item.bytes;receipt["receiptId"]=string(ack["receiptId"]);
             if(!SaveNew(Sidecar(item,"receipt"),receipt))throw("could not persist receipt");
             LoadState(item);
-            retryDelay=5;nextRetry=Time::Stamp+1;status="Archive confirmed; original recording retained";
+            item.delay=5;item.retryAt=0;status="Archive confirmed; original recording retained";
         }catch{
-            nextRetry=Time::Stamp+retryDelay;
-            retryDelay=Math::Min(retryDelay*2,uint(300));
+            item.retryAt=Time::Stamp+item.delay;
+            item.delay=Math::Min(item.delay*2,uint(300));
             status=item.blocked?"Recording needs review; local evidence retained":"Delivery not confirmed; retry scheduled";
         }
         busy=false;
     }
     void Tick(){
         if(!initialized){initialized=true;Refresh();}
-        if(!busy&&RecorderPairing::IsLinked()&&Time::Stamp>=nextRetry&&Next() !is null)startnew(Upload);
+        if(!busy&&RecorderPairing::IsLinked()&&Next() !is null)startnew(Upload);
     }
     void Draw(){
         if(!windowOpen)return;
@@ -190,8 +190,9 @@ namespace RecordingDelivery {
                 UI::Text(item.blocked?"Needs review":item.archived?"Archive confirmed":item.consent?"Queued":item.declined?"Kept locally":"Awaiting consent");
                 if(UI::Button("Copy local file path"))IO::SetClipboard(item.path);
                 if(!item.consent&&!item.blocked&&!busy){
-                    item.target=UI::InputText("Match ID",item.target);
-                    item.team=UI::InputText("Claimed franchise",item.team);
+                    if(UI::Button(item.mode=="matches"?"Type: Match":"Type: Scrim"))item.mode=item.mode=="matches"?"scrims":"matches";
+                    item.target=UI::InputText(item.mode=="matches"?"Match ID":"Scrim ID",item.target);
+                    if(item.mode=="matches")item.team=UI::InputText("Claimed franchise",item.team);
                     if(UI::Button("Submit Yes"))Confirm(item);
                     UI::SameLine();
                     if(UI::Button("Submit No"))Decline(item);
