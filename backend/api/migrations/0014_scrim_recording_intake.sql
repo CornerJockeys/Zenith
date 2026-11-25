@@ -20,11 +20,11 @@ CREATE TABLE scrim_recording_receipts (
  raw_byte_length INTEGER NOT NULL CHECK(raw_byte_length>0),
  parsed_object_key TEXT, parsed_sha256 TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','parsed','review')),
- received_at INTEGER NOT NULL,
+ received_at INTEGER NOT NULL, archived_at INTEGER,
  UNIQUE(league_id,tmid_number,upload_uuid),
  FOREIGN KEY(league_id,scrim_id,tmid_number) REFERENCES scrim_intake_participants(league_id,scrim_id,tmid_number)
 );
-CREATE INDEX idx_scrim_receipts_pending ON scrim_recording_receipts(league_id,received_at,receipt_id) WHERE status='pending';
+CREATE INDEX idx_scrim_receipts_pending ON scrim_recording_receipts(league_id,received_at,receipt_id) WHERE status='pending' AND archived_at IS NOT NULL;
 -- One canonical accepted result per scrim. Separate future atomic rating application gate.
 CREATE TABLE scrim_accepted_results (
  league_id TEXT NOT NULL, scrim_id TEXT NOT NULL,
