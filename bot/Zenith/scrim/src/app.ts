@@ -1,3 +1,4 @@
+import { RecordingIntakeSync } from "./integrations/recording-intake-sync.js";
 import { Client, GatewayIntentBits } from 'discord.js';
 import { QueueService } from './core/queue-service.js';
 import { InteractionHandler } from './discord/interaction-handler.js';
@@ -21,6 +22,7 @@ export interface ScrimBotAppOptions {
   databaseUrl: string;
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
+  recordingCoordinator?: {token:string;seasonId:string};
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
@@ -57,6 +59,13 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     ],
   });
   let checkinSweep: NodeJS.Timeout | null = null;
+  const recordingSync = options.recordingCoordinator ? new RecordingIntakeSync(pool,{...options.recordingCoordinator,apiBaseUrl:options.apiBaseUrl,leagueId:TM_LEAGUE_CONFIG.league.id}) : null;
+  let recordingSweep: NodeJS.Timeout | null = null;
+  let recordingTask: Promise<void> | null = null;
+  const sweepRecordings = () => {
+    if (!recordingSync || recordingTask) return;
+    recordingTask = recordingSync.sweep().catch(()=>console.error('Scrim recording reconciliation failed')).finally(()=>{recordingTask=null;});
+  };
 
   client.on('interactionCreate', async (interaction) => {
     if (interaction.isAutocomplete()) {
@@ -100,11 +109,15 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
       await sweepExpiredCheckins();
       checkinSweep = setInterval(() => void sweepExpiredCheckins(), 60_000);
       checkinSweep.unref();
+      if (recordingSync) { sweepRecordings(); recordingSweep=setInterval(sweepRecordings,60_000); recordingSweep.unref(); }
       await client.login(options.discordToken);
     },
     async stop() {
       if (checkinSweep) clearInterval(checkinSweep);
       checkinSweep = null;
+      if(recordingSweep)clearInterval(recordingSweep);
+      recordingSweep=null;
+      await recordingTask;
       client.destroy();
       await pool.end();
     },
