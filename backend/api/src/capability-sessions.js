@@ -453,3 +453,22 @@ export async function handleCapabilitySessionRequest(request, url, env, leagueId
 
   return null;
 }
+
+
+// Caller must supply a server-authenticated Discord principal, never a client-declared ID.
+// This public-player flow cannot request staff or room-management scopes.
+export async function issueRecorderCapability(env,leagueId,discordUserId){
+ const id=normalizeDiscordUserId(discordUserId);
+ if(!id||!env?.OPS_CONTROL_DB)return jsonError("registered_player_required",403);
+ const identity=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,id);
+ if(!identity||!Number.isSafeInteger(identity.tmidNumber)||identity.tmidNumber<1||!identity.tmAccountId)
+  return jsonError("registered_player_required",403);
+ const now=Math.floor(Date.now()/1000);
+ const claims={version:SESSION_VERSION,sessionId:crypto.randomUUID(),leagueId,
+ actor:{discordUserId:id,tmid:identity.tmid,tmidNumber:identity.tmidNumber,tmAccountId:identity.tmAccountId},
+ source:"recorder",scopes:["submission.upload"],issuedAt:now,lastActivityAt:now,expiresAt:now+SESSION_TTL_SECONDS};
+ const capability=await mintCapability(claims,env);
+ if(!capability)return jsonError("capability_sessions_not_configured",503);
+ logSecurityEvent("recorder.session.issued",claims);
+ return jsonResponse({status:"ok",capability,session:publicSession(claims)});
+}
