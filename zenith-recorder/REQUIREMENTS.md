@@ -36,3 +36,14 @@ Never set a definitive `finishPosition` from points awarded. If an authoritative
 - **Defer automatic room provisioning**. User reports Trackmania in-game rooms do not expose official Nadeo competition scoring in the same way as Competition Tool matches. Official competition matches are presently managed via [Trackmania Competition Tool](https://www.trackmania.com/competition); see documentation for rounds, matches and script settings.
 - Recorder works in a manually prepared room. It records observed server/login/activity identifiers and validates against backend-provided expected identifiers **when available**, without treating absence as proof of mismatch.
 - Avoid an unsupported assumption that the plugin can create a competition-backed room, change competition settings, or query Nadeo results. This is a separate research task.
+
+
+## S1 local recording durability (required)
+
+- Save incrementally to persistent local storage after every completed round; recover interrupted sessions on restart and label incomplete evidence explicitly.
+- Preserve finalized original bytes and a permanent per-upload UUID across restarts, updates, retries and manual re-upload. Never overwrite a finalized recording.
+- Pending, declined, failed and unconfirmed uploads never expire automatically. A server acknowledgment must confirm the durable R2 object and receipt, independently of parsing success.
+- Confirmed recordings default to 30 days of local retention from acknowledgment. User settings: 7, 14, 30, 90 days or indefinitely. Protected recordings are exempt from cleanup.
+- Provide local recording manager with upload state, manual retry, export, re-upload and protect controls. Re-upload reuses the original UUID; different recordings retain independent identities.
+- Use safe journal/checkpoint writes and warn visibly about disk errors or insufficient space. Never report a recording as saved if disk persistence failed.
+- Test crash/restart, network outage, lost acknowledgment, backend loss and successful retention cleanup. These are requirements, not a claim of implemented plugin functionality.
