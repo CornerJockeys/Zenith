@@ -88,6 +88,7 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
     if (evaluation.reconciliation?.creditedTeams?.length===2 && evaluation.verification) {
       evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:true,bucket:env.RECORDINGS_BUCKET});
     }
+    await env.OPS_CONTROL_DB.prepare(`UPDATE match_replay_submissions SET recovery_due_at=NULL WHERE league_id=? AND submission_id=? AND recovery_lease IS NULL AND recovery_due_at IS NOT NULL`).bind(leagueId,submissionId).run();
     await reply("Replay archived and parsed for **"+teamKey+"**. Submission: `"+receipt.submissionId+"`\nMaps: "+parsed.mapCount+"\nVerification: "+evaluation.status+(evaluation.reason?" ("+evaluation.reason+")":"")+". Official results are not published automatically.");
   }catch(error){
     // Parser errors may contain raw user data; keep routine logs and D1 bounded.
