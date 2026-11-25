@@ -1,0 +1,38 @@
+// Internal service boundary. Only trusted coordinators may call these functions.
+// No player upload can register a session, change its policy or add participants.
+const keyPattern=/^[A-Za-z0-9._:-]{1,120}$/;
+function validateKey(value){if(typeof value!=="string"||!keyPattern.test(value))throw new Error("invalid_scrim_identity");}
+export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKey,policy,participantTmids}){
+ for(const key of [leagueId,scrimId,seasonId,queueKey])validateKey(key);
+ if(!["competitive","casual","development"].includes(policy))throw new Error("invalid_scrim_policy");
+ if(!Array.isArray(participantTmids)||participantTmids.length<2||participantTmids.length>64||
+ participantTmids.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(participantTmids).size!==participantTmids.length)
+ throw new Error("invalid_scrim_participants");
+ const ids=[...participantTmids].sort((a,b)=>a-b);
+ const lookup=()=>db.prepare("SELECT season_id,queue_key,policy,status FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
+ const compare=async row=>{
+ const members=await db.prepare("SELECT tmid_number FROM scrim_intake_participants WHERE league_id=? AND scrim_id=? ORDER BY tmid_number").bind(leagueId,scrimId).all();
+ if(row.season_id!==seasonId||row.queue_key!==queueKey||row.policy!==policy||
+ JSON.stringify((members.results??[]).map(x=>Number(x.tmid_number)))!==JSON.stringify(ids))throw new Error("scrim_registration_conflict");
+ return {scrimId,status:row.status};
+ };
+ const existing=await lookup();if(existing)return compare(existing);
+ // Batch is atomic; a concurrent registration conflicts on the primary key and cannot merge rosters.
+ try{
+ await db.batch([
+ db.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,?,?,?,?,?)")
+ .bind(leagueId,scrimId,seasonId,queueKey,policy,Math.floor(Date.now()/1000)),
+ ...ids.map(id=>db.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").bind(leagueId,scrimId,id))
+ ]);
+ }catch(error){const concurrent=await lookup();if(!concurrent)throw error;return compare(concurrent);}
+ return {scrimId,status:"collecting"};
+}
+
+export async function closeScrimSession(db,{leagueId,scrimId}){
+ validateKey(leagueId);validateKey(scrimId);
+ await db.prepare("UPDATE scrim_intake_sessions SET status='closed',closed_at=? WHERE league_id=? AND scrim_id=? AND status='collecting'")
+ .bind(Math.floor(Date.now()/1000),leagueId,scrimId).run();
+ const row=await db.prepare("SELECT status,closed_at FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
+ if(row?.status!=="closed")throw new Error("scrim_not_closable");
+ return {scrimId,status:row.status,closedAt:row.closed_at};
+}
