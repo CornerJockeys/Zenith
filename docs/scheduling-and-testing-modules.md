@@ -53,7 +53,7 @@ Priority is implementation priority, not a change to existing competition rules.
 | Feature | Priority | Requirement |
 | --- | --- | --- |
 | Schedule locking | High | Protect published and completed fixtures from accidental edits. Require authorized, audited correction paths; never silently replace completed results. |
-| Postponed matches | High | Retain original competitive week and independently track actual playing date/week. Preserve match ID and historical schedule versions. Usage attribution across weeks remains a competition-policy decision. |
+| Postponed matches | High | Retain original competitive week and independently track actual playing date/week. Preserve match ID and historical schedule versions. Usage is always attributed to the original competitive week, not the actual playing week. |
 | Season date configuration | High | Define actual start/end dates of season weeks using America/New_York, with stable week IDs and unambiguous boundaries. Export season calendar, week dates/types, bye weeks, stages, fixture references and revisions to sanitized datasets so teams can build independent schedulers. |
 | Conflict detection | High | Detect overlapping team commitments, duplicate fixtures and overlapping room assignments. Distinguish a legitimate repeat opponent from a duplicate fixture. Flag unresolved time/room fields without rejecting incomplete drafts. |
 | Schedule revision history | High | Record who changed what and when; retain earlier published revisions and make changes detectable by downstream consumers including schedule cards and exports. |
@@ -81,3 +81,7 @@ Season date configuration and calendar export are related but distinct deliverab
 | Simulated players | Medium | Create clearly marked sandbox-only synthetic identities to populate larger leagues. Never allocate or collide with real production TMIDs, impersonate real players, or contact production Discord accounts. |
 
 All future domain modules should expose controlled test invocation interfaces that use the same implementation as production while accepting isolated dependencies. These are approved backlog requirements, not completed implementation. No additional Cloudflare resource, migration application, or deployment is authorized by this backlog update.
+
+
+## Approved postponed-match usage policy
+A postponed match retains its original competitive week and stable match identity. Player usage, weekly fixture quotas and competitive-week reporting are attributed to that original week, even if the match is played later. Actual scheduled and played timestamps, check-in history, reminders and room provisioning use the real playing date. Apply the same original-week attribution to eligible NCP usage and subsequent audited corrections; do not double-count a match across weeks or award playoff eligibility for an NCP. Recalculate the affected original week's usage when a late verified result or correction arrives and refresh dependent views; do not charge the current week's quota. Scheduling, usage and statistical exports must expose original competitive week separately from actual playing date/week. Rescheduling never silently changes competitive week. This resolves the outstanding usage policy decision.
