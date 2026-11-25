@@ -531,7 +531,7 @@ export function mountLeagueAdminPanel(
         if (heading.includes('Discord')) return 'discord';
         if (heading.includes('terminology') || heading === 'Seasons') return 'league';
         if (heading.includes('Franchises')) return 'teams';
-        if (heading === 'Maps') return 'competition';
+        if (heading === 'Maps' || heading === 'Matches') return 'competition';
         if (heading.includes('Application questions')) return 'admissions';
         return 'overview';
       };
