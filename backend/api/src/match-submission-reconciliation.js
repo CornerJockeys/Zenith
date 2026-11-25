@@ -16,10 +16,15 @@ export function reconcileMatchSubmissions(submissions,homeTeamKey,awayTeamKey) {
   const findings=[];
   const receipts=[];
   const credited=new Map();
+  const comparable=[];
   for(const s of submissions){
     const id=key(s.submissionId),team=key(s.submittingFranchiseKey);
     receipts.push({submissionId:id,team,contentSha256:s.contentSha256??null});
-    if(!id||!team){findings.push({code:"invalid_submission_receipt",severity:"block",submissionId:id});continue;}
+    if(!id){findings.push({code:"invalid_submission_receipt",severity:"block",submissionId:id});continue;}
+    if(s.timingStatus==="late")findings.push({code:"late_submission",severity:"review",submissionId:id});
+    if(s.archived!==false&&Array.isArray(s.parsed?.maps))comparable.push(s);
+    if(!team){findings.push({code:"uncredited_submission",severity:"review",submissionId:id});continue;}
+    if(s.provenanceVersion===1&&!key(s.actorId)){findings.push({code:"missing_authenticated_submitter",severity:"block",submissionId:id});continue;}
     if(team!==homeTeamKey&&team!==awayTeamKey){findings.push({code:"unexpected_submitting_team",severity:"review",submissionId:id,team});continue;}
     if(s.archived===false){findings.push({code:"submission_evidence_not_archived",severity:"block",submissionId:id,team});continue;}
     if(!s.parsed||!Array.isArray(s.parsed.maps)){findings.push({code:"submission_not_parsed",severity:"block",submissionId:id,team});continue;}
@@ -27,8 +32,12 @@ export function reconcileMatchSubmissions(submissions,homeTeamKey,awayTeamKey) {
   }
   const missing=[homeTeamKey,awayTeamKey].filter(team=>!(credited.get(team)?.length));
   if(missing.length)findings.push({code:"independent_submission_quorum_missing",severity:"block",missingTeams:missing});
+  const homeActors=credited.get(homeTeamKey)??[],awayActors=credited.get(awayTeamKey)??[];
+  if(homeActors.length&&awayActors.length&&!homeActors.some(h=>awayActors.some(a=>key(h.actorId)&&key(a.actorId)&&key(h.actorId)!==key(a.actorId))))
+    findings.push({code:"distinct_authenticated_submitters_required",severity:"block"});
   const fingerprints=new Map();
-  for(const [team,teamReceipts] of credited)for(const s of teamReceipts){
+  for(const s of comparable){
+    const team=key(s.submittingFranchiseKey);
     const f=fingerprint(s.parsed);
     const existing=fingerprints.get(f)??[];existing.push({team,submissionId:key(s.submissionId)});fingerprints.set(f,existing);
   }
