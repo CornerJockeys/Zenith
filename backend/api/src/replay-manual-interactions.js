@@ -13,6 +13,7 @@ const permittedUrl=value=>{
   try {const u=new URL(value);return u.protocol==="https:"&&["cdn.discordapp.com","media.discordapp.net"].includes(u.hostname)?u.toString():null;}catch{return null;}
 };
 export async function handleReplaySubmit(interaction,env,leagueId,ctx){
+  const receivedAt=Math.floor(Date.now()/1000);
   if(String(interaction.guild_id??"")!==LEAGUE_GUILD_ID||LEAGUE_GUILD_ID!==DUMP_GUILD)
     return {type:4,data:{flags:64,content:"Submit replays in Zenith's league server."}};
   if(!ctx?.waitUntil)return {type:4,data:{flags:64,content:"Replay submissions are temporarily unavailable."}};
@@ -30,10 +31,10 @@ export async function handleReplaySubmit(interaction,env,leagueId,ctx){
   const access=await authorizeReplaySubmission(db,{leagueId,matchId,discordUserId:String(actor),franchiseKey:teamKey});
   if(!access.ok)return {type:4,data:{flags:64,content:"Submission denied: "+access.reason}};
   if(!env.RECORDINGS_BUCKET)return {type:4,data:{flags:64,content:"Private replay storage is not configured."}};
-  ctx.waitUntil(process(interaction,env,leagueId,{matchId,teamKey,attachment,actor:String(actor)}).catch(e=>console.error("Replay intake background failure",e)));
+  ctx.waitUntil(process(interaction,env,leagueId,{matchId,teamKey,attachment,actor:String(actor),receivedAt}).catch(e=>console.error("Replay intake background failure",e)));
   return {type:5,data:{flags:64}};
 }
-async function process(interaction,env,leagueId,{matchId,teamKey,attachment,actor}){
+async function process(interaction,env,leagueId,{matchId,teamKey,attachment,actor,receivedAt}){
   const replyUrl="https://discord.com/api/v10/webhooks/"+interaction.application_id+"/"+interaction.token+"/messages/@original";
   async function reply(message){
     const r=await fetch(replyUrl,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:String(message).slice(0,1900),allowed_mentions:{parse:[]}})});
@@ -65,7 +66,7 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
     for(const chunk of chunks){buffer.set(chunk,offset);offset+=chunk.byteLength;}
     const bytes=buffer.buffer;
     const receipt=await createAuthorizedReplayReceipt(env.OPS_CONTROL_DB,{
-      leagueId,matchId,discordUserId:actor,franchiseKey:teamKey,filename:String(attachment.filename),source:"manual",
+      leagueId,matchId,discordUserId:actor,franchiseKey:teamKey,filename:String(attachment.filename),source:"manual",receivedAt,
       originalGuildId:DUMP_GUILD,originalChannelId:String(interaction.channel_id),
       originalMessageId:String(interaction.id),originalAttachmentId:String(attachment.id),
     });
