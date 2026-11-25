@@ -1,3 +1,4 @@
+import { refreshSubmissionTiming } from "./submission-timing.js";
 import { getActiveFranchiseAssignments } from "./franchise-access.js";
 
 export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey,now=Math.floor(Date.now()/1000)}) {
@@ -22,7 +23,7 @@ export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUser
 }
 // All real submission transports MUST call this receipt creator rather than
 // inserting direct D1 receipts or accepting a client-declared source franchise.
-export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId,franchiseKey,filename,source="manual",originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,retryKey}) {
+export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId,franchiseKey,filename,source="manual",originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,retryKey,receivedAt=Math.floor(Date.now()/1000)}) {
   if(source!=="manual"&&source!=="recorder")throw new TypeError("invalid_submission_source");
   const access=await authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey});
   if(!access.ok)return {ok:false,reason:access.reason};
@@ -63,8 +64,9 @@ export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discord
      VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?,?,?,1,?,?)
      ON CONFLICT(league_id,source,submitting_discord_id,retry_key) WHERE retry_key IS NOT NULL DO NOTHING`)
     .bind(submissionId,leagueId,matchId,source,discordUserId,franchiseKey,filename,
-      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,now,now,key,now+900,access.tmidNumber,access.creditedFranchiseKey).run();
+      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,receivedAt,now,key,now+900,access.tmidNumber,access.creditedFranchiseKey).run();
   const saved=await lookup();
   if(!saved)throw new Error("receipt_insert_not_confirmed");
+  await refreshSubmissionTiming(db,{leagueId,matchId});
   return result(saved);
 }
