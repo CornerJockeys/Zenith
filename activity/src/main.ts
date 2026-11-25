@@ -605,6 +605,9 @@ function renderView(viewId: string): void {
             <label>Pairing code <input name="code" autocomplete="off" spellcheck="false" maxlength="19" required placeholder="XXXX-XXXX-XXXX-XXXX" /></label>
             <button type="submit" class="action primary">Approve recorder</button>
           </form>
+          <h3>Linked Devices</h3>
+          <p id="recorder-devices">Loading devices…</p>
+          <button type="button" class="action secondary" id="refresh-recorder-devices">Refresh devices</button>
         </div>
       ` : ''}
       ${context?.staff.canBootstrapAdmin ? `
@@ -652,6 +655,7 @@ function renderView(viewId: string): void {
   if (view.id === 'me') {
     wireBootstrapAdmin();
     wireRecorderPairing();
+    wireRecorderDevices();
   }
   if (view.id === 'apply') {
     mountApplicationPanel(panel, api);
@@ -812,7 +816,43 @@ function wireRecorderPairing(): void {
     await runButtonAction(button,'Authorizing…',async()=>{
       await api('/api/activity/recorder/pairing/approve',{method:'POST',headers:{'X-Zenith-Pairing-Code':code}});
       form.reset();
+      void loadRecorderDevices();
       showActionMessage(form,'Recorder approved. Return to Trackmania to finish linking.');
     },{scope:form});
   });
+}
+
+type RecorderDevice={deviceId:string;createdAt:number;lastUsedAt:number|null;revokedAt:number|null};
+async function loadRecorderDevices():Promise<void>{
+ const host=document.querySelector<HTMLElement>('#recorder-devices');
+ if(!host)return;
+ try{
+  const {devices}=await api<{devices:RecorderDevice[]}>('/api/activity/recorder/devices');
+  if(!host.isConnected)return;
+  host.replaceChildren();
+  const date=(t:number|null)=>t===null?'Never':new Date(t*1000).toLocaleString();
+  if(!devices.length){host.textContent='No linked recorder installations.';return;}
+  for(const device of devices){
+   const row=document.createElement('span');
+   row.style.display='block';
+   row.textContent='Device '+device.deviceId.slice(0,8)+' · Authorized '+date(device.createdAt)+' · Last used '+date(device.lastUsedAt)+' · '+(device.revokedAt===null?'Active':'Revoked');
+   host.append(row);
+   if(device.revokedAt!==null)continue;
+   const button=document.createElement('button');
+   button.type='button';button.className='action secondary';button.textContent='Revoke device';
+   row.append(' ',button);
+   button.addEventListener('click',async()=>{
+    if(!requireSecondClick(button,'Confirm revocation'))return;
+    await runButtonAction(button,'Revoking…',async()=>{
+     await api('/api/activity/recorder/devices/'+encodeURIComponent(device.deviceId)+'/revoke',{method:'POST'});
+     await loadRecorderDevices();
+     showActionMessage(host,'Recorder authorization revoked.','success');
+    },{scope:host});
+   });
+  }
+ }catch(error){if(host.isConnected)host.textContent='Could not load devices: '+readableError(error);}
+}
+function wireRecorderDevices():void{
+ document.querySelector('#refresh-recorder-devices')?.addEventListener('click',()=>void loadRecorderDevices());
+ void loadRecorderDevices();
 }
