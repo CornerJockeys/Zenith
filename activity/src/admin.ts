@@ -1,3 +1,4 @@
+import { mountFixtureDrafts } from './fixture-drafts';
 import { mountCalendarAdmin } from './calendar-admin';
 import {
   requireSecondClick,
@@ -587,6 +588,9 @@ export function mountLeagueAdminPanel(
       calendarSection.dataset.adminArea="competition";
       panel.append(calendarSection);
       mountCalendarAdmin(calendarSection,api,config.seasons,onChanged);
+      const draftSection=document.createElement("section");
+      draftSection.className="admin-section";draftSection.dataset.adminArea="competition";panel.append(draftSection);
+      mountFixtureDrafts(draftSection,api,config.seasons,franchiseAdmin.franchises,onChanged);
       // Route match format and verifier toggles to Competition, not Discord.
       const discordSettings = sections.find(section =>
         section.querySelector('h3')?.textContent?.includes('Discord mappings'));
