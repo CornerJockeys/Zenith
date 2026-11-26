@@ -104,6 +104,8 @@ function publicMatch(row) {
     seasonId: String(row.season_id),
     stage: String(row.stage),
     roundKey: String(row.round_key),
+    originalCompetitiveWeek: String(row.round_key),
+    fixturePublicationId: row.fixture_publication_id ?? null,
     division: row.division == null ? null : String(row.division),
     homeTeamKey: String(row.home_team_key),
     awayTeamKey: String(row.away_team_key),
@@ -138,19 +140,21 @@ function publicProposal(row, acknowledgements = []) {
 async function getAcknowledgements(db, proposalIds) {
   if (proposalIds.length === 0) return new Map();
 
-  const placeholders = proposalIds.map(() => "?").join(", ");
-  const result = await db
-    .prepare(
+  const rows=[];
+  // D1 supports at most 100 SQL bindings per statement.
+  for(let offset=0;offset<proposalIds.length;offset+=80){
+    const chunk=proposalIds.slice(offset,offset+80);
+    const placeholders=chunk.map(()=>"?").join(", ");
+    const result=await db.prepare(
       `SELECT proposal_id, team_key, tmid_number, response, responded_at
        FROM match_schedule_acknowledgements
-       WHERE proposal_id IN (${placeholders})
-       ORDER BY responded_at`,
-    )
-    .bind(...proposalIds)
-    .all();
+       WHERE proposal_id IN (${placeholders}) ORDER BY responded_at`
+    ).bind(...chunk).all();
+    rows.push(...(result?.results??[]));
+  }
 
   const byProposal = new Map();
-  for (const row of result?.results ?? []) {
+  for (const row of rows) {
     const key = String(row.proposal_id);
     const list = byProposal.get(key) ?? [];
     list.push({
@@ -184,22 +188,16 @@ export async function listMatchesForActor(
   const matchesResult = await db.prepare(query).bind(...bindings).all();
   const matches = matchesResult?.results ?? [];
 
-  const matchIds = matches.map((row) => String(row.match_id));
-  let proposalRows = [];
-  if (matchIds.length > 0) {
-    const placeholders = matchIds.map(() => "?").join(", ");
-    const proposalsResult = await db
-      .prepare(
-        `SELECT *
-         FROM match_schedule_proposals
-         WHERE league_id = ?
-           AND match_id IN (${placeholders})
-           AND status IN ('open', 'accepted', 'rejected')
-         ORDER BY created_at DESC`,
-      )
-      .bind(leagueId, ...matchIds)
-      .all();
-    proposalRows = proposalsResult?.results ?? [];
+  let proposalRows=[];
+  if(matches.length>0){
+    const filter=seasonId?" AND m.season_id = ?":"";
+    const proposals=await db.prepare(
+      `SELECT p.* FROM match_schedule_proposals p JOIN matches m
+       ON p.league_id=m.league_id AND p.match_id=m.match_id
+       WHERE p.league_id=? AND p.status IN ('open','accepted','rejected')${filter}
+       ORDER BY p.created_at DESC`
+    ).bind(...(seasonId?[leagueId,seasonId]:[leagueId])).all();
+    proposalRows=proposals?.results??[];
   }
 
   const acknowledgementMap = await getAcknowledgements(
