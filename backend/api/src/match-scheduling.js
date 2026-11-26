@@ -4,6 +4,7 @@ import {
   canProposeMatchTime,
   getSchedulingAccess,
 } from "./franchise-access.js";
+import {readScheduleClearanceWarnings} from "./schedule-clearance.js";
 import {queueScheduleNotice} from "./scheduling/notification-outbox.js";
 
 
@@ -180,11 +181,24 @@ export async function listMatchesForActor(
     proposalsByMatch.set(matchId, list);
   }
 
+  // Limit advisory evaluations to three distinct near-term fixture times;
+  // remaining fixtures explicitly report unchecked rather than cleared.
+  const warnings=new Map();
+  const eligible=matches.filter(row=>!row.outcome_type&&!["played","cancelled"].includes(row.status)&&row.division&&!["2v2","3v3"].includes(row.division.toLowerCase())&&(access.isAdmin||access.ops||actualTeams(access,row).length));
+  const candidates=eligible.flatMap(row=>[
+   ...(row.scheduled_start_at!=null?[{row,at:row.scheduled_start_at,id:"match:"+row.match_id}]:[]),
+   ...(proposalsByMatch.get(String(row.match_id))??[]).filter(p=>p.status==="open").map(p=>({row,at:p.proposedStartAt,id:"proposal:"+p.proposalId}))
+  ]).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id));
+  for(const x of candidates.filter(x=>x.at>=Math.floor(Date.now()/1000)).slice(0,3)){
+   const teams=access.isAdmin||access.ops?[x.row.home_team_key,x.row.away_team_key]:actualTeams(access,x.row);
+   warnings.set(x.id,await readScheduleClearanceWarnings(db,leagueId,x.row,x.at,teams));
+  }
   return jsonNoStore({
     matches: matches.map((row) => ({
       ...publicMatch(row),
       schedulingWindow:schedulingWindow(row,windows.calendars.get(row.season_id),windows.postponements.get(row.match_id)),
-      proposals: proposalsByMatch.get(String(row.match_id)) ?? [],
+      clearanceWarnings:warnings.get("match:"+row.match_id)??null,
+      proposals: (proposalsByMatch.get(String(row.match_id))??[]).map(p=>({...p,clearanceWarnings:warnings.get("proposal:"+p.proposalId)??null})),
       access: {
         canPropose: !row.outcome_type&&!["played","cancelled"].includes(row.status)&&canProposeMatchTime(access, row),
         canForce: !row.outcome_type&&!["played","cancelled"].includes(row.status)&&canForceMatchTime(access),

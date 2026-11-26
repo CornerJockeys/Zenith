@@ -1,3 +1,5 @@
+import {readScheduleClearanceWarnings} from "../backend/api/src/schedule-clearance.js";
+import {processMatchBoundSubstituteCompletions} from "../backend/api/src/substitute-completion.js";
 import {registerScrimSession,closeScrimSession} from "../backend/api/src/scrim-session-coordinator.js";
 import {getMatchPermissionRoster} from "../backend/api/src/match-permission-inputs.js";
 import {getSeasonDivisionRoster} from "../backend/api/src/season-competition-policy.js";
@@ -1290,7 +1292,7 @@ test("managed match staff denial blocks the selected substitute, not an unused p
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
 test("scrim registration enforces moderation scope without suppressing historical evidence",async()=>{
- const f=await fixture(),{db,sql,leagueId,seed}=f;
+ const f=await fixture(),{db,sql,leagueId,seed}=f;await prepareScheduled(f);
  const now=Math.floor(Date.now()/1000);
  const args=id=>({leagueId,scrimId:id,seasonId:seed.seasonId,queueKey:"test-queue",policy:"competitive",participantTmids:[900002,900003]});
  const issue=async(scope,startsAt,endsAt)=>issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:900002,scope,startsAt,endsAt,reason:"Scope test"}},{now:startsAt});
@@ -1306,4 +1308,22 @@ test("scrim registration enforces moderation scope without suppressing historica
  direct.run(leagueId,"direct",seed.seasonId,"queue","casual",now+2);
  assert.throws(()=>sql.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").run(leagueId,"direct",900002),/scrim_participant_suspended/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("schedule warning is scoped to the authorized franchise and fixture time",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true}),{db,sql,leagueId,matchId,now}=f;
+ const match=sql.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId);
+ const home=await readScheduleClearanceWarnings(db,leagueId,match,now+40,["sandbox-home"]);
+ assert.equal(home.status,"reviewed");assert.ok(home.players.some(x=>x.tmidNumber===900002&&x.status==="moderation_suspended"));
+ const away=await readScheduleClearanceWarnings(db,leagueId,match,now+40,["sandbox-away"]);
+ assert.equal(away.status,"reviewed");assert.ok(!away.players.some(x=>x.tmidNumber===900002));
+ assert.ok(home.players.every(x=>!Object.hasOwn(x,"reason")));sql.close();
+});
+test("completion worker leaves non-match terms and disabled deployments untouched",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true,countNcp:true}),{db,sql,bucket,leagueId}=f;
+ await recordSyntheticServiceNcp(f);
+ assert.equal((await processMatchBoundSubstituteCompletions({},db,bucket,leagueId)).examined,0);
+ const env={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_AUTO_SUBSTITUTE_COMPLETION_ENABLED:"true"};
+ assert.equal((await processMatchBoundSubstituteCompletions(env,db,bucket,leagueId)).ended,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM competition_substitute_completions").get().n,0);sql.close();
 });

@@ -93,12 +93,13 @@ export async function signSubstitute(db,args,{now=clock()}={}){
  const changes=[];
  if(c.slot.membershipId!==null){
   const old=c.group.substitutePlayers.find(p=>p.membershipId===c.slot.membershipId);
-  if(!old||!isSubstituteTermExpired(old,now))fail("substitute_slot_occupied");
+  const completed=old?.signing&&await db.prepare("SELECT 1 AS ok FROM competition_substitute_completions WHERE league_id=? AND signing_transaction_id=? AND effective_at<=?").bind(leagueId,old.signing.transactionId,now).first();
+  if(!old||!isSubstituteTermExpired(old,now)&&!completed)fail("substitute_slot_occupied");
   // Expired designations remain in old roster revisions, not the new roster.
   c.group.substitutePlayers=c.group.substitutePlayers.filter(p=>p.membershipId!==old.membershipId);
   changes.push(db.prepare("UPDATE season_roster_memberships SET status='ended',updated_at=? WHERE league_id=? AND season_id=? AND membership_id=? AND status='active' AND left_at=?").bind(now,leagueId,seasonId,old.membershipId,old.signing.expiresAt));
  }
- if(c.next.groups.some(g=>[...g.players,...(g.substitutePlayers??[])].some(p=>p.tmidNumber===input.tmidNumber||p.accountId===player.tm_account_id)))fail("substitute_player_already_designated");
+ if(c.next.groups.some(g=>[...g.players,...(g.substitutePlayers??[]),...(g.displacedPlayers??[])].some(p=>p.tmidNumber===input.tmidNumber||p.accountId===player.tm_account_id)))fail("substitute_player_already_designated");
  const membership=await db.prepare("SELECT membership_id,left_at FROM season_roster_memberships WHERE league_id=? AND season_id=? AND tmid_number=? AND status='active'").bind(leagueId,seasonId,input.tmidNumber).first();
  // Do not reuse or silently take an affiliation from a different franchise.
  if(membership&&!(membership.membership_id===c.slot.membershipId&&membership.left_at!=null&&membership.left_at<=now))fail("substitute_player_already_affiliated");

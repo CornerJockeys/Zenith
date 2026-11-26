@@ -1,5 +1,6 @@
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
+import {processMatchBoundSubstituteCompletions} from "./substitute-completion.js";
 import {expireSubstituteAffiliations} from "./substitute-transactions.js";
 import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
@@ -104,7 +105,7 @@ export default {
         expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
-        expireSubstituteAffiliations(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
+        (async()=>{await processMatchBoundSubstituteCompletions(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);return expireSubstituteAffiliations(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         (async()=>{await processAutomaticSuspensionService(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);return processAutomaticReinstatements(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0

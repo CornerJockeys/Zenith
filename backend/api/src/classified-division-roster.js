@@ -6,7 +6,7 @@ const fail=code=>{throw Error(code)};
 const text=v=>typeof v==="string"&&v.trim().length>0;
 const pos=v=>Number.isSafeInteger(v)&&v>0;
 // A suspension changes effective occupancy, not persisted slot designation.
-export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[],moderationRows=[],displacedEligibilityRows=[],reinstatementClearances=[],asOf}){
+export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[],moderationRows=[],displacedEligibilityRows=[],reinstatementClearances=[],completedSigningIds=[],asOf}){
  if(!text(division)||!pos(asOf)||!Array.isArray(eligibilityRows)||!Array.isArray(moderationRows))fail("invalid_classified_roster_scope");
  const issues=[],groups=[];
  if(!policy?.policy?.divisions?.includes(division)||!roster||roster.policyRevision!==policy.revision)issues.push("classified_roster_context_unconfirmed");
@@ -28,7 +28,7 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
    const row=resolve(p,"active");
    if(row.suspended)suspended.push(row);else active.push(row);
   }
-  const expired=new Set((g.substitutePlayers??[]).filter(p=>pos(p.signing?.expiresAt)&&p.signing.expiresAt<=asOf).map(p=>p.membershipId));
+  const expired=new Set((g.substitutePlayers??[]).filter(p=>pos(p.signing?.expiresAt)&&p.signing.expiresAt<=asOf||completedSigningIds.includes(p.signing?.transactionId)).map(p=>p.membershipId));
   for(const p of g.substitutePlayers??[]){
    if(expired.has(p.membershipId))continue;
    if(rule?.transactions&&!p.signing)groupIssues.push("substitute_signing_unconfirmed");
@@ -80,6 +80,7 @@ export async function readClassifiedDivisionRoster(db,{leagueId,seasonId,divisio
  for(let i=0;i<ids.length;i+=80)moderationRows.push(...await readModerationRestrictions(db,{leagueId,tmidNumbers:ids.slice(i,i+80),asOf,activity:"official"}));
  const displacedEligibilityRows=await readDisplacedEligibility(db,{leagueId,seasonId,division,asOf,policy,roster});
  const reinstatementClearances=(await db.prepare("SELECT displacement_id,cleared_at,grace_deadline FROM competition_reinstatement_clearances WHERE league_id=? AND season_id=? AND division=? AND cleared_at<=?").bind(leagueId,seasonId,division,asOf).all()).results??[];
+ const completedSigningIds=((await db.prepare("SELECT signing_transaction_id FROM competition_substitute_completions WHERE league_id=? AND season_id=? AND division=? AND effective_at<=?").bind(leagueId,seasonId,division,asOf).all()).results??[]).map(x=>x.signing_transaction_id);
  if(before!==await generation(db,leagueId)||eligibility.rosterRevision!==(roster?.revision??null)||eligibility.policyRevision!==(policy?.revision??null))fail("classified_roster_inputs_changed");
- return {leagueId,seasonId,...classifyDivisionRoster({policy,roster,division,asOf,eligibilityRows:eligibility.rows,moderationRows,displacedEligibilityRows,reinstatementClearances})};
+ return {leagueId,seasonId,...classifyDivisionRoster({policy,roster,division,asOf,eligibilityRows:eligibility.rows,moderationRows,displacedEligibilityRows,reinstatementClearances,completedSigningIds})};
 }

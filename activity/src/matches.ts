@@ -17,7 +17,15 @@ type Acknowledgement = {
   authority?: 'legacy'|'franchise'|'administrator';
 };
 
+type ClearanceWarnings = {asOf:number;status:string;players:{tmidNumber:number;name:string;slotKey:string|null;status:string;eligibleThrough:string|null}[]};
+function clearanceWarningHtml(w:ClearanceWarnings|null|undefined):string {
+ if(!w)return "";
+ if(w.status!=="reviewed")return '<p class="hint">Eligibility and suspension clearance not confirmed for this time.</p>';
+ if(!w.players.length)return '<p class="hint">No known active-roster eligibility or suspension warnings at this time. Lineup review still required.</p>';
+ return '<p class="hint">Roster warnings (advisory): '+w.players.map(p=>escapeHtml(p.name+" ("+(p.slotKey??"unassigned")+") — "+p.status.replaceAll("_"," ")+(p.eligibleThrough?" · eligible through "+p.eligibleThrough:""))).join("; ")+'</p>';
+}
 type ScheduleProposal = {
+  clearanceWarnings?: ClearanceWarnings|null;
   proposalId: string;
   matchId: string;
   proposedStartAt: number;
@@ -31,6 +39,7 @@ type ScheduleProposal = {
 };
 
 type MatchRecord = {
+  clearanceWarnings?: ClearanceWarnings|null;
   matchId: string;
   seasonId: string;
   stage: string;
@@ -102,6 +111,7 @@ function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string 
     <article class="proposal-row" data-proposal-id="${escapeHtml(proposal.proposalId)}">
       <div class="proposal-main">
         <strong>${escapeHtml(formatDateTime(proposal.proposedStartAt))}</strong>
+        ${clearanceWarningHtml(proposal.clearanceWarnings)}
         <span>Proposed by ${escapeHtml(proposal.proposerTeamKey)} · ${escapeHtml(proposal.status)}</span>
         <span>${acknowledgements}</span>
       </div>
@@ -137,6 +147,7 @@ function matchMarkup(match: MatchRecord): string {
       <div class="scheduled-time">
         <span>Scheduled time</span>
         <strong>${escapeHtml(formatDateTime(match.scheduledStartAt))}</strong>
+        ${clearanceWarningHtml(match.clearanceWarnings)}
       </div>
 
       ${match.schedulingWindow?.effective ? `<p class="hint">Competitive week: ${escapeHtml(match.roundKey)} · ${escapeHtml(match.schedulingWindow.state.replaceAll("_"," "))}${match.schedulingWindow.postponed?" · Postponed":""} · Scheduling deadline: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.deadlineAt))} · Play window: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.startsAt))} – ${escapeHtml(formatDateTime(match.schedulingWindow.effective.endsAt))} (exclusive end)</p>` : ""}
