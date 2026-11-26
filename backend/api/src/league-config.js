@@ -13,6 +13,7 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
     type: "boolean",
     defaultValue: false,
   },
+  "match.submission_window_seconds": {serverScope:"league",label:"Expected submission window (seconds)",type:"nonnegative_integer",defaultValue:300},
   "match.checkin_grace_minutes": {
     serverScope: "league",
     label: "Match check-in grace (minutes)",
