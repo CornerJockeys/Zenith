@@ -1,6 +1,7 @@
 import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
 import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm,extendSubstitute,swapActiveAndSubstitute,substituteTermAllowsMatch} from "../backend/api/src/substitute-transactions.js";
 import {classifyDivisionRoster,readClassifiedDivisionRoster} from "../backend/api/src/classified-division-roster.js";
+import {normalizeSuspensionServicePolicy} from "../backend/api/src/suspension-service-policy.js";
 import {recordSuspensionMatchCredit} from "../backend/api/src/suspension-match-service.js";
 import {issueModerationSuspension,releaseModerationSuspension,readModerationRestrictions,combineSuspensionState,isModerationSuspensionActive,listModerationSuspensions} from "../backend/api/src/competition-suspensions.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,refreshHourlyEligibility,readHourlyEligibility} from "../backend/api/src/competition-projections.js";
@@ -1007,7 +1008,7 @@ test("moderation restriction freezes at scheduled start and stale legacy snapsho
  sql.close();
 });
 
-async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false}={}){
+async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false,suspensionService=null}={}){
  const f=await fixture(),{sql,db,leagueId,matchId,seed,bucket,submit}=f;await prepareScheduled(f);
  const now=Math.floor(Date.now()/1000)-120,effective=now-120;
  sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+500,leagueId,seed.seasonId);
@@ -1016,7 +1017,7 @@ async function managedPublicationFixture({suspendActive=false,matchCount=1,count
  const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
  const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Reviewed setup"});
  const txPolicy={duration:"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,allowExtensions:true,cooldownSeconds:0,maxSignings:4};
- await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:true},usage:{unit:"match",limits:{ML:{regular:3}},ncpUsage:"reviewed_slots"},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],...(suspensionService?{suspensionService}:{}),scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:true},usage:{unit:"match",limits:{ML:{regular:3}},ncpUsage:"reviewed_slots"},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
  const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:[{slotKey:"A",membershipId:"sandbox-roster-900001"},{slotKey:"B",membershipId:"sandbox-roster-900002"},{slotKey:"C",membershipId:null}],substituteSlots:[{slotKey:"S1",membershipId:null}]},{division:"ML",franchiseKey:"sandbox-away",slots:[{slotKey:"A",membershipId:"sandbox-roster-900003"},{slotKey:"B",membershipId:"sandbox-roster-900004"},{slotKey:"C",membershipId:null}],substituteSlots:[]}];
  await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
  await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber:900001,franchiseKey:"sandbox-home",slotKey:"A",decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
@@ -1120,4 +1121,53 @@ test("match-count suspension is personal, served once by reviewed official absen
  assert.equal(sql.prepare("SELECT count(*) n FROM competition_usage_reviews").get().n,0);
  assert.throws(()=>sql.prepare("DELETE FROM competition_suspension_match_credits").run(),/suspension_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("suspension service policy is explicit, validated and opt-in",()=>{
+ assert.equal(normalizeSuspensionServicePolicy(null),null);
+ assert.deepEqual(normalizeSuspensionServicePolicy({mode:"automatic",countNcp:false,overlap:"consecutive"}),{mode:"automatic",countNcp:false,overlap:"consecutive"});
+ for(const bad of [{mode:"automatic",overlap:"concurrent"},{mode:"reviewed",countNcp:true,overlap:"unknown"},{mode:"reviewed",countNcp:true,overlap:"concurrent",extra:true}])assert.throws(()=>normalizeSuspensionServicePolicy(bad),/invalid_suspension_service_policy/);
+});
+async function recordSyntheticServiceNcp(f,{matchId=f.matchId,scheduledAt=null,recordedAt=Math.floor(Date.now()/1000),bilateral=true}={}){
+ const {sql,db,leagueId,seed}=f,home=seed.players[0],away=seed.players[2];
+ if(matchId!==f.matchId)sql.prepare("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,scheduled_start_at,schedule_version,created_at,updated_at) SELECT league_id,?,season_id,stage,'week-2',division,home_team_key,away_team_key,'scheduled',?,1,?,? FROM matches WHERE league_id=? AND match_id=?").run(matchId,scheduledAt,recordedAt,recordedAt,leagueId,f.matchId);
+ const m=sql.prepare("SELECT schedule_version FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId),caseId="service-"+matchId;
+ sql.prepare("INSERT INTO match_ncp_cases(case_id,league_id,match_id,schedule_version,penalized_team_key,initiating_team_key,initiated_by_tmid_number,reason,status,created_at) VALUES(?,?,?,?,?,?,?,'Synthetic bilateral decision','pending',?)").run(caseId,leagueId,matchId,m.schedule_version,away.team,home.team,home.tmid,recordedAt);
+ for(const player of bilateral?[home,away]:[home])sql.prepare("INSERT INTO match_ncp_votes(case_id,league_id,team_key,actor_tmid_number,response,responded_at) VALUES(?,?,?,?,'accepted',?)").run(caseId,leagueId,player.team,player.tmid,recordedAt);
+ sql.prepare("UPDATE match_ncp_cases SET status='processed',resolved_at=? WHERE case_id=?").run(recordedAt,caseId);
+ sql.prepare("INSERT INTO match_outcome_events(league_id,match_id,outcome_type,source_id,penalized_team_key,created_at) VALUES(?,?,'ncp',?,?,?)").run(leagueId,matchId,caseId,away.team,recordedAt);
+ return (await listCompetitionEvents(db,{leagueId})).events.find(x=>x.matchId===matchId);
+}
+function serviceRequest(f,event,suspension=f.suspension){
+ return {leagueId:f.leagueId,suspensionId:suspension.suspensionId,actorTmidNumber:900001,input:{confirm:true,eventId:event.eventId,expectedSourceId:event.sourceId,expectedGeneration:f.sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(f.leagueId).generation,reason:"Reviewed official NCP"}};
+}
+test("NCP suspension service requires both the case and effective policy to allow it",async()=>{
+ for(const [countNcp,policyNcp,expected] of [[false,true,"suspension_service_ncp_disabled"],[true,false,"suspension_service_policy_ncp_disabled"],[true,true,null]]){
+  const f=await managedPublicationFixture({suspendActive:true,countNcp,suspensionService:{mode:"reviewed",countNcp:policyNcp,overlap:"concurrent"}});
+  const event=await recordSyntheticServiceNcp(f);
+  const run=()=>recordSuspensionMatchCredit(f.db,f.bucket,serviceRequest(f,event));
+  if(expected)await assert.rejects(run(),new RegExp(expected));
+  else {assert.equal((await run()).remainingMatches,0);assert.equal(f.sql.prepare("SELECT count(*) n FROM competition_usage_reviews").get().n,0);}
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM competition_suspension_match_credits").get().n,expected?0:1);
+  assert.deepEqual(f.sql.prepare("PRAGMA foreign_key_check").all(),[]);f.sql.close();
+ }
+});
+test("overlapping service follows fixture-effective concurrent or consecutive policy",async()=>{
+ for(const overlap of ["concurrent","consecutive"]){
+  const f=await managedPublicationFixture({suspendActive:true,countNcp:true,suspensionService:{mode:"reviewed",countNcp:true,overlap}});
+  const {db,bucket,sql,leagueId,now}=f;
+  const second=await issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:900002,scope:"official",startsAt:now+2,endsAt:null,matchCount:1,countNcp:true,reason:"Second independent case"}},{now:now+2});
+  const event=await recordSyntheticServiceNcp(f);
+  const at=Math.floor(Date.now()/1000)+1;
+  const run=(e,s=f.suspension,when=at)=>recordSuspensionMatchCredit(db,bucket,serviceRequest(f,e,s),{now:when});
+  if(overlap==="consecutive")await assert.rejects(run(event,second),/suspension_service_consecutive_case_required/);
+  assert.equal((await run(event)).remainingMatches,0);
+  if(overlap==="consecutive"){
+   await assert.rejects(run(event,second),/suspension_service_consecutive_case_required/);
+   const later=await recordSyntheticServiceNcp(f,{matchId:"next-service-match",scheduledAt:at+20,recordedAt:at+40});
+   assert.equal((await run(later,second,at+41)).remainingMatches,0);
+  }else assert.equal((await run(event,second)).remainingMatches,0);
+  assert.equal(sql.prepare("SELECT count(*) n FROM competition_suspension_match_credits").get().n,2);
+  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+ }
 });

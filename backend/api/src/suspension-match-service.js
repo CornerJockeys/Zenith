@@ -1,3 +1,4 @@
+import {normalizeSuspensionServicePolicy} from "./suspension-service-policy.js";
 import {requireSuspensionAuthority} from "./competition-suspensions.js";
 import {readCompetitionEvent} from "./league-competition-events.js";
 import {getSeasonCompetitionPolicy,getSeasonDivisionRoster} from "./season-competition-policy.js";
@@ -20,6 +21,20 @@ export async function recordSuspensionMatchCredit(db,bucket,{leagueId,suspension
  if(await db.prepare("SELECT 1 AS found FROM competition_suspension_match_credits WHERE league_id=? AND suspension_id=? AND match_id=?").bind(leagueId,suspensionId,event.matchId).first())fail("suspension_service_duplicate");
  const p=await getSeasonCompetitionPolicy(db,leagueId,s.seasonId,s.scheduledStartAt),r=await getSeasonDivisionRoster(db,leagueId,s.seasonId,s.scheduledStartAt);
  if(!p||!r||r.policyRevision!==p.revision||!p.policy.divisions.includes(s.fixtureDivision))fail("suspension_service_roster_unconfirmed");
+ const rule=normalizeSuspensionServicePolicy(p.policy.suspensionService);
+ if(event.sourceKind==="ncp"&&rule?.countNcp===false)fail("suspension_service_policy_ncp_disabled");
+ if(rule?.overlap==="consecutive"){
+  // FIFO by effective start, issuance time, and stable case ID. Eligibility for
+  // service is fixed at fixture start, not by the order staff review events.
+  const earlier=await db.prepare(`SELECT 1 AS found FROM competition_suspensions s
+   JOIN competition_suspension_match_terms t ON t.league_id=s.league_id AND t.suspension_id=s.suspension_id
+   WHERE s.league_id=? AND s.tmid_number=? AND s.starts_at<=?
+   AND (s.starts_at<? OR s.starts_at=? AND (s.recorded_at<? OR s.recorded_at=? AND s.suspension_id<?))
+   AND NOT EXISTS(SELECT 1 FROM competition_suspension_releases r WHERE r.league_id=s.league_id AND r.suspension_id=s.suspension_id AND r.released_at<=?)
+   AND (SELECT count(*) FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id AND c.recorded_at<=?)<t.required_matches LIMIT 1`).bind(leagueId,term.tmid_number,s.scheduledStartAt,term.starts_at,term.starts_at,term.recorded_at,term.recorded_at,term.suspension_id,s.scheduledStartAt,s.scheduledStartAt).first();
+  const other=await db.prepare("SELECT 1 AS found FROM competition_suspension_match_credits c JOIN competition_suspensions s ON s.league_id=c.league_id AND s.suspension_id=c.suspension_id WHERE c.league_id=? AND c.match_id=? AND s.tmid_number=? LIMIT 1").bind(leagueId,event.matchId,term.tmid_number).first();
+  if(earlier||other)fail("suspension_service_consecutive_case_required");
+ }
  // Initial service rule: historical active designation even when occupancy was relieved.
  const designations=r.roster.groups.filter(g=>g.division===s.fixtureDivision&&[s.homeTeamKey,s.awayTeamKey].includes(g.franchiseKey)).flatMap(g=>(g.players??[]).filter(x=>x.tmidNumber===term.tmid_number&&g.slots?.some(z=>z.slotKey===x.slotKey&&z.membershipId===x.membershipId)).map(x=>({...x,franchiseKey:g.franchiseKey})));
  if(designations.length!==1)fail("suspension_service_roster_unconfirmed");
