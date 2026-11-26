@@ -1,3 +1,4 @@
+import {expireScheduleProposals} from "./scheduling/maintenance.js";
 import { handleSandboxRecorder } from "./testing/recorder-auth.js";
 import { recorderAuthLimit, pruneRecorderAuthLimits } from "./recorder-auth-limits.js";
 import { createRecorderPairing, redeemRecorderPairing, handleRecorderDevice } from "./recorder-pairing.js";
@@ -90,6 +91,7 @@ export default {
           ACTIVE_LEAGUE_ID,
         ),
         processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
+        expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
