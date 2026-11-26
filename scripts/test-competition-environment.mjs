@@ -99,7 +99,7 @@ test("sandbox fixtures and repeat runs use actual migrated schema and preserve p
  };
  for(const [kind,id] of [["matches",a.matchId],["scrims",a.scrimId]]){
   const recordingId=crypto.randomUUID(),events=[
-   {sequence:0,kind:"roster_observation",data:{rosterComplete:false,spectatorListAvailable:false,observedPlayers:[{identityKey:"private-test",spectatorStatus:null}]}},
+   {sequence:0,kind:"roster_observation",data:{rosterComplete:false,spectatorListAvailable:false,observedPlayers:[{identityKey:"private-test",spectatorStatus:null,requestsSpectate:true,spectateRequestSource:"native_script_player"},{identityKey:"private-test-unavailable",spectatorStatus:null,requestsSpectate:null,spectateRequestSource:"unavailable"}]}},
    {sequence:1,kind:"finish_observation",data:{roundIndex:0,finishTimeMs:28457,roundAssociation:"observed_attempt"}},
    {sequence:2,kind:"capture_stopped",data:{}}
   ];
