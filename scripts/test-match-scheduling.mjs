@@ -6,12 +6,13 @@ import {
   createScheduleProposal,
   respondToScheduleProposal,
   listMatchesForActor,
+  forceScheduleMatch,
 } from '../backend/api/src/match-scheduling.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0022_schedule_action_tokens.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -44,11 +45,8 @@ function createD1Adapter(db) {
       };
     },
     async batch(statements) {
-      const results = [];
-      for (const statement of statements) {
-        results.push(await statement.run());
-      }
-      return results;
+      db.exec("BEGIN");
+      try { const results = []; for (const statement of statements) results.push(await statement.run()); db.exec("COMMIT"); return results; } catch(error) { db.exec("ROLLBACK"); throw error; }
     },
   };
 }
@@ -244,3 +242,37 @@ const listed=await (await listMatchesForActor(db,"Zenith","100000000000000010",n
 assert(listed.matches.length===106,"large schedule dropped fixtures");
 assert(listed.matches.every(m=>m.originalCompetitiveWeek===m.roundKey&&m.proposals.length===1&&m.proposals[0].acknowledgements.length>=1),"large schedule lost week/proposal/ack data");
 console.log("- large schedule read respects D1 bind limit: verified");
+
+const post=body=>new Request("https://zenith.test/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+const home="100000000000000010",away="100000000000000011";
+const propose=async (id,t=proposedStartAt)=>{const p=await createScheduleProposal(post({proposedStartAt:t}),env,db,"Zenith",home,id);assert(p.status===201,"proposal failed "+p.status);return (await p.json()).proposal.proposalId;};
+const respond=(id,actor,teamKey,response="accepted")=>respondToScheduleProposal(post({response,teamKey}),env,db,"Zenith",actor,id);
+const state=id=>sqlite.prepare("SELECT status,schedule_version,scheduled_start_at FROM matches WHERE match_id=?").get(id);
+const pstate=id=>sqlite.prepare("SELECT status FROM match_schedule_proposals WHERE proposal_id=?").get(id).status;
+addMatch.run("negotiation-1",now,now);
+const p1=await propose("negotiation-1"),p2=await propose("negotiation-1",proposedStartAt+600);
+assert((await respond(p1,home,"away")).status===403,"home impersonated away");
+assert((await respond(p1,home,"home","rejected")).ok,"rejection failed");
+assert(pstate(p1)==="rejected"&&pstate(p2)==="open"&&state("negotiation-1").status==="proposal_open","rejection lost alternative proposal");
+assert((await respond(p2,home,"home")).ok,"home response failed");
+assert((await respond(p2,away,"away")).ok,"away response failed");
+assert(state("negotiation-1").schedule_version===1&&pstate(p2)==="accepted","accepted alternative not committed");
+assert((await respond(p1,away,"away")).status===409,"resolved proposal accepted");
+addMatch.run("negotiation-2",now,now);
+const expired=await propose("negotiation-2");
+sqlite.prepare("UPDATE match_schedule_proposals SET proposed_start_at=? WHERE proposal_id=?").run(now-1,expired);
+assert((await respond(expired,away,"away")).status===409,"expired proposal accepted");
+const stale=await propose("negotiation-2");
+sqlite.prepare("UPDATE matches SET schedule_version=1 WHERE match_id='negotiation-2'").run();
+assert((await respond(stale,away,"away")).status===409,"stale proposal accepted");
+const pending=await propose("negotiation-2");
+sqlite.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES('Zenith',10,'active',10,'fixture',?,?)").run(now,now);
+assert((await respond(pending,home,"away")).status===403,"admin impersonated away");
+const force=(body)=>forceScheduleMatch(post(body),env,db,"Zenith",home,"negotiation-2");
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:1})).status===400,"override without confirmation allowed");
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:0,confirm:true})).status===409,"stale override allowed");
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:1,confirm:true})).ok,"confirmed override failed");
+assert(pstate(pending)==="superseded"&&state("negotiation-2").schedule_version===2,"override lost version/supersession");
+sqlite.prepare("UPDATE matches SET status='played' WHERE match_id='negotiation-2'").run();
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:2,confirm:true})).status===409,"played match overwritten");
+console.log("- independent team authority, rejection, stale/expired proposals and guarded overrides: verified");
