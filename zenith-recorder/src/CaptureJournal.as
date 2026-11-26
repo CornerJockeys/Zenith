@@ -92,8 +92,8 @@ namespace CaptureJournal {
         record["capturedAtMs"] = tostring(Time::Now);
         record["data"] = payload;
         records.Add(record);
-        // Commit at lifecycle boundaries, not each high-frequency checkpoint event.
-        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium") Flush();
+        // Player finishes and later scoring observations are durability boundaries, independently of map/round rollover.
+        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium" || kind == "finish_observation" || kind == "finish_score_observation" || kind == "player_not_observed") Flush();
     }
 
     uint64 nextCheckpointAt = 0;
