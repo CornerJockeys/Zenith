@@ -7,9 +7,11 @@ import {lockMatchVerificationSnapshot} from "../backend/api/src/match-verificati
 import {createAuthorizedReplayReceipt} from "../backend/api/src/match-submission-access.js";
 import {archiveRawMatchReceipt} from "../backend/api/src/replay-r2-archive.js";
 import {processStructuredReplaySubmission,evaluateStoredMatchSubmissions} from "../backend/api/src/match-submission-processing.js";
+import {previewVerificationSnapshot,confirmVerificationSnapshot} from "../backend/api/src/match-verification-admin.js";
+import {previewAdministrativePush,publishAdministrativePush,publishVerifiedMatch} from "../backend/api/src/match-publication.js";
 import {recordMatchVerificationCase} from "../backend/api/src/match-verification-cases.js";
 
-test("actual schema: waiting quorum, clean late evidence, immutable case history and stale revision rejection",async()=>{
+async function fixture(){
  const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON");
  const dir=new URL("../backend/api/migrations/",import.meta.url);
  for(const f of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())sql.exec(readFileSync(new URL(f,dir),"utf8"));
@@ -31,6 +33,10 @@ test("actual schema: waiting quorum, clean late evidence, immutable case history
   await processStructuredReplaySubmission(db,{leagueId,matchId,submissionId:receipt.submissionId,exportData,parserConfig:{expectedParticipants:4},bucket});
   return receipt.submissionId;
  }
+ return {sql,db,bucket,leagueId,matchId,seed,submit};
+}
+test("actual schema: waiting quorum, clean late evidence, immutable case history and stale revision rejection",async()=>{
+ const {sql,db,bucket,leagueId,matchId,submit}=await fixture();
  const home=await submit(0);
  const evaluate=()=>evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist:true,bucket});
  const waiting=await evaluate();assert.equal(waiting.status,"blocked");assert.equal(waiting.case.staffInboxItemId,null);
@@ -47,5 +53,73 @@ test("actual schema: waiting quorum, clean late evidence, immutable case history
  const history=sql.prepare("SELECT revision,status FROM match_verification_history ORDER BY revision").all();
  assert.deepEqual(history.map(x=>x.status),["blocked","pass","blocked"]);
  assert.equal(sql.prepare("SELECT count(*) n FROM staff_inbox_items WHERE entity_type='match_verification'").get().n,1);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+async function prepareScheduled(f){
+ const {sql,leagueId,matchId}=f;
+ const now=Math.floor(Date.now()/1000);
+ sql.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,now,now);
+ sql.prepare("UPDATE season_roster_memberships SET joined_at=? WHERE league_id=?").run(now-1000,leagueId);
+ sql.prepare("UPDATE matches SET status='scheduled',scheduled_start_at=?,schedule_version=1 WHERE league_id=? AND match_id=?").run(now-60,leagueId,matchId);
+ return {leagueId,matchId,actorTmidNumber:900001,bucket:f.bucket};
+}
+test("snapshot confirmation is canonical, immutable and invalidated by settings changes",async()=>{
+ const f=await fixture(),{sql,db,leagueId,seed}=f,args=await prepareScheduled(f);
+ const preview=()=>previewVerificationSnapshot(db,args);
+ const set=(k,v)=>sql.prepare("INSERT INTO league_settings(league_id,setting_key,setting_json,updated_at) VALUES(?,?,?,1) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json=excluded.setting_json").run(leagueId,k,JSON.stringify(v));
+ const lock=p=>confirmVerificationSnapshot(db,{...args,input:{confirm:true,reason:"Reviewed rules",attestHistorical:true,expectedVersion:p.expectedVersion,previewHash:p.previewHash}});
+ assert.equal((await preview()).ready,false);
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ set("match.format.map_count",1);
+ const p=await preview();assert.equal(p.ready,true);assert.equal(p.candidate.rules.expectedParticipants,4);assert.equal(p.requiresHistoricalAttestation,true);
+ await assert.rejects(confirmVerificationSnapshot(db,{...args,input:{confirm:true,reason:"Reviewed",expectedVersion:p.expectedVersion,previewHash:p.previewHash}}),/historical_attestation_required/);
+ set("match.format.map_count",2);
+ await assert.rejects(lock(p),/verification_inputs_changed/);
+ const result=await lock(await preview());assert.equal(result.version,"2");
+ assert.throws(()=>sql.prepare("UPDATE match_verification_snapshots SET snapshot_json='{}' WHERE snapshot_id=?").run(result.snapshotId),/verification_snapshot_immutable/);
+ set("verification.enforce_usage",true);
+ assert.ok((await preview()).blockers.includes("player_usage"));
+ assert.equal(sql.prepare("SELECT count(*) n FROM verification_snapshot_actions").get().n,1);
+ sql.close();
+});
+test("normal publication atomically transitions scheduled match, rejects stale and duplicate attempts",async()=>{
+ const f=await fixture(),{sql,db,submit}=f,args=await prepareScheduled(f);
+ await submit(0);await submit(2);
+ const evaluate=()=>evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ const pass=await evaluate();assert.equal(pass.status,"pass");
+ await submit(1);
+ await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision}),/verification_changed_before_publication/);
+ const latest=await evaluate();
+ const result=await publishVerifiedMatch(db,{...args,expectedRevision:latest.case.revision});
+ assert.equal(result.publicationMethod,"normal");
+ assert.equal(sql.prepare("SELECT status FROM matches WHERE match_id=?").get(args.matchId).status,"played");
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,1);
+ await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:latest.case.revision}),/verification_changed_before_publication|already_published_or_conditions_changed/);
+ sql.close();
+});
+test("Admin Push preserves actual blocked verdict and publishes only the reviewed receipt",async()=>{
+ const f=await fixture(),{sql,db,submit,bucket}=f,args=await prepareScheduled(f);
+ const sourceSubmissionId=await submit(0);
+ const waiting=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.equal(waiting.status,"blocked");
+ const preview=()=>previewAdministrativePush(db,{...args,sourceSubmissionId});
+ const p=await preview();assert.equal(p.ready,true,JSON.stringify(p.blockers));assert.equal(p.verifierStatus,"blocked");
+ const confirm=input=>publishAdministrativePush(db,{...args,input:{confirm:true,reason:"Opposing submission unavailable",sourceSubmissionId,expectedRevision:p.expectedRevision,previewHash:p.previewHash,...input}});
+ await assert.rejects(confirm({previewHash:"wrong"}),/verification_inputs_changed/);
+ const key=sql.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id=?").get(sourceSubmissionId).raw_object_key;
+ const raw= new Uint8Array((await bucket.get(key)).body);raw[0]^=1;
+ assert.equal((await preview()).ready,false);
+ await assert.rejects(confirm({}),/administrative_push_blocked/);
+ raw[0]^=1;
+ const result=await confirm({});
+ assert.equal(result.publicationMethod,"administrative_push");assert.equal(result.verifierStatus,"blocked");
+ const row=sql.prepare("SELECT publication_method,source_submission_id,verifier_status,override_reason,review_json FROM match_publications").get();
+ assert.equal(row.source_submission_id,sourceSubmissionId);assert.equal(row.verifier_status,"blocked");
+ assert.ok(JSON.parse(row.review_json).findings.some(f=>f.code==="independent_submission_quorum_missing"));
+ assert.equal(sql.prepare("SELECT status FROM match_verification_cases").get().status,"blocked");
+ assert.equal(sql.prepare("SELECT status FROM matches WHERE match_id=?").get(args.matchId).status,"played");
+ await assert.rejects(confirm({}),/administrative_push_blocked/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
