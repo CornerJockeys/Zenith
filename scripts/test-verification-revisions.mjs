@@ -1,3 +1,4 @@
+import {claimAutomaticPublicationAttempts,finishAutomaticPublicationAttempt} from "../backend/api/src/automatic-publication-queue.js";
 import {attemptAutomaticMatchPublication,processAutomaticMatchPublications} from "../backend/api/src/match-publication.js";
 import {automaticPublicationBlockers,AUTO_ACCEPTED_PARSERS} from "../backend/api/src/automatic-publication-policy.js";
 import {actOnVerificationCase,readVerificationStaffCase} from "../backend/api/src/match-verification-staff.js";
@@ -406,8 +407,8 @@ test("automatic policy requires explicit enablement, reviewed parser, current co
  assert.ok(automaticPublicationBlockers({...approved,current:{...current,staff_inbox_item_id:"staff"}}).includes("automatic_clean_case_required"));
  assert.ok(automaticPublicationBlockers({...approved,fresh:{...fresh,inputRevision:4}}).includes("automatic_clean_case_required"));
  assert.ok(automaticPublicationBlockers({...approved,receipts:[receipts[0],{...receipts[1],receipt_schedule_version:0}]}).includes("automatic_receipt_scope_or_archive_unconfirmed"));
- const observed=receipts.map(r=>({...r,parser_version:"zenith.recorder-observations.v3"}));
- assert.ok(automaticPublicationBlockers({...approved,receipts:observed}).includes("automatic_parser_not_accepted"));
+ const observed=receipts.map(r=>({...r,parser_version:"zenith.recorder-journal.observations.v3"}));
+ assert.ok(automaticPublicationBlockers({...approved,acceptedParsers:["zenith.recorder-journal.observations.v3"],receipts:observed}).includes("automatic_parser_not_accepted"));
 });
 test("automatic publication remains dormant even with switches enabled, and original publication is immutable",async()=>{
  const f=await fixture(),{sql,db,bucket,submit,leagueId,matchId}=f,args=await prepareScheduled(f);
@@ -420,12 +421,38 @@ test("automatic publication remains dormant even with switches enabled, and orig
  assert.equal((await attemptAutomaticMatchPublication(env,db,args)).reason,"automatic_no_accepted_parser");
  assert.deepEqual(await processAutomaticMatchPublications(env,db,bucket,leagueId),{checked:0,published:0,blocked:0,failed:0});
  const c=sql.prepare("SELECT * FROM match_verification_cases WHERE match_id=?").get(matchId);
- assert.throws(()=>sql.prepare("INSERT INTO match_publications(publication_id,league_id,match_id,verification_case_id,verification_revision,config_version,result_json,published_at,publication_method,input_revision,verifier_status,execution_mode) VALUES('automatic-test',?,?,?,?,?,'{}',?,'normal',?,'pass','automatic')").run(leagueId,matchId,c.case_id,c.revision,c.config_version,Math.floor(Date.now()/1000),c.input_revision),/automatic_publication_conditions_changed/);
+ assert.throws(()=>sql.prepare("INSERT INTO match_publications(publication_id,league_id,match_id,verification_case_id,verification_revision,config_version,result_json,published_at,publication_method,input_revision,verifier_status,execution_mode) VALUES('automatic-test',?,?,?,?,?,'{}',?,'normal',?,'pass','automatic')").run(leagueId,matchId,c.case_id,c.revision,c.config_version,Math.floor(Date.now()/1000),c.input_revision),/automatic_publication_conditions_changed|automatic_publication_attempt_missing/);
  assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
  const manual=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
  assert.equal(manual.executionMode,"staff");
  assert.equal(sql.prepare("SELECT execution_mode FROM match_publications").get().execution_mode,"staff");
  assert.throws(()=>sql.prepare("UPDATE match_publications SET result_json='rewrite'").run(),/publication_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM match_publications").run(),/publication_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("automatic scheduler claims are bounded, revision-aware, recover expired leases and retain terminal history",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId}=f,args=await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000);
+ await recordStaffMatchCompletion(db,{...args,completedAt:now-10,expectedRevision:0,expectedScheduleVersion:1,reason:"Verified",now});
+ const claim=time=>claimAutomaticPublicationAttempts(db,leagueId,{now:time,limit:1});
+ assert.deepEqual(await claim(now+290),[]);
+ const [first]=await claim(now+291);assert.equal(first.matchId,matchId);
+ assert.deepEqual(await claim(now+292),[]);
+ assert.equal(await finishAutomaticPublicationAttempt(db,first,{state:"blocked",reasons:["automatic_clean_case_required"],now:now+292}),true);
+ assert.equal(await finishAutomaticPublicationAttempt(db,first,{state:"failed",now:now+293}),false);
+ assert.deepEqual(await claim(now+293),[]);
+ assert.throws(()=>sql.prepare("UPDATE match_automatic_publication_attempts SET reason_json='[]' WHERE attempt_id=?").run(first.attemptId),/automatic_attempt_immutable/);
+ await recordStaffMatchCompletion(db,{...args,completedAt:now-11,expectedRevision:1,expectedScheduleVersion:1,reason:"Correction",now});
+ const [second]=await claim(now+294);assert.notEqual(second.inputRevision,first.inputRevision);
+ assert.deepEqual(await claim(now+1193),[]);
+ assert.deepEqual(await claim(now+1194),[]);
+ assert.equal(await finishAutomaticPublicationAttempt(db,second,{state:"published",now:now+1195}),false);
+ const [third]=await claim(now+1314);assert.ok(third);
+ assert.equal(await finishAutomaticPublicationAttempt(db,third,{state:"failed",reasons:["automatic_execution_failed"],now:now+1315}),true);
+ const rows=sql.prepare("SELECT state FROM match_automatic_publication_attempts ORDER BY started_at").all();
+ assert.deepEqual(rows.map(x=>x.state),["blocked","interrupted","failed"]);
+ assert.throws(()=>sql.prepare("DELETE FROM match_automatic_publication_attempts").run(),/automatic_attempt_immutable/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

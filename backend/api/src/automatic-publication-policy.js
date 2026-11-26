@@ -3,7 +3,7 @@ import {isObservationOnly} from "./recorder-journal-parser.js";
 // cannot authorize an unvalidated parser. A reviewed code change must approve one.
 export const AUTO_ACCEPTED_PARSERS=Object.freeze([]);
 export function automaticDeploymentEnabled(env){
- return env?.ZENITH_COMPETITION_ENVIRONMENT!=="testing"&&env?.ZENITH_AUTO_PUBLICATION_ENABLED==="true";
+ return (env?.ZENITH_COMPETITION_ENVIRONMENT??"production")==="production"&&env?.ZENITH_AUTO_PUBLICATION_ENABLED==="true";
 }
 export function automaticPublicationBlockers({match,snapshot,current,fresh,completion,confirmations=[],receipts=[],now,leagueEnabled,acceptedParsers=AUTO_ACCEPTED_PARSERS}){
  const blockers=[],add=code=>blockers.push(code);
