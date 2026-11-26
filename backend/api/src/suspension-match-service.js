@@ -1,0 +1,43 @@
+import {requireSuspensionAuthority} from "./competition-suspensions.js";
+import {readCompetitionEvent} from "./league-competition-events.js";
+import {getSeasonCompetitionPolicy,getSeasonDivisionRoster} from "./season-competition-policy.js";
+import {validateHistoricalLineup,publishedLineupFields} from "./covered-slot-accounting.js";
+const fail=code=>{throw Error(code)};
+const pos=n=>Number.isSafeInteger(n)&&n>0;
+const text=v=>typeof v==="string"&&v.trim().length>0&&v.trim().length<=500;
+const generation=async(db,leagueId)=>Number((await db.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").bind(leagueId).first())?.n??0);
+// Explicit staff-reviewed credit. No usage or participation ledger writes.
+// Completion takes effect at review, never retroactively at scheduled start.
+export async function recordSuspensionMatchCredit(db,bucket,{leagueId,suspensionId,actorTmidNumber,input},{now=Math.floor(Date.now()/1000)}={}){
+ await requireSuspensionAuthority(db,leagueId,actorTmidNumber,now);
+ if(!text(suspensionId)||input?.confirm!==true||!text(input.reason)||!pos(input.eventId)||!text(input.expectedSourceId)||!Number.isSafeInteger(input.expectedGeneration)||input.expectedGeneration<0)fail("invalid_suspension_service");
+ if(await generation(db,leagueId)!==input.expectedGeneration)fail("suspension_service_context_changed");
+ const term=await db.prepare("SELECT s.*,t.required_matches,t.count_ncp,r.released_at,(SELECT count(*) FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id) AS served FROM competition_suspensions s JOIN competition_suspension_match_terms t ON t.league_id=s.league_id AND t.suspension_id=s.suspension_id LEFT JOIN competition_suspension_releases r ON r.league_id=s.league_id AND r.suspension_id=s.suspension_id WHERE s.league_id=? AND s.suspension_id=?").bind(leagueId,suspensionId).first();
+ if(!term||term.tmid_number===actorTmidNumber||term.released_at!=null||term.served>=term.required_matches||term.starts_at>now)fail("suspension_service_not_active");
+ const event=await readCompetitionEvent(db,bucket,{leagueId,eventId:input.eventId}),s=event.scope;
+ if(event.sourceId!==input.expectedSourceId||event.issues.length||s.origin!=="at_source"||!pos(s.scheduledStartAt)||s.scheduledStartAt<term.starts_at||event.sourceRecordedAt<s.scheduledStartAt||event.sourceRecordedAt>now)fail("suspension_service_event_unconfirmed");
+ if(event.sourceKind==="ncp"&&term.count_ncp!==1)fail("suspension_service_ncp_disabled");
+ if(await db.prepare("SELECT 1 AS found FROM competition_suspension_match_credits WHERE league_id=? AND suspension_id=? AND match_id=?").bind(leagueId,suspensionId,event.matchId).first())fail("suspension_service_duplicate");
+ const p=await getSeasonCompetitionPolicy(db,leagueId,s.seasonId,s.scheduledStartAt),r=await getSeasonDivisionRoster(db,leagueId,s.seasonId,s.scheduledStartAt);
+ if(!p||!r||r.policyRevision!==p.revision||!p.policy.divisions.includes(s.fixtureDivision))fail("suspension_service_roster_unconfirmed");
+ // Initial service rule: historical active designation even when occupancy was relieved.
+ const designations=r.roster.groups.filter(g=>g.division===s.fixtureDivision&&[s.homeTeamKey,s.awayTeamKey].includes(g.franchiseKey)).flatMap(g=>(g.players??[]).filter(x=>x.tmidNumber===term.tmid_number&&g.slots?.some(z=>z.slotKey===x.slotKey&&z.membershipId===x.membershipId)).map(x=>({...x,franchiseKey:g.franchiseKey})));
+ if(designations.length!==1)fail("suspension_service_roster_unconfirmed");
+ const member=designations[0];
+ const membership=await db.prepare("SELECT 1 AS found FROM season_roster_memberships WHERE league_id=? AND season_id=? AND membership_id=? AND tmid_number=? AND franchise_key=? AND joined_at<=? AND (left_at IS NULL OR left_at>?)").bind(leagueId,s.seasonId,member.membershipId,term.tmid_number,member.franchiseKey,s.scheduledStartAt,s.scheduledStartAt).first();
+ if(!membership)fail("suspension_service_roster_unconfirmed");
+ if(event.sourceKind==="publication"){
+  if(event.source.method!=="normal"||event.source.verifierStatus!=="pass")fail("suspension_service_publication_unconfirmed");
+  const frozen=event.snapshot?.resolution?.matchLineup,ref=event.snapshot?.resolution?.competitionContext;
+  if(ref?.policyRevision!==p.revision||ref?.rosterRevision!==r.revision||JSON.stringify(event.snapshot.competitionPolicy)!==JSON.stringify(p.policy))fail("suspension_service_lineup_unconfirmed");
+  const row=await db.prepare("SELECT revision,lineup_json,recorded_at FROM competition_match_lineups WHERE league_id=? AND match_id=? AND revision=?").bind(leagueId,event.matchId,frozen?.revision??0).first();
+  if(!row)fail("suspension_service_lineup_unconfirmed");
+  const review={revision:row.revision,lineup:JSON.parse(row.lineup_json),recordedAt:row.recorded_at};
+  validateHistoricalLineup(event,p,r,review);
+  const actual=publishedLineupFields(event,review);
+  if(actual.some(m=>m.tmidNumbers.includes(term.tmid_number)))fail("suspension_service_player_participated");
+ }else if(event.sourceKind!=="ncp")fail("suspension_service_event_unconfirmed");
+ const w=await db.prepare("INSERT INTO competition_suspension_match_credits(league_id,suspension_id,match_id,event_id,actor_tmid_number,policy_revision,roster_revision,franchise_key,slot_key,expected_generation,recorded_at,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(leagueId,suspensionId,event.matchId,event.eventId,actorTmidNumber,p.revision,r.revision,member.franchiseKey,member.slotKey,input.expectedGeneration,now,input.reason.trim()).run();
+ if(Number(w.meta?.changes??0)!==1)fail("suspension_service_context_changed");
+ return {suspensionId,eventId:event.eventId,matchId:event.matchId,servedMatches:term.served+1,remainingMatches:term.required_matches-term.served-1,recordedAt:now};
+}

@@ -1,6 +1,7 @@
 import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
 import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm,extendSubstitute,swapActiveAndSubstitute,substituteTermAllowsMatch} from "../backend/api/src/substitute-transactions.js";
 import {classifyDivisionRoster,readClassifiedDivisionRoster} from "../backend/api/src/classified-division-roster.js";
+import {recordSuspensionMatchCredit} from "../backend/api/src/suspension-match-service.js";
 import {issueModerationSuspension,releaseModerationSuspension,readModerationRestrictions,combineSuspensionState,isModerationSuspensionActive,listModerationSuspensions} from "../backend/api/src/competition-suspensions.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,refreshHourlyEligibility,readHourlyEligibility} from "../backend/api/src/competition-projections.js";
 import {recordReviewedEligibility,readEligibility,easternDate} from "../backend/api/src/competition-eligibility.js";
@@ -1006,7 +1007,7 @@ test("moderation restriction freezes at scheduled start and stale legacy snapsho
  sql.close();
 });
 
-async function managedPublicationFixture(){
+async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false}={}){
  const f=await fixture(),{sql,db,leagueId,matchId,seed,bucket,submit}=f;await prepareScheduled(f);
  const now=Math.floor(Date.now()/1000)-120,effective=now-120;
  sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+500,leagueId,seed.seasonId);
@@ -1027,7 +1028,9 @@ async function managedPublicationFixture(){
  const first=await signSubstitute(db,args(1,900005,now+60),{now});
  assert.equal(first.rosterRevision,2);assert.equal(first.expiresAt,now+60);
  const racers=[["sandbox-home","A",900001],["sandbox-home","B",900002],["sandbox-away","A",900003],["sandbox-away","B",900004]].map(([franchiseKey,activeSlotKey,tmidNumber])=>({franchiseKey,activeSlotKey,tmidNumber}));
- const plan=[{mapIndex:0,players:racers},{mapIndex:1,players:racers.map(p=>p.tmidNumber===900002?{...p,tmidNumber:900005}:p)}];
+ const replacement=racers.map(p=>p.tmidNumber===900002?{...p,tmidNumber:900005}:p);
+ const plan=[{mapIndex:0,players:suspendActive?replacement:racers},{mapIndex:1,players:replacement}];
+ const suspension=suspendActive?await issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:900002,scope:"both",startsAt:now+1,endsAt:null,matchCount,countNcp,reason:"Synthetic match suspension"}},{now:now+1}):null;
  const lineupArgs={leagueId,matchId,actorTmidNumber:900001,input:{confirm:true,attestSubstituteEligibility:true,reason:"Reviewed match plan",expectedRevision:0,expectedGeneration:gen(),expectedPolicyRevision:1,expectedRosterRevision:2,expectedScheduleVersion:2,maps:plan,reviewedSubstitutes:[900005]}};
  await assert.rejects(recordReviewedMatchLineup(db,{...lineupArgs,actorTmidNumber:900002},{now:now+1}),/league_admin_required/);
  await assert.rejects(recordReviewedMatchLineup(db,{...lineupArgs,input:{...lineupArgs.input,reviewedSubstitutes:[]}},{now:now+1}),/lineup_substitute_eligibility_review_required/);
@@ -1040,7 +1043,7 @@ async function managedPublicationFixture(){
  const managedPreview=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});
  assert.equal(managedPreview.ready,true,JSON.stringify(managedPreview.blockers));
  assert.deepEqual(managedPreview.candidate.resolution.matchLineup,{revision:planned.revision,lineup:planned.lineup});
- assert.equal(managedPreview.candidate.players.length,5);
+ assert.equal(managedPreview.candidate.players.length,suspendActive?4:5);
  const reserve=managedPreview.candidate.players.find(p=>p.tmidNumber===900005);
  assert.equal(reserve.slotKey,"B");assert.equal(reserve.rosterSlotKey,"S1");assert.equal(reserve.eligible,true);
  assert.equal(managedPreview.candidate.rules.enforceMatchLineup,true);
@@ -1052,7 +1055,7 @@ async function managedPublicationFixture(){
   const players=m.players.map((p,i)=>({name:p.tmidNumber===900005?"Reserve 900005":"Sandbox "+p.tmidNumber,login:p.accountId,team:p.franchiseKey==="sandbox-home"?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
   return {uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]};
  })};
- return {...f,now,actual,raw,planned,publicationArgs:{leagueId,matchId,actorTmidNumber:900001,bucket}};
+ return {...f,now,actual,raw,planned,suspension,publicationArgs:{leagueId,matchId,actorTmidNumber:900001,bucket}};
 }
 test("managed official publication preserves substitute appearances and covered-slot usage",async()=>{
  const f=await managedPublicationFixture(),{sql,db,bucket,leagueId,seed,submit,raw,actual,publicationArgs:args}=f;
@@ -1090,4 +1093,31 @@ test("managed lineup becomes stale on personal suspension; Admin Push cannot byp
  const push=await previewAdministrativePush(db,{...args,sourceSubmissionId});
  assert.equal(push.ready,false);assert.ok(push.blockers.includes("managed_lineup_snapshot_stale"));
  assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);sql.close();
+});
+
+test("match-count suspension is personal, served once by reviewed official absence, and expires only at credit",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true}),{sql,db,bucket,leagueId,now,submit,raw,suspension,publicationArgs:args}=f;
+ const status=(asOf,activity="official")=>readModerationRestrictions(db,{leagueId,tmidNumbers:[900002],asOf,activity});
+ const gen=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+ assert.equal((await status(now+40))[0].moderationActive,true);
+ assert.equal((await status(now+40,"scrims"))[0].moderationActive,true);
+ await submit(0,raw);await submit(2,raw);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.equal(pass.status,"pass",JSON.stringify(pass.verification.findings));
+ const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ const event=(await listCompetitionEvents(db,{leagueId})).events[0];
+ const request=()=>({leagueId,suspensionId:suspension.suspensionId,actorTmidNumber:900001,input:{confirm:true,eventId:event.eventId,expectedSourceId:publication.publicationId,expectedGeneration:gen(),reason:"Reviewed official absence"}});
+ const reviewAt=Math.floor(Date.now()/1000)+2;
+ await assert.rejects(recordSuspensionMatchCredit(db,bucket,{...request(),actorTmidNumber:900003},{now:reviewAt}),/suspension_staff_required/);
+ assert.equal((await status(reviewAt-1))[0].moderationActive,true);
+ const credit=await recordSuspensionMatchCredit(db,bucket,request(),{now:reviewAt});
+ assert.equal(credit.remainingMatches,0);
+ assert.equal((await status(reviewAt-1))[0].moderationActive,true);
+ assert.equal((await status(reviewAt))[0].moderationActive,false);
+ assert.equal((await status(reviewAt,"scrims"))[0].moderationActive,false);
+ await assert.rejects(recordSuspensionMatchCredit(db,bucket,request(),{now:reviewAt}),/suspension_service_not_active/);
+ await assert.rejects(releaseModerationSuspension(db,{leagueId,suspensionId:suspension.suspensionId,actorTmidNumber:900001,input:{confirm:true,reason:"Already served"}},{now:reviewAt}),/suspension_not_releasable/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM competition_usage_reviews").get().n,0);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_suspension_match_credits").run(),/suspension_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
