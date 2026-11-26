@@ -88,3 +88,17 @@ export async function publishFixturePlan(db,leagueId,seasonId,actorTmid,input){
  if(!committed||committed.publication_id!==publicationId)failure("fixture_publication_not_confirmed");
  return publishedResult(db,leagueId,seasonId,input.division,committed);
 }
+
+/** Legacy seasons without a calendar retain the existing manual fixture flow. */
+export async function validateManualRegularFixture(db,leagueId,{seasonId,roundKey,division,homeTeamKey,awayTeamKey}){
+ const saved=await current(db,leagueId,seasonId);
+ if(!saved.config)return;
+ const week=saved.config.weeks.find(w=>w.key===roundKey&&w.kind==="regular");
+ const d=saved.config.divisions.find(x=>x.key===division);
+ if(!week||!d)failure("manual_fixture_outside_calendar");
+ const q=d.weeklyQuotas[roundKey];
+ for(const key of [homeTeamKey,awayTeamKey]){
+  if(!d.teams.some(t=>t.key===key)||(Object.hasOwn(q.overrides,key)?q.overrides[key]:q.default)===0)failure("manual_fixture_team_not_competing");
+ }
+ if(await publication(db,leagueId,seasonId,division))failure("published_fixture_scope");
+}
