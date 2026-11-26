@@ -6,7 +6,7 @@ const fail=code=>{throw Error(code)};
 const text=v=>typeof v==="string"&&v.trim().length>0;
 const pos=v=>Number.isSafeInteger(v)&&v>0;
 // A suspension changes effective occupancy, not persisted slot designation.
-export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[],moderationRows=[],displacedEligibilityRows=[],asOf}){
+export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[],moderationRows=[],displacedEligibilityRows=[],reinstatementClearances=[],asOf}){
  if(!text(division)||!pos(asOf)||!Array.isArray(eligibilityRows)||!Array.isArray(moderationRows))fail("invalid_classified_roster_scope");
  const issues=[],groups=[];
  if(!policy?.policy?.divisions?.includes(division)||!roster||roster.policyRevision!==policy.revision)issues.push("classified_roster_context_unconfirmed");
@@ -41,7 +41,9 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
    const eligible=ready?e?.eligible??null:null;
    const state=combineSuspensionState({eligibility:eligible,moderationActive:m?.moderationActive??null});
    const vacantSlots=ready&&state.competitiveClearance===true?(g.slots??[]).filter(x=>x.membershipId===null).map(x=>x.slotKey):[];
-   displaced.push({...p,designation:"displaced",classification:state.suspended?"suspended":state.competitiveClearance===true?"pending_reinstatement":"pending_clearance",eligible,eligibleThrough:e?.eligibleThrough??null,daysRemaining:e?.daysRemaining??null,reviewEffectiveAt:e?.reviewEffectiveAt??null,...state,vacantSlots,playable:false});
+   const checkpoint=reinstatementClearances.find(x=>x.displacement_id===p.displacementId);
+   const graceDeadline=checkpoint?.grace_deadline??null;
+   displaced.push({...p,designation:"displaced",classification:state.suspended?"suspended":state.competitiveClearance===true?"pending_reinstatement":"pending_clearance",clearedAt:checkpoint?.cleared_at??null,graceDeadline,graceExpired:graceDeadline!==null&&asOf>=graceDeadline,eligible,eligibleThrough:e?.eligibleThrough??null,daysRemaining:e?.daysRemaining??null,reviewEffectiveAt:e?.reviewEffectiveAt??null,...state,vacantSlots,playable:false});
   }
   const designated=[...active,...suspended.filter(x=>x.designation==="active")],subDesignated=[...substitutes,...suspended.filter(x=>x.designation==="substitute")];
   for(const s of g.slots??[]){
@@ -77,6 +79,7 @@ export async function readClassifiedDivisionRoster(db,{leagueId,seasonId,divisio
  const moderationRows=[];
  for(let i=0;i<ids.length;i+=80)moderationRows.push(...await readModerationRestrictions(db,{leagueId,tmidNumbers:ids.slice(i,i+80),asOf,activity:"official"}));
  const displacedEligibilityRows=await readDisplacedEligibility(db,{leagueId,seasonId,division,asOf,policy,roster});
+ const reinstatementClearances=(await db.prepare("SELECT displacement_id,cleared_at,grace_deadline FROM competition_reinstatement_clearances WHERE league_id=? AND season_id=? AND division=? AND cleared_at<=?").bind(leagueId,seasonId,division,asOf).all()).results??[];
  if(before!==await generation(db,leagueId)||eligibility.rosterRevision!==(roster?.revision??null)||eligibility.policyRevision!==(policy?.revision??null))fail("classified_roster_inputs_changed");
- return {leagueId,seasonId,...classifyDivisionRoster({policy,roster,division,asOf,eligibilityRows:eligibility.rows,moderationRows,displacedEligibilityRows})};
+ return {leagueId,seasonId,...classifyDivisionRoster({policy,roster,division,asOf,eligibilityRows:eligibility.rows,moderationRows,displacedEligibilityRows,reinstatementClearances})};
 }

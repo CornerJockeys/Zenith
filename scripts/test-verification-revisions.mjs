@@ -1,3 +1,4 @@
+import {recordReinstatementClearance,reinstateDisplacedPlayer} from "../backend/api/src/roster-reinstatement.js";
 import {recordDisplacedEligibility} from "../backend/api/src/displaced-eligibility.js";
 import {permanentlyReplaceSuspendedPlayer} from "../backend/api/src/roster-displacement.js";
 import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
@@ -1227,6 +1228,19 @@ test("permanent replacement retains affiliation, usage slot and suspension servi
  const ready=await view(at);assert.equal(ready.displaced[0].classification,"pending_reinstatement");assert.equal(ready.displaced[0].eligible,true);assert.equal(ready.displaced[0].playable,false);assert.deepEqual(ready.displaced[0].vacantSlots,["C"]);assert.equal(ready.slots.find(x=>x.slotKey==="B").designatedTmidNumber,900005);
  assert.equal((await view(at+3*86400)).displaced[0].classification,"suspended");
  await assert.rejects(recordDisplacedEligibility(db,personal(),{now:at}),/displaced_eligibility_review_out_of_order/);
+ const returnArgs=()=>({leagueId,seasonId:seed.seasonId,division:"ML",franchiseKey:"sandbox-home",actorTmidNumber:900001,input:{confirm:true,displacementId:result.transactionId,tmidNumber:900002,expectedPolicyRevision:1,expectedRosterRevision:3,expectedGeneration:gen(),slotKey:"C",reason:"Reviewed return"}});
+ await assert.rejects(reinstateDisplacedPlayer(db,returnArgs(),{now:at+1}),/reinstatement_checkpoint_required/);
+ const checkpoint=await recordReinstatementClearance(db,returnArgs(),{now:at+1});
+ assert.equal(checkpoint.graceDeadline,at+1+86400);
+ assert.deepEqual(await recordReinstatementClearance(db,returnArgs(),{now:at+2}),checkpoint);
+ assert.equal((await view(at)).displaced[0].clearedAt,null);
+ assert.equal((await view(at+1)).displaced[0].graceDeadline,checkpoint.graceDeadline);
+ assert.equal((await view(checkpoint.graceDeadline)).displaced[0].graceExpired,true);
+ await assert.rejects(reinstateDisplacedPlayer(db,{...returnArgs(),input:{...returnArgs().input,slotKey:"B"}},{now:at+2}),/reinstatement_vacancy_required/);
+ const restored=await reinstateDisplacedPlayer(db,returnArgs(),{now:at+2});assert.equal(restored.rosterRevision,4);
+ const final=await view(at+2);assert.equal(final.displaced.length,0);assert.equal(final.slots.find(x=>x.slotKey==="B").designatedTmidNumber,900005);assert.equal(final.slots.find(x=>x.slotKey==="C").designatedTmidNumber,900002);
+ const activeEligibility=await readEligibility(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf:at+2});assert.equal(activeEligibility.rows.find(x=>x.tmidNumber===900002).eligible,true);assert.equal(activeEligibility.rows.find(x=>x.tmidNumber===900002).reviewedTmidNumber,900002);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_roster_reinstatements").run(),/reinstatement_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM competition_displaced_eligibility_reviews").run(),/displaced_eligibility_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM competition_roster_displacements").run(),/roster_displacement_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();

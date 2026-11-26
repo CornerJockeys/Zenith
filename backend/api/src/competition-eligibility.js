@@ -58,7 +58,7 @@ export function calculateEligibility({leagueId,seasonId,division,asOf,policies,r
  }
  return {schema:"zenith.eligibility.v1",leagueId,seasonId,division,asOf,date:easternDate(asOf),timezone:"America/New_York",policyRevision:p?.revision??null,rosterRevision:r?.revision??null,coverageComplete:coverageComplete===true,complete:issues.length===0,issues:[...new Set(issues)],rows};
 }
-async function readHistory(db,{leagueId,seasonId,division,asOf}){
+export async function readEligibilityHistory(db,{leagueId,seasonId,division,asOf}){
  const load=async(table,column)=>((await db.prepare("SELECT revision,effective_at,"+column+(table==="season_division_rosters"?",policy_revision":"")+" FROM "+table+" WHERE league_id=? AND season_id=? AND effective_at<=? ORDER BY effective_at LIMIT 201").bind(leagueId,seasonId,asOf).all()).results??[]);
  const [pp,rr,v]=await Promise.all([load("season_competition_policies","policy_json"),load("season_division_rosters","roster_json"),db.prepare("SELECT * FROM competition_eligibility_reviews WHERE league_id=? AND season_id=? AND division=? AND effective_at<=? ORDER BY effective_at LIMIT 2001").bind(leagueId,seasonId,division,asOf).all()]);
  const vv=v.results??[];
@@ -67,7 +67,7 @@ async function readHistory(db,{leagueId,seasonId,division,asOf}){
 export async function readEligibility(db,{leagueId,seasonId,division,asOf=Math.floor(Date.now()/1000)}){
  if(![leagueId,seasonId,division].every(text)||!pos(asOf))fail("invalid_eligibility_scope");
  const args={leagueId,seasonId,division,asOf};
- return calculateEligibility({...args,...await readHistory(db,args)});
+ return calculateEligibility({...args,...await readEligibilityHistory(db,args)});
 }
 export async function recordReviewedEligibility(db,{leagueId,seasonId,division,actorTmidNumber,input},{now=Math.floor(Date.now()/1000)}={}){
  if(![leagueId,seasonId,division].every(text)||!pos(actorTmidNumber)||input?.confirm!==true||!pos(input.effectiveAt)||!pos(input.expectedPolicyRevision)||!pos(input.expectedRosterRevision)||!pos(input.expectedEligibilityEpoch)||!pos(input.tmidNumber)||!Number.isSafeInteger(input.expectedGeneration)||input.expectedGeneration<0||![input.franchiseKey,input.slotKey,input.reason,input.sourceReference].every(text)||input.reason.trim().length>500||input.sourceReference.trim().length>500)fail("invalid_eligibility_review");
@@ -76,7 +76,7 @@ export async function recordReviewedEligibility(db,{leagueId,seasonId,division,a
  const state=await db.prepare("SELECT s.status,COALESCE(g.generation,0) AS generation FROM seasons s LEFT JOIN verification_config_generations g ON g.league_id=s.league_id WHERE s.league_id=? AND s.season_id=?").bind(leagueId,seasonId).first();
  if(!state||!["planned","registration","active"].includes(state.status))fail("season_not_editable");
  if(state.generation!==input.expectedGeneration)fail("eligibility_context_changed");
- const h=await readHistory(db,{leagueId,seasonId,division,asOf:input.effectiveAt});
+ const h=await readEligibilityHistory(db,{leagueId,seasonId,division,asOf:input.effectiveAt});
  const p=activeAt(h.policies,input.effectiveAt),r=activeAt(h.rosters,input.effectiveAt);
  if(!h.coverageComplete||!policyReady(p)||p.revision!==input.expectedPolicyRevision||r?.revision!==input.expectedRosterRevision||r.policyRevision!==p.revision)fail("eligibility_context_changed");
  const lineage=buildSlotLineage({axis:"eligibility",division,franchiseKey:input.franchiseKey,rosters:h.rosters,policies:h.policies,asOf:input.effectiveAt});
