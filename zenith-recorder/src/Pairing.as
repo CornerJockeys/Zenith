@@ -5,7 +5,7 @@ namespace RecorderPairing {
     uint generation = 0;
     string status = "Not linked";
     string pairingId, pairingSecret, userCode, capability, playerTmid, accountId;
-    string baseUrl = ""; // Commissioned HTTPS origin supplied by release configuration.
+    const string baseUrl = "https://zenith-api-test.zenithtrackmania.workers.dev"; // Development build only.
     uint64 expiresAt = 0;
     string deviceId, deviceCredential;
     uint64 retryAt = 0;
@@ -70,7 +70,7 @@ namespace RecorderPairing {
             userCode = string(data["userCode"]);
             uint64 deadline = uint64(data["expiresAt"]);
             if (pairingId.Length != 32 || pairingSecret.Length != 64 || userCode.Length != 16) throw("invalid response");
-            status = "Approve the code in My Zenith on Discord";
+            status = "Ask the sandbox operator to approve this code";
             while (attempt == generation && Time::Stamp < deadline) {
                 sleep(5000);
                 if (attempt != generation) return;
@@ -118,7 +118,7 @@ namespace RecorderPairing {
 
     string DevicePath() {
         // Release origin must be fixed, not user-supplied; file contents also bind origin.
-        return IO::FromStorageFolder("recorder-device-v1.txt");
+        return IO::FromStorageFolder("recorder-device-testing-v1.txt");
     }
 
     string DeviceContents() {
@@ -248,7 +248,7 @@ namespace RecorderPairing {
                         UI::InputText("Pairing code", code, UI::InputTextFlags::ReadOnly);
                         UI::SameLine();
                         if (UI::Button("Copy Code")) IO::SetClipboard(code);
-                        UI::TextWrapped("Open My Zenith in Discord and approve this code.");
+                        UI::TextWrapped("Testing environment only. Ask the sandbox operator to approve this code.");
                     }
                     if (UI::Button("Cancel")) ClearSession();
                 } else if (UI::Button("Link Recorder")) startnew(Pair);
