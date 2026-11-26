@@ -37,7 +37,7 @@ export function normalizeCalendar(value){
   const byeCounts=new Map(teams.map(t=>[t.key,0]));
   if(Object.keys(d.weeklyQuotas).some(k=>!regular.some(w=>w.key===k)))fail("quota_on_nonregular_week");
   for(const w of regular){
-   const q=d.weeklyQuotas[w.key];
+   const q=Object.hasOwn(d.weeklyQuotas,w.key)?d.weeklyQuotas[w.key]:null;
    if(!object(q)||!integer(q.default,0,Math.min(12,teams.length-1))||!object(q.overrides??{}))fail("invalid_weekly_quota");
    const overrides={};
    for(const [k,v] of Object.entries(q.overrides??{}).sort(([a],[b])=>a.localeCompare(b))){
@@ -45,7 +45,7 @@ export function normalizeCalendar(value){
     overrides[k]=v;
    }
    let sum=0;
-   for(const t of teams){const n=overrides[t.key]??q.default;sum+=n;if(n===0)byeCounts.set(t.key,byeCounts.get(t.key)+1);}
+   for(const t of teams){const n=Object.hasOwn(overrides,t.key)?overrides[t.key]:q.default;sum+=n;if(n===0)byeCounts.set(t.key,byeCounts.get(t.key)+1);}
    if(sum%2)fail("odd_weekly_quota");
    fixtureCount+=sum/2;
    weeklyQuotas[w.key]={default:q.default,overrides};
