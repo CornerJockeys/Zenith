@@ -135,6 +135,14 @@ export async function recordSeasonDivisionRoster(db,args,{now=Math.floor(Date.no
    }
   }
  }
+ // Retain displaced affiliation history on ordinary carry-forward.
+ for(const group of previous?.roster.groups??[]){
+  if(!group.displacedPlayers?.length)continue;
+  const next=roster.groups.find(g=>g.division===group.division&&g.franchiseKey===group.franchiseKey);
+  if(!next||!p.policy.rosterManagement)fail("managed_roster_transaction_required");
+  for(const x of group.displacedPlayers)if(roster.groups.some(g=>[...g.players,...(g.substitutePlayers??[])].some(y=>y.tmidNumber===x.tmidNumber||y.accountId===x.accountId||y.membershipId===x.membershipId)))fail("managed_roster_transaction_required");
+  next.displacedPlayers=structuredClone(group.displacedPlayers);
+ }
  const write=await db.prepare("INSERT INTO season_division_rosters(league_id,season_id,revision,effective_at,policy_revision,roster_json,actor_tmid_number,reason,recorded_at) SELECT ?,?,?,?,?,?,?,?,? WHERE "+guard).bind(leagueId,seasonId,state.revision,input.effectiveAt,p.revision,JSON.stringify(roster),actorTmidNumber,state.reason,now,...guardArgs(leagueId,seasonId,actorTmidNumber,input)).run();
  if(Number(write.meta?.changes??0)!==1)fail("competition_revision_conflict");
  return {revision:state.revision,effectiveAt:input.effectiveAt,policyRevision:p.revision,roster};

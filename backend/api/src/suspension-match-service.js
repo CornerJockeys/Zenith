@@ -41,7 +41,7 @@ async function recordCredit(db,bucket,{leagueId,suspensionId,actorTmidNumber,inp
   if(earlier||other)fail("suspension_service_consecutive_case_required");
  }
  // Initial service rule: historical active designation even when occupancy was relieved.
- const designations=r.roster.groups.filter(g=>g.division===s.fixtureDivision&&[s.homeTeamKey,s.awayTeamKey].includes(g.franchiseKey)).flatMap(g=>(g.players??[]).filter(x=>x.tmidNumber===term.tmid_number&&g.slots?.some(z=>z.slotKey===x.slotKey&&z.membershipId===x.membershipId)).map(x=>({...x,franchiseKey:g.franchiseKey})));
+ const designations=r.roster.groups.filter(g=>g.division===s.fixtureDivision&&[s.homeTeamKey,s.awayTeamKey].includes(g.franchiseKey)).flatMap(g=>[...(g.players??[]).filter(x=>g.slots?.some(z=>z.slotKey===x.slotKey&&z.membershipId===x.membershipId)),...(g.displacedPlayers??[]).filter(x=>x.displacedAt<=s.scheduledStartAt&&g.slots?.some(z=>z.slotKey===x.slotKey))].filter(x=>x.tmidNumber===term.tmid_number).map(x=>({...x,franchiseKey:g.franchiseKey})));
  if(designations.length!==1)fail("suspension_service_roster_unconfirmed");
  const member=designations[0];
  const membership=await db.prepare("SELECT 1 AS found FROM season_roster_memberships WHERE league_id=? AND season_id=? AND membership_id=? AND tmid_number=? AND franchise_key=? AND joined_at<=? AND (left_at IS NULL OR left_at>?)").bind(leagueId,s.seasonId,member.membershipId,term.tmid_number,member.franchiseKey,s.scheduledStartAt,s.scheduledStartAt).first();
@@ -80,7 +80,7 @@ export async function processAutomaticSuspensionService(env,db,bucket,leagueId,{
  AND NOT EXISTS(SELECT 1 FROM competition_suspension_releases x WHERE x.league_id=s.league_id AND x.suspension_id=s.suspension_id)
  AND (SELECT count(*) FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id)<t.required_matches
  AND NOT EXISTS(SELECT 1 FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id AND c.match_id=e.match_id)
- AND EXISTS(SELECT 1 FROM json_each(r.roster_json,'$.groups') g JOIN json_each(g.value,'$.players') player
+ AND EXISTS(SELECT 1 FROM json_each(r.roster_json,'$.groups') g JOIN json_each(json_array(json_extract(g.value,'$.players'),COALESCE(json_extract(g.value,'$.displacedPlayers'),json('[]')))) collection JOIN json_each(collection.value) player
  WHERE json_extract(g.value,'$.division')=e.fixture_division AND json_extract(g.value,'$.franchiseKey') IN(e.home_team_key,e.away_team_key) AND json_extract(player.value,'$.tmidNumber')=s.tmid_number)
  ORDER BY COALESCE(a.next_attempt_at,0),e.scheduled_start_at,e.event_id,s.starts_at,s.recorded_at,s.suspension_id LIMIT ?`).bind(now,leagueId,now,now,limit).all()).results??[];
  let credited=0,deferred=0;

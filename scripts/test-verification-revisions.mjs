@@ -1,3 +1,4 @@
+import {permanentlyReplaceSuspendedPlayer} from "../backend/api/src/roster-displacement.js";
 import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
 import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm,extendSubstitute,swapActiveAndSubstitute,substituteTermAllowsMatch} from "../backend/api/src/substitute-transactions.js";
 import {classifyDivisionRoster,readClassifiedDivisionRoster} from "../backend/api/src/classified-division-roster.js";
@@ -1008,7 +1009,7 @@ test("moderation restriction freezes at scheduled start and stale legacy snapsho
  sql.close();
 });
 
-async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false,suspensionService=null}={}){
+async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false,suspensionService=null,reinstatement=null}={}){
  const f=await fixture(),{sql,db,leagueId,matchId,seed,bucket,submit}=f;await prepareScheduled(f);
  const now=Math.floor(Date.now()/1000)-120,effective=now-120;
  sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+500,leagueId,seed.seasonId);
@@ -1017,7 +1018,7 @@ async function managedPublicationFixture({suspendActive=false,matchCount=1,count
  const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
  const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Reviewed setup"});
  const txPolicy={duration:"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,allowExtensions:true,cooldownSeconds:0,maxSignings:4};
- await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],...(suspensionService?{suspensionService}:{}),scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:true},usage:{unit:"match",limits:{ML:{regular:3}},ncpUsage:"reviewed_slots"},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],...(suspensionService?{suspensionService}:{}),scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:true},usage:{unit:"match",limits:{ML:{regular:3}},ncpUsage:"reviewed_slots"},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{...(reinstatement?{reinstatement}:{}),substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
  const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:[{slotKey:"A",membershipId:"sandbox-roster-900001"},{slotKey:"B",membershipId:"sandbox-roster-900002"},{slotKey:"C",membershipId:null}],substituteSlots:[{slotKey:"S1",membershipId:null}]},{division:"ML",franchiseKey:"sandbox-away",slots:[{slotKey:"A",membershipId:"sandbox-roster-900003"},{slotKey:"B",membershipId:"sandbox-roster-900004"},{slotKey:"C",membershipId:null}],substituteSlots:[]}];
  await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
  await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber:900001,franchiseKey:"sandbox-home",slotKey:"A",decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
@@ -1199,4 +1200,23 @@ test("automatic service leaves staff-reviewed policy untouched and defers invali
   assert.equal(sql.prepare("SELECT count(*) n FROM competition_suspension_match_credits").get().n,0);
   sql.close();
  }
+});
+
+test("permanent replacement retains affiliation, usage slot and suspension service",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true,countNcp:true,reinstatement:{allowPermanentReplacement:true,returnMode:"automatic_vacancy",graceSeconds:86400}});
+ const {db,sql,bucket,leagueId,seed,now,matchId}=f;
+ const gen=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+ const request={leagueId,seasonId:seed.seasonId,division:"ML",franchiseKey:"sandbox-home",actorTmidNumber:900001,input:{confirm:true,attestReplacementEligibility:true,reason:"Reviewed permanent replacement",activeSlotKey:"B",substituteSlotKey:"S1",displacedTmidNumber:900002,replacementTmidNumber:900005,expectedPolicyRevision:1,expectedRosterRevision:2,expectedGeneration:gen()}};
+ await assert.rejects(permanentlyReplaceSuspendedPlayer(db,{...request,actorTmidNumber:900003},{now:now+3}),/league_admin_required/);
+ const result=await permanentlyReplaceSuspendedPlayer(db,request,{now:now+3});assert.equal(result.rosterRevision,3);
+ const view=async asOf=>(await readClassifiedDivisionRoster(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf})).groups.find(g=>g.franchiseKey==="sandbox-home");
+ assert.equal((await view(now+2)).slots.find(x=>x.slotKey==="B").designatedTmidNumber,900002);
+ const after=await view(now+3);assert.equal(after.slots.find(x=>x.slotKey==="B").designatedTmidNumber,900005);assert.equal(after.displaced[0].tmidNumber,900002);assert.equal(after.displaced[0].playable,false);assert.equal(after.displaced[0].moderationSuspended,true);assert.equal(after.substitutes.length,0);
+ const memberships=sql.prepare("SELECT tmid_number,left_at,status FROM season_roster_memberships WHERE tmid_number IN(900002,900005) ORDER BY tmid_number").all();assert.ok(memberships.every(m=>m.left_at===null&&m.status==="active"));
+ await assert.rejects(permanentlyReplaceSuspendedPlayer(db,request,{now:now+4}),/roster_displacement_context_changed/);
+ const stale=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});assert.equal(stale.ready,false);
+ const event=await recordSyntheticServiceNcp(f);assert.equal((await recordSuspensionMatchCredit(db,bucket,serviceRequest(f,event))).remainingMatches,0);
+ const cleared=await view(Math.floor(Date.now()/1000));assert.equal(cleared.displaced[0].classification,"pending_clearance");assert.equal(cleared.slots.find(x=>x.slotKey==="B").designatedTmidNumber,900005);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_roster_displacements").run(),/roster_displacement_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

@@ -12,7 +12,7 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
  const ready=issues.length===0,rule=policy?.policy?.rosterManagement,relief=rule?.suspensionCapacityRelief??null,subCap=rule?.substituteCapacity?.[division]??null;
  const activeCap=policy?.policy?.rosterSize??null;
  for(const g of (roster?.roster?.groups??[]).filter(x=>x.division===division)){
-  const active=[],substitutes=[],suspended=[],slots=[],substituteSlots=[],groupIssues=[];
+  const active=[],substitutes=[],suspended=[],displaced=[],slots=[],substituteSlots=[],groupIssues=[];
   if(!Array.isArray(g.slots))groupIssues.push("active_slot_identity_unknown");
   const resolve=(p,designation)=>{
    const e=eligibilityRows.find(x=>x.tmidNumber===p.tmidNumber&&x.franchiseKey===g.franchiseKey&&x.slotKey===p.slotKey);
@@ -34,6 +34,11 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
    const row={...resolve(p,"substitute"),signing:p.signing??null};
    if(row.suspended)suspended.push(row);else substitutes.push(row);
   }
+  for(const p of g.displacedPlayers??[]){
+   const m=moderationRows.find(x=>x.tmidNumber===p.tmidNumber);
+   const state=combineSuspensionState({eligibility:null,moderationActive:m?.moderationActive??null});
+   displaced.push({...p,designation:"displaced",classification:state.suspended?"suspended":"pending_clearance",eligible:null,...state,playable:false});
+  }
   const designated=[...active,...suspended.filter(x=>x.designation==="active")],subDesignated=[...substitutes,...suspended.filter(x=>x.designation==="substitute")];
   for(const s of g.slots??[]){
    const p=designated.find(x=>x.membershipId===s.membershipId);
@@ -54,7 +59,7 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
   if(subCap===null)groupIssues.push("substitute_capacity_unconfigured");
   else if(subDesignated.length>subCap||substituteSlots.length>subCap)groupIssues.push("substitute_capacity_exceeded");
   const activeKnown=ready&&Number.isSafeInteger(activeCap)&&designated.length<=activeCap&&Array.isArray(g.slots)&&!groupIssues.includes("suspension_capacity_relief_unconfigured")&&!groupIssues.includes("active_slot_occupant_unknown")&&designated.every(x=>x.suspended||x.competitiveClearance===true);
-  groups.push({franchiseKey:g.franchiseKey,active,substitutes,suspended,slots,substituteSlots,capacity:{activeLimit:activeCap,activeDesignated:designated.length,activeOccupied:occupied,activeAvailable:activeKnown?activeCap-occupied:null,activeRelieved:relievedCount,substituteLimit:subCap,substituteOccupied:subDesignated.length,substituteAvailable:ready&&Number.isSafeInteger(subCap)&&subDesignated.length<=subCap&&substituteSlots.length<=subCap&&!groupIssues.includes("substitute_slot_occupant_unknown")?subCap-subDesignated.length:null},issues:[...new Set(groupIssues)]});
+  groups.push({franchiseKey:g.franchiseKey,active,substitutes,suspended,displaced,slots,substituteSlots,capacity:{activeLimit:activeCap,activeDesignated:designated.length,activeOccupied:occupied,activeAvailable:activeKnown?activeCap-occupied:null,activeRelieved:relievedCount,substituteLimit:subCap,substituteOccupied:subDesignated.length,substituteAvailable:ready&&Number.isSafeInteger(subCap)&&subDesignated.length<=subCap&&substituteSlots.length<=subCap&&!groupIssues.includes("substitute_slot_occupant_unknown")?subCap-subDesignated.length:null},issues:[...new Set(groupIssues)]});
  }
  if(!groups.length)issues.push("classified_roster_missing");
  return {schema:"zenith.classified-roster.v1",division,asOf,policyRevision:policy?.revision??null,rosterRevision:roster?.revision??null,groups,issues:[...new Set([...issues,...groups.flatMap(g=>g.issues)])]};
@@ -64,7 +69,7 @@ export async function readClassifiedDivisionRoster(db,{leagueId,seasonId,divisio
  if(![leagueId,seasonId,division].every(text)||!pos(asOf))fail("invalid_classified_roster_scope");
  const before=await generation(db,leagueId);
  const [policy,roster,eligibility]=await Promise.all([getSeasonCompetitionPolicy(db,leagueId,seasonId,asOf),getSeasonDivisionRoster(db,leagueId,seasonId,asOf),readEligibility(db,{leagueId,seasonId,division,asOf})]);
- const ids=[...new Set((roster?.roster?.groups??[]).filter(g=>g.division===division).flatMap(g=>[...(g.players??[]),...(g.substitutePlayers??[])].map(p=>p.tmidNumber)))];
+ const ids=[...new Set((roster?.roster?.groups??[]).filter(g=>g.division===division).flatMap(g=>[...(g.players??[]),...(g.substitutePlayers??[]),...(g.displacedPlayers??[])].map(p=>p.tmidNumber)))];
  const moderationRows=[];
  for(let i=0;i<ids.length;i+=80)moderationRows.push(...await readModerationRestrictions(db,{leagueId,tmidNumbers:ids.slice(i,i+80),asOf,activity:"official"}));
  if(before!==await generation(db,leagueId)||eligibility.rosterRevision!==(roster?.revision??null)||eligibility.policyRevision!==(policy?.revision??null))fail("classified_roster_inputs_changed");
