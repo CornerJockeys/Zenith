@@ -5,6 +5,8 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
   "match.cup.finish_timeout": { serverScope:"league", label:"Cup finish timeout (seconds)", type:"nonnegative_integer", defaultValue:20 },
   "match.cup.winners_required": { serverScope:"league", label:"Cup finalists required to win", type:"positive_integer", defaultValue:1 },
   "match.format.map_count": { serverScope: "league", label: "Maps per match", type: "map_count", defaultValue: 5 },
+  "competition.slot_usage_inheritance": { serverScope:"league", label:"Replacement usage inheritance (future season policy)", type:"choice", defaultValue:"unconfigured", options:[{value:"unconfigured",label:"Not decided"},{value:"inherit_slot",label:"Retain existing slot usage"},{value:"fresh",label:"Start fresh usage"}] },
+  "competition.slot_eligibility_inheritance": { serverScope:"league", label:"Replacement eligibility inheritance (future season policy)", type:"choice", defaultValue:"unconfigured", options:[{value:"unconfigured",label:"Not decided"},{value:"inherit_slot",label:"Retain existing slot eligibility"},{value:"recalculate",label:"Recalculate for incoming player"}] },
   "verification.auto_publish": { serverScope: "league", label: "Allow automatic publication (requires commissioned parser and deployment switch)", type: "boolean", defaultValue: false },
   "verification.enforce_eligibility": { serverScope: "league", label: "Enforce player eligibility", type: "boolean", defaultValue: false },
   "verification.enforce_usage": { serverScope: "league", label: "Enforce player usage limits", type: "boolean", defaultValue: false },
@@ -221,6 +223,10 @@ function validateRuntimeSetting(key, value) {
     return { ok: true, value: normalized };
   }
 
+  if (definition.type === "choice") {
+    if(typeof value!=="string"||!definition.options?.some(option=>option.value===value))return {ok:false,error:"invalid_setting_choice"};
+    return {ok:true,value};
+  }
   if (definition.type === "boolean") {
     if (typeof value !== "boolean") return { ok: false, error: "invalid_boolean_setting" };
     return { ok: true, value };

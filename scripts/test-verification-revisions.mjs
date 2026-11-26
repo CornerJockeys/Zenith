@@ -1,4 +1,5 @@
-import {normalizeCompetitionPolicy,recordSeasonCompetitionPolicy,recordSeasonDivisionRoster,resolveSeasonCompetitionContext} from "../backend/api/src/season-competition-policy.js";
+import {upsertLeagueSetting,getLeagueSettings} from "../backend/api/src/league-config.js";
+import {normalizeCompetitionPolicy,normalizeDivisionRoster,recordSeasonCompetitionPolicy,recordSeasonDivisionRoster,resolveSeasonCompetitionContext} from "../backend/api/src/season-competition-policy.js";
 import {listCompetitionEvents,readCompetitionEvent} from "../backend/api/src/league-competition-events.js";
 import {claimAutomaticPublicationAttempts,finishAutomaticPublicationAttempt} from "../backend/api/src/automatic-publication-queue.js";
 import {attemptAutomaticMatchPublication,processAutomaticMatchPublications} from "../backend/api/src/match-publication.js";
@@ -511,12 +512,14 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
 test("event-feed migration indexes earlier official sources without inventing historical fixture scope",async()=>{
- const f=await fixture(40),{sql,db,bucket,leagueId,matchId,submit}=f,args=await prepareScheduled(f);
+ const f=await fixture(),{sql,db,bucket,leagueId,matchId,submit}=f,args=await prepareScheduled(f);
+ // Exercise the feed backfill on a populated database without the feed, while
+ // retaining tables required by the current publication implementation.
+ sql.exec("DROP TRIGGER league_competition_publication_event; DROP TRIGGER league_competition_ncp_event; DROP TABLE league_competition_events;");
  await submit(0);await submit(2);
  const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
  const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
  sql.exec(readFileSync(new URL("../backend/api/migrations/0041_league_competition_events.sql",import.meta.url),"utf8"));
- sql.exec(readFileSync(new URL("../backend/api/migrations/0042_official_ncp_immutability.sql",import.meta.url),"utf8"));
  const page=await listCompetitionEvents(db,{leagueId});
  assert.equal(page.events.length,1);assert.equal(page.events[0].sourceId,publication.publicationId);
  assert.equal(page.events[0].scope.origin,"legacy_unscoped");assert.equal(page.events[0].scope.seasonId,null);
@@ -590,5 +593,46 @@ test("division rosters and policies resolve by scheduled time and invalidate sta
  assert.ok((await evaluateStoredMatchSubmissions(db,{...args,persist:false})).verification.findings.some(f=>f.code==="season_competition_snapshot_stale"));
  assert.throws(()=>sql.prepare("UPDATE season_competition_policies SET reason='rewrite'").run(),/competition_policy_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM season_division_rosters").run(),/division_roster_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("reusable slot identifiers preserve vacancies and replacement identity without allocating new slots",()=>{
+ const policy=normalizeCompetitionPolicy({format:"2v2",rosterSize:3,divisions:["ML"],slotInheritance:{usage:"inherit_slot",eligibility:"recalculate"}});
+ const identities=[1,2,3,4].map(n=>({membership_id:"member-"+n,tmid_number:n,franchise_key:"home",role_key:"player",tm_account_id:"account-"+n,tm_name:"Player "+n}));
+ const roster=slots=>normalizeDivisionRoster([{division:"ML",franchiseKey:"home",slots}],policy,identities,["home"]);
+ const first=roster([{slotKey:"A",membershipId:"member-1"},{slotKey:"B",membershipId:"member-2"},{slotKey:"C",membershipId:"member-3"}]);
+ const vacant=roster([{slotKey:"A",membershipId:null},{slotKey:"B",membershipId:"member-2"},{slotKey:"C",membershipId:"member-3"}]);
+ const next=roster([{slotKey:"A",membershipId:"member-4"},{slotKey:"B",membershipId:"member-2"},{slotKey:"C",membershipId:"member-3"}]);
+ assert.deepEqual(first.groups[0].slots.map(s=>s.slotKey),next.groups[0].slots.map(s=>s.slotKey));
+ assert.equal(vacant.groups[0].slots[0].membershipId,null);assert.equal(vacant.groups[0].players.length,2);
+ assert.equal(first.groups[0].players.find(p=>p.slotKey==="A").tmidNumber,1);
+ assert.equal(next.groups[0].players.find(p=>p.slotKey==="A").tmidNumber,4);
+ assert.throws(()=>roster([{slotKey:"A",membershipId:"member-1"},{slotKey:"A",membershipId:"member-2"}]),/invalid_roster_slot/);
+ assert.throws(()=>roster([{slotKey:"A",membershipId:"member-1"},{slotKey:"B",membershipId:"member-1"}]),/duplicate_division_roster_player/);
+ assert.throws(()=>roster(["A","B","C","D"].map(slotKey=>({slotKey,membershipId:null}))),/invalid_division_roster_group/);
+ const old=normalizeDivisionRoster([{division:"ML",franchiseKey:"home",membershipIds:["member-1"]}],policy,identities,["home"]);
+ assert.equal(old.groups[0].players[0].slotKey,null);
+ assert.equal(old.groups[0].slots,null);
+});
+test("admin inheritance choices are independent, validated and frozen in season policies",async()=>{
+ const f=await fixture(),{sql,db,leagueId,seed}=f;await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000);
+ const usage="competition.slot_usage_inheritance",eligibility="competition.slot_eligibility_inheritance";
+ const set=(key,value)=>upsertLeagueSetting(new Request("https://example.invalid",{method:"POST",body:JSON.stringify({value})}),db,leagueId,900001,key);
+ const settings=await getLeagueSettings(db,leagueId);
+ assert.equal(settings[usage],"unconfigured");assert.equal(settings[eligibility],"unconfigured");
+ assert.equal((await set(usage,"inherit_slot")).status,200);
+ assert.equal((await set(eligibility,"recalculate")).status,200);
+ assert.equal((await set(usage,"recalculate")).status,400);
+ assert.equal((await set(eligibility,true)).status,400);
+ const generation=()=>sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n;
+ const write=(revision,at)=>recordSeasonCompetitionPolicy(db,{leagueId,seasonId:seed.seasonId,actorTmidNumber:900001,input:{confirm:true,expectedRevision:revision,expectedGeneration:generation(),effectiveAt:at,reason:"Reviewed rules",policy:{format:"2v2",rosterSize:3,divisions:["ML"]}}},{now});
+ const first=await write(0,now+10);
+ assert.deepEqual(first.policy.slotInheritance,{usage:"inherit_slot",eligibility:"recalculate"});
+ assert.equal((await set(usage,"fresh")).status,200);assert.equal((await set(eligibility,"inherit_slot")).status,200);
+ const second=await write(1,now+20);
+ assert.deepEqual(second.policy.slotInheritance,{usage:"fresh",eligibility:"inherit_slot"});
+ assert.deepEqual(JSON.parse(sql.prepare("SELECT policy_json FROM season_competition_policies WHERE revision=1").get().policy_json).slotInheritance,first.policy.slotInheritance);
+ assert.throws(()=>normalizeCompetitionPolicy({format:"2v2",rosterSize:3,divisions:["ML"],slotInheritance:{usage:"invalid"}}),/invalid_slot_inheritance/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

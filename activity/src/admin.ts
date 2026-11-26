@@ -61,6 +61,7 @@ type RuntimeSettingDefinition = {
   label: string;
   type: string;
   defaultValue: unknown;
+  options?: Array<{value:string;label:string}>;
   serverScope?: 'league' | 'staff';
 };
 
@@ -256,6 +257,8 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
         </span>
         ${definition.type === 'boolean'
           ? `<input type="checkbox" data-setting-value ${value === true ? 'checked' : ''} />`
+          : definition.type === 'choice'
+          ? `<select data-setting-value>${(definition.options??[]).map(option=>`<option value="${escapeHtml(option.value)}" ${value===option.value?'selected':''}>${escapeHtml(option.label)}</option>`).join('')}</select>`
           : `<input
           type="${definition.type === 'map_count' ? 'number' : 'text'}"
           value="${escapeHtml(String(value ?? ''))}"
@@ -605,12 +608,12 @@ export function mountLeagueAdminPanel(
         verificationSettings.dataset.adminArea = 'competition';
         verificationSettings.innerHTML = `<div class="admin-section-heading"><div>
           <h3>Competition format & verification rules</h3>
-          <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Settings apply to newly locked match snapshots; historical snapshots must not change retroactively.</p>
+          <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Slot inheritance choices are defaults for future season policy revisions, not changes to existing slots or historical results. Other settings apply to legacy snapshot workflows.</p>
           </div></div><div class="config-list"></div>`;
         const target = verificationSettings.querySelector('.config-list');
         discordSettings.querySelectorAll<HTMLElement>('[data-setting-key]').forEach(row => {
           const key = row.dataset.settingKey ?? '';
-          if (key.startsWith('match.') || key.startsWith('verification.')) target?.append(row);
+          if (key.startsWith('match.') || key.startsWith('verification.') || key.startsWith('competition.')) target?.append(row);
         });
         panel.append(verificationSettings);
       }
@@ -711,8 +714,8 @@ export function mountLeagueAdminPanel(
         if (!key) return;
 
         row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener('click', async () => {
-          const settingInput = row.querySelector<HTMLInputElement>('[data-setting-value]');
-          const value = settingInput?.type === 'checkbox' ? settingInput.checked : settingInput?.type === 'number' ? Number(settingInput.value) : settingInput?.value.trim() ?? '';
+          const settingInput = row.querySelector<HTMLInputElement | HTMLSelectElement>('[data-setting-value]');
+          const value = settingInput instanceof HTMLInputElement && settingInput.type === 'checkbox' ? settingInput.checked : settingInput?.type === 'number' ? Number(settingInput.value) : settingInput?.value.trim() ?? '';
           const button = row.querySelector<HTMLButtonElement>('[data-save-setting]');
           if (!button) return;
           await runButtonAction(

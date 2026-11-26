@@ -23,7 +23,7 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const players=rosterRows.map(row=>{
     const p=byTmid.get(Number(row.tmid_number));
     return {tmidNumber:Number(row.tmid_number),name:String(row.tm_name),login:String(row.tm_account_id),
-      franchiseKey:String(row.franchise_key),division:competition.scoped?row.division??null:p?.division??null,eligible:p?.eligible??null,
+      franchiseKey:String(row.franchise_key),slotKey:row.slot_key??null,division:competition.scoped?row.division??null:p?.division??null,eligible:p?.eligible??null,
       usageAllowed:p?.usageAllowed??null,rosterStatus:String(row.status),membershipStatus:String(row.membership_status)};
   });
   const policy=competition.policy?.policy;

@@ -1,3 +1,4 @@
+import {getLeagueSettings} from "./league-config.js";
 // Independent immutable effective-time revisions; full rosters, not mutable player slots.
 const fail=code=>{throw Error(code)};
 const key=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(v)&&!["__proto__","constructor","prototype"].includes(v);
@@ -6,8 +7,13 @@ const obj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const formatKey=v=>["2v2","3v3"].includes(String(v??"").toLowerCase());
 const exact=(v,keys)=>obj(v)&&Object.keys(v).every(k=>keys.includes(k));
 const nullable=(v,check)=>v===null||check(v);
+const inheritance=(v,allowed)=>{if(v==null||v==="unconfigured")return null;if(!allowed.includes(v))fail("invalid_slot_inheritance");return v;};
+export function normalizeSlotInheritance(value){
+ if(value!=null&&!exact(value,["usage","eligibility"]))fail("invalid_slot_inheritance");
+ return {usage:inheritance(value?.usage,["inherit_slot","fresh"]),eligibility:inheritance(value?.eligibility,["inherit_slot","recalculate"])};
+}
 export function normalizeCompetitionPolicy(input){
- if(!exact(input,["format","rosterSize","divisions","scoring","verification","standings","usage","eligibility","ncp","playoffs"])||input.format!=="2v2"||input.rosterSize!==3||
+ if(!exact(input,["format","rosterSize","divisions","scoring","verification","standings","usage","eligibility","ncp","playoffs","slotInheritance"])||input.format!=="2v2"||input.rosterSize!==3||
  !Array.isArray(input.divisions)||input.divisions.length<1||input.divisions.length>8||input.divisions.some(d=>!key(d)||formatKey(d))||new Set(input.divisions).size!==input.divisions.length)fail("invalid_competition_structure");
  // No guessed standings, usage, eligibility, NCP or playoff rules. Extend these
  // contracts with actual approved rule schemas in their owning implementation batch.
@@ -21,7 +27,7 @@ export function normalizeCompetitionPolicy(input){
   cup={finalistThreshold:c.finalistThreshold,pointsDistribution:c.pointsDistribution.join(","),finishTimeout:c.finishTimeout,winnersRequired:c.winnersRequired};
  }else if(scoring?.cup!=null)fail("invalid_competition_cup");
  if(verification!==null&&(!exact(verification,["enforceEligibility","enforceUsage"])||!nullable(verification.enforceEligibility,v=>typeof v==="boolean")||!nullable(verification.enforceUsage,v=>typeof v==="boolean")))fail("invalid_competition_verification");
- return {schema:"zenith.season-competition-policy.v1",format:"2v2",rosterSize:3,teamSize:2,divisions:[...input.divisions].sort(),scoring:scoring?{mode:scoring.mode,mapCount:scoring.mapCount,cup}:null,verification:verification?{enforceSkillDivisions:true,enforceEligibility:verification.enforceEligibility,enforceUsage:verification.enforceUsage}:null,standings:null,usage:null,eligibility:null,ncp:null,playoffs:null};
+ return {schema:"zenith.season-competition-policy.v1",format:"2v2",rosterSize:3,teamSize:2,slotInheritance:normalizeSlotInheritance(input.slotInheritance),divisions:[...input.divisions].sort(),scoring:scoring?{mode:scoring.mode,mapCount:scoring.mapCount,cup}:null,verification:verification?{enforceSkillDivisions:true,enforceEligibility:verification.enforceEligibility,enforceUsage:verification.enforceUsage}:null,standings:null,usage:null,eligibility:null,ncp:null,playoffs:null};
 }
 const tables={policy:"season_competition_policies",roster:"season_division_rosters"};
 async function readRevision(db,kind,leagueId,seasonId,effectiveAt=null){
@@ -48,7 +54,9 @@ const guard="EXISTS(SELECT 1 FROM seasons s WHERE s.league_id=? AND s.season_id=
 const guardArgs=(leagueId,seasonId,actor,input)=>[leagueId,seasonId,leagueId,actor,leagueId,input.expectedGeneration];
 export async function recordSeasonCompetitionPolicy(db,args,{now=Math.floor(Date.now()/1000)}={}){
  const {leagueId,seasonId,actorTmidNumber,input}=args;
- const state=await prepareWrite(db,args,"policy",now),policy=normalizeCompetitionPolicy(input.policy);
+ const state=await prepareWrite(db,args,"policy",now);
+ const settings=await getLeagueSettings(db,leagueId);
+ const policy=normalizeCompetitionPolicy({...input.policy,slotInheritance:Object.hasOwn(input.policy??{},"slotInheritance")?input.policy.slotInheritance:{usage:settings["competition.slot_usage_inheritance"],eligibility:settings["competition.slot_eligibility_inheritance"]}});
  const write=await db.prepare("INSERT INTO season_competition_policies(league_id,season_id,revision,effective_at,policy_json,actor_tmid_number,reason,recorded_at) SELECT ?,?,?,?,?,?,?,? WHERE "+guard).bind(leagueId,seasonId,state.revision,input.effectiveAt,JSON.stringify(policy),actorTmidNumber,state.reason,now,...guardArgs(leagueId,seasonId,actorTmidNumber,input)).run();
  if(Number(write.meta?.changes??0)!==1)fail("competition_revision_conflict");
  return {revision:state.revision,effectiveAt:input.effectiveAt,policy};
@@ -57,19 +65,30 @@ export function normalizeDivisionRoster(input,policy,identityRows,activeTeams){
  if(!Array.isArray(input)||input.length<1||input.length>192)fail("invalid_division_roster");
  const rows=new Map(identityRows.map(p=>[p.membership_id,p])),teams=new Set(activeTeams),scopes=new Set(),players=new Set(),accounts=new Set(),groups=[];
  for(const g of input){
-  if(!exact(g,["division","franchiseKey","membershipIds"])||!policy.divisions.includes(g.division)||!teams.has(g.franchiseKey)||!Array.isArray(g.membershipIds)||g.membershipIds.length>policy.rosterSize)fail("invalid_division_roster_group");
+  if(!exact(g,["division","franchiseKey","membershipIds","slots"])||!policy.divisions.includes(g.division)||!teams.has(g.franchiseKey)||Object.hasOwn(g,"membershipIds")===Object.hasOwn(g,"slots"))fail("invalid_division_roster_group");
+  let slots=null,ids=g.membershipIds;
+  if(Object.hasOwn(g,"slots")){
+   if(!Array.isArray(g.slots)||g.slots.length>policy.rosterSize)fail("invalid_division_roster_group");
+   const slotKeys=new Set();
+   slots=g.slots.map(s=>{
+    if(!exact(s,["slotKey","membershipId"])||!key(s.slotKey)||slotKeys.has(s.slotKey)||!(s.membershipId===null||typeof s.membershipId==="string"&&s.membershipId.length>0))fail("invalid_roster_slot");
+    slotKeys.add(s.slotKey);return {slotKey:s.slotKey,membershipId:s.membershipId};
+   }).sort((a,b)=>a.slotKey.localeCompare(b.slotKey));
+   ids=slots.filter(s=>s.membershipId!==null).map(s=>s.membershipId);
+  }
+  if(!Array.isArray(ids)||ids.length>policy.rosterSize)fail("invalid_division_roster_group");
   const scope=JSON.stringify([g.division,g.franchiseKey]);
   if(scopes.has(scope))fail("duplicate_division_roster_group");scopes.add(scope);
   const members=[];
-  for(const id of g.membershipIds){
+  for(const id of ids){
    const p=rows.get(id);
    if(!p||p.franchise_key!==g.franchiseKey||p.role_key!=="player"||!int(p.tmid_number,1)||typeof p.tm_account_id!=="string"||!p.tm_account_id.trim()||typeof p.tm_name!=="string"||!p.tm_name.trim())fail("division_roster_membership_mismatch");
    // A franchise member has a single competitive division in this revision.
    if(players.has(p.tmid_number)||accounts.has(p.tm_account_id))fail("duplicate_division_roster_player");
    players.add(p.tmid_number);accounts.add(p.tm_account_id);
-   members.push({membershipId:id,tmidNumber:p.tmid_number,accountId:p.tm_account_id,name:p.tm_name});
+   members.push({membershipId:id,tmidNumber:p.tmid_number,accountId:p.tm_account_id,name:p.tm_name,slotKey:slots?.find(s=>s.membershipId===id)?.slotKey??null});
   }
-  groups.push({division:g.division,franchiseKey:g.franchiseKey,players:members.sort((a,b)=>a.tmidNumber-b.tmidNumber)});
+  groups.push({division:g.division,franchiseKey:g.franchiseKey,slots,players:members.sort((a,b)=>a.tmidNumber-b.tmidNumber)});
  }
  return {schema:"zenith.season-division-roster.v1",groups:groups.sort((a,b)=>a.division.localeCompare(b.division)||a.franchiseKey.localeCompare(b.franchiseKey))};
 }
@@ -102,7 +121,7 @@ export async function resolveSeasonCompetitionContext(db,leagueId,match){
   const group=roster?.roster.groups.find(g=>g.division===division&&g.franchiseKey===team);
   if(!group){issues.push("division_roster_scope_missing");continue;}
   if(group.players.length!==policy?.policy.rosterSize)issues.push("division_roster_size_unconfirmed");
-  for(const p of group.players)players.push({tmid_number:p.tmidNumber,franchise_key:team,tm_name:p.name,tm_account_id:p.accountId,role_key:"player",status:"historical",membership_status:"unknown",division,membership_id:p.membershipId});
+  for(const p of group.players)players.push({tmid_number:p.tmidNumber,franchise_key:team,tm_name:p.name,tm_account_id:p.accountId,role_key:"player",status:"historical",membership_status:"unknown",division,membership_id:p.membershipId,slot_key:p.slotKey??null});
  }
  return {scoped:true,policy,roster,players,issues:[...new Set(issues)]};
 }
