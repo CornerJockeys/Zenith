@@ -50,3 +50,27 @@ test("sandbox routes remain locked until separately commissioned",async()=>{
  assert.equal((await call("/v1/sandbox/players/12345/recorder/approve",enabled,"POST",{Authorization:"Bearer "+"b".repeat(64)})).status,400);
  assert.equal((await (await call("/v1/sandbox/health",{...enabled,TEST_RECORDER_OPERATOR_TOKEN:enabled.TEST_RECORDER_SIGNING_SECRET})).json()).commissioned,false);
 });
+
+import {DatabaseSync} from "node:sqlite";
+import {readdirSync} from "node:fs";
+test("sandbox fixtures and repeat runs use actual migrated schema and preserve prior sessions",async()=>{
+ const sql=new DatabaseSync(":memory:");
+ sql.exec("PRAGMA foreign_keys=ON");
+ const dir=new URL("../backend/api/migrations/",import.meta.url);
+ for(const file of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())sql.exec(readFileSync(new URL(file,dir),"utf8"));
+ const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},async batch(stmts){sql.exec("BEGIN");try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+ const raw={...sandbox,TEST_CONTROL_DB:db,TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(64)};
+ const call=(path,auth=true,confirm=true)=>{const url=new URL("https://fixture.invalid"+path);return handleSandboxRecorder(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+(auth?"b":"a").repeat(64),"X-Zenith-Confirm":String(confirm)}}),url,raw,"Zenith");};
+ assert.equal((await call("/v1/sandbox/fixtures/seed",false)).status,401);
+ assert.equal((await call("/v1/sandbox/fixtures/seed",true,false)).status,400);
+ const first=await call("/v1/sandbox/fixtures/seed");assert.equal(first.status,200);
+ const seeded=await first.json();assert.equal(seeded.status,"seeded");assert.equal(seeded.players.length,4);
+ assert.equal((await (await call("/v1/sandbox/fixtures/seed")).json()).status,"already_seeded");
+ const a=await (await call("/v1/sandbox/fixtures/new-run")).json(),b=await (await call("/v1/sandbox/fixtures/new-run")).json();
+ assert.equal(a.status,"created");assert.equal(b.status,"created");assert.notEqual(a.matchId,b.matchId);assert.notEqual(a.scrimId,b.scrimId);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM player_records").get().n,4);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM matches").get().n,3);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_intake_participants").get().n,12);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
+ sql.close();
+});
