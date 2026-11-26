@@ -7,7 +7,9 @@ export function queueScheduleNotice(db,{eventId,leagueId,matchId,version,kind,pa
 }
 async function isCurrent(db,row,payload,now){
  const m=await db.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").bind(row.league_id,row.match_id).first();
- if(!m||Number(m.schedule_version)!==Number(row.schedule_version)||["played","cancelled"].includes(m.status))return false;
+ if(!m||Number(m.schedule_version)!==Number(row.schedule_version))return false;
+ if(row.kind==="override"&&payload.cancelled===true)return m.status==="cancelled";
+ if(["played","cancelled"].includes(m.status))return false;
  if(await db.prepare("SELECT 1 AS found FROM match_outcome_events WHERE league_id=? AND match_id=?").bind(row.league_id,row.match_id).first())return false;
  if(row.kind==="proposed"||row.kind==="rejected"){
   const p=await db.prepare("SELECT status,proposed_start_at,base_schedule_version FROM match_schedule_proposals WHERE league_id=? AND match_id=? AND proposal_id=?").bind(row.league_id,row.match_id,payload.proposalId).first();
