@@ -1,3 +1,4 @@
+import {resolveCalculatedMatchPermissions,combineCalculatedPermissions} from "./competition-permissions.js";
 import {resolveSeasonCompetitionContext,competitionContextReference} from "./season-competition-policy.js";
 import {readExpectedMatchRoom} from "./match-evidence-identity.js";
 import {getLatestMatchPermissionInputs,getMatchPermissionRoster,resolveMatchPermissions} from "./match-permission-inputs.js";
@@ -19,12 +20,12 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
   const rosterRows=await getMatchPermissionRoster(db,leagueId,match,competition);
   const permissions=resolveMatchPermissions(await getLatestMatchPermissionInputs(db,leagueId,matchId),match,rosterRows,competition);
+  const calculated=await resolveCalculatedMatchPermissions(db,leagueId,match,competition);
   const byTmid=new Map(permissions.players.map(p=>[p.tmidNumber,p]));
   const players=rosterRows.map(row=>{
     const p=byTmid.get(Number(row.tmid_number));
     return {tmidNumber:Number(row.tmid_number),name:String(row.tm_name),login:String(row.tm_account_id),
-      franchiseKey:String(row.franchise_key),slotKey:row.slot_key??null,division:competition.scoped?row.division??null:p?.division??null,eligible:p?.eligible??null,
-      usageAllowed:p?.usageAllowed??null,rosterStatus:String(row.status),membershipStatus:String(row.membership_status)};
+      franchiseKey:String(row.franchise_key),slotKey:row.slot_key??null,division:competition.scoped?row.division??null:p?.division??null,...combineCalculatedPermissions(p,calculated,Number(row.tmid_number)),rosterStatus:String(row.status),membershipStatus:String(row.membership_status)};
   });
   const policy=competition.policy?.policy;
   const settings=competition.scoped?{
@@ -33,7 +34,7 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
    "match.cup.finalist_threshold":policy?.scoring?.cup?.finalistThreshold??null,"match.cup.points_distribution":policy?.scoring?.cup?.pointsDistribution??null,"match.cup.finish_timeout":policy?.scoring?.cup?.finishTimeout??null,"match.cup.winners_required":policy?.scoring?.cup?.winnersRequired??null
   }:await getLeagueSettings(db,leagueId);
   const divisionEnabled=settings["verification.enforce_skill_divisions"]===true;
-  const enforceEligibility=settings["verification.enforce_eligibility"]===true;
+  const enforceEligibility=settings["verification.enforce_eligibility"]===true||calculated?.playoffEnabled===true;
   const enforceUsage=settings["verification.enforce_usage"]===true;
   const mode=settings["match.format.mode"], mapCount=settings["match.format.map_count"];
   const finalistThreshold=settings["match.cup.finalist_threshold"],pointsDistribution=settings["match.cup.points_distribution"],finishTimeout=settings["match.cup.finish_timeout"],winnersRequired=settings["match.cup.winners_required"];
@@ -59,7 +60,7 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
     maps:ordered.length?{allowedUids:[...new Set(ordered)]}:{},
     players,
     competitionPolicy:competition.scoped?policy??null:null,
-    resolution:{competitionContext:competitionContextReference(competition),source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
+    resolution:{calculatedPermissions:calculated,competitionContext:competitionContextReference(competition),source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
   };
   return snapshot;
 }
