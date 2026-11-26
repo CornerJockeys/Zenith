@@ -5,12 +5,12 @@ import { readFileSync } from "node:fs";
 import { submissionTiming,refreshSubmissionTiming,recordStaffMatchCompletion } from "../backend/api/src/submission-timing.js";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE matches(league_id TEXT,match_id TEXT,status TEXT,PRIMARY KEY(league_id,match_id)); CREATE TABLE league_admins(league_id TEXT,tmid_number INTEGER,status TEXT); INSERT INTO matches VALUES('z','m','played'); INSERT INTO league_admins VALUES('z',1,'active');");
+ sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE matches(league_id TEXT,match_id TEXT,status TEXT,PRIMARY KEY(league_id,match_id)); CREATE TABLE league_admins(league_id TEXT,tmid_number INTEGER,status TEXT); CREATE TABLE league_settings(league_id TEXT,setting_key TEXT,setting_json TEXT); INSERT INTO matches VALUES('z','m','played'); INSERT INTO league_admins VALUES('z',1,'active');");
  for(const name of ["0006_match_replay_submissions.sql","0015_submission_provenance.sql","0017_completion_history.sql"])
   sql.exec(readFileSync(new URL("../backend/api/migrations/"+name,import.meta.url),"utf8"));
  const insert=sql.prepare("INSERT INTO match_replay_submissions(submission_id,league_id,match_id,source,submitting_franchise_key,original_filename,created_at,updated_at) VALUES(?,'z','m','manual','home','r.json',?,?)");
  for(const n of [1299,1300,1301])insert.run(String(n),n,n);
- const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},
+ const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},
  async batch(statements){sql.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.run());sql.exec("COMMIT");return results;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  return {sql,db};
 }
@@ -33,4 +33,14 @@ test("staff completion and correction update flags without changing receipt time
  assert.deepEqual(rows(),[[1299,"within_window"],[1300,"within_window"],[1301,"within_window"]]);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM match_completion_history").get().n,2);
  assert.equal((await refreshSubmissionTiming(db,base)).updated,0);
+});
+
+test("configured window is frozen for completion corrections",async()=>{
+ const {sql,db}=fixture();
+ sql.prepare("INSERT INTO league_settings VALUES('z','match.submission_window_seconds','600')").run();
+ const base={leagueId:"z",matchId:"m",actorTmidNumber:1,completedAt:1000,expectedRevision:0,reason:"Confirmed finish",now:2000};
+ assert.equal((await recordStaffMatchCompletion(db,base)).deadline,1600);
+ sql.prepare("UPDATE league_settings SET setting_json='120'").run();
+ assert.equal((await recordStaffMatchCompletion(db,{...base,expectedRevision:1,completedAt:1010})).deadline,1610);
+ sql.close();
 });
