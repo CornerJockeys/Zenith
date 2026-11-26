@@ -216,3 +216,57 @@ test("draft scheduled publication validates window, preserves time and queues no
  assert.equal(m.scheduled_start_at,fields.scheduledStartAt);assert.equal(m.schedule_version,1);assert.equal(m.status,"scheduled");
  assert.equal(sql.prepare("SELECT count(*) n FROM schedule_notification_outbox WHERE match_id=? AND kind='override'").get(d.draftId).n,1);sql.close();
 });
+
+import {previewFixtureImport,importFixtureDrafts,auditFixtureSchedule,administerFixture,listFixtureAdministration,listScheduleDelivery,retryScheduleDelivery} from "../backend/api/src/scheduling/fixture-management.js";
+test("bulk import validates all rows, preserves incomplete drafts, and retries idempotently",async()=>{
+ const {db,sql}=await fixture(),league="Zenith",actor=900001;
+ const invalid=await previewFixtureImport({rows:[{}, {homeTeamKey:"same",awayTeamKey:"same"}]});
+ assert.equal(invalid.ready,false);assert.equal(invalid.issues[0].row,2);
+ const rows=[{roomNumber:"04"},{seasonId:"sandbox-weekend",roundKey:"week-2"}];
+ const p=await previewFixtureImport({rows});assert.equal(p.ready,true);
+ const req={rows,batchId:"bulk-1",contentHash:p.contentHash,confirm:true};
+ await assert.rejects(importFixtureDrafts(db,league,actor,{...req,contentHash:"bad"}),/fixture_import_changed/);
+ const a=await importFixtureDrafts(db,league,actor,req);
+ assert.deepEqual(await importFixtureDrafts(db,league,actor,req),a);
+ assert.equal(a.draftIds.length,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM fixture_draft_revisions").get().n,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,1);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("audit detects incomplete schedule; guarded room correction and cancellation preserve evidence boundaries",async()=>{
+ const {db,sql}=await fixture(),league="Zenith",season="sandbox-weekend",actor=900001;
+ await saveSeasonCalendar(db,league,season,actor,{expectedRevision:0,confirm:true,config:config()});
+ const incomplete=await auditFixtureSchedule(db,league,season,"3v3");
+ assert.equal(incomplete.valid,false);assert.ok(incomplete.issues.some(i=>i.kind==="weekly_quota"));
+ const req={division:"3v3",seed:42,expectedRevision:1};
+ const p=await previewFixturePlan(db,league,season,req);
+ const published=await publishFixturePlan(db,league,season,actor,{...req,confirm:true,planHash:p.planHash});
+ assert.equal((await auditFixtureSchedule(db,league,season,"3v3")).valid,true);
+ const matchId=published.fixtures[0].matchId;
+ const action={matchId,kind:"room",roomNumber:"09",reason:"correct annotation",expectedRevision:0,expectedScheduleVersion:0,confirm:true};
+ const corrected=await administerFixture(db,league,actor,action);assert.equal(corrected.roomNumber,"09");assert.equal(corrected.revision,1);
+ await assert.rejects(administerFixture(db,league,actor,action),/fixture_revision_conflict/);
+ const other=published.fixtures[1].matchId;
+ sql.prepare("INSERT INTO match_submission_receipts(receipt_id,league_id,match_id,team_key,source,sha256,raw_object_key,created_at) VALUES('protected',?,?,?,?,?,?,?)").run(league,other,published.fixtures[1].homeTeamKey,"manual","a".repeat(64),"evidence",1);
+ await assert.rejects(administerFixture(db,league,actor,{...action,matchId:other,kind:"cancel"}),/fixture_locked/);
+ const cancelled=await administerFixture(db,league,actor,{...action,kind:"cancel",expectedRevision:1});
+ assert.equal(cancelled.status,"cancelled");assert.equal(cancelled.scheduleVersion,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM fixture_admin_actions").get().n,2);
+ assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,7);
+ assert.equal((await auditFixtureSchedule(db,league,season,"3v3")).valid,false);
+ assert.equal((await listFixtureAdministration(db,league,season)).fixtures.length,7);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("failed scheduling notification can be explicitly requeued but not duplicated by retry",async()=>{
+ const {db,sql}=await fixture(),league="Zenith",actor=900001;
+ sql.prepare("INSERT INTO schedule_notification_outbox(event_id,league_id,match_id,schedule_version,kind,payload_json,state,attempts,next_attempt_at,created_at) VALUES('failure',?,'sandbox-match-1',0,'overdue','{}','failed',12,1,1)").run(league);
+ const before=await listScheduleDelivery(db,league);assert.equal(before.notices.length,1);
+ const req={kind:"notice",eventId:"failure",reason:"fixed channel",confirm:true};
+ await assert.rejects(retryScheduleDelivery(db,league,actor,{...req,confirm:false}),/invalid_delivery_retry/);
+ assert.equal((await retryScheduleDelivery(db,league,actor,req)).status,"queued");
+ await assert.rejects(retryScheduleDelivery(db,league,actor,req),/delivery_not_retryable/);
+ const after=sql.prepare("SELECT state,attempts FROM schedule_notification_outbox WHERE event_id='failure'").get();
+ assert.equal(after.state,"pending");assert.equal(after.attempts,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM ops_audit_events WHERE event_type='admin.schedule.delivery.retry'").get().n,1);
+ sql.close();
+});
