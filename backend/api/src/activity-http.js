@@ -29,6 +29,7 @@ import {
 import {
   createScheduleProposal,
   forceScheduleMatch,
+  postponeScheduledMatch,
   listMatchesForActor,
   respondToScheduleProposal,
 } from "./match-scheduling.js";
@@ -1325,6 +1326,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.principal.userId,
       matchId,
     );
+  }
+
+  const postpone=url.pathname.match(/^\/api\/activity\/matches\/([^/]+)\/postpone$/);
+  if(postpone){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    let matchId;
+    try{matchId=decodeURIComponent(postpone[1]);}catch{return jsonError("invalid_match_id",400);}
+    return postponeScheduledMatch(request,env,requireDb(env),leagueId,auth.principal.userId,matchId);
   }
 
   if (url.pathname === "/api/activity/admin/franchises") {
