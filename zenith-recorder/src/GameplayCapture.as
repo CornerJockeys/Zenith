@@ -16,6 +16,12 @@ namespace GameplayCapture {
     dictionary presentPlayers;
     dictionary lastWaypointSignatures;
     string lastTeamSnapshot = "";
+    dictionary finishSignatures;
+    dictionary roundAttempts;
+    dictionary finishByIdentity;
+    dictionary lastFinishScores;
+    uint finishObservations = 0;
+    uint64 lastFinishSaveAt = 0;
     uint maxObservedPlayers = 128;
 
     void ResetPlayers() {
@@ -23,6 +29,9 @@ namespace GameplayCapture {
         presentPlayers.DeleteAll();
         lastWaypointSignatures.DeleteAll();
         lastTeamSnapshot = "";
+        roundAttempts.DeleteAll();
+        finishByIdentity.DeleteAll();
+        lastFinishScores.DeleteAll();
     }
 
     string ObservedServerLogin() {
@@ -68,10 +77,81 @@ namespace GameplayCapture {
         missingSince = 0;
         feedMissing = false;
         ResetPlayers();
+        finishSignatures.DeleteAll();
+        finishObservations = 0;
+        lastFinishSaveAt = 0;
         nextPoll = 0;
         armed = true;
         status = "Armed; awaiting gameplay observations";
         return true;
+    }
+
+    // A terminal waypoint observation is current-run evidence, never the map best.
+    // Retain deduplication across UI round transitions and player disappearance.
+    void ObserveFinish(const string &in mapUid, const string &in key, const MLFeed::PlayerCpInfo_V4@ p, uint required, int phase, Json::Value@ times) {
+        if (required == 0 || required >= 512 || p.CpCount < 0) return;
+        string attempt = tostring(p.StartTime) + ":" + tostring(p.SpawnIndex);
+        string priorAttempt;
+        bool knownAttempt = roundAttempts.Get(key, priorAttempt) && priorAttempt == attempt;
+        if (RaceEvents::active && p.IsSpawned && uint(p.CpCount) < required) {
+            roundAttempts.Set(key, attempt);
+        }
+        if (uint(p.CpCount) != required || times.Length <= required || p.LastCpTime <= 0) return;
+        int terminalTime = int(times[required]);
+        if (terminalTime <= 0 || terminalTime != p.LastCpTime) return;
+        // Prefer login when available: a delayed account-ID resolution must not duplicate this finish.
+        string stableIdentity = p.Login.Length > 0 ? "login:" + p.Login : key;
+        string signature = mapUid + "|" + stableIdentity + "|" + attempt + "|" + tostring(terminalTime);
+        if (finishSignatures.Exists(signature)) {
+            return;
+        }
+        auto d = RaceEvents::Context();
+        d["identityKey"] = key;
+        if (p.WebServicesUserId.Length > 0) d["accountId"] = p.WebServicesUserId;
+        else d["accountId"] = Json::Value();
+        d["login"] = p.Login;
+        d["displayName"] = p.Name;
+        d["teamNumber"] = p.TeamNum;
+        d["raceStartTime"] = p.StartTime;
+        d["spawnIndex"] = p.SpawnIndex;
+        d["finishTimeMs"] = terminalTime;
+        d["finishPosition"] = Json::Value();
+        d["checkpointTimes"] = times;
+        d["checkpointCount"] = p.CpCount;
+        d["waypointsToFinish"] = required;
+        d["respawnRequests"] = p.NbRespawnsRequested;
+        d["roundPoints"] = p.RoundPoints;
+        d["totalPoints"] = p.Points;
+        d["phase"] = phase;
+        d["source"] = "mlfeed_current_run_terminal_waypoint";
+        d["attemptObservedInRound"] = knownAttempt;
+        d["roundAssociation"] = knownAttempt && RaceEvents::roundIndex >= 0 ? "observed_attempt" : "uncertain";
+        d["finishEvidenceId"] = tostring(CaptureJournal::nextSequence);
+        string evidenceId = tostring(CaptureJournal::nextSequence);
+        // Append and synchronously checkpoint before processing another player.
+        CaptureJournal::Append("finish_observation", d);
+        finishSignatures.Set(signature, true);
+        finishByIdentity.Set(key, evidenceId);
+        lastFinishScores.Set(key, tostring(p.RoundPoints) + ":" + tostring(p.Points) + ":" + tostring(p.TeamNum));
+        finishObservations++;
+        if (!CaptureJournal::diskError) lastFinishSaveAt = Time::Now;
+    }
+
+    void ObserveFinishScore(const string &in key, const MLFeed::PlayerCpInfo_V4@ p) {
+        string evidenceId;
+        if (!finishByIdentity.Get(key, evidenceId)) return;
+        string score = tostring(p.RoundPoints) + ":" + tostring(p.Points) + ":" + tostring(p.TeamNum);
+        string last;
+        if (lastFinishScores.Get(key, last) && last == score) return;
+        auto d = RaceEvents::Context();
+        d["identityKey"] = key;
+        d["finishEvidenceId"] = evidenceId;
+        d["roundPoints"] = p.RoundPoints;
+        d["totalPoints"] = p.Points;
+        d["teamNumber"] = p.TeamNum;
+        d["source"] = "mlfeed_score_observed_after_finish";
+        CaptureJournal::Append("finish_score_observation", d);
+        lastFinishScores.Set(key, score);
     }
 
     void ObservePlayers(const string &in mapUid, int phase, bool boundary) {
@@ -88,7 +168,7 @@ namespace GameplayCapture {
         uint count = list.Length < maxObservedPlayers ? list.Length : maxObservedPlayers;
         if (list.Length > count) LogState("feed_truncated", "player_limit");
         for (uint i = 0; i < count; i++) {
-            auto p = cast<MLFeed::PlayerCpInfo_V4>(list[i]);
+            auto p = cast<const MLFeed::PlayerCpInfo_V4>(list[i]);
             if (p is null) continue;
             string account = p.WebServicesUserId;
             // Never merge unidentified players by display name.
@@ -129,6 +209,9 @@ namespace GameplayCapture {
                 d["checkpointTimesTruncated"] = p.CpTimes.Length > timeCount;
             }
             d["checkpointTimes"] = times;
+            // Capture the finish before any optional telemetry lookup or general snapshot.
+            ObserveFinish(mapUid, key, p, feed.CPsToFinish, phase, times);
+            ObserveFinishScore(key, p);
             d["checkpointSpeedKph"] = Json::Value();
             d["speedProvenance"] = "unavailable";
             // A complete waypoint history is a candidate finish, not authoritative placement.
@@ -156,6 +239,8 @@ namespace GameplayCapture {
                 sample["sampleAgeMs"] = Json::Value();
                 sample["speedKph"] = Json::Value();
                 sample["source"] = "unavailable";
+                // Optional native telemetry is isolated from the finish persistence path.
+                try {
                 if (p.IsSpawned && p.IsLocalPlayer) {
                     auto player = p.FindCSmPlayer();
                     if (player !is null && player.ScriptAPI !is null) {
@@ -166,6 +251,9 @@ namespace GameplayCapture {
                             sample["source"] = "local_script_api_polled_after_waypoint";
                         }
                     }
+                }
+                } catch {
+                    sample["source"] = "native_speed_lookup_failed";
                 }
                 CaptureJournal::Append("checkpoint_observation", sample);
             }
@@ -179,6 +267,8 @@ namespace GameplayCapture {
                 auto d = RaceEvents::Context();
                 d["identityKey"] = keys[i];
                 d["reason"] = "not_in_current_feed";
+                string finishId;
+                if (finishByIdentity.Get(keys[i], finishId)) d["lastFinishEvidenceId"] = finishId;
                 CaptureJournal::Append("player_not_observed", d);
                 presentPlayers.Delete(keys[i]);
                 lastWaypointSignatures.Delete(keys[i]);
@@ -190,7 +280,7 @@ namespace GameplayCapture {
         if (!armed) return;
         if (!ZR_Enabled) { Stop("capture_disabled"); return; }
         if (Time::Now < nextPoll) return;
-        nextPoll = Time::Now + 100;
+        nextPoll = Time::Now + 25;
         auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
         string login = ObservedServerLogin();
         if (login.Length > 0 && login != currentServer) { Stop("observed_server_changed"); return; }
@@ -274,6 +364,8 @@ namespace GameplayCapture {
             if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
             UI::Text("Events: " + tostring(CaptureJournal::records.Length));
             UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));
+            UI::Text("Finish observations: " + tostring(finishObservations));
+            if (CaptureJournal::diskError) UI::TextWrapped("WARNING: Some evidence is not yet saved. Keep the recorder open until disk recovery succeeds.");
             UI::Text("Upload requires separate consent in Recordings.");
         }
         UI::End();
