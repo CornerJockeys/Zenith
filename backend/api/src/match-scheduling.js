@@ -26,39 +26,8 @@ async function readJsonBody(request) {
   }
 }
 
-async function appendAudit(
-  db,
-  {
-    leagueId,
-    eventType,
-    actorDiscordUserId = null,
-    actorTmidNumber = null,
-    request = null,
-    result = null,
-  },
-) {
-  const now = Math.floor(Date.now() / 1000);
-  await db
-    .prepare(
-      `INSERT INTO ops_audit_events (
-        event_id, league_id, event_type, event_at,
-        actor_discord_user_id, actor_tmid_number,
-        source, request_json, result_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      crypto.randomUUID(),
-      leagueId,
-      eventType,
-      now,
-      actorDiscordUserId,
-      actorTmidNumber,
-      "activity",
-      request == null ? null : JSON.stringify(request),
-      result == null ? null : JSON.stringify(result),
-      now,
-    )
-    .run();
+function guardedAudit(db,{leagueId,eventType,actorDiscordUserId,actorTmidNumber,request,result,now,guard,args}){
+ return db.prepare(`INSERT INTO ops_audit_events(event_id,league_id,event_type,event_at,actor_discord_user_id,actor_tmid_number,source,request_json,result_json,created_at) SELECT ?,?,?,?,?,?,'activity',?,?,? WHERE ${guard}`).bind(crypto.randomUUID(),leagueId,eventType,now,actorDiscordUserId,actorTmidNumber,JSON.stringify(request),JSON.stringify(result),now,...args);
 }
 
 async function getMatch(db, leagueId, matchId) {
@@ -328,24 +297,12 @@ export async function createScheduleProposal(
          WHERE league_id = ? AND match_id = ? AND EXISTS(SELECT 1 FROM match_schedule_proposals WHERE proposal_id=?)`,
       )
       .bind(now, leagueId, matchId,proposalId),
+    guardedAudit(db,{leagueId,eventType:"match.schedule.proposed",actorDiscordUserId,actorTmidNumber:access.actorTmidNumber,request:{matchId,proposedStartAt,proposerTeamKey:proposer.teamKey},result:{proposalId},now,guard:"EXISTS(SELECT 1 FROM match_schedule_proposals WHERE league_id=? AND proposal_id=?)",args:[leagueId,proposalId]}),
     queueScheduleNotice(db,{eventId:"proposed:"+proposalId,leagueId,matchId,version:Number(match.schedule_version),kind:"proposed",payload:{proposalId,proposedStartAt,proposerTeamKey:proposer.teamKey,proposedByTmidNumber:access.actorTmidNumber},now,guard:"EXISTS(SELECT 1 FROM match_schedule_proposals WHERE league_id=? AND proposal_id=?)",args:[leagueId,proposalId]}),
   ]);
 
   if(!created[0]?.meta?.changes)return jsonError("schedule_proposal_stale",409);
   const proposal = await getProposal(db, leagueId, proposalId);
-
-  await appendAudit(db, {
-    leagueId,
-    eventType: "match.schedule.proposed",
-    actorDiscordUserId,
-    actorTmidNumber: access.actorTmidNumber,
-    request: {
-      matchId,
-      proposedStartAt,
-      proposerTeamKey: proposer.teamKey,
-    },
-    result: { proposalId },
-  });
 
   return jsonNoStore(
     { status: "ok", proposal: publicProposal(proposal, []) },
@@ -426,13 +383,14 @@ export async function respondToScheduleProposal(
   }
   if(response==="rejected")steps.push(queueScheduleNotice(db,{eventId:"rejected:"+proposalId,leagueId,matchId:proposal.match_id,version:Number(proposal.base_schedule_version),kind:"rejected",payload:{proposalId,proposedStartAt:Number(proposal.proposed_start_at),rejectedByTmidNumber:actor},now,guard:ownAck+" AND EXISTS(SELECT 1 FROM match_schedule_proposals WHERE league_id=? AND proposal_id=? AND status='rejected')",args:[...ownArgs,leagueId,proposalId]}));
   else steps.push(queueScheduleNotice(db,{eventId:"committed:"+proposalId,leagueId,matchId:proposal.match_id,version:Number(proposal.base_schedule_version)+1,kind:"committed",payload:{proposalId,scheduledStartAt:Number(proposal.proposed_start_at)},now,guard:ownAck+" AND EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)",args:[...ownArgs,leagueId,proposal.match_id,proposalId]}));
+  steps.push(guardedAudit(db,{leagueId,eventType:"match.schedule.responded",actorDiscordUserId,actorTmidNumber:actor,request:{proposalId,teamKey:team.teamKey,response,authority:team.authority},result:{matchId:proposal.match_id},now,guard:ownAck,args:ownArgs}));
+  if(response==="accepted")steps.push(guardedAudit(db,{leagueId,eventType:"match.schedule.committed",actorDiscordUserId,actorTmidNumber:actor,request:{proposalId},result:{matchId:proposal.match_id,scheduledStartAt:Number(proposal.proposed_start_at),scheduleVersion:Number(proposal.base_schedule_version)+1},now,guard:ownAck+" AND EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)",args:[...ownArgs,leagueId,proposal.match_id,proposalId]}));
   const writes=await db.batch(steps);
   if(!writes[0]?.meta?.changes)return jsonError("schedule_proposal_stale_or_duplicate_actor",409);
   const committed=response==="accepted"&&Boolean(writes[1]?.meta?.changes);
   const rejected=response==="rejected"&&Boolean(writes[1]?.meta?.changes);
   const current=await getProposal(db,leagueId,proposalId);
   const acknowledgements=(await getAcknowledgements(db,[proposalId])).get(proposalId)??[];
-  await appendAudit(db,{leagueId,eventType:committed?"match.schedule.committed":rejected?"match.schedule.rejected":"match.schedule.accepted_by_team",actorDiscordUserId,actorTmidNumber:actor,request:{proposalId,teamKey:team.teamKey,response,authority:team.authority},result:{committed,status:current.status}});
   return jsonNoStore({status:"ok",committed,proposal:publicProposal(current,acknowledgements),...(committed?{match:publicMatch(await getMatch(db,leagueId,proposal.match_id))}:{})});
 }
 
@@ -498,20 +456,12 @@ export async function forceScheduleMatch(
          WHERE league_id = ? AND match_id = ? AND status = 'open' AND EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)`,
       )
       .bind(now, access.actorTmidNumber, leagueId, matchId,leagueId,matchId,overrideToken),
+    guardedAudit(db,{leagueId,eventType:"match.schedule.overridden",actorDiscordUserId,actorTmidNumber:access.actorTmidNumber,request:{matchId,scheduledStartAt,reason,expectedScheduleVersion:parsed.value.expectedScheduleVersion},result:{previousStartAt:match.scheduled_start_at,scheduleVersion:parsed.value.expectedScheduleVersion+1},now,guard:"EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)",args:[leagueId,matchId,overrideToken]}),
     queueScheduleNotice(db,{eventId:overrideToken,leagueId,matchId,version:parsed.value.expectedScheduleVersion+1,kind:"override",payload:{scheduledStartAt,actorTmidNumber:access.actorTmidNumber,reason},now,guard:"EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)",args:[leagueId,matchId,overrideToken]}),
   ]);
 
   if(!writes[0]?.meta?.changes)return jsonError("schedule_version_conflict",409);
   const updated = await getMatch(db, leagueId, matchId);
-  await appendAudit(db, {
-    leagueId,
-    eventType: "match.schedule.overridden",
-    actorDiscordUserId,
-    actorTmidNumber: access.actorTmidNumber,
-    request: { matchId, scheduledStartAt, reason },
-    result: publicMatch(updated),
-  });
-
   return jsonNoStore({ status: "ok", match: publicMatch(updated) });
 }
 
