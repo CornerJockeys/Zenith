@@ -1,3 +1,4 @@
+import {readCompetitionStatisticsPage} from "../backend/api/src/competition-statistics.js";
 import {readCompetitionOutcomePage} from "../backend/api/src/competition-standings.js";
 import {upsertLeagueSetting,getLeagueSettings} from "../backend/api/src/league-config.js";
 import {normalizeCompetitionPolicy,normalizeDivisionRoster,recordSeasonCompetitionPolicy,recordSeasonDivisionRoster,resolveSeasonCompetitionContext} from "../backend/api/src/season-competition-policy.js";
@@ -637,5 +638,43 @@ test("admin inheritance choices are independent, validated and frozen in season 
  assert.deepEqual(second.policy.slotInheritance,{usage:"fresh",eligibility:"inherit_slot"});
  assert.deepEqual(JSON.parse(sql.prepare("SELECT policy_json FROM season_competition_policies WHERE revision=1").get().policy_json).slotInheritance,first.policy.slotInheritance);
  assert.throws(()=>normalizeCompetitionPolicy({format:"2v2",rosterSize:3,divisions:["ML"],slotInheritance:{usage:"invalid"}}),/invalid_slot_inheritance/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("statistics reads exact official raw source and historical six-player roster without trusting normalized zeros",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,matchId,seed,submit}=f,args=await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000),effective=now-120;
+ sql.prepare("UPDATE matches SET division='ML' WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ const ids=[];
+ for(let i=0;i<2;i++){
+  const tmid=900005+i,team=i?"sandbox-away":"sandbox-home",id="stats-extra-"+tmid;
+  sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run(leagueId,tmid,"9900000000000000"+tmid,"Extra "+tmid,"Extra "+tmid,"https://trackmania.io/#/player/"+id,id,seed.players[0].discordId,now,now);
+  sql.prepare("INSERT INTO season_roster_memberships(membership_id,league_id,season_id,franchise_key,tmid_number,role_key,status,joined_at,assigned_by_tmid_number,created_at,updated_at) VALUES(?,?,?,?,?,'player','active',?,?,?,?)").run(id,leagueId,seed.seasonId,team,tmid,now-1000,900001,now,now);ids.push(id);
+ }
+ const gen=()=>sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n;
+ const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
+ const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Synthetic reviewed stats context"});
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:1},verification:{enforceEligibility:false,enforceUsage:false}}}},{now});
+ const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:["sandbox-roster-900001","sandbox-roster-900002",ids[0]].map((membershipId,i)=>({slotKey:"ABC"[i],membershipId}))},{division:"ML",franchiseKey:"sandbox-away",slots:["sandbox-roster-900003","sandbox-roster-900004",ids[1]].map((membershipId,i)=>({slotKey:"ABC"[i],membershipId}))}];
+ await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ const preview=await previewVerificationSnapshot(db,args);assert.equal(preview.ready,true,JSON.stringify(preview.blockers));
+ await confirmVerificationSnapshot(db,{...args,input:{confirm:true,attestHistorical:true,reason:"Reviewed",expectedVersion:preview.expectedVersion,previewHash:preview.previewHash}});
+ const players=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
+ delete players[0].nbRespawns;
+ const raw={gameMode:"Teams",maps:[{uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
+ await submit(0,raw);await submit(2,raw);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(pass.status,"pass",JSON.stringify(pass.verification.findings));
+ const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ const read=()=>readCompetitionStatisticsPage(db,bucket,{leagueId});
+ const stats=(await read()).statistics[0];
+ assert.equal(stats.status,"reported",JSON.stringify(stats.issues));assert.equal(stats.rows.length,4);
+ assert.equal(stats.rows.find(r=>r.tmidNumber===900001).reportedRespawns,null);
+ assert.equal(stats.rows.find(r=>r.tmidNumber===900001).slotKey,"A");
+ const row=sql.prepare("SELECT s.raw_object_key,s.content_sha256 FROM match_publications p JOIN match_replay_submissions s ON s.submission_id=p.source_submission_id WHERE p.publication_id=?").get(publication.publicationId);
+ assert.equal(stats.sourceRawSha256,row.content_sha256);
+ new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
+ const corrupt=(await read()).statistics[0];assert.equal(corrupt.status,"unresolved");assert.ok(corrupt.issues.includes("statistics_raw_integrity_corrupt"));
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

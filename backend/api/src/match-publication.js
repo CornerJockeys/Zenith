@@ -104,8 +104,10 @@ export async function publishAdministrativePush(db,{leagueId,matchId,actorTmidNu
 }
 async function commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRevision,bucket,snapshot,current,fresh,parsed,sourceSubmissionId,method,reason=null,review=null,executionMode="staff",automaticAttemptId=null}){
  if(isObservationOnly(parsed))fail("recorder_observation_only");
+ const rawSource=await db.prepare("SELECT content_sha256 FROM match_replay_submissions WHERE league_id=? AND match_id=? AND submission_id=?").bind(leagueId,matchId,sourceSubmissionId).first();
+ const sourceRawSha256=/^[a-f0-9]{64}$/.test(rawSource?.content_sha256??"")?rawSource.content_sha256:null;
  const result={schema:"zenith.published-match.v1",matchId,seasonId:snapshot.match.seasonId,
- teams:{home:snapshot.match.homeTeamKey,away:snapshot.match.awayTeamKey},configVersion:snapshot.version,sourceSubmissionId,
+ teams:{home:snapshot.match.homeTeamKey,away:snapshot.match.awayTeamKey},configVersion:snapshot.version,sourceSubmissionId,sourceRawSha256,
  publicationMethod:method,executionMode,parserVersion:parsed.format,maps:parsed.maps.map((m,mapIndex)=>({mapIndex,uid:m.uid,name:m.name,finalTeamScores:m.finalTeamScores,finalPodium:m.finalPodium??null,rounds:m.rounds.filter(r=>r.kind==="scoring")}))};
  if(!result.maps.length||!result.maps.some(m=>m.rounds.some(r=>r.players?.length)))fail("publishable_evidence_missing");
  const stored=await storeDerivedMatchJson(bucket,{leagueId,seasonId:snapshot.match.seasonId,matchId,kind:"published",id:String(expectedRevision),value:result});

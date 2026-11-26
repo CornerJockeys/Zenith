@@ -39,7 +39,7 @@ export async function processStructuredReplaySubmission(db,{leagueId,matchId,sub
 }
 
 // Read-only integrity check: a successful HEAD is not proof that the body is unchanged.
-async function readVerifiedMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId}){
+export async function readVerifiedMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId}){
  if(!row.raw_object_key||!row.content_sha256||!Number.isSafeInteger(Number(row.raw_byte_length))||!bucket)return {integrity:"missing",bytes:null};
  const key=rawReplayKey({leagueId,seasonId,sessionType:"MATCH",sessionId:matchId,receiptId:row.submission_id});
  if(row.raw_object_key!==key)return {integrity:"corrupt",bytes:null};
