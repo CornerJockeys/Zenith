@@ -89,9 +89,10 @@ export async function publishFixtureDraft(db,leagueId,actor,input){
  if(!check.ready)fail("draft_not_publishable");
  if(check.calendarRevision!==input.expectedCalendarRevision)fail("calendar_revision_conflict");
  const f=d.fields,now=timestamp(),stage=f.stage??"regular",version=f.scheduledStartAt==null?0:1,matchId=d.draftId;
- const marker="draft:"+d.draftId;
+ const marker="draft:"+crypto.randomUUID();
  const guard="EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)",args=[leagueId,matchId,marker];
- const writes=await db.batch([
+ let writes;
+ try{writes=await db.batch([
   db.prepare(`INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,scheduled_start_at,scheduled_by_tmid_number,schedule_version,schedule_commit_token,created_at,updated_at,manual_room_number)
    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM fixture_draft_revisions r WHERE r.league_id=? AND r.draft_id=? AND r.revision=? AND r.status='draft' AND r.revision=(SELECT MAX(x.revision) FROM fixture_draft_revisions x WHERE x.league_id=r.league_id AND x.draft_id=r.draft_id))
    AND EXISTS(SELECT 1 FROM seasons WHERE league_id=? AND season_id=? AND status IN('planned','registration','active'))
@@ -101,7 +102,7 @@ export async function publishFixtureDraft(db,leagueId,actor,input){
   db.prepare(`INSERT INTO fixture_draft_publications(league_id,draft_id,revision,match_id,actor_tmid_number,created_at) SELECT ?,?,?,?,?,? WHERE ${guard}`).bind(leagueId,d.draftId,d.revision,matchId,actor,now,...args),
   db.prepare(`INSERT INTO ops_audit_events(event_id,league_id,event_type,event_at,actor_tmid_number,source,request_json,result_json,created_at) SELECT ?,?,'admin.fixture.draft.published',?,?,'activity',?,?,? WHERE ${guard}`).bind(crypto.randomUUID(),leagueId,now,actor,JSON.stringify({draftId:d.draftId,revision:d.revision,fields:f}),JSON.stringify({matchId}),now,...args),
   ...(version?[queueScheduleNotice(db,{eventId:marker,leagueId,matchId,version,kind:"override",payload:{scheduledStartAt:f.scheduledStartAt,actorTmidNumber:actor,reason:"Published reviewed manual fixture"},now,guard,args})]:[])
- ]);
- if(!writes[0]?.meta?.changes)fail("draft_publication_conflict");
+ ]);}catch(error){const latest=await current(db,leagueId,d.draftId);if(latest.status==="published"&&latest.revision===d.revision)return latest;throw error;}
+ if(!writes[0]?.meta?.changes){const latest=await current(db,leagueId,d.draftId);if(latest.status==="published"&&latest.revision===d.revision)return latest;fail("draft_publication_conflict");}
  return current(db,leagueId,d.draftId);
 }
