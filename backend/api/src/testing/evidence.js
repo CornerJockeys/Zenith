@@ -55,7 +55,7 @@ export async function verifySandboxReceipt(env,leagueId,type,sessionId,receiptId
   if(root?.source==="zenith-recorder"&&root.schemaVersion===1&&Array.isArray(root.events)){
    const events=root.events;
    const sequenceValid=events.length===root.eventCount&&events.every((e,i)=>e?.sequence===i);
-   const kinds=Object.create(null),allowed=new Set(["session_open","room_context","round_begin","round_end","round_interrupted","finish_observation","finish_score_observation","player_not_observed","checkpoint_observation","podium","capture_stopped"]);
+   const kinds=Object.create(null),allowed=new Set(["session_open","room_context","round_begin","round_end","round_interrupted","finish_observation","finish_score_observation","finish_confirmation","finish_order_observation","respawn_observation","race_context_observation","team_context_observation","player_not_observed","checkpoint_observation","podium","capture_stopped"]);
    const finishes=[];
    for(const e of events){
     if(allowed.has(e?.kind))kinds[e.kind]=(kinds[e.kind]??0)+1;
