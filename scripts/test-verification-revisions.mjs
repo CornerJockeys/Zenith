@@ -1,3 +1,5 @@
+import {normalizeSalaryCapPolicy} from "../backend/api/src/salary-cap-policy.js";
+import {assessSalaryCap,readRosterSalaryCap} from "../backend/api/src/roster-salary-cap.js";
 import {easternSalaryCutoff,readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "../backend/api/src/weekly-salary-snapshot.js";
 import {salaryToHalfUnits,estimateSalaryFromRating,readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary,readPublicSalary} from "../backend/api/src/player-salary.js";
 import {prepareScrimEloApplication,applyScrimElo} from "../backend/api/src/scrim-elo-application.js";
@@ -1927,5 +1929,59 @@ test("weekly salary snapshot is atomic, calendar-pinned, idempotent and historic
  assert.throws(()=>sql.prepare("UPDATE weekly_salary_snapshots SET entry_count=0").run(),/salary_snapshot_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM weekly_salary_snapshot_entries").run(),/salary_snapshot_immutable/);
  assert.throws(()=>sql.prepare("INSERT INTO weekly_salary_snapshot_entries VALUES(?,?,1,'week-1',900004,1)").run(leagueId,seasonId),/salary_snapshot_conflict/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("salary cap policy has no implicit defaults and uses exact half units",()=>{
+ const base={format:"2v2",rosterSize:3,divisions:["ML","CL"]};
+ const rule={cap:30.5,activeTreatment:"count_designated",substituteTreatment:"separate_allowance",substituteAllowance:8.5,displacedTreatment:"exempt"};
+ assert.equal(normalizeCompetitionPolicy(base).salaryCap,undefined);
+ const normalized=normalizeCompetitionPolicy({...base,salaryCap:{divisions:{ML:rule}}}).salaryCap;
+ assert.deepEqual(normalized.divisions.ML,rule);assert.equal(normalized.divisions.CL,null);
+ assert.deepEqual(normalizeSalaryCapPolicy(normalized,base.divisions),normalized);
+ for(const over of [{cap:30.25},{cap:-1},{activeTreatment:null},{substituteTreatment:"exempt"},{substituteAllowance:null},{displacedTreatment:undefined}])assert.throws(()=>normalizeSalaryCapPolicy({divisions:{ML:{...rule,...over}}},base.divisions),/invalid_salary_cap_policy/);
+ assert.throws(()=>normalizeSalaryCapPolicy({divisions:{AL:rule}},base.divisions),/invalid_salary_cap_policy/);
+});
+test("salary cap accounting separates substitute and displaced policy from usage and clearance",()=>{
+ const group={players:[{tmidNumber:1},{tmidNumber:2}],substitutePlayers:[{tmidNumber:3}],displacedPlayers:[{tmidNumber:4}]};
+ const salaries=[{tmidNumber:1,salaryRevision:1,salaryHalfUnits:31},{tmidNumber:2,salaryRevision:2,salaryHalfUnits:30},{tmidNumber:3,salaryRevision:1,salaryHalfUnits:17},{tmidNumber:4,salaryRevision:1,salaryHalfUnits:12}];
+ const rule={cap:30.5,activeTreatment:"count_designated",substituteTreatment:"separate_allowance",substituteAllowance:8.5,displacedTreatment:"exempt"};
+ const assess=(over={},s=salaries,g=group)=>assessSalaryCap({rule:{...rule,...over},group:g,salaries:s});
+ const exact=assess();assert.equal(exact.status,"within_cap");assert.equal(exact.main.total,30.5);assert.equal(exact.substitutes.remaining,0);assert.equal(exact.charges[3].chargedHalfUnits,0);
+ assert.equal(assess({substituteTreatment:"count_designated",substituteAllowance:null}).main.total,39);
+ assert.equal(assess({displacedTreatment:"count_designated"}).status,"over_cap");
+ const missing=assess({},salaries.filter(x=>x.tmidNumber!==2));assert.equal(missing.status,"unknown");assert.equal(missing.main.total,null);
+ assert.equal(assess({cap:10},salaries.filter(x=>x.tmidNumber!==2)).status,"over_cap");
+ assert.equal(assess({},salaries.filter(x=>x.tmidNumber!==4)).status,"within_cap");
+ assert.equal(assess({substituteTreatment:"exempt",substituteAllowance:null},salaries.filter(x=>x.tmidNumber!==3)).status,"within_cap");
+ assert.throws(()=>assess({},salaries,{...group,displacedPlayers:[{tmidNumber:1}]}),/invalid_salary_cap_roster/);
+ assert.equal(assessSalaryCap({rule:null,group,salaries}).status,"unknown");
+});
+test("historical roster salary cap assessment pins roster and weekly salary revisions",async()=>{
+ const {sql,db,leagueId,seed}=await fixture(),seasonId=seed.seasonId,actorTmidNumber=900001;
+ const cutoffLocal="2026-03-08T00:00",cutoff=easternSalaryCutoff(cutoffLocal),end=easternSalaryCutoff("2026-03-15T00:00");
+ sql.prepare("UPDATE seasons SET status='active',starts_at=?,ends_at=? WHERE league_id=? AND season_id=?").run(cutoff,end,leagueId,seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,cutoff-100,cutoff-100);
+ sql.prepare("UPDATE season_roster_memberships SET joined_at=? WHERE league_id=? AND season_id=?").run(cutoff-100,leagueId,seasonId);
+ sql.prepare("INSERT INTO season_calendar_revisions(league_id,season_id,revision,config_json,created_by_tmid_number,created_at) VALUES(?,?,1,?,900001,?)").run(leagueId,seasonId,JSON.stringify({timeZone:"America/New_York",weeks:[{key:"week-1",startsAt:cutoff,endsAt:end}]}),cutoff-100);
+ const gen=()=>Number(sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n);
+ const common={leagueId,seasonId,actorTmidNumber},input=()=>({confirm:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:cutoff,reason:"Synthetic cap policy"});
+ const rule={cap:30.5,activeTreatment:"count_designated",substituteTreatment:"exempt",substituteAllowance:null,displacedTreatment:"exempt"};
+ await recordSeasonCompetitionPolicy(db,{...common,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],salaryCap:{divisions:{ML:rule}}}}},{now:cutoff});
+ const memberships=sql.prepare("SELECT membership_id,tmid_number FROM season_roster_memberships WHERE league_id=? AND season_id=? AND franchise_key='sandbox-home' ORDER BY tmid_number").all(leagueId,seasonId);
+ assert.equal(memberships.length,2);
+ await recordSeasonDivisionRoster(db,{...common,input:{...input(),expectedPolicyRevision:1,groups:[{division:"ML",franchiseKey:"sandbox-home",membershipIds:memberships.map(x=>x.membership_id)}]}},{now:cutoff});
+ const write=(id,rev,at,salary,now)=>recordPlayerSalary(db,{...common,tmidNumber:id,input:{confirm:true,expectedRevision:rev,effectiveAt:at,salary,reason:"Synthetic salary"}},{now});
+ await write(memberships[0].tmid_number,0,cutoff,15.5,cutoff-1);
+ await write(memberships[1].tmid_number,0,cutoff,15,cutoff-1);
+ const scope={...common,calendarRevision:1,weekKey:"week-1",division:"ML",franchiseKey:"sandbox-home",asOf:cutoff+5};
+ const read=(over={})=>readRosterSalaryCap(db,{...scope,...over},{now:end+1});
+ assert.equal((await read()).status,"unknown");
+ await recordWeeklySalarySnapshot(db,{...scope,input:{confirm:true,cutoffLocal,reason:"Synthetic cutoff"}},{now:cutoff+1});
+ const first=await read();assert.equal(first.status,"within_cap");assert.equal(first.main.total,30.5);assert.equal(first.enforcementAllowed,false);assert.equal(first.policyRevision,1);assert.equal(first.rosterRevision,1);
+ await write(memberships[0].tmid_number,1,cutoff+10,25,cutoff+2);
+ assert.equal((await read({asOf:cutoff+11})).main.total,30.5);
+ assert.equal((await read({asOf:end})).status,"unknown");
+ assert.equal((await read({franchiseKey:"sandbox-away"})).status,"unknown");
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

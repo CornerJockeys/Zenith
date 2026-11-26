@@ -1,3 +1,4 @@
+import {readRosterSalaryCap} from "./roster-salary-cap.js";
 import {readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "./weekly-salary-snapshot.js";
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
@@ -937,6 +938,20 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const capRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/weeks\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120})\/caps\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})$/);
+  if(capRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    try{
+      return jsonNoStore(await readRosterSalaryCap(requireDb(env),{leagueId,seasonId:capRoute[1],calendarRevision:Number(capRoute[2]),weekKey:capRoute[3],division:capRoute[4],franchiseKey:capRoute[5],asOf:Number(url.searchParams.get("asOf"))}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="invalid_salary_cap_scope")return jsonError(code,400);
+      if(code==="salary_cap_context_changed")return jsonError(code,409);
+      return jsonError("salary_cap_unavailable",503);
     }
   }
 
