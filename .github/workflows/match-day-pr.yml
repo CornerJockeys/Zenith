@@ -14,6 +14,7 @@ on:
       - "scripts/test-match-submission-processing.mjs"
       - "scripts/test-replay-manual-interactions.mjs"
       - "scripts/test-match-scheduling.mjs"
+      - "scripts/test-season-calendar.mjs"
       - "scripts/validate-beta-operations-migration.mjs"
       - ".github/workflows/match-day-pr.yml"
 
@@ -36,6 +37,8 @@ jobs:
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema
         run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+      - name: Test season calendar and fixture generation
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-calendar.mjs
       - name: Test scheduling and bilateral NCP
         run: |
           node --disable-warning=ExperimentalWarning scripts/test-match-scheduling.mjs
