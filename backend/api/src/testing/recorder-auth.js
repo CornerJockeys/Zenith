@@ -35,7 +35,7 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    const scrims=await parsePendingScrimRecordings(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
    return reply({status:"ok",matches,scrims});
   }
-  const drafts=url.pathname.match(/^\/v1\/sandbox\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel)$/);
+  const drafts=url.pathname.match(/^\/v1\/sandbox\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel|import-preview|import|fixture-list|audit|fixture-action|delivery|delivery-retry)$/);
   if(drafts){
    if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
    return handleFixtureDraftAdmin(request,env.OPS_CONTROL_DB,leagueId,900001,drafts[1]);
