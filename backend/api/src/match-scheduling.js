@@ -217,8 +217,8 @@ export async function listMatchesForActor(
       ...publicMatch(row),
       proposals: proposalsByMatch.get(String(row.match_id)) ?? [],
       access: {
-        canPropose: canProposeMatchTime(access, row),
-        canForce: canForceMatchTime(access),
+        canPropose: !["played","cancelled"].includes(row.status)&&canProposeMatchTime(access, row),
+        canForce: !["played","cancelled"].includes(row.status)&&canForceMatchTime(access),
         actingFranchises: actualTeams(access, row),
       },
     })),
@@ -229,7 +229,7 @@ export async function listMatchesForActor(
 // A franchise acknowledgement must come from an actual assigned representative.
 function ownsTeam(access,key){return access.franchiseAssignments.some(a=>a.franchiseKey===key);}
 function actualTeams(access,match){return [match.home_team_key,match.away_team_key].filter(k=>ownsTeam(access,k));}
-const schedulableSql="status IN ('unscheduled','proposal_open','scheduled') AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=matches.league_id AND o.match_id=matches.match_id) AND NOT EXISTS (SELECT 1 FROM match_ncp_cases n WHERE n.league_id=matches.league_id AND n.match_id=matches.match_id AND n.status='pending' AND n.schedule_version=matches.schedule_version) AND (SELECT COUNT(*) FROM match_play_confirmations c WHERE c.league_id=matches.league_id AND c.match_id=matches.match_id AND c.schedule_version=matches.schedule_version AND c.response='played' AND c.team_key IN(matches.home_team_key,matches.away_team_key))<2";
+const schedulableSql="matches.status IN ('unscheduled','proposal_open','scheduled') AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=matches.league_id AND o.match_id=matches.match_id) AND NOT EXISTS (SELECT 1 FROM match_ncp_cases n WHERE n.league_id=matches.league_id AND n.match_id=matches.match_id AND n.status='pending' AND n.schedule_version=matches.schedule_version) AND (SELECT COUNT(*) FROM match_play_confirmations c WHERE c.league_id=matches.league_id AND c.match_id=matches.match_id AND c.schedule_version=matches.schedule_version AND c.response='played' AND c.team_key IN(matches.home_team_key,matches.away_team_key))<2";
 function resolveProposerTeam(access, match, requestedTeamKey) {
   const home = String(match.home_team_key);
   const away = String(match.away_team_key);
