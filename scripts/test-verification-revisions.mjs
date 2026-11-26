@@ -1,3 +1,4 @@
+import {normalizeEloPolicy,seedEloState,calculateEloRound,simulateEloRounds} from "../backend/api/src/scrim-elo.js";
 import {previewScrimScoringReview,recordScrimScoringReview,readScrimScoringReview,readScrimEconomyInput} from "../backend/api/src/scrim-scoring-review.js";
 import {calculateScrimScoringCandidate,normalizeScrimScoringPolicy} from "../backend/api/src/scrim-scoring-candidate.js";
 import {buildRawScrimRoundEvidence,summarizeRawScrimRoundEvidence,selectReviewedScrimRounds} from "../backend/api/src/scrim-round-evidence.js";
@@ -1701,4 +1702,44 @@ test("explicit scoring candidate rejects missing points, uncertain finish flags 
  delete dnf.maps[0].rounds[0].players[0].roundPoints;
  assert.equal(calc(dnf).sidePoints,null);assert.ok(calc(dnf).findings.some(f=>f.code==="scrim_scoring_player_fact_unconfirmed"));
  assert.throws(()=>normalizeScrimScoringPolicy({...scoring,method:"unapproved"}),/invalid_scrim_scoring_policy/);
+});
+
+test("reference equal-interval Elo uses simultaneous ratings, experience decay and teammate weighting",()=>{
+ // Reference constants are synthetic fixtures, not Zenith production settings.
+ const policy={method:"equal_interval_v1",initialRating:1500,provisionalRounds:2,kBase:16,kBonus:32,kDecay:0.15,denominator:400,teammateWeight:0.5,normalizeByLobbySize:false};
+ const states=[1,2,3,4].map(n=>seedEloState(n,policy));
+ const order=states.map((p,i)=>({tmidNumber:p.tmidNumber,position:i+1,side:i<2?"A":"B"}));
+ const first=calculateEloRound(policy,states,order);
+ assert.deepEqual(first.updates.map(p=>p.ratingDelta),[60,20,-20,-60]);
+ assert.deepEqual(first.updates.map(p=>p.newRating),[1560,1520,1480,1440]);
+ assert.equal(first.totalRatingDelta,0);
+ assert.equal(first.updates[0].kFactor,48);assert.equal(first.updates[0].newProvisional,true);
+ assert.deepEqual(calculateEloRound(policy,[...states].reverse(),[...order].reverse()),first);
+ assert.deepEqual(states.map(p=>p.rating),[1500,1500,1500,1500]);
+ const normalized=calculateEloRound({...policy,normalizeByLobbySize:true},states,order);
+ assert.deepEqual(normalized.updates.map(p=>p.ratingDelta),[20,7,-7,-20]);
+ const fullWeight=calculateEloRound({...policy,teammateWeight:1},states,order);
+ assert.deepEqual(fullWeight.updates.map(p=>p.ratingDelta),[72,24,-24,-72]);
+ const seasoned=states.map((p,i)=>({...p,rating:1400+i*100,roundsPlayed:i*10}));
+ const result=calculateEloRound(policy,seasoned,order);
+ for(const [i,p] of seasoned.entries()){
+  const k=16+32*Math.exp(-0.15*p.roundsPlayed);
+  const expected=seasoned.reduce((sum,o,j)=>i===j?sum:sum+k*((4-(i+1))/3-1/(1+10**((o.rating-p.rating)/400)))*(order[i].side===order[j].side?0.5:1),0);
+  assert.ok(Math.abs(result.updates[i].rawDelta-expected)<1e-9);
+  assert.equal(result.updates[i].newRating,Math.round(p.rating+expected));
+  assert.equal(result.updates[i].ratingDelta,result.updates[i].newRating-p.rating);
+ }
+ const replay=simulateEloRounds(policy,states,[{mapIndex:0,roundIndex:1,finishOrder:order},{mapIndex:0,roundIndex:3,finishOrder:order}]);
+ assert.equal(replay.competitiveCreditAllowed,false);
+ assert.equal(replay.history[1].updates[0].oldRating,1560);
+ assert.ok(replay.history[1].updates[0].kFactor<48);
+ assert.ok(replay.final.every(p=>p.roundsPlayed===2&&!p.provisional));
+ assert.throws(()=>normalizeEloPolicy({...policy,kDecay:-0.15}),/invalid_elo_policy/);
+ assert.throws(()=>normalizeEloPolicy({...policy,method:"unapproved"}),/invalid_elo_policy/);
+ assert.throws(()=>calculateEloRound(policy,states,order.slice(0,3)),/invalid_elo_field/);
+ assert.throws(()=>calculateEloRound(policy,states,order.map(p=>({...p,position:1}))),/invalid_elo_finish_order/);
+ assert.throws(()=>calculateEloRound(policy,states,order.map(p=>({...p,side:"A"}))),/invalid_elo_sides/);
+ assert.throws(()=>calculateEloRound(policy,[...states.slice(0,3),states[0]],order),/invalid_elo_field/);
+ assert.throws(()=>calculateEloRound(policy,states.map(p=>({...p,rating:null})),order),/invalid_elo_player_state/);
+ assert.throws(()=>simulateEloRounds(policy,states,[{mapIndex:0,roundIndex:1,finishOrder:order},{mapIndex:0,roundIndex:1,finishOrder:order}]),/invalid_elo_round_sequence/);
 });
