@@ -34,7 +34,7 @@ export function normalizeCalendar(value){
   const teamKeys=new Set(teams.map(t=>t.key));
   if(teamKeys.size!==teams.length)fail("duplicate_calendar_team");
   const weeklyQuotas={};let fixtureCount=0;
-  const byeCounts=new Map(teams.map(t=>[t.key,0]));
+  const byeCounts=new Map(teams.map(t=>[t.key,weeks.filter(w=>w.kind==="bye").length]));
   if(Object.keys(d.weeklyQuotas).some(k=>!regular.some(w=>w.key===k)))fail("quota_on_nonregular_week");
   for(const w of regular){
    const q=Object.hasOwn(d.weeklyQuotas,w.key)?d.weeklyQuotas[w.key]:null;
