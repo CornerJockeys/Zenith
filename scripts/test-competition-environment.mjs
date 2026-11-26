@@ -110,3 +110,24 @@ test("sandbox inspection is scoped, read-only and distinguishes missing and mism
  await assert.rejects(inspectSandboxEvidence({...env,ZENITH_COMPETITION_ENVIRONMENT:"production"},"Zenith","matches","sandbox-match-1"),/test_environment_required/);
  assert.equal(heads,3);
 });
+
+import {verifySandboxReceipt} from "../backend/api/src/testing/evidence.js";
+test("sandbox receipt byte verification detects corrupt bodies despite matching R2 metadata",async()=>{
+ const key=rawReplayKey({leagueId:"Zenith",seasonId:"sandbox-weekend",sessionType:"SCRIM",sessionId:"sandbox-scrim-1",receiptId:"r1"});
+ const root={source:"zenith-recorder",schemaVersion:1,eventCount:3,complete:false,events:[
+ {sequence:0,kind:"finish_observation",data:{roundIndex:0,finishTimeMs:28457,roundAssociation:"observed_attempt",accountId:"private-test-identity"}},
+ {sequence:1,kind:"player_not_observed",data:{identityKey:"private-test-identity"}},
+ {sequence:2,kind:"finish_observation",data:{roundIndex:0,finishTimeMs:30122,roundAssociation:"observed_attempt"}}]};
+ const bytes=new TextEncoder().encode(JSON.stringify(root));
+ const hash=Buffer.from(await crypto.subtle.digest("SHA-256",bytes)).toString("hex");
+ let body=bytes.slice().buffer;
+ const db={prepare(query){assert.match(query,/^SELECT/);return {bind(...args){assert.deepEqual(args,["Zenith","sandbox-scrim-1","r1"]);return {async first(){return {season_id:"sandbox-weekend",objectKey:key,sha256:hash,byteLength:bytes.length};}};}};}};
+ const env={ZENITH_COMPETITION_ENVIRONMENT:"testing",OPS_CONTROL_DB:db,RECORDINGS_BUCKET:{async get(k){assert.equal(k,key);return {size:bytes.length,customMetadata:{sha256:hash,receiptId:"r1"},async arrayBuffer(){return body;}};}}};
+ const verify=()=>verifySandboxReceipt(env,"Zenith","scrims","sandbox-scrim-1","r1");
+ const result=await verify();assert.equal(result.integrity,"bytes_verified");assert.equal(result.journal.sequenceValid,true);
+ assert.deepEqual(result.journal.finishes.map(f=>f.finishTimeMs),[28457,30122]);
+ assert.equal(JSON.stringify(result).includes("private-test-identity"),false);
+ const corrupt=bytes.slice();corrupt[10]^=1;body=corrupt.buffer;
+ assert.equal((await verify()).integrity,"byte_mismatch");
+ await assert.rejects(verifySandboxReceipt({...env,ZENITH_COMPETITION_ENVIRONMENT:"production"},"Zenith","scrims","sandbox-scrim-1","r1"),/test_environment_required/);
+});
