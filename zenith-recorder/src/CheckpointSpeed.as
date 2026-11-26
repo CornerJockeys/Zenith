@@ -1,54 +1,84 @@
-// Independently designed checkpoint-speed sampling boundary.
-// Future hook must supply authoritative player identity, checkpoint ordinal,
-// event timestamp and script-player speed measured for that observation.
+// Uses the read-only native speed API demonstrated in prod-plugin/src/Recorder/ProdRecorder.as.
+// A matched sample is an estimate, not a server-authoritative checkpoint event.
 namespace CheckpointSpeed {
-    class Observation {
-        string accountId;
-        string mapUid;
-        int roundIndex;
-        int checkpointIndex;
-        int checkpointTimeMs;
+    const uint MaxSamples = 64;
+    const int MaxDifferenceMs = 150;
+    class Sample {
+        int raceTimeMs;
         float speedKph;
-        int sampleAgeMs;
-        string provenance;
-
-        Observation(const string &in accountId, const string &in mapUid,
-                    int roundIndex, int checkpointIndex, int checkpointTimeMs,
-                    float speedKph, int sampleAgeMs, const string &in provenance) {
-            this.accountId = accountId;
-            this.mapUid = mapUid;
-            this.roundIndex = roundIndex;
-            this.checkpointIndex = checkpointIndex;
-            this.checkpointTimeMs = checkpointTimeMs;
-            this.speedKph = speedKph;
-            this.sampleAgeMs = sampleAgeMs;
-            this.provenance = provenance;
+        uint64 observedAt;
+        Sample(int time, float speed) {
+            raceTimeMs = time;
+            speedKph = speed;
+            observedAt = Time::Now;
         }
     }
+    class Buffer {
+        string attempt;
+        int lastRaceTime = -1;
+        uint64 lastSampleAt = 0;
+        array<Sample@> samples;
+    }
+    dictionary buffers;
 
-    // Called by the game-event adapter at a checkpoint. -1 means speed unknown.
-    void Record(const string &in accountId, const string &in mapUid,
-                int roundIndex, int checkpointIndex, int checkpointTimeMs,
-                float speedKph) {
-        auto data = Json::Object();
-        data["accountId"] = accountId;
-        data["mapUid"] = mapUid;
-        data["roundIndex"] = roundIndex;
-        data["checkpointIndex"] = checkpointIndex;
-        data["checkpointTimeMs"] = checkpointTimeMs;
-        if (speedKph >= 0) {
-            data["speedKph"] = speedKph;
-            data["provenance"] = "event";
-        } else {
-            data["speedKph"] = Json::Value();
-            data["provenance"] = "unavailable";
+    void Reset() { buffers.DeleteAll(); }
+    void Forget(const string &in identity) { buffers.Delete(identity); }
+
+    void Observe(const string &in identity, const string &in attempt, const MLFeed::PlayerCpInfo_V4@ p) {
+        if (p is null || !p.PlayerIsRacing || !p.IsSpawned || p.IsFinished || p.Eliminated) return;
+        Buffer@ buffer;
+        if (!buffers.Get(identity, @buffer) || buffer is null || buffer.attempt != attempt) {
+            @buffer = Buffer();
+            buffer.attempt = attempt;
+            buffers.Set(identity, @buffer);
         }
-        data["sampleAgeMs"] = 0;
-        CaptureJournal::Append("checkpoint", data);
+        int raceTime = p.CurrentRaceTime;
+        if (raceTime < 0) return;
+        if (buffer.lastRaceTime > raceTime) {
+            buffer.samples.Resize(0);
+            buffer.lastSampleAt = 0;
+        }
+        if (buffer.lastRaceTime == raceTime && buffer.samples.Length > 0) return;
+        if (buffer.lastSampleAt > 0 && Time::Now - buffer.lastSampleAt < 50) return;
+        auto player = p.FindCSmPlayer();
+        if (player is null || player.ScriptAPI is null) return;
+        auto script = cast<CSmScriptPlayer>(player.ScriptAPI);
+        if (script is null) return;
+        float speed = script.Speed * 3.6f;
+        if (!(speed >= 0.0f && speed <= 3000.0f)) return;
+        buffer.samples.InsertLast(Sample(raceTime, speed));
+        if (buffer.samples.Length > MaxSamples) buffer.samples.RemoveAt(0);
+        buffer.lastRaceTime = raceTime;
+        buffer.lastSampleAt = Time::Now;
     }
 
-    // Called once for each frame by Main. No guessed checkpoint callbacks.
-    void Tick() {
-        // Await API validation: event-based checkpoint hook and exact speed sample.
+    void Attach(Json::Value@ data, const string &in identity, const string &in attempt, int checkpointTime, bool localPlayer) {
+        data["speedKph"] = Json::Value();
+        data["sampleAgeMs"] = Json::Value();
+        data["source"] = "unavailable";
+        Buffer@ buffer;
+        if (!buffers.Get(identity, @buffer) || buffer is null || buffer.attempt != attempt) return;
+        int best = -1;
+        int distance = MaxDifferenceMs + 1;
+        for (uint i = 0; i < buffer.samples.Length; i++) {
+            auto sample = buffer.samples[i];
+            if (Time::Now - sample.observedAt > 4000) continue;
+            int delta = sample.raceTimeMs - checkpointTime;
+            int absDelta = delta < 0 ? -delta : delta;
+            if (absDelta < distance || (absDelta == distance && delta <= 0)) {
+                best = int(i);
+                distance = absDelta;
+            }
+        }
+        if (best < 0 || distance > MaxDifferenceMs) return;
+        auto chosen = buffer.samples[best];
+        data["speedKph"] = chosen.speedKph;
+        data["sampleRaceTimeMs"] = chosen.raceTimeMs;
+        data["sampleRaceTimeOffsetMs"] = chosen.raceTimeMs - checkpointTime;
+        data["sampleAgeMs"] = distance;
+        data["sampleObservedAtMs"] = tostring(chosen.observedAt);
+        data["source"] = localPlayer ? "local_script_api_nearest_race_clock" : "remote_script_api_nearest_race_clock";
+        data["speedEstimated"] = true;
+        data["serverAuthoritative"] = false;
     }
 }
