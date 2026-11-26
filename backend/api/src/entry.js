@@ -1,4 +1,5 @@
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
+import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.js";
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
 import {processMatchBoundSubstituteCompletions} from "./substitute-completion.js";
 import {expireSubstituteAffiliations} from "./substitute-transactions.js";
@@ -105,8 +106,13 @@ export default {
         expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
-        (async()=>{await processMatchBoundSubstituteCompletions(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);return expireSubstituteAffiliations(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
-        (async()=>{await processAutomaticSuspensionService(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);return processAutomaticReinstatements(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
+        (async()=>{
+          await processMatchBoundSubstituteCompletions(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);
+          await expireSubstituteAffiliations(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);
+          await processAutomaticSuspensionService(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);
+          await processAutomaticReinstatements(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);
+          return queueCompetitionLifecycleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);
+        })(),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
           ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]

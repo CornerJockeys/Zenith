@@ -1,3 +1,5 @@
+import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
+import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
 import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
 import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
@@ -902,6 +904,32 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="projection_job_not_found")return jsonError(code,404);
       if(["projection_scope_unconfigured","projection_inputs_changed","projection_size_limit","projection_event_limit","projection_page_mismatch"].includes(code))return jsonError(code,409);
       return jsonError("competition_projection_unavailable",503);
+    }
+  }
+
+  const competitionControl=url.pathname.match(/^\/api\/activity\/competition\/controls(?:\/([a-z-]+))?$/);
+  if(competitionControl){
+    const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    const db=requireDb(env),access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+    if(!access.actorTmidNumber)return jsonError("zenith_identity_required",403);
+    const action=competitionControl[1]??"roster-view";
+    try{
+      if(request.method==="GET"){
+        if(action==="roster-view")return jsonNoStore(await readCompetitionControlRoster(db,{leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),access}));
+        if(action==="suspension-history")return jsonNoStore(await readCompetitionControlHistory(db,{leagueId,actorTmidNumber:access.actorTmidNumber,tmidNumber:Number(url.searchParams.get("tmidNumber")),before:url.searchParams.has("beforeRecordedAt")?{recordedAt:Number(url.searchParams.get("beforeRecordedAt")),suspensionId:url.searchParams.get("beforeSuspensionId")}:null}));
+        if(action==="lineup-view")return jsonNoStore(await readCompetitionControlLineup(db,{leagueId,actorTmidNumber:access.actorTmidNumber,matchId:url.searchParams.get("matchId")}));
+        return jsonError("invalid_competition_control_action",400);
+      }
+      if(request.method!=="POST")return methodNotAllowed();
+      const body=await request.json().catch(()=>null);
+      return jsonNoStore(await dispatchCompetitionControl(db,env.RECORDINGS_BUCKET,{leagueId,actorTmidNumber:access.actorTmidNumber,action,body}));
+    }catch(error){
+      const code=String(error?.message??"");
+      if(["league_admin_required","suspension_staff_required","substitute_authority_required"].includes(code))return jsonError(code,403);
+      if(/^invalid_[a-z_]+$/.test(code))return jsonError(code,400);
+      if(code==="competition_control_match_not_found")return jsonError(code,404);
+      if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
+      return jsonError("competition_control_unavailable",503);
     }
   }
 

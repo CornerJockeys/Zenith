@@ -1,3 +1,5 @@
+import {dispatchCompetitionControl,readCompetitionControlRoster} from "../backend/api/src/competition-controls.js";
+import {queueCompetitionLifecycleNotices} from "../backend/api/src/competition-lifecycle-notices.js";
 import {readScheduleClearanceWarnings} from "../backend/api/src/schedule-clearance.js";
 import {processMatchBoundSubstituteCompletions} from "../backend/api/src/substitute-completion.js";
 import {registerScrimSession,closeScrimSession} from "../backend/api/src/scrim-session-coordinator.js";
@@ -1016,7 +1018,7 @@ test("moderation restriction freezes at scheduled start and stale legacy snapsho
  sql.close();
 });
 
-async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false,suspensionService=null,reinstatement=null}={}){
+async function managedPublicationFixture({suspendActive=false,matchCount=1,countNcp=false,suspensionService=null,reinstatement=null,matchTerm=false}={}){
  const f=await fixture(),{sql,db,leagueId,matchId,seed,bucket,submit}=f;await prepareScheduled(f);
  const now=Math.floor(Date.now()/1000)-120,effective=now-120;
  sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+500,leagueId,seed.seasonId);
@@ -1024,18 +1026,19 @@ async function managedPublicationFixture({suspendActive=false,matchCount=1,count
  const gen=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
  const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
  const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Reviewed setup"});
- const txPolicy={duration:"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,allowExtensions:true,cooldownSeconds:0,maxSignings:4};
+ const txPolicy={duration:matchTerm?"match":"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,allowExtensions:true,cooldownSeconds:0,maxSignings:4};
  await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],...(suspensionService?{suspensionService}:{}),scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:true},usage:{unit:"match",limits:{ML:{regular:3}},ncpUsage:"reviewed_slots"},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{...(reinstatement?{reinstatement}:{}),substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
  const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:[{slotKey:"A",membershipId:"sandbox-roster-900001"},{slotKey:"B",membershipId:"sandbox-roster-900002"},{slotKey:"C",membershipId:null}],substituteSlots:[{slotKey:"S1",membershipId:null}]},{division:"ML",franchiseKey:"sandbox-away",slots:[{slotKey:"A",membershipId:"sandbox-roster-900003"},{slotKey:"B",membershipId:"sandbox-roster-900004"},{slotKey:"C",membershipId:null}],substituteSlots:[]}];
  await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
  await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber:900001,franchiseKey:"sandbox-home",slotKey:"A",decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
  sql.prepare("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES('sub-tx-gm',?,900002,'sandbox-home','gm',?,900001,?,?)").run(leagueId,now-1,now,now);
- const args=(revision,tmidNumber,expiresAt,actorTmidNumber=900002)=>({...write,actorTmidNumber,division:"ML",franchiseKey:"sandbox-home",input:{confirm:true,reason:"Reviewed transaction",slotKey:"S1",expectedPolicyRevision:1,expectedRosterRevision:revision,expectedGeneration:gen(),tmidNumber,expiresAt}});
+ const args=(revision,tmidNumber,expiresAt,actorTmidNumber=900002)=>({...write,actorTmidNumber,division:"ML",franchiseKey:"sandbox-home",input:{confirm:true,reason:"Reviewed transaction",slotKey:"S1",expectedPolicyRevision:1,expectedRosterRevision:revision,expectedGeneration:gen(),tmidNumber,expiresAt,...(matchTerm?{matchId,expectedScheduleVersion:2}:{})}});
  await assert.rejects(signSubstitute(db,args(1,900005,now+60,900003),{now}),/substitute_authority_required/);
  for(const [tmidNumber,franchiseKey,slotKey] of [[900002,"sandbox-home","B"],[900003,"sandbox-away","A"],[900004,"sandbox-away","B"]])await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber,franchiseKey,slotKey,decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
  sql.prepare("UPDATE matches SET division='ML',scheduled_start_at=?,schedule_version=2 WHERE league_id=? AND match_id=?").run(now+40,leagueId,matchId);
- const first=await signSubstitute(db,args(1,900005,now+60),{now});
- assert.equal(first.rosterRevision,2);assert.equal(first.expiresAt,now+60);
+ const expiry=now+(matchTerm?400:60);
+ const first=await signSubstitute(db,args(1,900005,expiry),{now});
+ assert.equal(first.rosterRevision,2);assert.equal(first.expiresAt,expiry);
  const racers=[["sandbox-home","A",900001],["sandbox-home","B",900002],["sandbox-away","A",900003],["sandbox-away","B",900004]].map(([franchiseKey,activeSlotKey,tmidNumber])=>({franchiseKey,activeSlotKey,tmidNumber}));
  const replacement=racers.map(p=>p.tmidNumber===900002?{...p,tmidNumber:900005}:p);
  const plan=[{mapIndex:0,players:suspendActive?replacement:racers},{mapIndex:1,players:replacement}];
@@ -1326,4 +1329,36 @@ test("completion worker leaves non-match terms and disabled deployments untouche
  const env={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_AUTO_SUBSTITUTE_COMPLETION_ENABLED:"true"};
  assert.equal((await processMatchBoundSubstituteCompletions(env,db,bucket,leagueId)).ended,0);
  assert.equal(sql.prepare("SELECT count(*) n FROM competition_substitute_completions").get().n,0);sql.close();
+});
+
+test("competition controls preserve actor identity and scope roster reads",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true}),{db,sql,leagueId,seed,now}=f;
+ const args={leagueId,seasonId:seed.seasonId,division:"ML",asOf:now+40};
+ const player=await readCompetitionControlRoster(db,{...args,access:{actorTmidNumber:900002,isAdmin:false,franchiseAssignments:[]}});
+ assert.equal(player.groups.length,1);assert.equal(player.groups[0].suspended[0].tmidNumber,900002);assert.equal(player.groups[0].active.length,0);assert.equal(player.roster,undefined);
+ const home=await readCompetitionControlRoster(db,{...args,access:{actorTmidNumber:900002,isAdmin:false,franchiseAssignments:[{franchiseKey:"sandbox-home"}]}});
+ assert.equal(home.groups.length,1);assert.equal(home.groups[0].franchiseKey,"sandbox-home");assert.ok(home.groups[0].capacity);
+ await assert.rejects(dispatchCompetitionControl(db,null,{leagueId,actorTmidNumber:900003,action:"roster",body:{actorTmidNumber:900001,input:{confirm:true}}}),/league_admin_required/);
+ await assert.rejects(dispatchCompetitionControl(db,null,{leagueId,actorTmidNumber:900001,action:"constructor",body:{input:{confirm:true}}}),/invalid_competition_control_action/);
+ await assert.rejects(dispatchCompetitionControl(db,null,{leagueId,actorTmidNumber:900001,action:"suspension-issue",body:{input:{confirm:false}}}),/invalid_competition_control/);
+ sql.close();
+});
+test("match-bound completion frees capacity only after exact official event and queues one staff notice",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true,countNcp:true,matchTerm:true}),{db,sql,bucket,leagueId,seed,now}=f;
+ const at=Math.floor(Date.now()/1000)+1;
+ const env={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_AUTO_SUBSTITUTE_COMPLETION_ENABLED:"true",ZENITH_COMPETITION_NOTICES_ENABLED:"true"};
+ assert.equal((await processMatchBoundSubstituteCompletions(env,db,bucket,leagueId,{now:at})).ended,0);
+ await recordSyntheticServiceNcp(f,{recordedAt:at});
+ const done=await processMatchBoundSubstituteCompletions(env,db,bucket,leagueId,{now:at+1});assert.equal(done.ended,1,JSON.stringify(done));
+ const m=sql.prepare("SELECT status,left_at FROM season_roster_memberships WHERE league_id=? AND season_id=? AND tmid_number=900005").get(leagueId,seed.seasonId);
+ assert.equal(m.status,"ended");assert.equal(m.left_at,at+1);
+ assert.equal((await processMatchBoundSubstituteCompletions(env,db,bucket,leagueId,{now:at+2})).ended,0);
+ const historical=await readClassifiedDivisionRoster(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf:now+40});assert.equal(historical.groups.find(g=>g.franchiseKey==="sandbox-home").substitutes.length,1);
+ const current=await readClassifiedDivisionRoster(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf:at+1});assert.equal(current.groups.find(g=>g.franchiseKey==="sandbox-home").capacity.substituteAvailable,1);
+ sql.prepare("INSERT OR IGNORE INTO staff_departments(league_id,department_key,display_name,created_by_tmid_number,created_at,updated_at) VALUES(?,'administration','Administration',900001,?,?)").run(leagueId,at,at);
+ assert.equal((await queueCompetitionLifecycleNotices({},db,leagueId,{now:at+1})).queued,0);
+ assert.equal((await queueCompetitionLifecycleNotices(env,db,leagueId,{now:at+1})).queued,1);
+ assert.equal((await queueCompetitionLifecycleNotices(env,db,leagueId,{now:at+2})).queued,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM staff_inbox_items WHERE entity_type='substitute_completion'").get().n,1);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
