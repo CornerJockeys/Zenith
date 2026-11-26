@@ -1,3 +1,4 @@
+import {getMatchSchedulingWindow,loadSchedulingWindows,schedulingWindow,withinSchedulingWindow,normalizePostponement} from "./scheduling/windows.js";
 import {
   canForceMatchTime,
   canProposeMatchTime,
@@ -204,6 +205,7 @@ export async function listMatchesForActor(
     proposalRows.map((row) => String(row.proposal_id)),
   );
 
+  const windows=await loadSchedulingWindows(db,leagueId,seasonId||null);
   const proposalsByMatch = new Map();
   for (const row of proposalRows) {
     const matchId = String(row.match_id);
@@ -216,6 +218,7 @@ export async function listMatchesForActor(
   return jsonNoStore({
     matches: matches.map((row) => ({
       ...publicMatch(row),
+      schedulingWindow:schedulingWindow(row,windows.calendars.get(row.season_id),windows.postponements.get(row.match_id)),
       proposals: proposalsByMatch.get(String(row.match_id)) ?? [],
       access: {
         canPropose: !["played","cancelled"].includes(row.status)&&canProposeMatchTime(access, row),
@@ -234,6 +237,7 @@ export async function listMatchesForActor(
 function ownsTeam(access,key){return access.franchiseAssignments.some(a=>a.franchiseKey===key);}
 function actualTeams(access,match){return [match.home_team_key,match.away_team_key].filter(k=>ownsTeam(access,k));}
 const schedulableSql="matches.status IN ('unscheduled','proposal_open','scheduled') AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=matches.league_id AND o.match_id=matches.match_id) AND NOT EXISTS (SELECT 1 FROM match_ncp_cases n WHERE n.league_id=matches.league_id AND n.match_id=matches.match_id AND n.status='pending' AND n.schedule_version=matches.schedule_version) AND (SELECT COUNT(*) FROM match_play_confirmations c WHERE c.league_id=matches.league_id AND c.match_id=matches.match_id AND c.schedule_version=matches.schedule_version AND c.response='played' AND c.team_key IN(matches.home_team_key,matches.away_team_key))<2";
+const calendarGuard="COALESCE((SELECT MAX(revision) FROM season_calendar_revisions c WHERE c.league_id=matches.league_id AND c.season_id=matches.season_id),0)=?";
 function resolveProposerTeam(access, match, requestedTeamKey) {
   const home = String(match.home_team_key);
   const away = String(match.away_team_key);
@@ -288,6 +292,8 @@ export async function createScheduleProposal(
     return jsonError("proposed_time_must_be_future", 400);
   }
 
+  const window=await getMatchSchedulingWindow(db,leagueId,match,now);
+  if(!withinSchedulingWindow(window,proposedStartAt))return jsonError("outside_competitive_window",409);
   const proposer = resolveProposerTeam(
     access,
     match,
@@ -303,7 +309,7 @@ export async function createScheduleProposal(
           proposal_id, league_id, match_id, proposed_start_at,
           proposed_by_tmid_number, proposer_team_key, base_schedule_version,
           status, created_at
-        ) SELECT ?, ?, ?, ?, ?, ?, ?, 'open', ? FROM matches WHERE league_id=? AND match_id=? AND schedule_version=? AND ${schedulableSql}`,
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, 'open', ? FROM matches WHERE league_id=? AND match_id=? AND schedule_version=? AND ${schedulableSql} AND ${calendarGuard}`,
       )
       .bind(
         proposalId,
@@ -313,7 +319,7 @@ export async function createScheduleProposal(
         access.actorTmidNumber,
         proposer.teamKey,
         Number(match.schedule_version ?? 0),
-        now, leagueId, matchId, Number(match.schedule_version ?? 0),
+        now, leagueId, matchId, Number(match.schedule_version ?? 0),window.calendarRevision,
       ),
     db
       .prepare(
@@ -405,7 +411,11 @@ export async function respondToScheduleProposal(
 
   const now=Math.floor(Date.now()/1000);
   if(Number(proposal.proposed_start_at)<=now)return jsonError("schedule_proposal_expired",409);
-  const valid=`EXISTS(SELECT 1 FROM match_schedule_proposals p JOIN matches ON matches.league_id=p.league_id AND matches.match_id=p.match_id WHERE p.league_id=? AND p.proposal_id=? AND p.status='open' AND p.base_schedule_version=matches.schedule_version AND p.proposed_start_at>? AND ${schedulableSql})`;
+  const match=await getMatch(db,leagueId,proposal.match_id);
+  if(!match)return jsonError("match_not_found",404);
+  const window=await getMatchSchedulingWindow(db,leagueId,match,now);
+  if(!withinSchedulingWindow(window,Number(proposal.proposed_start_at)))return jsonError("outside_competitive_window",409);
+  const valid=`EXISTS(SELECT 1 FROM match_schedule_proposals p JOIN matches ON matches.league_id=p.league_id AND matches.match_id=p.match_id WHERE p.league_id=? AND p.proposal_id=? AND p.status='open' AND p.base_schedule_version=matches.schedule_version AND p.proposed_start_at>? AND ${schedulableSql} AND ${calendarGuard})`;
   // All acknowledgement and resolution writes share one atomic D1 transaction.
   const actor=access.actorTmidNumber;
   const actionToken=crypto.randomUUID();
@@ -413,18 +423,18 @@ export async function respondToScheduleProposal(
   const ownArgs=[leagueId,proposalId,team.teamKey,actionToken];
   const ack=db.prepare(`INSERT INTO match_schedule_acknowledgements(league_id,proposal_id,team_key,tmid_number,response,responded_at,action_token,authority)
     SELECT ?,?,?,?,?,?,?,? WHERE ${valid} AND NOT EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE proposal_id=? AND team_key<>? AND tmid_number=?)
-    ON CONFLICT(proposal_id,team_key) DO UPDATE SET tmid_number=excluded.tmid_number,response=excluded.response,responded_at=excluded.responded_at,action_token=excluded.action_token,authority=excluded.authority`).bind(leagueId,proposalId,team.teamKey,actor,response,now,actionToken,team.authority,leagueId,proposalId,now,proposalId,team.teamKey,actor);
+    ON CONFLICT(proposal_id,team_key) DO UPDATE SET tmid_number=excluded.tmid_number,response=excluded.response,responded_at=excluded.responded_at,action_token=excluded.action_token,authority=excluded.authority`).bind(leagueId,proposalId,team.teamKey,actor,response,now,actionToken,team.authority,leagueId,proposalId,now,window.calendarRevision,proposalId,team.teamKey,actor);
   const steps=[ack];
   if(response==="rejected"){
     steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='rejected',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Rejected by authorized representative'
-      WHERE league_id=? AND proposal_id=? AND status='open' AND ${ownAck} AND ${valid}`).bind(now,actor,leagueId,proposalId,...ownArgs,leagueId,proposalId,now));
+      WHERE league_id=? AND proposal_id=? AND status='open' AND ${ownAck} AND ${valid}`).bind(now,actor,leagueId,proposalId,...ownArgs,leagueId,proposalId,now,window.calendarRevision));
     steps.push(db.prepare(`UPDATE matches SET status=CASE WHEN scheduled_start_at IS NOT NULL THEN 'scheduled' WHEN EXISTS(SELECT 1 FROM match_schedule_proposals p WHERE p.league_id=matches.league_id AND p.match_id=matches.match_id AND p.status='open' AND p.base_schedule_version=matches.schedule_version AND p.proposed_start_at>?) THEN 'proposal_open' ELSE 'unscheduled' END,updated_at=?
       WHERE league_id=? AND match_id=? AND ${ownAck} AND ${schedulableSql}`).bind(now,now,leagueId,proposal.match_id,...ownArgs));
   }else{
     steps.push(db.prepare(`UPDATE matches SET status='scheduled',scheduled_start_at=?,scheduled_by_tmid_number=?,schedule_version=schedule_version+1,schedule_commit_token=?,updated_at=?
       WHERE league_id=? AND match_id=? AND ${ownAck} AND ${schedulableSql} AND ${valid}
       AND (SELECT COUNT(DISTINCT tmid_number) FROM match_schedule_acknowledgements WHERE proposal_id=? AND response='accepted' AND team_key IN(matches.home_team_key,matches.away_team_key))=2
-      AND NOT EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE proposal_id=? AND response='rejected')`).bind(proposal.proposed_start_at,actor,proposalId,now,leagueId,proposal.match_id,...ownArgs,leagueId,proposalId,now,proposalId,proposalId));
+      AND NOT EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE proposal_id=? AND response='rejected')`).bind(proposal.proposed_start_at,actor,proposalId,now,leagueId,proposal.match_id,...ownArgs,leagueId,proposalId,now,window.calendarRevision,proposalId,proposalId));
     steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='accepted',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Accepted by two distinct authorized representatives'
       WHERE league_id=? AND proposal_id=? AND status='open' AND ${ownAck} AND EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)`).bind(now,actor,leagueId,proposalId,...ownArgs,leagueId,proposal.match_id,proposalId));
     steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='superseded',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Another proposed time was accepted'
@@ -530,4 +540,31 @@ export async function forceScheduleMatch(
   );
 
   return jsonNoStore({ status: "ok", match: publicMatch(updated) });
+}
+
+export async function postponeScheduledMatch(request,env,db,leagueId,actorDiscordUserId,matchId){
+ const match=await getMatch(db,leagueId,matchId);
+ if(!match)return jsonError("match_not_found",404);
+ const access=await getSchedulingAccess(db,leagueId,actorDiscordUserId);
+ if(!access.actorTmidNumber||!canForceMatchTime(access))return jsonError("forbidden",403);
+ const parsed=await readJsonBody(request);if(!parsed.ok)return parsed.response;
+ const now=Math.floor(Date.now()/1000);let p;
+ try{p=normalizePostponement(parsed.value,now);}catch(error){return jsonError(error.message,400);}
+ if(match.stage!=="regular")return jsonError("regular_match_required",409);
+ if(p.expectedScheduleVersion!==Number(match.schedule_version))return jsonError("schedule_version_conflict",409);
+ const window=await getMatchSchedulingWindow(db,leagueId,match,now);
+ if(!window.effective)return jsonError("calendar_window_required",409);
+ if(p.endsAt<=window.effective.endsAt)return jsonError("postponement_must_extend_window",400);
+ const token="postpone:"+crypto.randomUUID(),version=p.expectedScheduleVersion+1;
+ const guard="EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)";
+ const args=[leagueId,matchId,token];
+ const writes=await db.batch([
+  db.prepare(`UPDATE matches SET status='unscheduled',scheduled_start_at=NULL,scheduled_by_tmid_number=NULL,schedule_version=schedule_version+1,schedule_commit_token=?,updated_at=? WHERE league_id=? AND match_id=? AND schedule_version=? AND ${schedulableSql} AND ${calendarGuard}`).bind(token,now,leagueId,matchId,p.expectedScheduleVersion,window.calendarRevision),
+  db.prepare(`INSERT INTO match_schedule_postponements(league_id,match_id,schedule_version,previous_start_at,window_starts_at,window_ends_at,deadline_at,reason,actor_tmid_number,created_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${guard}`).bind(leagueId,matchId,version,match.scheduled_start_at,p.startsAt,p.endsAt,p.deadlineAt,p.reason,access.actorTmidNumber,now,...args),
+  db.prepare(`UPDATE match_schedule_proposals SET status='superseded',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Superseded by postponement' WHERE league_id=? AND match_id=? AND status='open' AND ${guard}`).bind(now,access.actorTmidNumber,leagueId,matchId,...args),
+  db.prepare(`INSERT INTO ops_audit_events(event_id,league_id,event_type,event_at,actor_discord_user_id,actor_tmid_number,source,request_json,result_json,created_at) SELECT ?,?,'match.schedule.postponed',?,?,?,'activity',?,?,? WHERE ${guard}`).bind(crypto.randomUUID(),leagueId,now,actorDiscordUserId,access.actorTmidNumber,JSON.stringify(p),JSON.stringify({matchId,version,originalCompetitiveWeek:match.round_key}),now,...args)
+ ]);
+ if(!writes[0]?.meta?.changes)return jsonError("schedule_version_conflict",409);
+ const updated=await getMatch(db,leagueId,matchId);
+ return jsonNoStore({status:"ok",match:publicMatch(updated),schedulingWindow:await getMatchSchedulingWindow(db,leagueId,updated,now)});
 }
