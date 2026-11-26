@@ -1,3 +1,4 @@
+import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "../backend/api/src/scrim-development-review.js";
 import {confirmScrimActivation} from "../backend/api/src/scrim-plan-activation.js";
 import {cancelFrozenScrimPlan} from "../backend/api/src/scrim-plan-cancellation.js";
 import {readFrozenScrimPlan} from "../backend/api/src/scrim-frozen-plan.js";
@@ -1524,4 +1525,42 @@ test("scrim activation confirmation is separate from registration, exact, immuta
  await cancelFrozenScrimPlan(db,cancelled,{now:now+1});
  await assert.rejects(confirm({...cancelled,planSha256:r.planSha256,startedAt:now+1}),/scrim_activation_context_changed/);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);sql.close();
+});
+
+test("development scrim review pins evidence revision, independent reviewer and no competitive credit",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const now=Math.floor(Date.now()/1000)-10;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,membership_status,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?,?)").run(leagueId,900005,"9900000000900005","Reviewer","Reviewer","https://trackmania.io/#/player/reviewer","reviewer",seed.players[0].discordId,now,now);
+ for(const n of [900001,900005])sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,?,'active',900001,?,?)").run(leagueId,n,now,now);
+ const scope={leagueId,scrimId:"review-dev",seasonId:seed.seasonId,queueKey:"test",policy:"development"};
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const registration=await registerScrimSession(db,{...scope,participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ await confirmScrimActivation(db,{...scope,planSha256:registration.planSha256,startedAt:now+1},{now:now+2});
+ const players=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
+ const raw={sessionId:scope.scrimId,gameMode:"Teams",maps:[{uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
+ const upload=(i,data)=>archiveScrimRecording(db,bucket,{...scope,actorTmid:seed.players[i].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify(data)).buffer});
+ await upload(0,raw);await upload(2,{...raw,name:"other side"});await closeScrimSession(db,scope);await parsePendingScrimRecordings(db,bucket,leagueId);
+ const args={...scope,actorTmidNumber:900005};
+ const preview=()=>previewScrimDevelopmentReview(db,bucket,args);
+ const submit=p=>acceptScrimDevelopmentReview(db,bucket,{...args,input:{confirm:true,attestIndependentEvidence:true,attestDevelopmentOnly:true,expectedRevision:p.preview.evidenceRevision,previewHash:p.previewHash,reason:"Reviewed independent development evidence"}});
+ const initial=await preview();assert.equal(initial.ready,true,JSON.stringify(initial.blockers));
+ const self=await previewScrimDevelopmentReview(db,bucket,{...args,actorTmidNumber:900001});assert.ok(self.blockers.includes("scrim_independent_reviewer_required"));
+ await assert.rejects(previewScrimDevelopmentReview(db,bucket,{...args,actorTmidNumber:900002}),/league_admin_required/);
+ await upload(1,{...raw,name:"third recording"});await parsePendingScrimRecordings(db,bucket,leagueId);
+ await assert.rejects(submit(initial),/scrim_review_context_changed/);
+ const fresh=await preview();assert.equal(fresh.ready,true,JSON.stringify(fresh.blockers));
+ const put=bucket.put;let raced=false;
+ bucket.put=async function(k,...rest){if(!raced&&k.includes("/published/")){raced=true;await upload(3,{...raw,name:"arrived during review"});await parsePendingScrimRecordings(db,bucket,leagueId);}return put.call(this,k,...rest);};
+ await assert.rejects(submit(fresh),/scrim_review_context_changed/);
+ bucket.put=put;
+ const final=await preview(),accepted=await submit(final);assert.equal(accepted.status,"reviewed");assert.equal(accepted.competitiveCreditAllowed,false);
+ assert.equal(accepted.result.scoringPolicy,null);assert.equal((await submit(final)).resultSha256,accepted.resultSha256);
+ assert.throws(()=>sql.prepare("DELETE FROM scrim_development_reviews WHERE scrim_id=?").run(scope.scrimId),/scrim_review_immutable/);
+ const conflict=structuredClone(raw);conflict.maps[0].rounds[0].players[0].roundPoints=99;await upload(2,conflict);await parsePendingScrimRecordings(db,bucket,leagueId);
+ const stale=await preview();assert.equal(stale.review.status,"stale_evidence");assert.equal(stale.ready,false);
+ assert.equal((await submit(final)).status,"stale_evidence");
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_development_reviews").get().n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

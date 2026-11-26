@@ -1,5 +1,6 @@
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "./scrim-development-review.js";
 import {readScrimReconciliation} from "./scrim-reconciliation.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
 import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
@@ -931,6 +932,25 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const scrimDevelopmentReview=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/development-review$/);
+  if(scrimDevelopmentReview){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:scrimDevelopmentReview[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await previewScrimDevelopmentReview(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(await acceptScrimDevelopmentReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="scrim_not_found")return jsonError(code,404);
+      if(["invalid_scrim_identity","invalid_scrim_review_confirmation"].includes(code))return jsonError(code,400);
+      if(["scrim_review_context_changed","scrim_review_already_recorded","scrim_review_requirements_unresolved"].includes(code))return jsonError(code,409);
+      return jsonError("scrim_review_unavailable",503);
     }
   }
 
