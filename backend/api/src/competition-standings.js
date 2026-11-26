@@ -1,3 +1,5 @@
+import {managedRoster,validateHistoricalLineup,publishedLineupFields} from "./covered-slot-accounting.js";
+import {getSeasonDivisionRoster} from "./season-competition-policy.js";
 import {buildParticipantResolver} from "./match-evidence-identity.js";
 import {normalizeStandingsPolicy} from "./standings-policy.js";
 import {listCompetitionEvents,readCompetitionEvent} from "./league-competition-events.js";
@@ -93,6 +95,17 @@ export async function readCompetitionOutcomePage(db,bucket,args){
    let effective=null;
    if(event.scope.origin==="at_source"&&positive(event.scope.scheduledStartAt))effective=await getSeasonCompetitionPolicy(db,args.leagueId,event.scope.seasonId,event.scope.scheduledStartAt);
    if(event.sourceKind==="publication"&&(!effective||effective.revision!==event.snapshot?.resolution?.competitionContext?.policyRevision||JSON.stringify(effective.policy)!==JSON.stringify(event.snapshot?.competitionPolicy)))event.issues.push("standings_policy_reference_unconfirmed");
+   if(event.sourceKind==="publication"&&effective?.policy.rosterManagement&&!event.issues.length){
+    try{
+     const r=await getSeasonDivisionRoster(db,event.leagueId,event.scope.seasonId,event.scope.scheduledStartAt);
+     const frozen=event.snapshot.resolution?.matchLineup;
+     const row=await db.prepare("SELECT revision,lineup_json,recorded_at FROM competition_match_lineups WHERE league_id=? AND match_id=? AND revision=?").bind(event.leagueId,event.matchId,frozen?.revision??0).first();
+     if(!row)throw Error("missing");
+     const review={revision:row.revision,lineup:JSON.parse(row.lineup_json),recordedAt:row.recorded_at};
+     if(!managedRoster(effective,r))throw Error("missing");
+     validateHistoricalLineup(event,effective,r,review);publishedLineupFields(event,review);
+    }catch{event.issues.push("standings_historical_lineup_mismatch");}
+   }
    outcomes.push(deriveCompetitionOutcome(event,{ncpPolicy:effective?.policy.standings??null,ncpPolicyRevision:effective?.revision??null}));
   }catch(error){
    const message=error?.message;

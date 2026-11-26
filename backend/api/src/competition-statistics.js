@@ -1,3 +1,4 @@
+import {managedRoster,validateHistoricalLineup,publishedLineupFields} from "./covered-slot-accounting.js";
 // Pure reported-performance facts from official publications, not accepted
 // current-run telemetry. Raw fields prevent legacy zero coercion from inventing data.
 import {buildParticipantResolver} from "./match-evidence-identity.js";
@@ -30,7 +31,9 @@ export function deriveCompetitionStatistics(event,raw=null){
  if(!positive(snapshot.rules?.mapCount)||maps.length!==snapshot.rules.mapCount||raw?.maps?.length!==maps.length)issues.push("statistics_map_count_unconfirmed");
  if(issues.length)return finish("unresolved");
  const roster=Array.isArray(snapshot.players)?snapshot.players:[];
- if(roster.length!==6||teams.some(t=>roster.filter(p=>p.franchiseKey===t).length!==3)||roster.some(p=>!positive(p.tmidNumber)||p.division!==s.division)||new Set(roster.map(p=>p.tmidNumber)).size!==6){issues.push("statistics_roster_unconfirmed");return finish("unresolved");}
+ const managed=!!snapshot.competitionPolicy?.rosterManagement,plan=snapshot.resolution?.matchLineup?.lineup;
+ if(managed&&(!plan||plan.maps?.length!==maps.length)){issues.push("statistics_managed_lineup_missing");return finish("unresolved");}
+ if((!managed&&(roster.length!==6||teams.some(t=>roster.filter(p=>p.franchiseKey===t).length!==3)))||roster.some(p=>!positive(p.tmidNumber)||p.division!==s.division)||new Set(roster.map(p=>p.tmidNumber)).size!==roster.length){issues.push("statistics_roster_unconfirmed");return finish("unresolved");}
  const resolve=buildParticipantResolver(roster,{strict:true});
  for(const [mapIndex,map] of maps.entries()){
   const rmap=raw.maps[mapIndex],mapIssues=[],rows=[],rounds=Array.isArray(map?.rounds)?map.rounds:[];
@@ -54,6 +57,8 @@ export function deriveCompetitionStatistics(event,raw=null){
     const q=matches[0],derived=resolve(p,podium),actual=resolve(q,rawPodium);
     const entry=derived.entry;
     if(!entry||!actual.entry||entry.tmidNumber!==actual.entry.tmidNumber||entry.franchiseKey!==actual.entry.franchiseKey||!teams.includes(entry.franchiseKey)||![1,2].includes(q.team)||seen.has(entry.tmidNumber)){mapIssues.push("statistics_identity_unconfirmed");continue;}
+    const planned=managed?plan.maps[mapIndex]?.players.find(x=>x.tmidNumber===entry.tmidNumber&&x.franchiseKey===entry.franchiseKey&&x.accountId===(entry.login??entry.accountId)):null;
+    if(managed&&!planned){mapIssues.push("statistics_lineup_field_mismatch");continue;}
     seen.add(entry.tmidNumber);counts.set(entry.franchiseKey,(counts.get(entry.franchiseKey)??0)+1);
     if(colors.has(q.team)&&colors.get(q.team)!==entry.franchiseKey||franchiseColors.has(entry.franchiseKey)&&franchiseColors.get(entry.franchiseKey)!==q.team)mapIssues.push("statistics_team_mapping_conflict");
     colors.set(q.team,entry.franchiseKey);franchiseColors.set(entry.franchiseKey,q.team);
@@ -62,7 +67,7 @@ export function deriveCompetitionStatistics(event,raw=null){
     // A missing raw field is unknown, even if the derived parser inserted zero.
     const points=metric(q.roundPoints),respawns=metric(q.nbRespawns);
     if(points!==null&&points!==p.roundPoints||respawns!==null&&respawns!==p.respawns||finished!==null&&finished!==p.finished||dnf!==null&&dnf!==p.dnf)mapIssues.push("statistics_raw_metric_mismatch");
-    roundRows.push({mapIndex,mapUid:map.uid,roundIndex:index,tmidNumber:entry.tmidNumber,franchiseKey:entry.franchiseKey,slotKey:entry.slotKey??null,reportedFinished:finished,reportedDnf:dnf,reportedPoints:points,reportedRespawns:respawns});
+    roundRows.push({mapIndex,mapUid:map.uid,roundIndex:index,tmidNumber:entry.tmidNumber,franchiseKey:entry.franchiseKey,slotKey:planned?.activeSlotKey??entry.slotKey??null,reportedFinished:finished,reportedDnf:dnf,reportedPoints:points,reportedRespawns:respawns});
    }
    if(teams.some(t=>counts.get(t)!==2)||roundRows.length!==4)mapIssues.push("statistics_round_field_unconfirmed");
    rows.push(...roundRows);
@@ -83,6 +88,15 @@ export async function readCompetitionStatisticsPage(db,bucket,args){
     const p=await getSeasonCompetitionPolicy(db,e.leagueId,e.scope.seasonId,e.scope.scheduledStartAt),r=await getSeasonDivisionRoster(db,e.leagueId,e.scope.seasonId,e.scope.scheduledStartAt);
     const reference=e.snapshot?.resolution?.competitionContext;
     if(!p||!r||reference?.policyRevision!==p.revision||reference?.rosterRevision!==r.revision||r.policyRevision!==p.revision||JSON.stringify(p.policy)!==JSON.stringify(e.snapshot.competitionPolicy))e.issues.push("statistics_historical_reference_unconfirmed");
+    else if(managedRoster(p,r)){
+     try{
+      const frozen=e.snapshot.resolution?.matchLineup;
+      const row=await db.prepare("SELECT revision,lineup_json,recorded_at FROM competition_match_lineups WHERE league_id=? AND match_id=? AND revision=?").bind(e.leagueId,e.matchId,frozen?.revision??0).first();
+      if(!row)throw Error("missing");
+      const review={revision:row.revision,lineup:JSON.parse(row.lineup_json),recordedAt:row.recorded_at};
+      validateHistoricalLineup(e,p,r,review);publishedLineupFields(e,review);
+     }catch{e.issues.push("statistics_historical_lineup_mismatch");}
+    }
     else{
      const historical=r.roster.groups.filter(g=>g.division===e.scope.fixtureDivision&&[e.scope.homeTeamKey,e.scope.awayTeamKey].includes(g.franchiseKey)).flatMap(g=>g.players.map(x=>JSON.stringify([x.tmidNumber,g.franchiseKey,x.accountId,x.slotKey??null])));
      const frozen=(e.snapshot.players??[]).map(x=>JSON.stringify([x.tmidNumber,x.franchiseKey,x.login??x.accountId,x.slotKey??null]));

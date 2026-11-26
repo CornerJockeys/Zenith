@@ -100,19 +100,4 @@ export async function readLatestMatchLineup(db,leagueId,matchId){
 // Pure accounting draft from reviewed actual participation, not a persisted
 // allocation or inference from the planned lineup. All played maps must match
 // their frozen plan; unknown/missing evidence cannot silently consume usage.
-export function deriveCoveredSlotCharges(lineup,actualMaps){
- if(lineup?.schema!=="zenith.match-lineup.v1"||!Array.isArray(lineup.maps)||!Array.isArray(actualMaps)||actualMaps.length!==lineup.maps.length)fail("lineup_actual_maps_unconfirmed");
- const charges=new Map(),people=new Map();
- for(let i=0;i<lineup.maps.length;i++){
-  const planned=lineup.maps[i],actual=actualMaps[i];
-  if(actual?.mapIndex!==planned.mapIndex||!Array.isArray(actual.tmidNumbers)||actual.tmidNumbers.length!==4||new Set(actual.tmidNumbers).size!==4||planned.players.some(p=>!actual.tmidNumbers.includes(p.tmidNumber)))fail("lineup_actual_participation_mismatch");
-  for(const p of planned.players){
-   const k=JSON.stringify([p.franchiseKey,p.activeSlotKey]),slot=charges.get(k)??{franchiseKey:p.franchiseKey,slotKey:p.activeSlotKey};
-   charges.set(k,slot);
-   const person=people.get(p.tmidNumber)??{tmidNumber:p.tmidNumber,franchiseKey:p.franchiseKey,slotKey:p.activeSlotKey,mapIndices:[]};
-   if(person.franchiseKey!==p.franchiseKey||person.slotKey!==p.activeSlotKey)fail("lineup_player_slot_changed");
-   person.mapIndices.push(planned.mapIndex);people.set(p.tmidNumber,person);
-  }
- }
- return {schema:"zenith.covered-slot-allocation.v1",kind:"played",players:[...people.values()].sort((a,b)=>a.tmidNumber-b.tmidNumber),charges:[...charges.values()].sort((a,b)=>a.franchiseKey.localeCompare(b.franchiseKey)||a.slotKey.localeCompare(b.slotKey))};
-}
+export {deriveCoveredSlotCharges} from "./covered-slot-accounting.js";

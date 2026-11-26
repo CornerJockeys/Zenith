@@ -1,3 +1,4 @@
+import {managedRoster,normalizeCoveredNcp,normalizeCoveredPlayed,publishedLineupFields} from "./covered-slot-accounting.js";
 import {readCompetitionEvent} from "./league-competition-events.js";
 import {getSeasonCompetitionPolicy,getSeasonDivisionRoster} from "./season-competition-policy.js";
 const fail=code=>{throw Error(code)};
@@ -21,6 +22,7 @@ export function normalizeUsageAllocation(event,policy,roster,selected){
  if(s.origin!=="at_source"||!text(s.fixtureDivision)||!text(s.stage)||!pos(s.scheduledStartAt)||event.issues?.length||
  !policy||!roster||roster.policyRevision!==policy.revision||!Array.isArray(selected)||selected.length>6||selected.some(n=>!pos(n))||new Set(selected).size!==selected.length)fail("usage_allocation_unconfirmed");
  if(!policy.policy?.divisions?.includes(s.fixtureDivision))fail("usage_division_unconfigured");
+ if(managedRoster(policy,roster))fail("managed_usage_allocation_required");
  const rows=rosterPlayers(roster,s.fixtureDivision,teams);
  const chosen=selected.map(n=>{const p=rows.find(x=>x.tmidNumber===n);if(!p)fail("usage_participant_not_rostered");return {tmidNumber:n,franchiseKey:p.franchiseKey,slotKey:p.slotKey};});
  if(kind==="publication"){
@@ -39,15 +41,29 @@ export async function recordReviewedUsageAllocation(db,bucket,{leagueId,eventId,
  if(event.sourceId!==input.expectedSourceId||s.origin!=="at_source"||event.issues.length||!pos(s.scheduledStartAt))fail("usage_event_scope_changed");
  const p=await getSeasonCompetitionPolicy(db,leagueId,s.seasonId,s.scheduledStartAt),r=await getSeasonDivisionRoster(db,leagueId,s.seasonId,s.scheduledStartAt);
  if(p?.revision!==input.expectedPolicyRevision||r?.revision!==input.expectedRosterRevision)fail("usage_context_changed");
- if(event.sourceKind==="publication"){
+ let allocation,lineupRevision=null;
+ if(managedRoster(p,r)){
+  if(event.sourceKind==="publication"){
+   if(!pos(input.expectedLineupRevision))fail("covered_usage_lineup_unconfirmed");
+   const row=await db.prepare("SELECT revision,lineup_json,recorded_at FROM competition_match_lineups WHERE league_id=? AND match_id=? AND revision=?").bind(leagueId,event.matchId,input.expectedLineupRevision).first();
+   if(!row)fail("covered_usage_lineup_unconfirmed");
+   const review={revision:row.revision,lineup:JSON.parse(row.lineup_json),recordedAt:row.recorded_at};
+   const actual=publishedLineupFields(event,review);
+   allocation=normalizeCoveredPlayed(event,p,r,review,input.actualMaps);
+   if(JSON.stringify(allocation)!==JSON.stringify(normalizeCoveredPlayed(event,p,r,review,actual)))fail("covered_usage_published_field_mismatch");
+   const ref=event.snapshot?.resolution?.competitionContext;
+   if(ref?.policyRevision!==p.revision||ref?.rosterRevision!==r.revision||JSON.stringify(p.policy)!==JSON.stringify(event.snapshot.competitionPolicy))fail("usage_snapshot_context_mismatch");
+   lineupRevision=review.revision;
+  }else allocation=normalizeCoveredNcp(event,p,r,input.charges);
+ }else if(event.sourceKind==="publication"){
   const ref=event.snapshot?.resolution?.competitionContext;
   if(ref?.policyRevision!==p.revision||ref?.rosterRevision!==r.revision||JSON.stringify(p.policy)!==JSON.stringify(event.snapshot.competitionPolicy))fail("usage_snapshot_context_mismatch");
   const historical=rosterPlayers(r,s.fixtureDivision,[s.homeTeamKey,s.awayTeamKey]).map(x=>JSON.stringify([x.tmidNumber,x.franchiseKey,x.slotKey,x.accountId])).sort();
   const frozen=(event.snapshot.players??[]).map(x=>JSON.stringify([x.tmidNumber,x.franchiseKey,x.slotKey,x.login??x.accountId])).sort();
   if(JSON.stringify(historical)!==JSON.stringify(frozen))fail("usage_snapshot_roster_mismatch");
  }
- const allocation=normalizeUsageAllocation(event,p,r,input.tmidNumbers);
- const write=await db.prepare("INSERT INTO competition_usage_reviews(event_id,league_id,season_id,policy_revision,roster_revision,allocation_json,actor_tmid_number,reason,source_reference,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING").bind(eventId,leagueId,s.seasonId,p.revision,r.revision,JSON.stringify(allocation),actorTmidNumber,input.reason.trim(),input.sourceReference.trim(),now).run();
+ if(!allocation)allocation=normalizeUsageAllocation(event,p,r,input.tmidNumbers);
+ const write=await db.prepare("INSERT INTO competition_usage_reviews(event_id,league_id,season_id,policy_revision,roster_revision,allocation_json,actor_tmid_number,reason,source_reference,recorded_at,lineup_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING").bind(eventId,leagueId,s.seasonId,p.revision,r.revision,JSON.stringify(allocation),actorTmidNumber,input.reason.trim(),input.sourceReference.trim(),now,lineupRevision).run();
  if(Number(write.meta?.changes??0)!==1)fail("usage_review_already_recorded");
  return {eventId,policyRevision:p.revision,rosterRevision:r.revision,allocation};
 }
@@ -112,14 +128,17 @@ export function calculateUsageLedger({leagueId,seasonId,division,stage,asOf,rost
   const ep=activeAt(policies,s.scheduledStartAt),er=activeAt(rosters,s.scheduledStartAt);
   if(s.seasonId!==seasonId||s.fixtureDivision!==division||s.stage!==stage||!v||v.policyRevision!==ep?.revision||v.rosterRevision!==er?.revision){add("usage_review_missing_or_stale",e.eventId);continue;}
   let allocation;
-  try{allocation=normalizeUsageAllocation(e,ep,er,v.allocation.players.map(x=>x.tmidNumber));if(JSON.stringify(allocation)!==JSON.stringify(v.allocation))throw Error("mismatch");}catch{add("usage_review_invalid",e.eventId);continue;}
+  try{allocation=validateRecordedUsage(e,ep,er,v);}catch{add("usage_review_invalid",e.eventId);continue;}
   eventsCounted++;
   for(const x of allocation.players){
    const person=personal.get(x.tmidNumber)??{tmidNumber:x.tmidNumber,playedMatches:0,ncpCharges:0};
    if(allocation.kind==="played")person.playedMatches++;else person.ncpCharges++;
    personal.set(x.tmidNumber,person);
+  }
+  const covered=allocation.schema==="zenith.covered-slot-allocation.v1";
+  for(const x of covered?allocation.charges:allocation.players){
    const slot=slots.get(scopeKey(x.franchiseKey,x.slotKey)),at=slot?.history.find(a=>a.rosterRevision===er.revision);
-   if(!slot||!at||at.occupant!==x.tmidNumber||!at.known){add("usage_slot_epoch_unconfirmed",e.eventId);continue;}
+   if(!slot||!at||(!covered&&at.occupant!==x.tmidNumber)||!at.known){add("usage_slot_epoch_unconfirmed",e.eventId);continue;}
    slot.lifetimeCharges++;if(at.epoch===slot.epoch)slot.currentEpochCharges++;
   }
  }
@@ -134,8 +153,24 @@ export async function readUsageLedger(db,{leagueId,seasonId,division,stage,asOf=
  if(![leagueId,seasonId,division,stage].every(text)||!pos(asOf))fail("invalid_usage_scope");
  const rows=async(table,column)=>((await db.prepare("SELECT revision,effective_at,"+column+(table==="season_division_rosters"?",policy_revision":"")+" FROM "+table+" WHERE league_id=? AND season_id=? AND effective_at<=? ORDER BY effective_at LIMIT 201").bind(leagueId,seasonId,asOf).all()).results??[]);
  const [pp,rr]=await Promise.all([rows("season_competition_policies","policy_json"),rows("season_division_rosters","roster_json")]);
- const feed=(await db.prepare("SELECT e.*,v.policy_revision,v.roster_revision,v.allocation_json,(SELECT COUNT(*) FROM league_competition_events x WHERE x.league_id=e.league_id AND x.match_id=e.match_id) AS source_count FROM league_competition_events e LEFT JOIN competition_usage_reviews v ON v.event_id=e.event_id WHERE e.league_id=? AND (e.season_id=? OR e.season_id IS NULL) AND (e.fixture_division=? OR e.fixture_division IS NULL) AND (e.stage=? OR e.stage IS NULL) AND (e.scheduled_start_at<=? OR e.scheduled_start_at IS NULL) ORDER BY e.event_id LIMIT 201").bind(leagueId,seasonId,division,stage,asOf).all()).results??[];
- const events=feed.filter(e=>beforeEventsAt==null||e.scheduled_start_at==null||e.scheduled_start_at<beforeEventsAt).map(e=>({eventId:e.event_id,matchId:e.match_id,leagueId:e.league_id,sourceKind:e.source_kind,issues:Number(e.source_count)!==1?["multiple_official_sources"]:[],scope:{origin:e.scope_origin,seasonId:e.season_id,fixtureDivision:e.fixture_division,stage:e.stage,scheduledStartAt:e.scheduled_start_at,homeTeamKey:e.home_team_key,awayTeamKey:e.away_team_key}}));
- const reviews=feed.filter(e=>e.allocation_json!=null).map(e=>({eventId:e.event_id,policyRevision:e.policy_revision,rosterRevision:e.roster_revision,allocation:JSON.parse(e.allocation_json)}));
+ const feed=(await db.prepare("SELECT e.*,v.policy_revision,v.roster_revision,v.allocation_json,v.lineup_revision,l.lineup_json,l.recorded_at AS lineup_recorded_at,(SELECT COUNT(*) FROM league_competition_events x WHERE x.league_id=e.league_id AND x.match_id=e.match_id) AS source_count FROM league_competition_events e LEFT JOIN competition_usage_reviews v ON v.event_id=e.event_id LEFT JOIN competition_match_lineups l ON l.league_id=e.league_id AND l.match_id=e.match_id AND l.revision=v.lineup_revision WHERE e.league_id=? AND (e.season_id=? OR e.season_id IS NULL) AND (e.fixture_division=? OR e.fixture_division IS NULL) AND (e.stage=? OR e.stage IS NULL) AND (e.scheduled_start_at<=? OR e.scheduled_start_at IS NULL) ORDER BY e.event_id LIMIT 201").bind(leagueId,seasonId,division,stage,asOf).all()).results??[];
+ const events=feed.filter(e=>beforeEventsAt==null||e.scheduled_start_at==null||e.scheduled_start_at<beforeEventsAt).map(e=>({eventId:e.event_id,matchId:e.match_id,leagueId:e.league_id,sourceKind:e.source_kind,issues:Number(e.source_count)!==1?["multiple_official_sources"]:[],scope:{origin:e.scope_origin,seasonId:e.season_id,fixtureDivision:e.fixture_division,stage:e.stage,roundKey:e.round_key,scheduleVersion:e.schedule_version,scheduledStartAt:e.scheduled_start_at,homeTeamKey:e.home_team_key,awayTeamKey:e.away_team_key}}));
+ const reviews=feed.filter(e=>e.allocation_json!=null).map(e=>({eventId:e.event_id,policyRevision:e.policy_revision,rosterRevision:e.roster_revision,allocation:JSON.parse(e.allocation_json),lineup:e.lineup_json?{revision:e.lineup_revision,lineup:JSON.parse(e.lineup_json),recordedAt:e.lineup_recorded_at}:null}));
  return calculateUsageLedger({leagueId,seasonId,division,stage,asOf,events,reviews,policies:pp.map(x=>({revision:x.revision,effectiveAt:x.effective_at,policy:JSON.parse(x.policy_json)})),rosters:rr.map(x=>({revision:x.revision,effectiveAt:x.effective_at,policyRevision:x.policy_revision,roster:JSON.parse(x.roster_json)})),coverageComplete:[pp,rr,feed].every(x=>x.length<=200)});
+}
+
+export function validateRecordedUsage(event,p,r,review){
+ const saved=review.allocation;
+ let allocation;
+ if(managedRoster(p,r)){
+  if(event.sourceKind==="ncp")allocation=normalizeCoveredNcp(event,p,r,saved.charges);
+  else{
+   const l=review.lineup;
+   if(saved.lineupRevision!==l?.revision||!Array.isArray(saved.players))fail("covered_usage_lineup_unconfirmed");
+   const maps=l.lineup.maps.map(m=>({mapIndex:m.mapIndex,tmidNumbers:saved.players.filter(x=>Array.isArray(x.mapIndices)&&x.mapIndices.includes(m.mapIndex)).map(x=>x.tmidNumber)}));
+   allocation=normalizeCoveredPlayed(event,p,r,l,maps);
+  }
+ }else allocation=normalizeUsageAllocation(event,p,r,saved.players.map(x=>x.tmidNumber));
+ if(JSON.stringify(saved)!==JSON.stringify(allocation))fail("usage_review_invalid");
+ return allocation;
 }
