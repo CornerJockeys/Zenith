@@ -647,7 +647,9 @@ namespace GameplayCapture {
                     if (RoomContext::ManualRoomNumber().Length > 0) UI::TextWrapped("Scheduled room number: " + RoomContext::ManualRoomNumber());
                 }
                 operatorObservedRoomName = UI::InputText("Observed room name (optional manual entry)", operatorObservedRoomName);
-                if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::RoomName().Length > 0 && operatorObservedRoomName.Length > 0 && RoomContext::RoomName() != operatorObservedRoomName) UI::TextWrapped("WARNING: entered room name differs from assigned name. Name comparison is advisory.");
+                string observedName = ObservedServerName();
+                if (observedName.Length == 0) observedName = operatorObservedRoomName;
+                if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::RoomName().Length > 0 && observedName.Length > 0 && RoomContext::RoomName() != observedName) UI::TextWrapped("WARNING: observed room name differs from assigned name. Name comparison is advisory.");
                 if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::ServerLogin().Length > 0 && RoomContext::ServerLogin() != ObservedServerLogin()) UI::TextWrapped("WARNING: observed room differs from backend expected server login. Evidence will be retained with mismatch.");
                 expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
                 UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
