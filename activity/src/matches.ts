@@ -14,6 +14,7 @@ type Acknowledgement = {
   tmidNumber: number;
   response: 'accepted' | 'rejected';
   respondedAt: number;
+  authority?: 'legacy'|'franchise'|'administrator';
 };
 
 type ScheduleProposal = {
@@ -46,6 +47,9 @@ type MatchRecord = {
     canPropose: boolean;
     canForce: boolean;
     actingFranchises: string[];
+    responseTeams: string[];
+    administratorAssistance: boolean;
+    actorTmidNumber: number|null;
   };
 };
 
@@ -74,26 +78,22 @@ function localInputToUnix(value: string): number | null {
   return Number.isFinite(milliseconds) ? Math.floor(milliseconds / 1000) : null;
 }
 
-function responseTeamControl(match: MatchRecord): string {
-  if (match.access.actingFranchises.length === 1) {
-    return `<input type="hidden" data-response-team value="${escapeHtml(match.access.actingFranchises[0])}" />`;
-  }
-
-  return `
-    <label class="compact-label">
-      Acting for
-      <select data-response-team>
-        <option value="${escapeHtml(match.homeTeamKey)}">${escapeHtml(match.homeTeamKey)}</option>
-        <option value="${escapeHtml(match.awayTeamKey)}">${escapeHtml(match.awayTeamKey)}</option>
-      </select>
-    </label>
-  `;
+function responseTeams(match:MatchRecord,proposal:ScheduleProposal):string[]{
+ const previous=proposal.acknowledgements.find(a=>a.tmidNumber===match.access.actorTmidNumber);
+ return (match.access.responseTeams??match.access.actingFranchises).filter(t=>!previous||previous.teamKey===t);
+}
+function responseTeamControl(match:MatchRecord,proposal:ScheduleProposal):string{
+ const teams=responseTeams(match,proposal);
+ if(teams.length===1&&!match.access.administratorAssistance)return `<input type="hidden" data-response-team value="${escapeHtml(teams[0])}" />`;
+ return `<label class="compact-label">Acting for <select data-response-team>
+ ${teams.map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}${match.access.actingFranchises.includes(t)?'':' (administrator assistance)'}</option>`).join('')}
+ </select></label>`;
 }
 
 function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string {
   const acknowledgements = proposal.acknowledgements.length > 0
     ? proposal.acknowledgements
-        .map((ack) => `${escapeHtml(ack.teamKey)}: ${escapeHtml(ack.response)}`)
+        .map((ack) => `${escapeHtml(ack.teamKey)}: ${escapeHtml(ack.response)}${ack.authority === "administrator" ? " (admin assistance)" : ""}`)
         .join(' · ')
     : 'No responses yet';
 
@@ -104,9 +104,9 @@ function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string 
         <span>Proposed by ${escapeHtml(proposal.proposerTeamKey)} · ${escapeHtml(proposal.status)}</span>
         <span>${acknowledgements}</span>
       </div>
-      ${proposal.status === 'open' && proposal.proposedStartAt > Date.now()/1000 && match.access.canPropose && match.access.actingFranchises.length>0 ? `
+      ${proposal.status === 'open' && proposal.proposedStartAt > Date.now()/1000 && match.access.canPropose && responseTeams(match,proposal).length>0 ? `
         <div class="proposal-actions">
-          ${responseTeamControl(match)}
+          ${responseTeamControl(match,proposal)}
           <button type="button" class="mini-action resolve" data-proposal-response="accepted">Accept</button>
           <button type="button" class="mini-action" data-proposal-response="rejected">Reject</button>
         </div>
