@@ -25,6 +25,7 @@ namespace GameplayCapture {
     dictionary finishAttempts;
     dictionary explicitFinishSignals;
     dictionary lastRespawnSignatures;
+    dictionary speedRespawnCounts;
     int previousRaceSignal = -123;
     int previousRulesStart = -123;
     string previousTeamMap = "";
@@ -47,6 +48,7 @@ namespace GameplayCapture {
         lastFinishScores.DeleteAll();
         finishAttempts.DeleteAll();
         lastRespawnSignatures.DeleteAll();
+        speedRespawnCounts.DeleteAll();
         CheckpointSpeed::Reset();
     }
 
@@ -340,6 +342,9 @@ namespace GameplayCapture {
             presentPlayers.Set(key, true);
             string attempt = tostring(p.StartTime) + ":" + tostring(p.SpawnIndex);
             // Sample all available participating cars, including remote cars. Never delay finish persistence.
+            uint priorRespawnCount;
+            if (speedRespawnCounts.Get(key, priorRespawnCount) && priorRespawnCount != p.NbRespawnsRequested) CheckpointSpeed::Forget(key);
+            speedRespawnCounts.Set(key, p.NbRespawnsRequested);
             try { CheckpointSpeed::Observe(key, attempt, p); } catch {}
             string signature = attempt + ":" + tostring(p.CpCount) + ":" + tostring(p.LastCpTime);
             string lastSignature;
@@ -389,6 +394,7 @@ namespace GameplayCapture {
                 presentPlayers.Delete(keys[i]);
                 lastWaypointSignatures.Delete(keys[i]);
                 CheckpointSpeed::Forget(keys[i]);
+                speedRespawnCounts.Delete(keys[i]);
             }
         }
     }
@@ -546,7 +552,9 @@ namespace GameplayCapture {
             try {
                 auto teams = MLFeed::GetTeamsMMData_V1();
                 if (teams !is null) {
-                    d["reportedClanScores"] = CopyIntObservations(teams.ClanScores);
+                    auto scores = Json::Array();
+                    if (teams.ClanScores !is null) for (uint i = 0; i < teams.ClanScores.Length && i < 31; i++) scores.Add(teams.ClanScores[i]);
+                    d["reportedClanScores"] = scores;
                     d["reportedWinningClan"] = teams.RoundWinningClan;
                     d["reportedRoundNumber"] = teams.RoundNumber;
                     d["warmupSignal"] = teams.WarmUpIsActive;
