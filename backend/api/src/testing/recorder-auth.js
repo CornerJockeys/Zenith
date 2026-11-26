@@ -1,3 +1,4 @@
+import {inspectSandboxEvidence} from "./evidence.js";
 import {seedSandboxFixtures,createSandboxRun} from "./fixtures.js";
 import {recoverPendingMatchReceipts} from "../replay-recovery.js";
 import {parsePendingScrimRecordings} from "../scrim-recording-intake.js";
@@ -30,6 +31,13 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    const matches=await recoverPendingMatchReceipts(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
    const scrims=await parsePendingScrimRecordings(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
    return reply({status:"ok",matches,scrims});
+  }
+  const evidence=url.pathname.match(/^\/v1\/sandbox\/evidence\/(matches|scrims)\/(sandbox-[A-Za-z0-9-]{1,100})$/);
+  if(evidence){
+   if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
+   if(request.method!=="GET")return reply({error:"method_not_allowed"},405);
+   const result=await inspectSandboxEvidence(env,leagueId,evidence[1],evidence[2]);
+   return result?reply(result):reply({error:"fixture_not_found"},404);
   }
   // Operator-only approval for local smoke tests, not a replacement for production Discord OAuth.
   const control=url.pathname.match(/^\/v1\/sandbox\/players\/([0-9]{5,32})\/recorder\/(approve|devices|revoke)$/);
