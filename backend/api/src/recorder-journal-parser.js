@@ -1,0 +1,137 @@
+// Recorder v1 is observational, not an official scoring export.
+// Keep the immutable source journal in R2 and derive a review-only view.
+export const RECORDER_OBSERVATION_FORMAT="zenith.recorder-journal.observations.v1";
+export const isObservationOnly=p=>p?.format===RECORDER_OBSERVATION_FORMAT||p?.publicationReady===false;
+const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const string=v=>typeof v==="string"&&v.length?v:null;
+const integer=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+const positive=v=>integer(v)>0?v:null;
+const bool=v=>typeof v==="boolean"?v:null;
+const numbers=v=>Array.isArray(v)?v.map(integer):null;
+const pick=(d,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(d,k)).map(k=>[k,d[k]]));
+const attemptKey=d=>string(d.identityKey)&&integer(d.raceStartTime)!==null&&integer(d.spawnIndex)!==null
+ ?JSON.stringify([d.identityKey,d.raceStartTime,d.spawnIndex]):null;
+const invalid=()=>{throw new TypeError("invalid_recorder_journal")};
+
+export function parseRecorderJournal(input){
+ if(!object(input)||input.source!=="zenith-recorder")invalid();
+ if(input.schemaVersion!==1)throw new TypeError("unsupported_recorder_journal_version");
+ if(!string(input.sessionId)||!string(input.recordingId)||typeof input.complete!=="boolean"||
+ !Array.isArray(input.events)||input.eventCount!==input.events.length||!input.events.length)invalid();
+ const maps=[],rounds=new Map(),finishes=new Map(),unassociatedFinishes=[],warnings=new Set(["recorder_observation_only"]);
+ const counts=Object.create(null);
+ let current=null,active=null,session=null,roomContext=null,stopped=false;
+ if(!input.complete)warnings.add("recording_not_finalized");
+ function newMap(uid){
+  current={mapIndex:maps.length,uid,name:null,expectedParticipants:null,expectedParticipantsSource:"unknown",rounds:[],
+   participants:[],spectators:[],finalPodium:[],finalTeamScores:null,podiumObservations:[]};
+  maps.push(current);
+ }
+ function getRound(d){const r=rounds.get(d.roundIndex);return r&&r.mapUid===d.mapUid?r:null;}
+ function observeWarmup(r,d){
+  if(!r||typeof d.warmupSignal!=="boolean")return;
+  r.warmupSignals.add(d.warmupSignal);
+  r.warmupObservation=r.warmupSignals.size===1?d.warmupSignal:"conflict";
+  if(r.warmupObservation==="conflict")warnings.add("conflicting_warmup_signals");
+ }
+ for(let i=0;i<input.events.length;i++){
+  const e=input.events[i];
+  if(!object(e)||e.sequence!==i||!string(e.kind)||!object(e.data)||
+   !(typeof e.capturedAtMs==="string"&&/^\d+$/.test(e.capturedAtMs)||integer(e.capturedAtMs)!==null))invalid();
+  const d=e.data;counts[e.kind]=(counts[e.kind]??0)+1;
+  if((i===0&&e.kind!=="session_open")||stopped)invalid();
+  if(e.kind==="session_open"){
+   if(i!==0)invalid();
+   session=pick(d,["observedRoomId","expectedRoomId","roomIdentifierType","expectedRoomSource","roomComparison","captureAdapter"]);
+  }else if(e.kind==="room_context"){
+   roomContext=pick(d,["sessionType","requestedSessionId","backendContextAvailable","observedServerLogin","expectedRoomName","observedRoomName","manualRoomNumber","roomNameComparison","roomNameComparisonSource"]);
+  }else if(e.kind==="map_observed"){
+   if(!string(d.mapUid)||active)invalid();newMap(d.mapUid);
+  }else if(e.kind==="round_begin"){
+   if(!string(d.mapUid)||integer(d.roundIndex)===null||rounds.has(d.roundIndex)||active)invalid();
+   if(!current||current.uid!==d.mapUid)newMap(d.mapUid);
+   const r={roundIndex:d.roundIndex,mapUid:d.mapUid,kind:"unclassified",partialStart:bool(d.partialStart),
+    startSequence:i,endSequence:null,boundary:null,interrupted:null,officialScoring:null,warmupObservation:null,
+    warmupSignals:new Set(),attempts:new Map(),finishes:[],rosterObservation:null,reportedTeamContext:null,reportedFinishOrder:null};
+   current.rounds.push(r);rounds.set(d.roundIndex,r);active=r;observeWarmup(r,d);
+  }else if(e.kind==="round_end"||e.kind==="round_interrupted"){
+   const r=getRound(d);if(!r||active!==r)invalid();
+   r.endSequence=i;r.boundary=string(d.boundary);r.interrupted=e.kind==="round_interrupted"||d.interrupted===true;
+   if(r.interrupted)r.kind="interrupted";active=null;
+  }else if(e.kind==="player_observation"){
+   const r=getRound(d),key=attemptKey(d);if(!r||!key)continue;
+   const old=r.attempts.get(key);
+   // Positive racing activity must belong to this attempt; never infer identity from display name.
+   if(!old&&!(r===active&&d.roundActive===true&&d.playerIsRacing===true&&d.reportedFinished===false&&
+    d.reportedEliminated===false&&d.participantEvidence==="race_activity_observed_in_segment"))continue;
+   const row=old??{identityKey:d.identityKey,raceStartTime:d.raceStartTime,spawnIndex:d.spawnIndex,
+    accountId:null,login:null,name:null,checkpointObservations:[],respawnObservation:null,lastObservation:null};
+   row.accountId=string(d.accountId)??row.accountId;row.login=string(d.login)??row.login;row.name=string(d.displayName)??row.name;
+   row.lastObservation={sequence:i,teamNumber:integer(d.teamNumber),checkpointTimes:numbers(d.checkpointTimes),
+    checkpointTimesTruncated:bool(d.checkpointTimesTruncated),reportedFinished:bool(d.reportedFinished),
+    reportedEliminated:bool(d.reportedEliminated),reportedFinishTimeMs:positive(d.reportedFinishTimeMs),
+    reportedRoundPoints:integer(d.roundPoints),reportedTotalPoints:integer(d.totalPoints),
+    respawnRequests:integer(d.respawnRequests),respawnTimesMs:numbers(d.respawnTimesMs)};
+   r.attempts.set(key,row);
+  }else if(e.kind==="checkpoint_observation"||e.kind==="respawn_observation"){
+   const r=getRound(d),row=r?.attempts.get(attemptKey(d));if(!row)continue;
+   if(e.kind==="checkpoint_observation"){
+    const time=integer(d.checkpointTimeMs),count=integer(d.checkpointCount);if(time===null||count===null)continue;
+    const speed=typeof d.speedKph==="number"&&Number.isFinite(d.speedKph)&&d.speedKph>=0?d.speedKph:null;
+    row.checkpointObservations.push({sequence:i,checkpointCount:count,checkpointTimeMs:time,speedKph:speed,
+     speedSource:string(d.source),speedEstimated:bool(d.speedEstimated),serverAuthoritative:null,
+     sampleRaceTimeOffsetMs:Number.isSafeInteger(d.sampleRaceTimeOffsetMs)?d.sampleRaceTimeOffsetMs:null});
+   }else row.respawnObservation={sequence:i,respawnRequests:integer(d.respawnRequests),
+    lastRespawnCheckpoint:integer(d.lastRespawnCheckpoint),lastRespawnRaceTimeMs:integer(d.lastRespawnRaceTimeMs),
+    respawnTimesMs:numbers(d.respawnTimesMs),respawnsByCheckpoint:numbers(d.respawnsByCheckpoint),
+    respawnLossByCheckpointMs:numbers(d.respawnLossByCheckpointMs)};
+  }else if(e.kind==="finish_observation"){
+   const id=string(d.finishEvidenceId),time=positive(d.finishTimeMs);
+   if(id!==String(i)||!string(d.identityKey)||time===null||finishes.has(id))invalid();
+   const r=getRound(d),associated=!!r&&!!attemptKey(d)&&d.attemptObservedInRound===true&&d.roundAssociation==="observed_attempt";
+   const row={sequence:i,finishEvidenceId:id,identityKey:d.identityKey,accountId:string(d.accountId),
+    login:string(d.login),name:string(d.displayName),raceStartTime:integer(d.raceStartTime),spawnIndex:integer(d.spawnIndex),
+    finishTimeMs:time,source:string(d.source),explicitFinish:d.explicitFinish===true&&d.source==="mlfeed_explicit_finish",
+    roundAssociation:associated?"observed_attempt":"uncertain",finishPosition:null,checkpointTimes:numbers(d.checkpointTimes),
+    respawnRequests:integer(d.respawnRequests),reportedRoundPoints:integer(d.roundPoints),reportedTotalPoints:integer(d.totalPoints),
+    teamNumber:integer(d.teamNumber),confirmationSequence:null,scoreObservationSequence:null};
+   finishes.set(id,row);
+   if(associated)r.finishes.push(row);else{unassociatedFinishes.push(row);warnings.add("unassociated_finish_observation");}
+  }else if(e.kind==="finish_confirmation"||e.kind==="finish_score_observation"){
+   const row=finishes.get(d.finishEvidenceId);
+   if(!row||row.identityKey!==d.identityKey){warnings.add("unmatched_finish_update");continue;}
+   if(e.kind==="finish_confirmation"){
+    if(d.finishTimeMs!==row.finishTimeMs||d.source!=="mlfeed_explicit_finish"){warnings.add("conflicting_finish_confirmation");continue;}
+    row.explicitFinish=true;row.confirmationSequence=i;
+   }else if(d.source==="mlfeed_score_observed_after_finish"){
+    row.reportedRoundPoints=integer(d.roundPoints);row.reportedTotalPoints=integer(d.totalPoints);
+    row.teamNumber=integer(d.teamNumber);row.scoreObservationSequence=i;
+   }
+  }else if(e.kind==="race_context_observation"||e.kind==="team_context_observation"||e.kind==="finish_order_observation"){
+   const r=getRound(d);observeWarmup(r,d);
+   if(r&&e.kind==="team_context_observation")r.reportedTeamContext=pick(d,["source","roundNumber","startNewRace","clanScores","roundWinningClan","pointsLimit","pointsRepartition"]);
+   if(r&&e.kind==="finish_order_observation")r.reportedFinishOrder=Array.isArray(d.reportedFinishOrder)?d.reportedFinishOrder:null;
+  }else if(e.kind==="roster_observation"){
+   const r=getRound(d);if(r)r.rosterObservation={sequence:i,rosterComplete:bool(d.rosterComplete),
+    spectatorListAvailable:bool(d.spectatorListAvailable),truncated:bool(d.truncated),observedPlayers:Array.isArray(d.observedPlayers)?d.observedPlayers:[]};
+  }else if(e.kind==="podium"&&current&&current.uid===d.mapUid){
+   current.podiumObservations.push({sequence:i,reportedClanScores:numbers(d.reportedClanScores),
+    reportedWinningClan:integer(d.reportedWinningClan),reportedRoundNumber:integer(d.reportedRoundNumber),officialPodium:null});
+  }else if(e.kind==="capture_stopped"){stopped=true;}
+  else if(["observation_gap","feed_unavailable","feed_truncated","identity_unavailable","identity_ambiguous","adapter_error"].includes(e.kind))warnings.add(e.kind);
+ }
+ if(!maps.length)throw new TypeError("empty_recording");
+ if(active){active.kind="interrupted";active.interrupted=true;warnings.add("round_end_not_observed");}
+ if(input.complete&&!stopped)warnings.add("capture_stop_not_observed");
+ for(const map of maps){
+  for(const r of map.rounds){
+   r.players=[...r.attempts.values()];delete r.attempts;delete r.warmupSignals;
+   if(r.partialStart===true)warnings.add("partial_round_start");
+  }
+  map.rawRoundCount=map.rounds.length+map.podiumObservations.length;
+  map.scoringRoundCount=0;map.warmupRoundCount=0;map.podiumCount=0;map.warnings=["official_scoring_unverified"];
+ }
+ return {format:RECORDER_OBSERVATION_FORMAT,publicationReady:false,sourceName:input.sessionId,sessionId:input.sessionId,
+  recordingId:input.recordingId,complete:input.complete,createdTs:null,gameMode:null,session,roomContext,eventCount:input.eventCount,
+  eventCounts:counts,unassociatedFinishes,maps,warnings:[...warnings].map(code=>({code}))};
+}

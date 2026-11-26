@@ -2,7 +2,7 @@ import {recoverRawMatchReceipt} from "./replay-r2-archive.js";
 import {processStructuredReplaySubmission,evaluateStoredMatchSubmissions} from "./match-submission-processing.js";
 
 const nowSeconds=()=>Math.floor(Date.now()/1000);
-export const permanentRecordingError=error=>["invalid_replay_json","invalid_match_export","invalid_map_rounds","empty_recording","archive_evidence_conflict","receipt_evidence_conflict"].includes(error?.message);
+export const permanentRecordingError=error=>["invalid_replay_json","invalid_recorder_journal","unsupported_recorder_journal_version","invalid_match_export","invalid_map_rounds","empty_recording","archive_evidence_conflict","receipt_evidence_conflict"].includes(error?.message);
 const delay=attempt=>Math.min(86400,300*2**Math.min(attempt,8));
 
 // The due timestamp doubles as the lease expiry. Each claim has its own token.

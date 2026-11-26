@@ -1,3 +1,4 @@
+import {isObservationOnly} from "./recorder-journal-parser.js";
 // Compare independently credited recordings without mutating or discarding any receipt.
 const key=v=>String(v??"").trim();
 const identity=p=>key(p.wsid)||key(p.login)||key(p.name).toLowerCase();
@@ -25,6 +26,10 @@ export function reconcileMatchSubmissions(submissions,homeTeamKey,awayTeamKey){
   if(s.timingStatus==="late")add("late_submission","info",{submissionId:id});
   const authorized=s.provenanceVersion===1&&!!actor&&(team===homeTeamKey||team===awayTeamKey);
   const usable=s.archived===true&&s.status==="parsed"&&Array.isArray(s.parsed?.maps)&&s.parsed.maps.length>0;
+  if(usable&&isObservationOnly(s.parsed)){
+   add("recorder_observation_only",authorized?"review":"info",{submissionId:id,team:team||null});
+   continue; // retained for review, not comparable scoring evidence or quorum
+  }
   if(!authorized){
    add(s.provenanceVersion!==1?"legacy_provenance_unverified":!team?"uncredited_submission":!actor?"missing_authenticated_submitter":"unexpected_submitting_team","info",{submissionId:id,team:team||null});
    if(usable)comparable.push({s,authorized:false});

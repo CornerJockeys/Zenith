@@ -2,7 +2,7 @@
 import {getLatestMatchVerificationSnapshot} from "./match-verification-snapshots.js";
 import { rawReplayKey, MAX_REPLAY_BYTES } from "./replay-r2-archive.js";
 import { refreshSubmissionTiming } from "./submission-timing.js";
-import { parseMatchExport } from "./match-export-parser.js";
+import { parseMatchEvidence } from "./match-export-parser.js";
 import { evaluateMatchSubmissions } from "./match-verification-pipeline.js";
 import { storeDerivedMatchJson, readDerivedJson } from "./replay-derived-storage.js";
 
@@ -13,7 +13,7 @@ export async function processStructuredReplaySubmission(db,{leagueId,matchId,sub
     FROM match_replay_submissions s JOIN matches m ON m.league_id=s.league_id AND m.match_id=s.match_id
     WHERE s.league_id=? AND s.match_id=? AND s.submission_id=?`).bind(leagueId,matchId,submissionId).first();
   if(!receipt)throw new Error("submission_receipt_not_found");
-  const parsed=parseMatchExport(exportData,parserConfig);
+  const parsed=parseMatchEvidence(exportData,parserConfig);
   if(!receipt.raw_object_key)throw new Error("raw_evidence_required");
   const stored=await storeDerivedMatchJson(bucket,{leagueId,seasonId:receipt.season_id,matchId,kind:"parsed",id:submissionId,value:parsed});
   const now=Math.floor(Date.now()/1000);

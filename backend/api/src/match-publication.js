@@ -1,6 +1,7 @@
+import {isObservationOnly} from "./recorder-journal-parser.js";
 // Explicit publication gate used by the authorized Activity admin route.
 // It never accepts a caller-generated scoreboard as authoritative.
-import { parseMatchExport } from "./match-export-parser.js";
+import { parseMatchEvidence } from "./match-export-parser.js";
 import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import { evaluateStoredMatchSubmissions,verifyMatchReceiptBytes } from "./match-submission-processing.js";
 import { storeDerivedMatchJson, readDerivedJson } from "./replay-derived-storage.js";
@@ -77,7 +78,8 @@ async function preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmission
     // Re-run the existing parser with the recorded participant-count provenance.
     const first=derived?.maps?.[0];
     const parserConfig=first?.expectedParticipantsSource==="configured"?{expectedParticipants:first.expectedParticipants}:first?.expectedParticipantsSource==="team_configuration"?{teamSize:first.expectedParticipants/2,teamCount:2}:{};
-    parsed=parseMatchExport(raw,parserConfig);
+    parsed=parseMatchEvidence(raw,parserConfig);
+    if(isObservationOnly(parsed))blockers.push("recorder_observation_only");
     if(await hash(parsed)!==derivedHash)blockers.push("selected_evidence_requires_reprocessing");
     if(!parsed.maps.length||!parsed.maps.some(m=>m.rounds.some(r=>r.kind==="scoring"&&r.players.length)))blockers.push("selected_scoring_evidence_missing");
    }catch{blockers.push("selected_evidence_reparse_failed");parsed=null;}
@@ -98,6 +100,7 @@ export async function publishAdministrativePush(db,{leagueId,matchId,actorTmidNu
  return commitPublication(db,{leagueId,matchId,actorTmidNumber,bucket,expectedRevision:input.expectedRevision,snapshot,current,fresh,parsed,sourceSubmissionId,method:"administrative_push",reason:input.reason.trim(),review:preview});
 }
 async function commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRevision,bucket,snapshot,current,fresh,parsed,sourceSubmissionId,method,reason=null,review=null}){
+ if(isObservationOnly(parsed))fail("recorder_observation_only");
  const result={schema:"zenith.published-match.v1",matchId,seasonId:snapshot.match.seasonId,
  teams:{home:snapshot.match.homeTeamKey,away:snapshot.match.awayTeamKey},configVersion:snapshot.version,sourceSubmissionId,
  publicationMethod:method,maps:parsed.maps.map(m=>({uid:m.uid,name:m.name,finalTeamScores:m.finalTeamScores,rounds:m.rounds.filter(r=>r.kind==="scoring")}))};

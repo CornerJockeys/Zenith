@@ -25,12 +25,12 @@ async function fixture(){
  const players=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,team:i<2?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
  const exportData={maps:[{uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
  const bytes=new TextEncoder().encode(JSON.stringify(exportData)).buffer;
- async function submit(i){
+ async function submit(i,data=exportData){
   const p=seed.players[i];
   const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId:p.discordId,franchiseKey:p.team,filename:"test.json",source:"recorder",retryKey:crypto.randomUUID()});
   assert.equal(receipt.ok,true);
-  await archiveRawMatchReceipt(db,bucket,{leagueId,matchId,submissionId:receipt.submissionId,bytes});
-  await processStructuredReplaySubmission(db,{leagueId,matchId,submissionId:receipt.submissionId,exportData,parserConfig:{expectedParticipants:4},bucket});
+  await archiveRawMatchReceipt(db,bucket,{leagueId,matchId,submissionId:receipt.submissionId,bytes:data===exportData?bytes:new TextEncoder().encode(JSON.stringify(data)).buffer});
+  await processStructuredReplaySubmission(db,{leagueId,matchId,submissionId:receipt.submissionId,exportData:data,parserConfig:{expectedParticipants:4},bucket});
   return receipt.submissionId;
  }
  return {sql,db,bucket,leagueId,matchId,seed,submit};
@@ -122,4 +122,25 @@ test("Admin Push preserves actual blocked verdict and publishes only the reviewe
  assert.equal(sql.prepare("SELECT status FROM matches WHERE match_id=?").get(args.matchId).status,"played");
  await assert.rejects(confirm({}),/administrative_push_blocked/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("actual schema: archived recorder journal is parsed for review, never quorum or Admin Push",async()=>{
+ const f=await fixture(),{sql,db,submit}=f,args=await prepareScheduled(f);
+ const events=[
+  ["session_open",{}],["map_observed",{mapUid:"school"}],
+  ["round_begin",{mapUid:"school",roundIndex:0,partialStart:false}],
+  ["round_end",{mapUid:"school",roundIndex:0,interrupted:false}],["capture_stopped",{}]
+ ].map(([kind,data],sequence)=>({kind,data,sequence,capturedAtMs:String(sequence)}));
+ const journal={source:"zenith-recorder",schemaVersion:1,sessionId:args.matchId,recordingId:"journal-1",complete:true,eventCount:events.length,events};
+ const sourceSubmissionId=await submit(0,journal);
+ await submit(2,{...journal,recordingId:"journal-2"});
+ const result=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.equal(result.status,"blocked");
+ assert.equal(result.reconciliation.creditedSubmissionIds.length,0);
+ assert.equal(sql.prepare("SELECT status FROM match_replay_submissions WHERE submission_id=?").get(sourceSubmissionId).status,"parsed");
+ const preview=await previewAdministrativePush(db,{...args,sourceSubmissionId});
+ assert.equal(preview.ready,false);assert.ok(preview.blockers.includes("recorder_observation_only"));
+ await assert.rejects(publishAdministrativePush(db,{...args,input:{confirm:true,reason:"test",sourceSubmissionId,expectedRevision:preview.expectedRevision,previewHash:preview.previewHash}}),/administrative_push_blocked/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
+ sql.close();
 });

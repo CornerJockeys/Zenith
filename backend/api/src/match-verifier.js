@@ -1,3 +1,4 @@
+import {isObservationOnly} from "./recorder-journal-parser.js";
 import { verifyCupScoring } from "./cup-scoring.js";
 // Pure, side-effect-free verification: no parser calls, writes or Discord requests.
 // The supplied snapshot MUST be the authoritative match-effective configuration.
@@ -7,6 +8,7 @@ const normalized=x=>String(x??"").trim();
 export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   if(!parsed||!isList(parsed.maps))throw new TypeError("invalid_parsed_match");
   if(!snapshot||typeof snapshot!=="object")throw new TypeError("invalid_verification_snapshot");
+  if(isObservationOnly(parsed))return {schema:"zenith.verification.v1",matchId:snapshot.match?.matchId??null,configVersion:snapshot.version??null,status:"blocked",findings:[issue("recorder_observation_only","block")]};
   const findings=[];
   const add=(code,severity,details)=>findings.push(issue(code,severity,details));
   const match=snapshot.match??{};
