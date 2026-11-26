@@ -20,6 +20,8 @@ namespace GameplayCapture {
     dictionary roundAttempts;
     dictionary finishByIdentity;
     dictionary lastFinishScores;
+    dictionary finishAttempts;
+    uint mapOccurrence = 0;
     uint finishObservations = 0;
     uint64 lastFinishSaveAt = 0;
     uint maxObservedPlayers = 128;
@@ -32,6 +34,7 @@ namespace GameplayCapture {
         roundAttempts.DeleteAll();
         finishByIdentity.DeleteAll();
         lastFinishScores.DeleteAll();
+        finishAttempts.DeleteAll();
     }
 
     string ObservedServerLogin() {
@@ -79,6 +82,7 @@ namespace GameplayCapture {
         ResetPlayers();
         finishSignatures.DeleteAll();
         finishObservations = 0;
+        mapOccurrence = 0;
         lastFinishSaveAt = 0;
         nextPoll = 0;
         armed = true;
@@ -101,7 +105,7 @@ namespace GameplayCapture {
         if (terminalTime <= 0 || terminalTime != p.LastCpTime) return;
         // Prefer login when available: a delayed account-ID resolution must not duplicate this finish.
         string stableIdentity = p.Login.Length > 0 ? "login:" + p.Login : key;
-        string signature = mapUid + "|" + stableIdentity + "|" + attempt + "|" + tostring(terminalTime);
+        string signature = tostring(mapOccurrence) + "|" + mapUid + "|" + stableIdentity + "|" + attempt + "|" + tostring(terminalTime);
         if (finishSignatures.Exists(signature)) {
             return;
         }
@@ -132,6 +136,7 @@ namespace GameplayCapture {
         CaptureJournal::Append("finish_observation", d);
         finishSignatures.Set(signature, true);
         finishByIdentity.Set(key, evidenceId);
+        finishAttempts.Set(key, attempt);
         lastFinishScores.Set(key, tostring(p.RoundPoints) + ":" + tostring(p.Points) + ":" + tostring(p.TeamNum));
         finishObservations++;
         if (!CaptureJournal::diskError) lastFinishSaveAt = Time::Now;
@@ -140,6 +145,8 @@ namespace GameplayCapture {
     void ObserveFinishScore(const string &in key, const MLFeed::PlayerCpInfo_V4@ p) {
         string evidenceId;
         if (!finishByIdentity.Get(key, evidenceId)) return;
+        string attempt;
+        if (!finishAttempts.Get(key, attempt) || attempt != tostring(p.StartTime) + ":" + tostring(p.SpawnIndex)) return;
         string score = tostring(p.RoundPoints) + ":" + tostring(p.Points) + ":" + tostring(p.TeamNum);
         string last;
         if (lastFinishScores.Get(key, last) && last == score) return;
@@ -276,6 +283,42 @@ namespace GameplayCapture {
         }
     }
 
+    // Matchmaking feed is supplemental: its semantics in Competition Tool rooms are unverified.
+    void ObserveTeamContext() {
+        try {
+            auto teams = MLFeed::GetTeamsMMData_V1();
+            if (teams is null) return;
+            auto d = RaceEvents::Context();
+            d["source"] = "mlfeed_teams_mm_v1";
+            d["competitionModeValidated"] = false;
+            d["warmupSignal"] = teams.WarmUpIsActive;
+            d["roundNumber"] = teams.RoundNumber;
+            d["startNewRace"] = teams.StartNewRace;
+            d["roundWinningClan"] = teams.RoundWinningClan;
+            d["rankingMode"] = teams.RankingMode;
+            d["pointsLimit"] = teams.PointsLimit;
+            d["playersFinishedUpdate"] = teams.PlayerFinishedRaceUpdate;
+            d["teamsUnbalanced"] = teams.TeamsUnbalanced;
+            auto scores = Json::Array();
+            if (teams.ClanScores !is null) {
+                for (uint i = 0; i < teams.ClanScores.Length && i < 31; i++) scores.Add(teams.ClanScores[i]);
+            }
+            d["clanScores"] = scores;
+            auto finishOrder = Json::Array();
+            if (teams.PlayersFinishedLogins !is null) {
+                for (uint i = 0; i < teams.PlayersFinishedLogins.Length && i < maxObservedPlayers; i++) finishOrder.Add(teams.PlayersFinishedLogins[i]);
+            }
+            d["reportedFinishOrder"] = finishOrder;
+            string serialized = Json::Write(d);
+            if (serialized != lastTeamSnapshot) {
+                CaptureJournal::Append("team_context_observation", d);
+                lastTeamSnapshot = serialized;
+            }
+        } catch {
+            // Optional context must never stop or replace current-run finish capture.
+        }
+    }
+
     void Poll() {
         if (!armed) return;
         if (!ZR_Enabled) { Stop("capture_disabled"); return; }
@@ -303,6 +346,7 @@ namespace GameplayCapture {
         if (uid != currentMap) {
             RaceEvents::EndRound("map_changed", true);
             currentMap = uid;
+            mapOccurrence++;
             RaceEvents::mapUid = uid;
             ResetPlayers();
             lastSequence = -1;
@@ -326,6 +370,7 @@ namespace GameplayCapture {
             CaptureJournal::Append("ui_phase_observed", d);
         }
         ObservePlayers(uid, phase, transition);
+        ObserveTeamContext();
         if (endRound || podium) RaceEvents::EndRound(podium ? "ui_podium" : "ui_end_round", false);
         if (podium && transition) {
             auto d = RaceEvents::Context();
