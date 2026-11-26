@@ -1,8 +1,9 @@
 // Internal service boundary. Only trusted coordinators may call these functions.
 // No player upload can register a session, change its policy or add participants.
+import {readModerationRestrictions} from "./competition-suspensions.js";
 const keyPattern=/^[A-Za-z0-9._:-]{1,120}$/;
 function validateKey(value){if(typeof value!=="string"||!keyPattern.test(value))throw new Error("invalid_scrim_identity");}
-export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKey,policy,participantTmids}){
+export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKey,policy,participantTmids},{now=Math.floor(Date.now()/1000)}={}){
  for(const key of [leagueId,scrimId,seasonId,queueKey])validateKey(key);
  if(!["competitive","casual","development"].includes(policy))throw new Error("invalid_scrim_policy");
  if(!Array.isArray(participantTmids)||participantTmids.length<2||participantTmids.length>64||
@@ -17,11 +18,15 @@ export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKe
  return {scrimId,status:row.status};
  };
  const existing=await lookup();if(existing)return compare(existing);
+ // Ineligibility for official fixtures does not prohibit earning eligibility
+ // through scrims. Only the personal moderation scope bars new registration.
+ const restrictions=await readModerationRestrictions(db,{leagueId,tmidNumbers:ids,asOf:now,activity:"scrims"});
+ if(restrictions.some(x=>x.moderationActive!==false))throw Error("scrim_participant_suspended");
  // Batch is atomic; a concurrent registration conflicts on the primary key and cannot merge rosters.
  try{
  await db.batch([
  db.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,?,?,?,?,?)")
- .bind(leagueId,scrimId,seasonId,queueKey,policy,Math.floor(Date.now()/1000)),
+ .bind(leagueId,scrimId,seasonId,queueKey,policy,now),
  ...ids.map(id=>db.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").bind(leagueId,scrimId,id))
  ]);
  }catch(error){const concurrent=await lookup();if(!concurrent)throw error;return compare(concurrent);}

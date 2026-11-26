@@ -21,7 +21,7 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const asOf=match.scheduled_start_at??null;
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
   const managed=await resolveManagedMatchVerification(db,leagueId,match,competition);
-  const contextIssues=managed?managed.issues:competition.issues;
+  const contextIssues=[...(managed?managed.issues:competition.issues)];
   const rosterRows=await getMatchPermissionRoster(db,leagueId,match,competition);
   const moderation=managed?managed.moderation:await readMatchModerationState(db,{leagueId,asOf,rosterRows});
   const moderationById=new Map((moderation?.rows??[]).map(r=>[r.tmidNumber,r.moderationActive]));
@@ -33,6 +33,13 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
     return {tmidNumber:Number(row.tmid_number),name:String(row.tm_name),login:String(row.tm_account_id),
       franchiseKey:String(row.franchise_key),slotKey:row.slot_key??null,division:competition.scoped?row.division??null:p?.division??null,...combineCalculatedPermissions(p,calculated,Number(row.tmid_number)),moderationActive:moderationById.get(Number(row.tmid_number))??null,rosterStatus:String(row.status),membershipStatus:String(row.membership_status)};
   });
+  // Managed lineup clearance is necessary, but a matching explicit staff
+  // denial cannot be overridden by calculated clearance or a positive plan.
+  // Absent/null inputs do not require a second staff attestation.
+  if(managed&&permissions.applicable&&players.some(p=>{
+   const reviewed=byTmid.get(p.tmidNumber);
+   return reviewed&&(reviewed.eligible===false||reviewed.usageAllowed===false||reviewed.division!==null&&reviewed.division!==p.division);
+  }))contextIssues.push("managed_lineup_staff_permission_denied");
   const policy=competition.policy?.policy;
   const settings=competition.scoped?{
    "verification.enforce_skill_divisions":true,"verification.enforce_eligibility":policy?.verification?.enforceEligibility??null,"verification.enforce_usage":policy?.verification?.enforceUsage??null,

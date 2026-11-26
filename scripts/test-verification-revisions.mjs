@@ -1,3 +1,5 @@
+import {registerScrimSession,closeScrimSession} from "../backend/api/src/scrim-session-coordinator.js";
+import {getMatchPermissionRoster} from "../backend/api/src/match-permission-inputs.js";
 import {getSeasonDivisionRoster} from "../backend/api/src/season-competition-policy.js";
 import {recordReinstatementClearance,reinstateDisplacedPlayer,processAutomaticReinstatements} from "../backend/api/src/roster-reinstatement.js";
 import {recordDisplacedEligibility} from "../backend/api/src/displaced-eligibility.js";
@@ -1271,4 +1273,37 @@ test("automatic reinstatement is opt-in and preserves source reviewer provenance
   assert.equal((await run()).examined,0);
   assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
  }
+});
+
+test("managed match staff denial blocks the selected substitute, not an unused player",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true}),{db,sql,leagueId,matchId}=f;
+ const match=sql.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId);
+ const roster=await getMatchPermissionRoster(db,leagueId,match);
+ assert.ok(roster.some(x=>x.tmid_number===900005));
+ const write=async(denied,revision)=>{
+  const m=sql.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId);
+  const generation=sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+  return recordReviewedMatchPermissionInputs(db,{leagueId,matchId,actorTmidNumber:900001,input:{confirm:true,attestHistorical:true,expectedRevision:revision,expectedInputRevision:m.verification_input_revision,expectedSourceGeneration:generation,reason:"Reviewed restriction",sourceReference:"Staff review",policyVersion:"test-v1",effectiveAt:m.scheduled_start_at,scheduleVersion:m.schedule_version,format:"2v2",skillDivision:"ML",players:roster.map(x=>({tmidNumber:x.tmid_number,franchiseKey:x.franchise_key,accountId:x.tm_account_id,division:"ML",eligible:x.tmid_number===denied?false:null,usageAllowed:null}))}});
+ };
+ await write(900002,0);const bench=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});assert.equal(bench.ready,true,JSON.stringify(bench));
+ await write(900005,1);const denied=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});assert.equal(denied.ready,false);assert.ok(JSON.stringify(denied).includes("managed_lineup_staff_permission_denied"));
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("scrim registration enforces moderation scope without suppressing historical evidence",async()=>{
+ const f=await fixture(),{db,sql,leagueId,seed}=f;
+ const now=Math.floor(Date.now()/1000);
+ const args=id=>({leagueId,scrimId:id,seasonId:seed.seasonId,queueKey:"test-queue",policy:"competitive",participantTmids:[900002,900003]});
+ const issue=async(scope,startsAt,endsAt)=>issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:900002,scope,startsAt,endsAt,reason:"Scope test"}},{now:startsAt});
+ await issue("official",now,now+60);
+ await registerScrimSession(db,args("official-only"),{now});
+ await issue("scrims",now+1,now+20);
+ await assert.rejects(registerScrimSession(db,args("blocked"),{now:now+1}),/scrim_participant_suspended/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_intake_sessions WHERE scrim_id='blocked'").get().n,0);
+ assert.equal((await registerScrimSession(db,args("official-only"),{now:now+1})).status,"collecting");
+ assert.equal((await closeScrimSession(db,{leagueId,scrimId:"official-only"})).status,"closed");
+ await registerScrimSession(db,args("expired"),{now:now+20});
+ const direct=sql.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,?,?,?,?,?)");
+ direct.run(leagueId,"direct",seed.seasonId,"queue","casual",now+2);
+ assert.throws(()=>sql.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").run(leagueId,"direct",900002),/scrim_participant_suspended/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

@@ -20,7 +20,13 @@ export async function getLatestMatchPermissionInputs(db,leagueId,matchId){
 }
 export async function getMatchPermissionRoster(db,leagueId,match,context=null){
  const competition=context??await resolveSeasonCompetitionContext(db,leagueId,match);
- if(competition.scoped)return competition.players;
+ if(competition.scoped){
+  if(!competition.issues.includes("managed_roster_match_integration_pending"))return competition.players;
+  // Include historical substitute designations for negative staff inputs.
+  // This is identity coverage, not permission to play or an eligibility review.
+  const reserves=(competition.roster?.roster.groups??[]).filter(g=>g.division===match.division&&[match.home_team_key,match.away_team_key].includes(g.franchiseKey)).flatMap(g=>(g.substitutePlayers??[]).filter(p=>p.signing?.startsAt<=match.scheduled_start_at&&p.signing?.expiresAt>match.scheduled_start_at).map(p=>({tmid_number:p.tmidNumber,franchise_key:g.franchiseKey,tm_name:p.name,tm_account_id:p.accountId,division:g.division,slot_key:p.slotKey,status:"historical",membership_status:"reviewed"})));
+  return [...competition.players,...reserves];
+ }
  const asOf=match.scheduled_start_at??null;
  const rows=await db.prepare("SELECT rm.tmid_number,rm.franchise_key,rm.role_key,rm.status,rm.joined_at,rm.left_at,pr.tm_name,pr.tm_account_id,pr.membership_status FROM season_roster_memberships rm JOIN player_records pr ON pr.league_id=rm.league_id AND pr.tmid_number=rm.tmid_number WHERE rm.league_id=? AND rm.season_id=? AND rm.franchise_key IN (?,?) AND (? IS NULL OR (rm.joined_at<=? AND (rm.left_at IS NULL OR rm.left_at>?))) AND (? IS NOT NULL OR rm.status='active') ORDER BY rm.franchise_key,rm.tmid_number").bind(leagueId,match.season_id,match.home_team_key,match.away_team_key,asOf,asOf,asOf,asOf).all();
  return rows.results??[];
@@ -65,7 +71,9 @@ export async function recordReviewedMatchPermissionInputs(db,{leagueId,matchId,a
  const latest=await getLatestMatchPermissionInputs(db,leagueId,matchId);
  if(input.expectedRevision!==(latest?.revision??0))fail("verification_inputs_changed");
  const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
- if(competition.scoped&&(competition.issues.length||input.format!==competition.policy?.policy.format||input.skillDivision!==match.division||input.players?.some?.(p=>p?.division!==match.division)))fail("competition_roster_unresolved");
+ const managed=competition.issues.includes("managed_roster_match_integration_pending");
+ const issues=managed?competition.issues.filter(x=>!["managed_roster_match_integration_pending","division_roster_size_unconfirmed"].includes(x)):competition.issues;
+ if(competition.scoped&&(issues.length||input.format!==competition.policy?.policy.format||input.skillDivision!==match.division||input.players?.some?.(p=>p?.division!==match.division)))fail("competition_roster_unresolved");
  const roster=normalizeRoster(await getMatchPermissionRoster(db,leagueId,match,competition));
  const value={...normalizeInputs(input,match,roster),competitionContext:competitionContextReference(competition)},revision=input.expectedRevision+1;
  const write=await db.prepare("INSERT INTO match_permission_inputs(league_id,match_id,revision,schedule_version,effective_at,source,source_reference,policy_version,actor_tmid_number,reason,inputs_json,recorded_at) SELECT ?,?,?,?,?, 'staff_reviewed',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM matches m WHERE m.league_id=? AND m.match_id=? AND m.verification_input_revision=? AND m.schedule_version=? AND m.scheduled_start_at=? AND m.status IN('scheduled','played') AND NOT EXISTS(SELECT 1 FROM match_publications p WHERE p.league_id=m.league_id AND p.match_id=m.match_id) AND NOT EXISTS(SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id)) AND COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0)=? AND COALESCE((SELECT MAX(revision) FROM match_permission_inputs WHERE league_id=? AND match_id=?),0)=? AND EXISTS(SELECT 1 FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active')")

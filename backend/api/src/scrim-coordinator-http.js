@@ -24,7 +24,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  return reply({status:"ok",...result});
  }catch(e){
  if(["invalid_scrim_identity","invalid_scrim_policy","invalid_scrim_participants"].includes(e.message))return reply({error:e.message},400);
- if(["scrim_registration_conflict","scrim_not_closable"].includes(e.message))return reply({error:e.message},409);
+ if(["scrim_registration_conflict","scrim_not_closable","scrim_participant_suspended"].includes(e.message))return reply({error:e.message},409);
  return reply({error:"coordinator_operation_failed"},503);
  }
 }
