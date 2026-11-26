@@ -1,3 +1,4 @@
+import {mountVerificationAdmin} from './verification-admin';
 import {mountFixtureManagement} from './fixture-management';
 import { mountFixtureDrafts } from './fixture-drafts';
 import { mountCalendarAdmin } from './calendar-admin';
@@ -584,6 +585,7 @@ export function mountLeagueAdminPanel(
       competition.innerHTML = `<div class="admin-section-heading"><div><h3>Match verification and publication</h3>
         <p>Match-specific evidence and publication controls will appear here once the verifier integration and publication projections are tested. No unverified match can be published from this interface.</p></div></div>`;
       panel.append(competition);
+      mountVerificationAdmin(competition,api,onChanged);
       const calendarSection=document.createElement("section");
       calendarSection.className="admin-section";
       calendarSection.dataset.adminArea="competition";
