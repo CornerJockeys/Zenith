@@ -4,6 +4,7 @@ namespace GameplayCapture {
     bool windowOpen = false;
     bool armed = false;
     string sessionLabel = "";
+    string sessionMode = "matches";
     string expectedServerLogin = "";
     string status = "Idle";
     string currentMap = "";
@@ -73,7 +74,18 @@ namespace GameplayCapture {
             status = "Enter a session label (1-120 characters)";
             return false;
         }
-        if (!RaceEvents::OpenSession(sessionLabel, login, expectedServerLogin)) return false;
+        bool bound = RoomContext::Fresh(sessionMode, sessionLabel);
+        string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
+        if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered")) return false;
+        auto context = Json::Object();
+        context["sessionType"] = sessionMode;
+        context["requestedSessionId"] = sessionLabel;
+        context["backendContextAvailable"] = bound;
+        context["backendContext"] = bound ? RoomContext::snapshot : Json::Value();
+        context["manualExpectedLogin"] = expectedServerLogin;
+        context["observedServerLogin"] = login;
+        CaptureJournal::Append("room_context", context);
+        CaptureJournal::Flush();
         currentServer = login;
         currentMap = "";
         lastSequence = -1;
@@ -128,6 +140,9 @@ namespace GameplayCapture {
         d["totalPoints"] = p.Points;
         d["phase"] = phase;
         d["source"] = "mlfeed_current_run_terminal_waypoint";
+        d["feedLatencyEstimateMs"] = p.latencyEstimate;
+        d["feedGameTime"] = MLFeed::GameTime;
+        d["currentLap"] = p.CurrentLap;
         d["attemptObservedInRound"] = knownAttempt;
         d["roundAssociation"] = knownAttempt && RaceEvents::roundIndex >= 0 ? "observed_attempt" : "uncertain";
         d["finishEvidenceId"] = tostring(CaptureJournal::nextSequence);
@@ -196,6 +211,10 @@ namespace GameplayCapture {
             d["displayName"] = p.Name;
             d["identityKey"] = key;
             d["localPlayer"] = p.IsLocalPlayer;
+            d["currentLap"] = p.CurrentLap;
+            d["feedLatencyEstimateMs"] = p.latencyEstimate;
+            d["feedGameTime"] = MLFeed::GameTime;
+            d["spawnStatus"] = int(p.SpawnStatus);
             d["teamNumber"] = p.TeamNum;
             d["spawned"] = p.IsSpawned;
             d["spawnIndex"] = p.SpawnIndex;
@@ -244,6 +263,8 @@ namespace GameplayCapture {
                 sample["checkpointTimeMs"] = p.LastCpTime;
                 sample["initialObservation"] = !hadSignature;
                 sample["sampleAgeMs"] = Json::Value();
+                sample["feedLatencyEstimateMs"] = p.latencyEstimate;
+                sample["feedGameTime"] = MLFeed::GameTime;
                 sample["speedKph"] = Json::Value();
                 sample["source"] = "unavailable";
                 // Optional native telemetry is isolated from the finish persistence path.
@@ -400,10 +421,17 @@ namespace GameplayCapture {
             UI::Text("Server login: " + ObservedServerLogin());
             UI::Text("Storage: " + CaptureJournal::status);
             if (!armed && CaptureJournal::sessionId.Length == 0) {
-                sessionLabel = UI::InputText("Session label", sessionLabel);
+                if (UI::Button(sessionMode == "matches" ? "Type: Match" : "Type: Scrim") && !RoomContext::busy) {
+                    sessionMode = sessionMode == "matches" ? "scrims" : "matches";
+                    RoomContext::Clear();
+                }
+                sessionLabel = UI::InputText("Session ID / local label", sessionLabel);
+                if (RecorderPairing::IsLinked() && !RoomContext::busy && UI::Button("Load backend room context")) startnew(RoomContext::Fetch);
+                UI::TextWrapped(RoomContext::status);
+                if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::ServerLogin().Length > 0 && RoomContext::ServerLogin() != ObservedServerLogin()) UI::TextWrapped("WARNING: observed room differs from backend expected server login. Evidence will be retained with mismatch.");
                 expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
                 UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
-                if (ZR_Enabled && UI::Button("Arm recording")) Arm();
+                if (ZR_Enabled && !RoomContext::busy && UI::Button("Arm recording")) Arm();
             }
             if (armed && UI::Button("Stop and save")) Stop("operator_stop");
             if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
