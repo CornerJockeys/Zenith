@@ -128,3 +128,16 @@ test("publication rollback leaves no partial fixtures if a team becomes inactive
  assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,1);
  sql.close();
 });
+
+import {findSchedulingCandidates} from "../backend/api/src/scheduling/candidates.js";
+test("availability candidates require each distinct player to cover the full duration",()=>{
+ const hour=3600,window=(a,b)=>({startsAt:a*hour,endsAt:b*hour});
+ const input={startsAt:0,endsAt:8*hour,durationSeconds:2*hour,stepSeconds:hour,homeRequired:2,awayRequired:2,
+ home:[{tmid:1,windows:[window(0,2),window(2,5)]},{tmid:2,windows:[window(1,5)]},{tmid:3,windows:[window(5,7)]}],
+ away:[{tmid:4,windows:[window(1,6)]},{tmid:5,windows:[window(2,3),window(4,6)]},{tmid:6,windows:[window(2,5)]},{tmid:7,windows:[]}]};
+ const plan=findSchedulingCandidates(input);
+ assert.deepEqual(plan.candidates.map(c=>[c.startsAt/hour,c.endsAt/hour]),[[2,4],[3,5]]);
+ assert.equal(plan.awayReported,3);
+ assert.equal(findSchedulingCandidates({...input,durationSeconds:4*hour}).totalCandidates,0);
+ assert.throws(()=>findSchedulingCandidates({...input,away:[...input.away,{tmid:1,windows:[window(0,8)]}]}),/invalid_candidate_player/);
+});
