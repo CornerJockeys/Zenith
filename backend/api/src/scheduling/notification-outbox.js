@@ -34,6 +34,11 @@ export async function deliverScheduleNotices(env,db,leagueId,{now=Math.floor(Dat
    const payload=JSON.parse(row.payload_json);
    if(!await isCurrent(db,row,payload,now)){state="skipped";error="superseded";}
    else{
+    if(row.kind==="committed"){
+     const votes=await db.prepare("SELECT tmid_number,authority FROM match_schedule_acknowledgements WHERE league_id=? AND proposal_id=? AND response='accepted'").bind(leagueId,payload.proposalId).all();
+     payload.acceptedByTmidNumbers=(votes.results??[]).map(v=>Number(v.tmid_number));
+     payload.administratorAssisted=(votes.results??[]).some(v=>v.authority==="administrator");
+    }
     const notice=send?await send(row.kind,payload):await handlers[row.kind]({...env,SCHEDULE_OUTBOX_DELIVERY:true},db,leagueId,payload);
     if(notice?.posted)state="sent";
     else if(notice?.skipped){state="skipped";error="notification_not_configured";}
