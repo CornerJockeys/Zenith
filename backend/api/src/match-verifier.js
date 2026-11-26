@@ -67,6 +67,7 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
       franchiseCounts.set(entry.franchiseKey,(franchiseCounts.get(entry.franchiseKey)??0)+1);
       if(entry.franchiseKey!==home&&entry.franchiseKey!==away)add("unexpected_franchise","block",{player:identifier,franchiseKey:entry.franchiseKey});
       if(divisionEnabled&&entry.division!==(match.skillDivision??match.division))add("division_mismatch","block",{player:identifier,division:entry.division});
+      if(config.enforceModeration===true&&entry.moderationActive!==false)add(entry.moderationActive===true?"moderation_suspended_player":"moderation_clearance_unknown","block",{mapIndex,roundIndex:round.roundIndex,player:identifier});
       if(config.enforceEligibility===true&&entry.eligible!==true)add("ineligible_player","block",{player:identifier});
       if(config.enforceUsage===true&&entry.usageAllowed!==true)add("usage_not_allowed","block",{player:identifier});
      }

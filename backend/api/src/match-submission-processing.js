@@ -1,3 +1,5 @@
+import {readMatchModerationState} from "./competition-suspensions.js";
+import {getMatchPermissionRoster} from "./match-permission-inputs.js";
 import {resolveCalculatedMatchPermissions} from "./competition-permissions.js";
 import {resolveSeasonCompetitionContext,competitionContextReference} from "./season-competition-policy.js";
 import {inspectRecordingRoom,readExpectedMatchRoom,roomIdentity} from "./match-evidence-identity.js";
@@ -107,6 +109,13 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
  if(snapshot){
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
+  // Old snapshots are retained, but cannot bypass a relevant personal restriction.
+  const moderation=await readMatchModerationState(db,{leagueId,asOf:match.scheduled_start_at,rosterRows:await getMatchPermissionRoster(db,leagueId,match,competition)});
+  if(snapshot.rules?.enforceModeration===true){
+   if(!moderation||JSON.stringify(moderation)!==JSON.stringify(snapshot.resolution?.moderation??null)||snapshot.players?.some(p=>moderation.rows.find(r=>r.tmidNumber===p.tmidNumber)?.moderationActive!==p.moderationActive))additionalFindings.push({code:"moderation_snapshot_stale",severity:"block"});
+  }else if(moderation?.rows.some(r=>r.moderationActive)){
+   additionalFindings.push({code:"moderation_snapshot_stale",severity:"block"});
+  }
   if(competition.scoped&&!await db.prepare("SELECT 1 AS published FROM match_publications WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first()){
    const calculated=await resolveCalculatedMatchPermissions(db,leagueId,match,competition);
    if(JSON.stringify(calculated)!==JSON.stringify(snapshot.resolution?.calculatedPermissions??null))additionalFindings.push({code:"calculated_permissions_snapshot_stale",severity:"block"});

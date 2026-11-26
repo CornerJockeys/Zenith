@@ -66,3 +66,13 @@ test("three-player rosters are not three-racer fields: strict 2v2 validates only
  const duplicate=structuredClone(p);duplicate.maps[0].rounds[0].players[1]={...duplicate.maps[0].rounds[0].players[0]};
  assert.ok(verifyParsedMatch(duplicate,s,submissions).findings.some(f=>f.code==="duplicate_round_participant"));
 });
+
+test("personal moderation restriction is independent of optional eligibility and usage",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,enforceModeration:true,enforceEligibility:false,enforceUsage:false},players:snapshot.players.map(p=>({...p,moderationActive:false}))};
+ assert.equal(verifyParsedMatch(parsed,s,submissions).status,"pass");
+ for(const [value,code] of [[true,"moderation_suspended_player"],[null,"moderation_clearance_unknown"]]){
+  const blocked={...s,players:[{...s.players[0],moderationActive:value},s.players[1]]};
+  const result=verifyParsedMatch(parsed,blocked,submissions);
+  assert.equal(result.status,"blocked");assert.ok(result.findings.some(f=>f.code===code));
+ }
+});

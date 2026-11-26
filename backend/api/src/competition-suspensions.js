@@ -60,3 +60,13 @@ export async function listModerationSuspensions(db,{leagueId,actorTmidNumber,tmi
  const page=rows.slice(0,limit),last=page.at(-1);
  return {rows:page,truncated:rows.length>limit,nextCursor:rows.length>limit?{recordedAt:last.recorded_at,suspensionId:last.suspension_id}:null};
 }
+
+ // Freeze only non-confidential restrictions at the fixture's effective time.
+ // Missing time or ambiguous roster identities are not positive clearance.
+export async function readMatchModerationState(db,{leagueId,asOf,rosterRows}){
+ if(!pos(asOf)||!Array.isArray(rosterRows)||!rosterRows.length||rosterRows.length>200)return null;
+ const ids=rosterRows.map(r=>Number(r.tmid_number)).sort((a,b)=>a-b);
+ if(ids.some(x=>!pos(x))||new Set(ids).size!==ids.length)return null;
+ const rows=await readModerationRestrictions(db,{leagueId,asOf,tmidNumbers:ids,activity:"official"});
+ return {asOf,rows:rows.map(({tmidNumber,moderationActive})=>({tmidNumber,moderationActive}))};
+}

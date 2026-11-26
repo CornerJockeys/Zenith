@@ -975,3 +975,20 @@ test("lineup enforces match-only versus map changes, covered-slot usage and emer
  const emergency={...args,policy:rule(false,"map"),maps:maps.map(m=>({mapIndex:m.mapIndex,players:maps[1].players})),eligibilityRows:eligibilityRows.map(x=>x.tmidNumber===2?{...x,eligible:false}:x)};
  assert.equal(normalizeMatchLineup(emergency).maps[0].players.find(x=>x.tmidNumber===7).activeSlotKey,"B");
 });
+
+test("moderation restriction freezes at scheduled start and stale legacy snapshots cannot Admin Push",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed,submit}=f,args=await prepareScheduled(f);
+ const at=sql.prepare("SELECT scheduled_start_at FROM matches WHERE match_id=?").get(matchId).scheduled_start_at;
+ const player=seed.players.find(p=>p.tmid!==900001).tmid;
+ const sourceSubmissionId=await submit(0);
+ await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ await issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:player,scope:"official",startsAt:at-1,endsAt:at+1,reason:"historical fixture test"}},{now:at-1});
+ const result=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.ok(result.verification.findings.some(f=>f.code==="moderation_snapshot_stale"));
+ const push=await previewAdministrativePush(db,{...args,sourceSubmissionId});
+ assert.equal(push.ready,false);assert.ok(push.blockers.includes("moderation_snapshot_stale"));
+ const preview=await previewVerificationSnapshot(db,args);
+ assert.equal(preview.candidate.players.find(p=>p.tmidNumber===player).moderationActive,true);
+ assert.ok(!JSON.stringify(preview.candidate).includes("historical fixture test"));
+ sql.close();
+});
