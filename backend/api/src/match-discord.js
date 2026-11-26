@@ -217,6 +217,7 @@ export async function notifyScheduleCommitted(
     proposalId,
     scheduledStartAt,
     acceptedByTmidNumbers = [],
+    administratorAssisted = false,
   },
 ) {
   const match = await getMatchDisplay(db, leagueId, matchId);
@@ -242,6 +243,7 @@ export async function notifyScheduleCommitted(
       matchHeading(match),
       `Official time: <t:${Number(scheduledStartAt)}:F>`,
       acceptedBy ? `Accepted by: ${acceptedBy}` : null,
+      administratorAssisted ? "Administrator-assisted approval." : null,
       proposalId ? `Proposal: ${proposalId}` : null,
     ]
       .filter(Boolean)
