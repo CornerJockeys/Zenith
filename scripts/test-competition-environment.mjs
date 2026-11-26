@@ -90,6 +90,36 @@ test("sandbox fixtures and repeat runs use actual migrated schema and preserve p
  assert.equal(response.manualRoomNumber,"Room 04");assert.equal(response.sessionId,a.matchId);assert.equal(response.seasonId,"sandbox-weekend");assert.equal(JSON.stringify(response).includes("private-join-link"),false);
  const scrim=await context("scrims",a.scrimId);assert.equal(scrim.status,200);assert.equal((await scrim.json()).expectedRoom,null);
  assert.equal((await context("matches","not-present")).status,404);
+ // Exercise both recorder intake branches, receipt listing, and actual byte verification against migrated D1 schema.
+ const objects=new Map();
+ raw.TEST_RECORDINGS_BUCKET={
+  async head(k){return objects.get(k)??null;},
+  async get(k){return objects.get(k)??null;},
+  async put(k,bytes,opts){if(objects.has(k))return null;const saved=bytes.slice(0);const object={size:saved.byteLength,customMetadata:opts.customMetadata,async arrayBuffer(){return saved.slice(0);}};objects.set(k,object);return object;}
+ };
+ for(const [kind,id] of [["matches",a.matchId],["scrims",a.scrimId]]){
+  const recordingId=crypto.randomUUID(),events=[
+   {sequence:0,kind:"roster_observation",data:{rosterComplete:false,spectatorListAvailable:false,observedPlayers:[{identityKey:"private-test",spectatorStatus:null}]}},
+   {sequence:1,kind:"finish_observation",data:{roundIndex:0,finishTimeMs:28457,roundAssociation:"observed_attempt"}},
+   {sequence:2,kind:"capture_stopped",data:{}}
+  ];
+  const payload=JSON.stringify({source:"zenith-recorder",schemaVersion:1,sessionId:id,recordingId,captureKey:"synthetic",complete:true,eventCount:events.length,events});
+  const url=new URL("https://fixture.invalid/v1/recorder/"+kind+"/"+id+"/recordings");
+  const upload=()=>handleSandboxRecorder(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+paired.capability,"Content-Type":"application/json","X-Recording-Id":recordingId,"X-Recording-Filename":"test.json","X-Franchise-Key":"sandbox-home"},body:payload}),url,raw,"Zenith");
+  const first=await upload();assert.equal(first.status,200,await first.clone().text());
+  const ack=await first.json();assert.equal(ack.archived,true);
+  assert.deepEqual(await (await upload()).json(),ack);
+  const listing=new URL("https://fixture.invalid/v1/sandbox/evidence/"+kind+"/"+id);
+  const read=(url,token=raw.TEST_RECORDER_OPERATOR_TOKEN)=>handleSandboxRecorder(new Request(url,{headers:{Authorization:"Bearer "+token}}),url,raw,"Zenith");
+  assert.equal((await read(listing,paired.capability)).status,401);
+  const list=await read(listing);assert.equal(list.status,200,await list.clone().text());
+  const rows=await list.json();assert.equal(rows.receipts.length,1);assert.equal(rows.receipts[0].receiptId,ack.receiptId);assert.equal(rows.receipts[0].integrity,"metadata_matches");
+  const verified=await read(new URL(listing.href+"/receipts/"+ack.receiptId));assert.equal(verified.status,200,await verified.clone().text());
+  const evidence=await verified.json();assert.equal(evidence.integrity,"bytes_verified");assert.equal(evidence.sha256,ack.sha256);
+  assert.equal(evidence.journal.sequenceValid,true);assert.equal(evidence.journal.finishes[0].finishTimeMs,28457);assert.equal(evidence.journal.kinds.roster_observation,1);
+  assert.equal(JSON.stringify(evidence).includes("private-test"),false);
+ }
+ assert.equal(objects.size,2);
  await revokeOwnedRecorderDevice(env,"Zenith",player.discord_user_id,paired.deviceId);
  assert.equal((await context("matches",a.matchId)).status,401);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
