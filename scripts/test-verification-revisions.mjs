@@ -1,3 +1,4 @@
+import {readCompetitionOutcomePage} from "../backend/api/src/competition-standings.js";
 import {upsertLeagueSetting,getLeagueSettings} from "../backend/api/src/league-config.js";
 import {normalizeCompetitionPolicy,normalizeDivisionRoster,recordSeasonCompetitionPolicy,recordSeasonDivisionRoster,resolveSeasonCompetitionContext} from "../backend/api/src/season-competition-policy.js";
 import {listCompetitionEvents,readCompetitionEvent} from "../backend/api/src/league-competition-events.js";
@@ -479,6 +480,8 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  assert.ok(Array.isArray(input.result.maps[0].finalPodium));
  assert.equal(input.result.maps[0].rounds.length,1);
  assert.ok(input.issues.includes("snapshot_historical_scope_incomplete"));
+ const outcomes=await readCompetitionOutcomePage(db,bucket,{leagueId,limit:1});
+ assert.equal(outcomes.outcomes[0].status,"unresolved");assert.ok(outcomes.outcomes[0].issues.includes("standings_policy_unconfigured"));
  assert.throws(()=>sql.prepare("UPDATE league_competition_events SET round_key='rewrite'").run(),/competition_event_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM league_competition_events").run(),/competition_event_immutable/);
  const newer={...input.snapshot,rules:{...input.snapshot.rules,mapCount:9}};
