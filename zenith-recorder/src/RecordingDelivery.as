@@ -84,7 +84,8 @@ namespace RecordingDelivery {
     bool Compatible(Json::Value@ a, Json::Value@ b) {
         if(string(a["sessionId"])!=string(b["sessionId"])||
            string(a["captureKey"])!=string(b["captureKey"]))return false;
-        auto ae=a["events"], be=b["events"];
+        auto ae=a["events"];
+        auto be=b["events"];
         if((bool(a["complete"])&&ae.Length<be.Length)||(bool(b["complete"])&&be.Length<ae.Length))return false;
         uint n=ae.Length<be.Length?ae.Length:be.Length;
         for(uint i=0;i<n;i++)if(Json::Write(ae[i])!=Json::Write(be[i]))return false;
@@ -116,7 +117,7 @@ namespace RecordingDelivery {
             const array<string>@ paths=IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false);
             for(uint i=0;i<paths.Length;i++){
                 string path=paths[i];
-                if(!path.EndsWith(".json"))continue;
+                if(!path.EndsWith(".json")||path.EndsWith("-consent.json")||path.EndsWith("-declined.json")||path.EndsWith("-receipt.json"))continue;
                 try {
                     auto v=Json::FromFile(path);
                     if(string(v["source"])!="zenith-recorder"||uint(v["schemaVersion"])!=1)continue;
@@ -161,7 +162,7 @@ namespace RecordingDelivery {
     }
     void Confirm(Item@ item) {
         if(item.blocked||item.consent||!RecorderPairing::IsLinked()||!Key(item.target)||(item.mode=="matches"&&!Key(item.team)))return;
-        if(CaptureJournal::sessionId.Length>0&&item.key==CaptureJournal::captureKey)return;
+        if(CaptureJournal::sessionId.Length>0)return;
         try{
             string body=Read(item.path);
             if(body.Length==0||body.Length>UploadLimit){status="Recording exceeds upload limit or is empty; retained locally";return;}
