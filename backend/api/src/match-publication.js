@@ -1,3 +1,4 @@
+import {hasCurrentStaffResolution} from "./match-verification-staff.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
 // Explicit publication gate used by the authorized Activity admin route.
 // It never accepts a caller-generated scoreboard as authoritative.
@@ -19,7 +20,7 @@ export async function publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber,
     FROM match_verification_cases WHERE league_id=? AND match_id=?`).bind(leagueId,matchId).first();
   if(!current||current.status!=="pass"||Number(current.revision)!==expectedRevision)
     throw new Error("passing_verification_case_required");
-  if(current.staff_inbox_item_id)throw new Error("verification_requires_staff_resolution");
+  if(current.staff_inbox_item_id&&!await hasCurrentStaffResolution(db,leagueId,matchId,expectedRevision,current.input_revision))throw new Error("verification_requires_staff_resolution");
   const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
   if(!snapshot||snapshot.version!==current.config_version)
     throw new Error("verification_configuration_changed");
@@ -116,7 +117,7 @@ async function commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRe
  WHERE c.league_id=? AND c.match_id=? AND c.revision=? AND c.config_version=? AND c.input_revision=? AND m.verification_input_revision=c.input_revision
  AND m.status IN('scheduled','played') AND m.scheduled_start_at<=?
  AND EXISTS(SELECT 1 FROM league_admins a WHERE a.league_id=c.league_id AND a.tmid_number=? AND a.status='active')
- ${normal?"AND c.status='pass' AND c.staff_inbox_item_id IS NULL":""}
+ ${normal?"AND c.status='pass' AND (c.staff_inbox_item_id IS NULL OR EXISTS(SELECT 1 FROM staff_inbox_items i JOIN match_verification_staff_actions a ON a.action_id=(SELECT MAX(x.action_id) FROM match_verification_staff_actions x WHERE x.league_id=c.league_id AND x.match_id=c.match_id) WHERE i.item_id=c.staff_inbox_item_id AND i.status='resolved' AND a.action='resolve' AND a.case_revision=c.revision AND a.input_revision=c.input_revision))":""}
  ON CONFLICT(league_id,match_id) DO NOTHING`).bind(publicationId,leagueId,matchId,now,stored.key,stored.sha256,method,sourceSubmissionId,actorTmidNumber,fresh.inputRevision,fresh.status,reason,reviewJson,leagueId,matchId,expectedRevision,snapshot.version,fresh.inputRevision,now,actorTmidNumber),
  db.prepare("UPDATE matches SET status='played',updated_at=? WHERE league_id=? AND match_id=? AND status='scheduled' AND EXISTS(SELECT 1 FROM match_publications WHERE publication_id=?)").bind(now,leagueId,matchId,publicationId)
  ]);

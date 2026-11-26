@@ -241,6 +241,8 @@ export async function updateStaffInboxItem(
   if (!authorization.ok) return authorization.response;
   if (!identity.ok) return jsonError("zenith_identity_required", 403);
   const actorTmidNumber = identity.tmidNumber;
+  // Match verification decisions require the revision-bound competition workflow.
+  if(authorization.row.entity_type==="match_verification")return jsonError("use_match_verification_case_actions",409);
 
   if (authorization.row.status === "resolved" && action !== "reopen") {
     return jsonError("staff_inbox_item_resolved", 409);

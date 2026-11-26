@@ -1,3 +1,4 @@
+import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
 import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
 import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} from "./scheduling/calendar-http.js";
 import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
@@ -895,7 +896,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
-  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish|refresh|push-preview|push))?$/);
+  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish|refresh|push-preview|push|staff-action))?$/);
   if (verificationRoute) {
     const auth = await requireLeagueAdmin(request, env, leagueId);
     if (!auth.ok) return auth.response;
@@ -905,12 +906,22 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!verificationRoute[2]) {
       if (request.method !== "GET") return methodNotAllowed();
       const evaluation = await evaluateStoredMatchSubmissions(db, {leagueId, matchId, persist:false,bucket:env.RECORDINGS_BUCKET});
-      const storedCase = await db.prepare("SELECT case_id,status,revision,config_version,staff_inbox_item_id FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
-      return jsonNoStore({matchId,evaluation,storedCase:storedCase??null});
+      const storedCase = await db.prepare("SELECT case_id,status,revision,config_version,staff_inbox_item_id,input_revision FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+      return jsonNoStore({matchId,evaluation,storedCase:storedCase??null,staffCase:await readVerificationStaffCase(db,leagueId,matchId)});
     }
     if (request.method !== "POST") return methodNotAllowed();
     const body=await request.json().catch(()=>null);
     const action=verificationRoute[2];
+    if(action==="staff-action"){
+      try{return jsonNoStore(await actOnVerificationCase(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,input:body}));}
+      catch(error){
+       const code=error.message;
+       if(code==="league_admin_required")return jsonError(code,403);
+       if(code==="invalid_staff_case_action")return jsonError(code,400);
+       if(["verification_staff_case_missing","verification_staff_case_changed","invalid_staff_case_transition","verification_case_already_claimed","verification_case_not_owned"].includes(code))return jsonError(code,409);
+       return jsonError("verification_action_unavailable",503);
+      }
+    }
     if(action==="refresh"||action==="push-preview"||action==="push"){
       try{
         const args={leagueId,matchId,actorTmidNumber:auth.tmidNumber,bucket:env.RECORDINGS_BUCKET};

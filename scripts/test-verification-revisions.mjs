@@ -1,3 +1,4 @@
+import {actOnVerificationCase,readVerificationStaffCase} from "../backend/api/src/match-verification-staff.js";
 import {processSubmissionNotices} from "../backend/api/src/match-submission-notices.js";
 import {readMatchSubmissionStatus} from "../backend/api/src/match-submission-status.js";
 import {recordStaffMatchCompletion,readCompletionState} from "../backend/api/src/submission-timing.js";
@@ -345,4 +346,40 @@ test("negative confirmation suppresses missing-recording notices even after staf
  sql.prepare("INSERT INTO match_play_confirmations(league_id,match_id,schedule_version,team_key,actor_tmid_number,response,responded_at) VALUES(?,?,1,?,?,'not_played',?)").run(leagueId,matchId,seed.players[0].team,seed.players[0].tmid,now);
  assert.equal((await processSubmissionNotices({},db,leagueId,{now,send:async()=>{throw Error("must not send");}})).queued,0);
  sql.close();
+});
+
+test("staff case actions are revision-bound, preserve verdict, and reopen after new evidence",async()=>{
+ const f=await fixture(),{sql,db,bucket,submit,leagueId,matchId}=f,args=await prepareScheduled(f);
+ const home=await submit(0);await submit(2);
+ const evaluate=()=>evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ const key=sql.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id=?").get(home).raw_object_key;
+ const raw=new Uint8Array((await bucket.get(key)).body);raw[0]^=1;
+ const bad=await evaluate();assert.equal(bad.status,"blocked");assert.ok(bad.case.staffInboxItemId);
+ const state=()=>readVerificationStaffCase(db,leagueId,matchId);
+ const action=async(action,overrides={})=>{const c=await state();return actOnVerificationCase(db,{...args,input:{confirm:true,action,note:"Reviewed evidence",expectedRevision:c.revision,expectedInputRevision:c.input_revision,expectedActionId:c.latestActionId,...overrides}});};
+ await assert.rejects(action("resolve"),/verification_case_not_owned/);
+ await action("claim");await assert.rejects(action("waiting",{expectedActionId:0}),/verification_staff_case_changed/);
+ await action("waiting");await action("escalate");await action("resolve");
+ assert.equal((await state()).inbox_status,"resolved");assert.equal((await state()).verdict,"blocked");
+ await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:bad.case.revision}),/passing_verification_case_required/);
+ raw[0]^=1;
+ const pass=await evaluate();assert.equal(pass.status,"pass");assert.equal((await state()).inbox_status,"open");
+ assert.equal((await state()).history[0].action,"evidence_reopened");
+ await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision}),/verification_requires_staff_resolution/);
+ await action("claim");await action("resolve");
+ assert.equal((await evaluate()).case.revision,pass.case.revision);
+ const result=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ assert.equal(result.status,"published");
+ assert.throws(()=>sql.prepare("UPDATE match_verification_staff_actions SET note='rewrite'").run(),/verification_staff_action_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM match_verification_history").run(),/verification_history_immutable/);
+ const original=sql.prepare("SELECT * FROM match_publications WHERE match_id=?").get(matchId);
+ const away=await submit(3);
+ const key2=sql.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id=?").get(away).raw_object_key;
+ new Uint8Array((await bucket.get(key2)).body)[0]^=1;
+ await evaluate();const late=await state();
+ assert.equal(late.inbox_status,"open");assert.equal(late.publication_id,result.publicationId);
+ const findings=JSON.parse(sql.prepare("SELECT findings_json FROM match_verification_cases WHERE match_id=?").get(matchId).findings_json);
+ assert.ok(findings.some(f=>f.code==="post_publication_review_required"));
+ assert.deepEqual(sql.prepare("SELECT * FROM match_publications WHERE match_id=?").get(matchId),original);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
