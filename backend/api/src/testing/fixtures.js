@@ -19,3 +19,16 @@ export async function seedSandboxFixtures(env,leagueId){
  await db.batch(statements);
  return {status:"seeded",seasonId:season,matchId,scrimId,players};
 }
+
+export async function createSandboxRun(env,leagueId){
+ if(env.ZENITH_COMPETITION_ENVIRONMENT!=="testing")throw Error("test_environment_required");
+ const seed=await seedSandboxFixtures(env,leagueId);
+ const db=env.OPS_CONTROL_DB,now=Math.floor(Date.now()/1000),id=crypto.randomUUID();
+ const matchId="sandbox-match-"+id,scrimId="sandbox-scrim-"+id;
+ await db.batch([
+ db.prepare("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,created_at,updated_at) VALUES(?,?,?,'regular',?,'2v2',?,?,'unscheduled',?,?)").bind(leagueId,matchId,seed.seasonId,"sandbox-"+id,"sandbox-home","sandbox-away",now,now),
+ db.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,?,?,?,'development',?)").bind(leagueId,scrimId,seed.seasonId,"sandbox",now),
+ ...seed.players.map(p=>db.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").bind(leagueId,scrimId,p.tmid))
+ ]);
+ return {...seed,status:"created",matchId,scrimId};
+}
