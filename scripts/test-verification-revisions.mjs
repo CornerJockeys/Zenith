@@ -1,4 +1,5 @@
-import {recordReinstatementClearance,reinstateDisplacedPlayer} from "../backend/api/src/roster-reinstatement.js";
+import {getSeasonDivisionRoster} from "../backend/api/src/season-competition-policy.js";
+import {recordReinstatementClearance,reinstateDisplacedPlayer,processAutomaticReinstatements} from "../backend/api/src/roster-reinstatement.js";
 import {recordDisplacedEligibility} from "../backend/api/src/displaced-eligibility.js";
 import {permanentlyReplaceSuspendedPlayer} from "../backend/api/src/roster-displacement.js";
 import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
@@ -1244,4 +1245,30 @@ test("permanent replacement retains affiliation, usage slot and suspension servi
  assert.throws(()=>sql.prepare("DELETE FROM competition_displaced_eligibility_reviews").run(),/displaced_eligibility_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM competition_roster_displacements").run(),/roster_displacement_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("automatic reinstatement is opt-in and preserves source reviewer provenance",async()=>{
+ for(const returnMode of ["automatic_vacancy","staff_reviewed"]){
+  const f=await managedPublicationFixture({suspendActive:true,countNcp:true,reinstatement:{allowPermanentReplacement:true,returnMode,graceSeconds:86400}});
+  const {db,sql,bucket,leagueId,seed,now}=f;
+  const gen=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+  const base={leagueId,seasonId:seed.seasonId,division:"ML",franchiseKey:"sandbox-home",actorTmidNumber:900001};
+  const displaced=await permanentlyReplaceSuspendedPlayer(db,{...base,input:{confirm:true,attestReplacementEligibility:true,reason:"Reviewed permanent replacement",activeSlotKey:"B",substituteSlotKey:"S1",displacedTmidNumber:900002,replacementTmidNumber:900005,expectedPolicyRevision:1,expectedRosterRevision:2,expectedGeneration:gen()}},{now:now+3});
+  const event=await recordSyntheticServiceNcp(f);await recordSuspensionMatchCredit(db,bucket,serviceRequest(f,event));
+  const at=Math.floor(Date.now()/1000)+1;
+  await recordDisplacedEligibility(db,{...base,input:{confirm:true,displacementId:displaced.transactionId,tmidNumber:900002,expectedPolicyRevision:1,expectedRosterRevision:3,expectedGeneration:gen(),decision:"window",eligibleFrom:easternDate(at),eligibleThrough:easternDate(at+86400),reason:"Independent clearance",sourceReference:"Reviewed eligibility"}},{now:at});
+  const env={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_AUTO_REINSTATEMENT_ENABLED:"true"},run=(e=env)=>processAutomaticReinstatements(e,db,leagueId,{now:at+1});
+  assert.equal((await run({})).examined,0);
+  assert.equal((await run({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"})).examined,0);
+  const result=await run();assert.equal(result.checkpoints,1);assert.equal(result.reinstated,returnMode==="automatic_vacancy"?1:0);assert.equal(result.deferred,0);
+  assert.equal(sql.prepare("SELECT execution_mode FROM competition_reinstatement_clearances").get().execution_mode,"automatic");
+  if(returnMode==="automatic_vacancy"){
+   const row=sql.prepare("SELECT execution_mode,actor_tmid_number FROM competition_roster_reinstatements").get();assert.equal(row.execution_mode,"automatic");assert.equal(row.actor_tmid_number,900001);
+   const r=await getSeasonDivisionRoster(db,leagueId,seed.seasonId,at+1);assert.equal(r.actorTmidNumber,null);assert.equal(r.sourceReviewerTmidNumber,900001);assert.equal(r.executionMode,"automatic");
+   const g=r.roster.groups.find(x=>x.franchiseKey==="sandbox-home");assert.equal(g.slots.find(x=>x.slotKey==="B").membershipId,""+g.players.find(x=>x.tmidNumber===900005).membershipId);assert.equal(g.players.find(x=>x.tmidNumber===900002).slotKey,"C");
+   const eligibility=await readEligibility(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf:at+1});assert.equal(eligibility.rows.find(x=>x.tmidNumber===900002).eligible,true);
+  }else assert.equal(sql.prepare("SELECT count(*) n FROM competition_roster_reinstatements").get().n,0);
+  assert.equal((await run()).examined,0);
+  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+ }
 });

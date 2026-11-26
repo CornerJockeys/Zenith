@@ -41,7 +41,7 @@ async function readRevision(db,kind,leagueId,seasonId,effectiveAt=null){
  const table=tables[kind],filter=effectiveAt==null?"":" AND effective_at<=?";
  const row=await db.prepare("SELECT * FROM "+table+" WHERE league_id=? AND season_id=?"+filter+" ORDER BY effective_at DESC LIMIT 1").bind(leagueId,seasonId,...(effectiveAt==null?[]:[effectiveAt])).first();
  if(!row)return null;
- return {revision:Number(row.revision),effectiveAt:Number(row.effective_at),actorTmidNumber:Number(row.actor_tmid_number),recordedAt:Number(row.recorded_at),reason:row.reason,...(kind==="policy"?{policy:JSON.parse(row.policy_json)}:{policyRevision:Number(row.policy_revision),roster:JSON.parse(row.roster_json)})};
+ return {revision:Number(row.revision),effectiveAt:Number(row.effective_at),actorTmidNumber:row.execution_mode==="automatic"?null:Number(row.actor_tmid_number),...(kind==="roster"?{executionMode:row.execution_mode??"staff",sourceReviewerTmidNumber:row.execution_mode==="automatic"?Number(row.actor_tmid_number):null}:{}),recordedAt:Number(row.recorded_at),reason:row.reason,...(kind==="policy"?{policy:JSON.parse(row.policy_json)}:{policyRevision:Number(row.policy_revision),roster:JSON.parse(row.roster_json)})};
 }
 export async function getSeasonCompetitionPolicy(db,leagueId,seasonId,effectiveAt){return readRevision(db,"policy",leagueId,seasonId,effectiveAt);}
 export async function getSeasonDivisionRoster(db,leagueId,seasonId,effectiveAt){return readRevision(db,"roster",leagueId,seasonId,effectiveAt);}
