@@ -49,6 +49,8 @@ export function generateFixtures(config,divisionKey,seed,{nodeLimit=20000}={}){
  }
  const future=Array.from({length:weeks.length+1},()=>Array(n).fill(0));
  for(let w=weeks.length-1;w>=0;w--)for(let i=0;i<n;i++)future[w][i]=future[w+1][i]+qs[w][i];
+ const futurePairs=Array.from({length:weeks.length+1},()=>Array.from({length:n},()=>Array(n).fill(0)));
+ for(let w=weeks.length-1;w>=0;w--)for(let i=0;i<n;i++)for(let j=0;j<n;j++)futurePairs[w][i][j]=futurePairs[w+1][i][j]+(qs[w][i]>0&&qs[w][j]>0?1:0);
  const edges=[];let nodes=0,limited=false;
  function search(w,remaining,used){
   if(++nodes>nodeLimit){limited=true;return false;}
@@ -62,8 +64,7 @@ export function generateFixtures(config,divisionKey,seed,{nodeLimit=20000}={}){
     const b=bounds[i][j],missing=Math.max(0,b.min-counts[i][j]);
     deficit+=missing;
     const canNow=remaining[i]>0&&remaining[j]>0&&!used.has(pairKey(i,j))&&counts[i][j]<b.max;
-    let opportunities=canNow?1:0;
-    for(let k=w+1;k<weeks.length;k++)if(qs[k][i]&&qs[k][j])opportunities++;
+    const opportunities=(canNow?1:0)+futurePairs[w+1][i][j];
     if(missing>opportunities)return false;
     if(canNow&&(!different(i,j)||(cross[i]<c.crossConferenceGames.max&&cross[j]<c.crossConferenceGames.max)))candidates.push(j);
    }
