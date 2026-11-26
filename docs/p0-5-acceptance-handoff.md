@@ -2,7 +2,7 @@
 
 ## Status at implementation closeout
 
-The backend, bot-facing submission notices and Activity verification controls have been developed on draft PR #25, feature/p0-1-r2-recording-intake. No production merge/deploy or remote migration is authorized by this document. The previous batch 7a commit 0416a117d505484bcbbeaab26df8853bc37260f7 passed all six workflows. The final batch 7b commit requires its own CI results. Implementation foundation and production acceptance are separate milestones.
+The backend, bot-facing submission notices and Activity verification controls have been developed on draft PR #25, feature/p0-1-r2-recording-intake. No production merge/deploy or remote migration is authorized by this document. The previous batch 7a commit 0416a117d505484bcbbeaab26df8853bc37260f7 passed all six workflows. The final batch 7b commit 5ae07b07e7a7d7e677b7f84908350622115c2a1c passed all six workflows. P0-5 implementation foundation is closed; live acceptance remains open. Implementation foundation and production acceptance are separate milestones.
 
 | Batch | Delivered foundation |
 |---|---|

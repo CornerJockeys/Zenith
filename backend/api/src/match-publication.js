@@ -106,7 +106,7 @@ async function commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRe
  if(isObservationOnly(parsed))fail("recorder_observation_only");
  const result={schema:"zenith.published-match.v1",matchId,seasonId:snapshot.match.seasonId,
  teams:{home:snapshot.match.homeTeamKey,away:snapshot.match.awayTeamKey},configVersion:snapshot.version,sourceSubmissionId,
- publicationMethod:method,executionMode,maps:parsed.maps.map(m=>({uid:m.uid,name:m.name,finalTeamScores:m.finalTeamScores,rounds:m.rounds.filter(r=>r.kind==="scoring")}))};
+ publicationMethod:method,executionMode,parserVersion:parsed.format,maps:parsed.maps.map((m,mapIndex)=>({mapIndex,uid:m.uid,name:m.name,finalTeamScores:m.finalTeamScores,finalPodium:m.finalPodium??null,rounds:m.rounds.filter(r=>r.kind==="scoring")}))};
  if(!result.maps.length||!result.maps.some(m=>m.rounds.some(r=>r.players?.length)))fail("publishable_evidence_missing");
  const stored=await storeDerivedMatchJson(bucket,{leagueId,seasonId:snapshot.match.seasonId,matchId,kind:"published",id:String(expectedRevision),value:result});
  await readDerivedJson(bucket,{key:stored.key,sha256:stored.sha256,legacyJson:null});

@@ -1,3 +1,4 @@
+import {listCompetitionEvents,readCompetitionEvent} from "../backend/api/src/league-competition-events.js";
 import {claimAutomaticPublicationAttempts,finishAutomaticPublicationAttempt} from "../backend/api/src/automatic-publication-queue.js";
 import {attemptAutomaticMatchPublication,processAutomaticMatchPublications} from "../backend/api/src/match-publication.js";
 import {automaticPublicationBlockers,AUTO_ACCEPTED_PARSERS} from "../backend/api/src/automatic-publication-policy.js";
@@ -20,10 +21,10 @@ import {previewVerificationSnapshot,confirmVerificationSnapshot} from "../backen
 import {previewAdministrativePush,publishAdministrativePush,publishVerifiedMatch} from "../backend/api/src/match-publication.js";
 import {recordMatchVerificationCase} from "../backend/api/src/match-verification-cases.js";
 
-async function fixture(){
+async function fixture(maxMigration=Infinity){
  const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON");
  const dir=new URL("../backend/api/migrations/",import.meta.url);
- for(const f of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())sql.exec(readFileSync(new URL(f,dir),"utf8"));
+ for(const f of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)&&Number(x.split("_")[0])<=maxMigration).sort())sql.exec(readFileSync(new URL(f,dir),"utf8"));
  const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},async batch(stmts){sql.exec("BEGIN");try{const results=[];for(const stmt of stmts)results.push(await stmt.run());sql.exec("COMMIT");return results;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const objects=new Map();
  const bucket={async head(k){return objects.get(k)??null;},async get(k){return objects.get(k)??null;},async put(k,bytes,opts){if(objects.has(k))return null;const body=bytes instanceof ArrayBuffer?bytes.slice(0):Uint8Array.from(bytes).buffer;const entry={size:body.byteLength,customMetadata:opts.customMetadata,body,async arrayBuffer(){return this.body.slice(0);}};objects.set(k,entry);return entry;}};
@@ -454,5 +455,72 @@ test("automatic scheduler claims are bounded, revision-aware, recover expired le
  assert.deepEqual(rows.map(x=>x.state),["blocked","interrupted","failed"]);
  assert.throws(()=>sql.prepare("DELETE FROM match_automatic_publication_attempts").run(),/automatic_attempt_immutable/);
  assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("official feed freezes source scope, uses exact snapshot and checks publication bytes",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,matchId,seed,submit}=f,args=await prepareScheduled(f);
+ await submit(0);await submit(2);
+ const list=(options={})=>listCompetitionEvents(db,{leagueId,...options});
+ assert.equal((await list()).events.length,0);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.equal((await list()).events.length,0);
+ const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ const first=await list({limit:1});assert.equal(first.events.length,1);
+ const event=first.events[0];assert.equal(event.sourceId,publication.publicationId);
+ assert.equal(event.scope.scheduleVersion,1);assert.equal(event.scope.seasonId,seed.seasonId);
+ const read=()=>readCompetitionEvent(db,bucket,{leagueId,eventId:event.eventId});
+ const input=await read();
+ assert.equal(input.sourceKind,"publication");assert.equal(input.snapshot.version,"1");
+ assert.equal(input.result.parserVersion,"zenith.match-export.v2");
+ assert.equal(input.result.maps[0].mapIndex,0);
+ assert.ok(Array.isArray(input.result.maps[0].finalPodium));
+ assert.equal(input.result.maps[0].rounds.length,1);
+ assert.ok(input.issues.includes("snapshot_historical_scope_incomplete"));
+ assert.throws(()=>sql.prepare("UPDATE league_competition_events SET round_key='rewrite'").run(),/competition_event_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM league_competition_events").run(),/competition_event_immutable/);
+ const newer={...input.snapshot,rules:{...input.snapshot.rules,mapCount:9}};
+ await lockMatchVerificationSnapshot(db,{leagueId,matchId,snapshot:newer,actorTmidNumber:900001});
+ sql.prepare("UPDATE matches SET round_key='changed' WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ assert.equal((await read()).scope.roundKey,event.scope.roundKey);
+ assert.equal((await read()).snapshot.version,"1");
+ await assert.rejects(readCompetitionEvent(db,bucket,{leagueId:"other",eventId:event.eventId}),/competition_event_not_found/);
+ const row=sql.prepare("SELECT result_object_key FROM match_publications WHERE publication_id=?").get(publication.publicationId);
+ const bytes=new Uint8Array((await bucket.get(row.result_object_key)).body);bytes[0]^=1;
+ await assert.rejects(read(),/derived_object_corrupt/);bytes[0]^=1;
+ assert.equal((await list()).events.length,1);
+ const now=Math.floor(Date.now()/1000),ncpMatch="ncp-feed-test",caseId="ncp-feed-case";
+ sql.prepare("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,scheduled_start_at,schedule_version,created_at,updated_at) SELECT league_id,?,season_id,stage,'week-2',division,home_team_key,away_team_key,'scheduled',?,1,?,? FROM matches WHERE league_id=? AND match_id=?").run(ncpMatch,now-60,now,now,leagueId,matchId);
+ const home=seed.players[0],away=seed.players[2];
+ sql.prepare("INSERT INTO match_ncp_cases(case_id,league_id,match_id,schedule_version,penalized_team_key,initiating_team_key,initiated_by_tmid_number,reason,status,created_at) VALUES(?,?,?,1,?,?,?,'Synthetic bilateral decision','pending',?)").run(caseId,leagueId,ncpMatch,away.team,home.team,home.tmid,now);
+ assert.equal((await list()).events.length,1);
+ for(const player of [home,away])sql.prepare("INSERT INTO match_ncp_votes(case_id,league_id,team_key,actor_tmid_number,response,responded_at) VALUES(?,?,?,?,'accepted',?)").run(caseId,leagueId,player.team,player.tmid,now);
+ sql.prepare("UPDATE match_ncp_cases SET status='processed',resolved_at=? WHERE case_id=?").run(now,caseId);
+ sql.prepare("INSERT INTO match_outcome_events(league_id,match_id,outcome_type,source_id,penalized_team_key,created_at) VALUES(?,?,'ncp',?,?,?)").run(leagueId,ncpMatch,caseId,away.team,now);
+ assert.equal((await list({throughEventId:first.throughEventId,afterEventId:first.nextAfterEventId})).events.length,0);
+ const all=await list({limit:1});assert.equal(all.hasMore,true);
+ const page2=await list({throughEventId:all.throughEventId,afterEventId:all.nextAfterEventId,limit:1});
+ assert.equal(page2.events.length,1);assert.equal(page2.hasMore,false);
+ const ncp=await readCompetitionEvent(db,bucket,{leagueId,eventId:page2.events[0].eventId});
+ assert.equal(ncp.sourceKind,"ncp");assert.deepEqual(ncp.issues,[]);assert.equal(ncp.source.penalizedTeamKey,away.team);
+ assert.equal(ncp.result,null);assert.equal(ncp.snapshot,null);assert.equal(ncp.source.votes.length,2);
+ assert.throws(()=>sql.prepare("UPDATE match_outcome_events SET penalized_team_key=? WHERE match_id=?").run(home.team,ncpMatch),/official_ncp_immutable/);
+ assert.throws(()=>sql.prepare("UPDATE match_ncp_votes SET response='rejected' WHERE case_id=?").run(caseId),/official_ncp_immutable/);
+ assert.throws(()=>sql.prepare("UPDATE match_ncp_cases SET reason='rewrite' WHERE case_id=?").run(caseId),/official_ncp_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("event-feed migration indexes earlier official sources without inventing historical fixture scope",async()=>{
+ const f=await fixture(40),{sql,db,bucket,leagueId,matchId,submit}=f,args=await prepareScheduled(f);
+ await submit(0);await submit(2);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ sql.exec(readFileSync(new URL("../backend/api/migrations/0041_league_competition_events.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../backend/api/migrations/0042_official_ncp_immutability.sql",import.meta.url),"utf8"));
+ const page=await listCompetitionEvents(db,{leagueId});
+ assert.equal(page.events.length,1);assert.equal(page.events[0].sourceId,publication.publicationId);
+ assert.equal(page.events[0].scope.origin,"legacy_unscoped");assert.equal(page.events[0].scope.seasonId,null);
+ const input=await readCompetitionEvent(db,bucket,{leagueId,eventId:page.events[0].eventId});
+ assert.ok(input.issues.includes("historical_fixture_scope_unknown"));
+ assert.equal(input.result.matchId,matchId);assert.equal(input.snapshot.version,"1");
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
