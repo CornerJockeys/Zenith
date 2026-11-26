@@ -1,3 +1,4 @@
+import {processSubmissionNotices} from "../backend/api/src/match-submission-notices.js";
 import {readMatchSubmissionStatus} from "../backend/api/src/match-submission-status.js";
 import {recordStaffMatchCompletion,readCompletionState} from "../backend/api/src/submission-timing.js";
 import {archiveAuditedMatchReceipt} from "../backend/api/src/match-submission-audit.js";
@@ -294,4 +295,54 @@ test("current-schedule submission status distinguishes team confirmation, comple
  assert.ok(evaluation.verification.findings.some(x=>x.code==="submission_prior_schedule"));
  assert.deepEqual(evaluation.reconciliation.creditedSubmissionIds,[]);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("submission notices require distinct confirmation or completion, recheck missing receipts, and deduplicate stages",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000),sent=[];
+ const run=(time=now,env={})=>processSubmissionNotices(env,db,leagueId,{now:time,send:async p=>{sent.push(p);return {posted:true};}});
+ const vote=(team,actor,response="played")=>sql.prepare("INSERT INTO match_play_confirmations(league_id,match_id,schedule_version,team_key,actor_tmid_number,response,responded_at) VALUES(?,?,1,?,?,?,?) ON CONFLICT(league_id,match_id,schedule_version,team_key) DO UPDATE SET actor_tmid_number=excluded.actor_tmid_number,response=excluded.response").run(leagueId,matchId,team,actor,response,now);
+ const home=seed.players[0],away=seed.players[2];
+ assert.equal((await run()).queued,0);
+ vote(home.team,home.tmid);vote(away.team,home.tmid);
+ assert.equal((await run()).queued,0);
+ vote(away.team,away.tmid);
+ assert.equal((await run(now,{ZENITH_COMPETITION_ENVIRONMENT:"testing"})).queued,0);
+ assert.equal((await run()).sent,2);
+ assert.ok(sent.every(x=>x.kind==="request"&&x.deadlineAt===null));
+ assert.equal((await run()).sent,0);
+ await recordStaffMatchCompletion(db,{...args,completedAt:now-10,expectedRevision:0,expectedScheduleVersion:1,reason:"Verified",now});
+ const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId:home.discordId,franchiseKey:home.team,filename:"pending.json",source:"recorder",retryKey:crypto.randomUUID()});
+ assert.equal(receipt.ok,true);
+ assert.equal((await run(now+290)).queued,0);
+ assert.equal((await run(now+291)).sent,1);
+ assert.equal(sent.at(-1).teamKey,away.team);assert.equal(sent.at(-1).kind,"overdue");
+ assert.equal((await run(now+292)).queued,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_submission_notices").get().n,3);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("notice retry skips superseded schedule, dispute or newly received evidence",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000);
+ await recordStaffMatchCompletion(db,{...args,completedAt:now-10,expectedRevision:0,expectedScheduleVersion:1,reason:"Verified",now});
+ const first=await processSubmissionNotices({},db,leagueId,{now,send:async()=>({posted:false})});
+ assert.equal(first.retried,2);
+ const home=seed.players[0];
+ await createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId:home.discordId,franchiseKey:home.team,filename:"pending.json",source:"recorder",retryKey:crypto.randomUUID()});
+ let sent=0;
+ const next=await processSubmissionNotices({},db,leagueId,{now:now+30,send:async()=>{sent++;return {posted:false};}});
+ assert.equal(next.skipped,1);assert.equal(next.retried,1);assert.equal(sent,1);
+ sql.prepare("UPDATE matches SET schedule_version=2,scheduled_start_at=? WHERE league_id=? AND match_id=?").run(now,leagueId,matchId);
+ const last=await processSubmissionNotices({},db,leagueId,{now:now+100,send:async()=>{throw Error("must not send");}});
+ assert.equal(last.skipped,1);assert.equal(last.queued,0);
+ assert.ok(sql.prepare("SELECT state FROM match_submission_notices").all().every(r=>r.state==="skipped"));
+ sql.close();
+});
+test("negative confirmation suppresses missing-recording notices even after staff completion",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000);
+ await recordStaffMatchCompletion(db,{...args,completedAt:now-10,expectedRevision:0,expectedScheduleVersion:1,reason:"Verified",now});
+ sql.prepare("INSERT INTO match_play_confirmations(league_id,match_id,schedule_version,team_key,actor_tmid_number,response,responded_at) VALUES(?,?,1,?,?,'not_played',?)").run(leagueId,matchId,seed.players[0].team,seed.players[0].tmid,now);
+ assert.equal((await processSubmissionNotices({},db,leagueId,{now,send:async()=>{throw Error("must not send");}})).queued,0);
+ sql.close();
 });

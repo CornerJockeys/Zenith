@@ -333,3 +333,17 @@ export async function notifyScheduleOverdue(env,db,leagueId,{matchId,deadlineAt}
  if(!match)return {posted:false,skipped:true};
  return postSchedulingMessage(env,db,leagueId,matchId,["### Scheduling deadline passed",matchHeading(match),"Deadline: <t:"+Number(deadlineAt)+":F>.","No official time has been agreed. Contact the teams or Operations to resolve the schedule. No automatic penalty has been applied."].join("\n"));
 }
+
+export async function notifyMatchSubmissionMissing(env,db,leagueId,{matchId,teamKey,kind,deadlineAt}){
+ const match=await getMatchDisplay(db,leagueId,matchId);
+ if(!match||![match.homeTeamKey,match.awayTeamKey].includes(teamKey)||!["request","overdue"].includes(kind))return {posted:false,skipped:true};
+ const team=teamKey===match.homeTeamKey?match.homeName:match.awayName;
+ return postSchedulingMessage(env,db,leagueId,matchId,[
+  kind==="overdue"?"### Recording submission overdue":"### Recording submission requested",
+  matchHeading(match),
+  "Awaiting an independent recording from **"+team+"**.",
+  deadlineAt==null?"Completion time is not yet established; submission timing is undetermined.":"Submission deadline: <t:"+Number(deadlineAt)+":F>.",
+  "Submit your recording via Zenith Recorder or /replay submit. Keep the original file until the archive is confirmed.",
+  "No automatic penalty has been applied."
+ ].join("\n"));
+}
