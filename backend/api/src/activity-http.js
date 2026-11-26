@@ -1,5 +1,6 @@
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "./scrim-elo-ledger.js";
 import {readScrimValidityPolicy,recordScrimValidityPolicy} from "./scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "./scrim-development-review.js";
 import {previewScrimScoringReview,recordScrimScoringReview,readScrimScoringReview} from "./scrim-scoring-review.js";
@@ -934,6 +935,35 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const eloPolicyRoute=url.pathname.match(/^\/api\/activity\/admin\/elo\/([A-Za-z0-9._:-]{1,120})\/policy$/);
+  const eloPlayerRoute=url.pathname.match(/^\/api\/activity\/admin\/elo\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(history|initialize))?$/);
+  if(eloPolicyRoute||eloPlayerRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:(eloPolicyRoute??eloPlayerRoute)[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(eloPolicyRoute){
+        if(request.method==="GET")return jsonNoStore({latest:await readEloPolicy(db,args),effective:await readEloPolicy(db,args,Math.floor(Date.now()/1000))});
+        if(request.method!=="POST")return methodNotAllowed();
+        return jsonNoStore(await recordEloPolicy(db,{...args,input:await request.json().catch(()=>null)}));
+      }
+      const player={...args,tmidNumber:Number(eloPlayerRoute[2])},action=eloPlayerRoute[3];
+      if(action==="initialize"){
+        if(request.method!=="POST")return methodNotAllowed();
+        return jsonNoStore(await initializeEloPlayer(db,{...player,input:await request.json().catch(()=>null)}));
+      }
+      if(request.method!=="GET")return methodNotAllowed();
+      const queryNumber=(name,fallback)=>url.searchParams.has(name)?Number(url.searchParams.get(name)):fallback;
+      if(action==="history")return jsonNoStore(await readEloPlayerHistory(db,player,{beforeSequence:queryNumber("beforeSequence",null),limit:queryNumber("limit",50)}));
+      return jsonNoStore(await readEloPlayerState(db,player,{asOf:queryNumber("asOf",Math.floor(Date.now()/1000))}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_elo_scope","invalid_elo_policy","invalid_elo_confirmation"].includes(code))return jsonError(code,400);
+      if(["elo_policy_revision_conflict","elo_policy_required","elo_seed_context_changed","elo_player_already_initialized"].includes(code))return jsonError(code,409);
+      return jsonError("elo_ledger_unavailable",503);
     }
   }
 
