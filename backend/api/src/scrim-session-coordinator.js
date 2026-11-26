@@ -35,7 +35,7 @@ export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKe
  ...ids.map(id=>db.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").bind(leagueId,scrimId,id)),
  ...(frozen?[frozen.statement]:[])
  ]);
- }catch(error){const concurrent=await lookup();if(!concurrent)throw error;return compare(concurrent);}
+ }catch(error){const concurrent=await lookup();if(!concurrent){const code=["scrim_validity_policy_required","scrim_validity_binding_conflict"].find(x=>String(error?.message??"").includes(x));if(code)throw Error(code);throw error;}return compare(concurrent);}
  return {scrimId,status:"collecting",...(frozen?{planSha256:frozen.sha256}:{})};
 }
 

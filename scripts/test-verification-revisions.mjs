@@ -1,3 +1,4 @@
+import {recordScrimValidityPolicy,readScrimValidityPolicy,readBoundScrimValidity} from "../backend/api/src/scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "../backend/api/src/scrim-development-review.js";
 import {confirmScrimActivation} from "../backend/api/src/scrim-plan-activation.js";
 import {cancelFrozenScrimPlan} from "../backend/api/src/scrim-plan-cancellation.js";
@@ -1561,6 +1562,51 @@ test("development scrim review pins evidence revision, independent reviewer and 
  const stale=await preview();assert.equal(stale.review.status,"stale_evidence");assert.equal(stale.ready,false);
  assert.equal((await submit(final)).status,"stale_evidence");
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_development_reviews").get().n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("scrim validity revisions are prospective, scoped and frozen with new plans without credit",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const now=Math.floor(Date.now()/1000)-30;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,now,now);
+ const scope={leagueId,seasonId:seed.seasonId,queueKey:"test",kind:"competitive",actorTmidNumber:900001};
+ const rules={enabled:true,teamSize:2,mapCount:1,minScoringRoundsPerMap:2,ratingAllowed:true,eligibilityPoints:3};
+ const write=(over={},at=now)=>recordScrimValidityPolicy(db,{...scope,input:{confirm:true,expectedRevision:0,effectiveAt:now+1,reason:"Synthetic policy test",rules,...over}},{now:at});
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const args={leagueId,seasonId:seed.seasonId,queueKey:"test",policy:"competitive",participantTmids:seed.players.map(p=>p.tmid),plan};
+ const register=(scrimId,t,over={})=>registerScrimSession(db,{...args,scrimId,...over},{now:t});
+ await assert.rejects(register("no-rules",now),/scrim_validity_policy_required/);
+ await assert.rejects(recordScrimValidityPolicy(db,{...scope,actorTmidNumber:900002,input:{confirm:true,expectedRevision:0,effectiveAt:now+1,reason:"Denied",rules}},{now}),/league_admin_required/);
+ await assert.rejects(recordScrimValidityPolicy(db,{...scope,kind:"casual",input:{confirm:true,expectedRevision:0,effectiveAt:now+1,reason:"Invalid",rules}},{now}),/invalid_scrim_validity_policy/);
+ await assert.rejects(write({effectiveAt:now-1}),/invalid_scrim_validity_confirmation/);
+ assert.equal((await write()).revision,1);
+ assert.equal(await readScrimValidityPolicy(db,scope,now),null);
+ await assert.rejects(register("wrong-size",now+2,{plan:{...plan,maps:[...plan.maps,{order:2,key:"other",uid:"other"}]}}),/scrim_validity_binding_conflict/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_intake_sessions WHERE scrim_id='wrong-size'").get().n,0);
+ const first=await register("policy-one",now+2);
+ assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-one"})).revision,1);
+ await assert.rejects(write({expectedRevision:1,effectiveAt:now+2},now+2),/scrim_validity_revision_conflict/);
+ assert.equal((await write({expectedRevision:1,effectiveAt:now+4,rules:{...rules,minScoringRoundsPerMap:1,eligibilityPoints:5}},now+3)).revision,2);
+ assert.equal((await register("policy-one",now+5)).planSha256,first.planSha256);
+ await register("policy-two",now+5);
+ assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-two"})).rules.eligibilityPoints,5);
+ assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-one"})).rules.eligibilityPoints,3);
+ assert.throws(()=>sql.prepare("UPDATE scrim_validity_policies SET eligibility_points=9 WHERE league_id=?").run(leagueId),/scrim_validity_policy_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM scrim_validity_bindings WHERE scrim_id='policy-one'").run(),/scrim_validity_binding_immutable/);
+ const players=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
+ for(const scrimId of ["policy-one","policy-two"]){
+  const raw={sessionId:scrimId,gameMode:"Teams",maps:[{uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
+  for(const i of [0,2])await archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmid:seed.players[i].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify({...raw,name:String(i)})).buffer});
+  await closeScrimSession(db,{leagueId,scrimId});
+ }
+ await parsePendingScrimRecordings(db,bucket,leagueId);
+ const a=await readScrimReconciliation(db,bucket,{leagueId,scrimId:"policy-one"}),b=await readScrimReconciliation(db,bucket,{leagueId,scrimId:"policy-two"});
+ assert.ok(a.findings.some(x=>x.code==="scrim_validity_minimum_rounds_unconfirmed"));
+ assert.ok(!b.findings.some(x=>x.code==="scrim_validity_minimum_rounds_unconfirmed"));
+ assert.equal(a.validityPolicy.revision,1);assert.equal(b.validityPolicy.revision,2);
+ assert.equal(b.competitiveCreditAllowed,false);assert.equal(b.acceptanceReady,false);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

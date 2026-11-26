@@ -36,7 +36,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  return reply({status:"ok",...result});
  }catch(e){
  if(["invalid_scrim_identity","invalid_scrim_policy","invalid_scrim_participants","invalid_scrim_plan","invalid_scrim_plan_cancellation","invalid_scrim_activation"].includes(e.message))return reply({error:e.message},400);
- if(["scrim_registration_conflict","scrim_not_closable","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed","scrim_plan_cancellation_conflict","scrim_plan_cancelled","scrim_activation_context_changed","scrim_activation_conflict"].includes(e.message))return reply({error:e.message},409);
+ if(["scrim_registration_conflict","scrim_not_closable","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed","scrim_plan_cancellation_conflict","scrim_plan_cancelled","scrim_activation_context_changed","scrim_activation_conflict","scrim_validity_policy_required","scrim_validity_binding_conflict"].includes(e.message))return reply({error:e.message},409);
  return reply({error:"coordinator_operation_failed"},503);
  }
 }

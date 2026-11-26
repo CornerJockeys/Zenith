@@ -1,5 +1,6 @@
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {readScrimValidityPolicy,recordScrimValidityPolicy} from "./scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "./scrim-development-review.js";
 import {readScrimReconciliation} from "./scrim-reconciliation.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
@@ -932,6 +933,24 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const scrimValidityRoute=url.pathname.match(/^\/api\/activity\/admin\/scrim-validity\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})\/(competitive|casual|development)$/);
+  if(scrimValidityRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:scrimValidityRoute[1],queueKey:scrimValidityRoute[2],kind:scrimValidityRoute[3],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore({latest:await readScrimValidityPolicy(db,args),effective:await readScrimValidityPolicy(db,args,Math.floor(Date.now()/1000))});
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(await recordScrimValidityPolicy(db,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_scrim_validity_scope","invalid_scrim_validity_policy","invalid_scrim_validity_confirmation"].includes(code))return jsonError(code,400);
+      if(code==="scrim_validity_revision_conflict")return jsonError(code,409);
+      return jsonError("scrim_validity_unavailable",503);
     }
   }
 
