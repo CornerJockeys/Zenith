@@ -1,9 +1,14 @@
 // Storage/delivery only. No gameplay hooks or scoring decisions.
 namespace RecordingDelivery {
-    bool windowOpen=false, initialized=false, busy=false;
+    bool windowOpen=false, initialized=false, busy=false, refreshPending=false;
+    const uint UploadLimit=5*1024*1024;
+    const uint UploadWarning=4*1024*1024;
     string status="Local recordings";
     class Item {
         string id, path, key, target, team, owner, origin, hash, receipt;
+        string sessionLabel, pinnedPath, pinnedHash;
+        uint pinnedCount=0, pinnedBytes=0;
+        bool pinnedComplete=false;
         uint count=0, bytes=0;
         uint64 retryAt=0;
         uint delay=5;
@@ -74,9 +79,39 @@ namespace RecordingDelivery {
             }
         }catch{item.blocked=true;}
     }
+    // Compatible snapshots must share every event in their common prefix.
+    // A completed snapshot cannot have a longer successor under the same recording ID.
+    bool Compatible(Json::Value@ a, Json::Value@ b) {
+        if(string(a["sessionId"])!=string(b["sessionId"])||
+           string(a["captureKey"])!=string(b["captureKey"]))return false;
+        auto ae=a["events"], be=b["events"];
+        if((bool(a["complete"])&&ae.Length<be.Length)||(bool(b["complete"])&&be.Length<ae.Length))return false;
+        uint n=ae.Length<be.Length?ae.Length:be.Length;
+        for(uint i=0;i<n;i++)if(Json::Write(ae[i])!=Json::Write(be[i]))return false;
+        return true;
+    }
+    void ReadPin(Item@ item) {
+        string path=Sidecar(item,"consent");
+        if(!IO::FileExists(path))return;
+        try{
+            auto consent=Json::FromFile(path);
+            item.pinnedHash=string(consent["sha256"]);
+            item.pinnedBytes=uint(consent["byteLength"]);
+            if(!RecorderPairing::Hex(item.pinnedHash,64)||item.pinnedBytes==0)item.blocked=true;
+        }catch{item.blocked=true;}
+    }
+    void ConsiderPin(Item@ item,const string &in path,uint count,bool complete){
+        if(item.pinnedHash.Length==0)return;
+        string bytes=Read(path);
+        if(bytes.Length==item.pinnedBytes&&Crypto::Sha256(bytes).ToLower()==item.pinnedHash){
+            item.pinnedPath=path;item.pinnedCount=count;item.pinnedComplete=complete;
+        }
+    }
     void Refresh() {
-        if(busy)return;
+        if(busy||CaptureJournal::sessionId.Length>0){refreshPending=true;return;}
+        refreshPending=false;
         items.Resize(0);
+        uint invalidSnapshots=0;
         try {
             const array<string>@ paths=IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false);
             for(uint i=0;i<paths.Length;i++){
@@ -86,28 +121,42 @@ namespace RecordingDelivery {
                     auto v=Json::FromFile(path);
                     if(string(v["source"])!="zenith-recorder"||uint(v["schemaVersion"])!=1)continue;
                     string id=string(v["recordingId"]),key=string(v["captureKey"]);
-                    if(key.Length==0)continue;
-                    // Legacy snapshots without an ID use a deterministic capture-key identity.
+                    if(key.Length==0){invalidSnapshots++;continue;}
                     if(!ValidId(id)){
                         string h=Crypto::Sha256("legacy:"+key).ToLower();
                         id=h.SubStr(0,8)+"-"+h.SubStr(8,4)+"-8"+h.SubStr(13,3)+"-8"+h.SubStr(17,3)+"-"+h.SubStr(20,12);
                     }
                     auto events=v["events"];
                     uint count=uint(v["eventCount"]);
-                    if(events.Length!=count)continue;
+                    if(events.Length!=count){invalidSnapshots++;continue;}
                     bool valid=true;
                     for(uint j=0;j<count;j++)if(uint(events[j]["sequence"])!=j){valid=false;break;}
-                    if(!valid)continue;
+                    if(!valid){invalidSnapshots++;continue;}
                     bool complete=bool(v["complete"]);
+                    if(complete&&(count==0||string(events[count-1]["kind"])!="capture_stopped")){invalidSnapshots++;continue;}
                     Item@ item=Find(id);
-                    if(item is null){@item=Item();item.id=id;item.key=key;items.InsertLast(item);}
-                    if(item.key!=key){item.blocked=true;continue;}
-                    if(item.path.Length==0||(!item.complete&&(complete||count>item.count))){
+                    if(item is null){
+                        @item=Item();item.id=id;item.key=key;item.sessionLabel=string(v["sessionId"]);
+                        if(Key(item.sessionLabel))item.target=item.sessionLabel;
+                        items.InsertLast(item);ReadPin(item);
+                    }
+                    if(item.key!=key||item.sessionLabel!=string(v["sessionId"])){item.blocked=true;continue;}
+                    if(item.path.Length>0&&!Compatible(Json::FromFile(item.path),v)){item.blocked=true;continue;}
+                    ConsiderPin(item,path,count,complete);
+                    if(item.path.Length==0||count>item.count||(count==item.count&&complete&&!item.complete)){
                         item.path=path;item.count=count;item.complete=complete;
                     }
-                }catch{}
+                }catch{invalidSnapshots++;}
             }
-            for(uint i=0;i<items.Length;i++)LoadState(items[i]);
+            for(uint i=0;i<items.Length;i++){
+                auto item=items[i];
+                if(item.pinnedHash.Length>0){
+                    if(item.pinnedPath.Length==0)item.blocked=true;
+                    else{item.path=item.pinnedPath;item.count=item.pinnedCount;item.complete=item.pinnedComplete;}
+                }
+                LoadState(item);
+            }
+            status="Local recordings: "+tostring(items.Length)+"; unreadable or invalid files retained: "+tostring(invalidSnapshots);
         }catch{status="Could not scan local recordings";}
     }
     void Confirm(Item@ item) {
@@ -115,7 +164,7 @@ namespace RecordingDelivery {
         if(CaptureJournal::sessionId.Length>0&&item.key==CaptureJournal::captureKey)return;
         try{
             string body=Read(item.path);
-            if(body.Length==0||body.Length>5*1024*1024){status="Recording exceeds upload limit or is empty; retained locally";return;}
+            if(body.Length==0||body.Length>UploadLimit){status="Recording exceeds upload limit or is empty; retained locally";return;}
             auto v=Json::Object();
             v["target"]=item.target;v["team"]=item.team;v["mode"]=item.mode;
             v["owner"]=RecorderPairing::playerTmid;v["origin"]=RecorderPairing::baseUrl;
@@ -175,7 +224,8 @@ namespace RecordingDelivery {
     }
     void Tick(){
         if(!initialized){initialized=true;Refresh();}
-        if(!busy&&RecorderPairing::IsLinked()&&Next() !is null)startnew(Upload);
+        if(refreshPending&&!busy&&CaptureJournal::sessionId.Length==0)Refresh();
+        if(!busy&&CaptureJournal::sessionId.Length==0&&RecorderPairing::IsLinked()&&Next() !is null)startnew(Upload);
     }
     void Draw(){
         if(!windowOpen)return;
@@ -187,9 +237,11 @@ namespace RecordingDelivery {
                 UI::PushID(item.id);
                 UI::Separator();
                 UI::Text(item.id+" - "+(item.complete?"Finalized":"Recovered checkpoint"));
+                UI::TextWrapped("Session: "+item.sessionLabel+" | events: "+tostring(item.count));
                 UI::Text(item.blocked?"Needs review":item.archived?"Archive confirmed":item.consent?"Queued":item.declined?"Kept locally":"Awaiting consent");
                 if(UI::Button("Copy local file path"))IO::SetClipboard(item.path);
-                if(!item.consent&&!item.blocked&&!busy){
+                if(item.blocked) UI::TextWrapped("Conflicting or missing evidence/consent. Originals retained; no automatic upload.");
+                if(!item.consent&&!item.blocked&&!busy&&CaptureJournal::sessionId.Length==0){
                     if(UI::Button(item.mode=="matches"?"Type: Match":"Type: Scrim"))item.mode=item.mode=="matches"?"scrims":"matches";
                     item.target=UI::InputText(item.mode=="matches"?"Match ID":"Scrim ID",item.target);
                     if(item.mode=="matches")item.team=UI::InputText("Claimed franchise",item.team);
