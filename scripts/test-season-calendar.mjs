@@ -251,6 +251,11 @@ test("audit detects incomplete schedule; guarded room correction and cancellatio
  await assert.rejects(administerFixture(db,league,actor,{...action,matchId:other,kind:"cancel"}),/fixture_locked/);
  const cancelled=await administerFixture(db,league,actor,{...action,kind:"cancel",expectedRevision:1});
  assert.equal(cancelled.status,"cancelled");assert.equal(cancelled.scheduleVersion,1);
+ const notice=sql.prepare("SELECT payload_json,state FROM schedule_notification_outbox WHERE match_id=? AND schedule_version=1").get(matchId);
+ assert.equal(JSON.parse(notice.payload_json).cancelled,true);assert.equal(notice.state,"pending");
+ const {deliverScheduleNotices}=await import("../backend/api/src/scheduling/notification-outbox.js");
+ const sent=[];await deliverScheduleNotices({},db,league,{now:Math.floor(Date.now()/1000)+5,send:async(kind,payload)=>{sent.push(payload);return {posted:true};}});
+ assert.equal(sent.filter(n=>n.cancelled===true&&n.matchId===matchId).length,1);
  assert.equal(sql.prepare("SELECT count(*) n FROM fixture_admin_actions").get().n,2);
  assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,7);
  assert.equal((await auditFixtureSchedule(db,league,season,"3v3")).valid,false);
