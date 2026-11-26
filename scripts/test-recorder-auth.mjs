@@ -99,7 +99,10 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
   ["round_begin",{mapUid:"school-test",roundIndex:0,partialStart:true,warmupSignal:null}],
   ["player_observation",{mapUid:"school-test",roundIndex:0,accountId:"account-a",displayName:"évidence",checkpointTimes:[0,1234],teamNumber:1,respawnRequests:0,roundPoints:0,finishPosition:null,checkpointSpeedKph:null}],
   ["checkpoint_observation",{identityKey:"account:account-a",checkpointCount:1,checkpointTimeMs:1234,rawSpeed:80,rawSpeedUnit:"unverified",speedKph:null,sampleAgeMs:null,source:"local_script_api_polled_after_waypoint"}],
-  ["player_not_observed",{identityKey:"account:account-b",reason:"not_in_current_feed"}],
+  ["finish_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-a",accountId:"account-a",finishTimeMs:28457,finishPosition:null,checkpointTimes:[0,1234,28457],source:"mlfeed_current_run_terminal_waypoint",attemptObservedInRound:true,finishEvidenceId:"4"}],
+  ["finish_score_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-a",finishEvidenceId:"4",roundPoints:3,totalPoints:3}],
+  ["player_not_observed",{identityKey:"account:account-a",reason:"not_in_current_feed",lastFinishEvidenceId:"4"}],
+  ["finish_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-b",accountId:"account-b",finishTimeMs:30122,finishPosition:null,checkpointTimes:[0,1400,30122],source:"mlfeed_current_run_terminal_waypoint",attemptObservedInRound:true,finishEvidenceId:"7"}],
   ["round_interrupted",{mapUid:"school-test",roundIndex:0,boundary:"observation_gap",interrupted:true,officialScoring:null}],
   ["session_observation_end",{reason:"playground_unavailable"}],
   ["capture_stopped",{}]
@@ -116,7 +119,12 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
  assert.equal(puts,1);assert.equal(objects.size,1);
  const stored=objects.values().next().value;
  assert.equal(new TextDecoder().decode(stored.bytes),body);
- assert.deepEqual(JSON.parse(new TextDecoder().decode(stored.bytes)).events,events);
+ const archivedEvents=JSON.parse(new TextDecoder().decode(stored.bytes)).events;
+ assert.deepEqual(archivedEvents,events);
+ const finishes=archivedEvents.filter(e=>e.kind==="finish_observation");
+ assert.deepEqual(finishes.map(e=>[e.data.accountId,e.data.finishTimeMs]),[["account-a",28457],["account-b",30122]]);
+ assert.ok(finishes[0].sequence<archivedEvents.find(e=>e.kind==="player_not_observed").sequence);
+ assert.ok(archivedEvents.find(e=>e.kind==="round_interrupted").sequence>finishes[1].sequence);
  assert.equal((await send("changed")).status,409);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_recording_receipts").get().n,1);
  await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
