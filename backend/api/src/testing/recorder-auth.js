@@ -1,3 +1,4 @@
+import {handleRecorderContext} from "../recorder-context-http.js";
 import {expireScheduleProposals} from "../scheduling/maintenance.js";
 import {handleCalendarAdmin,handleFixtureDraftAdmin} from "../scheduling/calendar-http.js";
 import {inspectSandboxEvidence} from "./evidence.js";
@@ -67,6 +68,7 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    }
    return reply({error:"method_not_allowed"},405);
   }
+  if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/context$/.test(url.pathname))return handleRecorderContext(request,url,env,leagueId);
   if(request.method!=="POST")return reply({error:"sandbox_route_not_allowed"},404);
   const redeem=url.pathname.match(/^\/v1\/recorder\/pairings\/([0-9a-f]{32})\/redeem$/);
   const device=url.pathname.match(/^\/v1\/recorder\/devices\/([0-9a-f]{32})\/(renew|revoke)$/);
