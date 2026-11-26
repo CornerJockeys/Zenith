@@ -1,3 +1,4 @@
+import {calculateScrimScoringCandidate,normalizeScrimScoringPolicy} from "../backend/api/src/scrim-scoring-candidate.js";
 import {buildRawScrimRoundEvidence,summarizeRawScrimRoundEvidence,selectReviewedScrimRounds} from "../backend/api/src/scrim-round-evidence.js";
 import {recordScrimValidityPolicy,readScrimValidityPolicy,readBoundScrimValidity} from "../backend/api/src/scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "../backend/api/src/scrim-development-review.js";
@@ -1589,16 +1590,17 @@ test("scrim validity revisions are prospective, scoped and frozen with new plans
  const first=await register("policy-one",now+2);
  assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-one"})).revision,1);
  await assert.rejects(write({expectedRevision:1,effectiveAt:now+2},now+2),/scrim_validity_revision_conflict/);
- assert.equal((await write({expectedRevision:1,effectiveAt:now+4,rules:{...rules,minScoringRoundsPerMap:1,eligibilityPoints:5}},now+3)).revision,2);
+ assert.equal((await write({expectedRevision:1,effectiveAt:now+4,rules:{...rules,minScoringRoundsPerMap:1,eligibilityPoints:5},scoring:{method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:1}},now+3)).revision,2);
  assert.equal((await register("policy-one",now+5)).planSha256,first.planSha256);
- await register("policy-two",now+5);
+ const second=await register("policy-two",now+5);
+ await confirmScrimActivation(db,{leagueId,scrimId:"policy-two",planSha256:second.planSha256,startedAt:now+6},{now:now+7});
  assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-two"})).rules.eligibilityPoints,5);
  assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-one"})).rules.eligibilityPoints,3);
  assert.throws(()=>sql.prepare("UPDATE scrim_validity_policies SET eligibility_points=9 WHERE league_id=?").run(leagueId),/scrim_validity_policy_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM scrim_validity_bindings WHERE scrim_id='policy-one'").run(),/scrim_validity_binding_immutable/);
  const players=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
  for(const scrimId of ["policy-one","policy-two"]){
-  const raw={sessionId:scrimId,gameMode:"Teams",maps:[{uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
+  const raw={sessionId:scrimId,gameMode:"Teams",maps:[{uid:"school",rounds:[{isOnPodium:false,players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
   for(const i of [0,2])await archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmid:seed.players[i].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify({...raw,name:String(i)})).buffer});
   await closeScrimSession(db,{leagueId,scrimId});
  }
@@ -1610,6 +1612,15 @@ test("scrim validity revisions are prospective, scoped and frozen with new plans
  assert.equal(b.competitiveCreditAllowed,false);assert.equal(b.acceptanceReady,false);
  assert.ok(b.acceptanceBlockers.includes("scrim_round_classification_required"));
  assert.ok(b.receipts.every(r=>r.rawScoringEvidence.maps[0].rounds[0].kind==="unclassified"&&r.rawScoringEvidence.maps[0].rounds[0].fieldComplete));
+ const selection=[{mapIndex:0,rounds:[{roundIndex:0,kind:"scoring"}]}];
+ const preview=await readScrimReconciliation(db,bucket,{leagueId,scrimId:"policy-two",scoringSelection:selection});
+ assert.equal(preview.scoringPreview.status,"candidate_agreement",JSON.stringify(preview.scoringPreview));
+ assert.deepEqual(preview.scoringPreview.result.sidePoints,{A:7,B:3});assert.equal(preview.scoringPreview.result.outcome,"A");
+ assert.equal(preview.scoringPreview.result.scoringVerified,false);assert.equal(preview.acceptanceReady,false);
+ assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"policy-one"})).scoring,null);
+ const late={sessionId:"policy-two",gameMode:"Teams",maps:[{uid:"school",rounds:[{isOnPodium:false,players:players.map((p,i)=>({...p,roundPoints:i===0?8:p.roundPoints}))},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
+ await archiveScrimRecording(db,bucket,{leagueId,scrimId:"policy-two",actorTmid:seed.players[1].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify(late)).buffer});await parsePendingScrimRecordings(db,bucket,leagueId);
+ const conflict=await readScrimReconciliation(db,bucket,{leagueId,scrimId:"policy-two",scoringSelection:selection});assert.ok(conflict.scoringPreview.blockers.includes("scrim_scoring_candidate_disagreement"));
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
@@ -1645,4 +1656,24 @@ test("raw scrim scoring facts retain full-field warmups, missing values, DNFs an
  assert.equal(buildRawScrimRoundEvidence(earlyPodium,plan).status,"review");
  const excess=structuredClone(raw);excess.maps[0].rounds=Array(513).fill(warmup);
  assert.equal(buildRawScrimRoundEvidence(excess,plan).findings[0].code,"scrim_raw_scoring_limit_exceeded");
+});
+
+test("explicit scoring candidate rejects missing points, uncertain finish flags and disallowed DNF or tie",()=>{
+ const participants=[1,2,3,4].map(n=>({tmidNumber:n,name:"Player "+n,accountId:"p"+n,side:n<3?"A":"B"}));
+ const plan={participants,maps:[{uid:"test"}]};
+ const players=participants.map((p,i)=>({name:p.name,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,roundPoints:1}));
+ const raw={maps:[{uid:"test",rounds:[{isOnPodium:false,players:structuredClone(players)},{isOnPodium:true,players}]}]};
+ const scoring={method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:0};
+ const binding={rules:{mapCount:1,minScoringRoundsPerMap:1},scoring};
+ const selection=[{mapIndex:0,rounds:[{roundIndex:0,kind:"scoring"}]}];
+ const calc=(input=raw,policy=scoring)=>calculateScrimScoringCandidate(buildRawScrimRoundEvidence(input,plan),{...binding,scoring:policy},selection,plan);
+ assert.equal(calc().outcome,"draw");assert.equal(calc().competitiveCreditAllowed,false);
+ assert.equal(calc(raw,{...scoring,tieTreatment:"reject"}).outcome,null);
+ const dnf=structuredClone(raw);Object.assign(dnf.maps[0].rounds[0].players[0],{finished:false,dnf:true,roundPoints:1});
+ assert.ok(calc(dnf).findings.some(f=>f.code==="scrim_scoring_dnf_policy_mismatch"));
+ assert.equal(calc(dnf,{...scoring,dnfTreatment:"reported_points"}).outcome,"draw");
+ assert.ok(calc(dnf,{...scoring,dnfTreatment:"reported_points",minimumFinishesPerMap:1}).findings.some(f=>f.code==="scrim_scoring_minimum_finishes_unmet"));
+ delete dnf.maps[0].rounds[0].players[0].roundPoints;
+ assert.equal(calc(dnf).sidePoints,null);assert.ok(calc(dnf).findings.some(f=>f.code==="scrim_scoring_player_fact_unconfirmed"));
+ assert.throws(()=>normalizeScrimScoringPolicy({...scoring,method:"unapproved"}),/invalid_scrim_scoring_policy/);
 });

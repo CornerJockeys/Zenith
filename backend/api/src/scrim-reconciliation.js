@@ -1,3 +1,4 @@
+import {calculateScrimScoringCandidate} from "./scrim-scoring-candidate.js";
 import {buildRawScrimRoundEvidence,summarizeRawScrimRoundEvidence} from "./scrim-round-evidence.js";
 import {readBoundScrimValidity,inspectScrimValidity} from "./scrim-validity-policy.js";
 import {readScrimActivation} from "./scrim-plan-activation.js";
@@ -38,7 +39,7 @@ async function readEvidence(bucket,row,scope){
 }
 // Diagnostic only. Deliberately do not assign a league franchise or infer
 // rotating teams from client recordings. No acceptance or rating gate here.
-export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
+export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scoringSelection=null}){
  if(!key(leagueId)||!key(scrimId))fail("invalid_scrim_identity");
  if(!db||!bucket)fail("scrim_reconciliation_unavailable");
  const getSession=()=>db.prepare("SELECT season_id,queue_key,policy,status,created_at,closed_at,evidence_revision FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
@@ -50,7 +51,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
  const plan=frozen?.plan??null;
  const activation=await readScrimActivation(db,{leagueId,scrimId});
  const validity=await readBoundScrimValidity(db,{leagueId,scrimId});
- const findings=[],receipts=[],groups=new Map(),actors=new Map();
+ const findings=[],receipts=[],groups=new Map(),actors=new Map(),scoringCandidates=[];
  const add=(code,severity,details={})=>findings.push({code,severity,...details});
  if(session.status!=="closed")add("scrim_session_not_closed","block");
  if(participants.length<2||participants.length>64)add("scrim_participant_scope_unconfirmed","block");
@@ -74,6 +75,10 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
   }
   receipt.integrity="verified";receipt.format=parsed.format;
   if(isObservationOnly(parsed)){receipt.comparison="observation_only";add("scrim_recorder_observation_only","review",{receiptId:id});continue;}
+  if(scoringSelection!==null&&validity?.scoring&&plan&&parsed.format==="zenith.match-export.v2"){
+   try{const candidate=calculateScrimScoringCandidate(buildRawScrimRoundEvidence(raw,plan),validity,scoringSelection,plan);scoringCandidates.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256,candidate});}
+   catch(error){if(!["invalid_scrim_round_selection","scrim_round_selection_unavailable"].includes(error?.message))throw error;scoringCandidates.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256,error:error.message});}
+  }
   if(parsed.format!=="zenith.match-export.v2"||!Array.isArray(parsed.maps)||!parsed.maps.length||parsed.maps.some(m=>!m.uid||m.podiumCount!==1||!m.rounds?.some(r=>r.kind==="scoring"&&r.players?.length))){
    add("scrim_scoring_candidate_incomplete","review",{receiptId:id});continue;
   }
@@ -100,6 +105,17 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
  if(JSON.stringify(activation)!==JSON.stringify(await readScrimActivation(db,{leagueId,scrimId})))add("scrim_reconciliation_inputs_changed","block");
  if(JSON.stringify(validity)!==JSON.stringify(await readBoundScrimValidity(db,{leagueId,scrimId})))add("scrim_reconciliation_inputs_changed","block");
  const activationConfirmed=!!plan&&activation?.planSha256===frozen.sha256&&activation.startedAt>=plan.frozenAt&&activation.confirmedAt>=activation.startedAt;
+ const scoringBlockers=[];
+ if(scoringSelection!==null){
+  if(!validity?.scoring)scoringBlockers.push("scrim_scoring_policy_required");
+  if(!activationConfirmed||session.status!=="closed"||session.closed_at<activation.startedAt||rows.some(r=>r.received_at<activation.startedAt))scoringBlockers.push("scrim_scoring_activation_unconfirmed");
+  if(rows.length>MAX_RECEIPTS||findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"||f.code==="scrim_frozen_plan_scope_mismatch"||f.code==="scrim_validity_binding_mismatch"))scoringBlockers.push("scrim_scoring_coverage_unconfirmed");
+  if(scoringCandidates.length!==rows.length||scoringCandidates.length<2||scoringCandidates.some(x=>x.candidate?.status!=="calculated"))scoringBlockers.push("scrim_scoring_candidate_unconfirmed");
+  const side=new Map((plan?.participants??[]).map(p=>[p.tmidNumber,p.side]));
+  if(!scoringCandidates.some(a=>scoringCandidates.some(b=>side.has(a.tmidNumber)&&side.has(b.tmidNumber)&&side.get(a.tmidNumber)!==side.get(b.tmidNumber)&&a.rawSha256!==b.rawSha256)))scoringBlockers.push("scrim_scoring_opposing_evidence_required");
+  if(new Set(scoringCandidates.map(x=>JSON.stringify(x.candidate??null))).size>1)scoringBlockers.push("scrim_scoring_candidate_disagreement");
+ }
+ const scoringPreview=scoringSelection===null?null:{status:scoringBlockers.length?"blocked":"candidate_agreement",blockers:scoringBlockers,candidates:scoringCandidates.map(x=>({receiptId:x.receiptId,tmidNumber:x.tmidNumber,status:x.candidate?.status??"unavailable",findings:x.candidate?.findings??[],error:x.error??null})),result:scoringBlockers.length?null:scoringCandidates[0]?.candidate??null,competitiveCreditAllowed:false};
  const status=findings.some(f=>f.severity==="block")?"blocked":findings.some(f=>f.severity==="review")?"review":"candidate_agreement";
- return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,evidenceRevision:session.evidence_revision,status,acceptanceReady:false,acceptanceBlockers:[...(!validity&&session.policy!=="development"?["scrim_validity_policy_required"]:[]),...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),...(validity&&session.policy!=="development"?["scrim_round_classification_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],validityPolicy:validity,competitiveCreditAllowed:false,activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
+ return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,evidenceRevision:session.evidence_revision,status,acceptanceReady:false,acceptanceBlockers:[...(!validity&&session.policy!=="development"?["scrim_validity_policy_required"]:[]),...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),...(validity&&session.policy!=="development"?["scrim_round_classification_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],validityPolicy:validity,scoringPreview,competitiveCreditAllowed:false,activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
 }

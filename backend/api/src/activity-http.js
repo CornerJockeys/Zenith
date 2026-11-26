@@ -948,7 +948,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }catch(error){
       const code=error?.message;
       if(code==="league_admin_required")return jsonError(code,403);
-      if(["invalid_scrim_validity_scope","invalid_scrim_validity_policy","invalid_scrim_validity_confirmation"].includes(code))return jsonError(code,400);
+      if(["invalid_scrim_validity_scope","invalid_scrim_validity_policy","invalid_scrim_validity_confirmation","invalid_scrim_scoring_policy"].includes(code))return jsonError(code,400);
       if(code==="scrim_validity_revision_conflict")return jsonError(code,409);
       return jsonError("scrim_validity_unavailable",503);
     }
@@ -970,6 +970,22 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["invalid_scrim_identity","invalid_scrim_review_confirmation"].includes(code))return jsonError(code,400);
       if(["scrim_review_context_changed","scrim_review_already_recorded","scrim_review_requirements_unresolved"].includes(code))return jsonError(code,409);
       return jsonError("scrim_review_unavailable",503);
+    }
+  }
+
+  const scoringPreviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/scoring-preview$/);
+  if(scoringPreviewRoute){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const input=await request.json().catch(()=>null);
+    if(!Number.isSafeInteger(input?.expectedRevision)||input.expectedRevision<0||!Array.isArray(input.selection)||input.selection.length>32||input.selection.some(m=>!Array.isArray(m?.rounds)||m.rounds.length>512))return jsonError("invalid_scrim_round_selection",400);
+    try{
+      const result=await readScrimReconciliation(requireDb(env),env.RECORDINGS_BUCKET,{leagueId,scrimId:scoringPreviewRoute[1],scoringSelection:input.selection});
+      if(result.evidenceRevision!==input.expectedRevision)return jsonError("scrim_review_context_changed",409);
+      return jsonNoStore({scrimId:result.scrimId,evidenceRevision:result.evidenceRevision,validityPolicy:result.validityPolicy,scoringPreview:result.scoringPreview,acceptanceReady:false,competitiveCreditAllowed:false});
+    }catch(error){
+      if(error?.message==="scrim_not_found")return jsonError("scrim_not_found",404);
+      return jsonError("scrim_scoring_preview_unavailable",503);
     }
   }
 
