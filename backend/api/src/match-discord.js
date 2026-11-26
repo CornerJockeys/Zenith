@@ -124,7 +124,7 @@ async function postSchedulingMessage(
     return { posted: true, skipped: false };
   } catch (error) {
     console.error("Scheduling Discord notification failed", error);
-    await createNotificationFailure(
+    if(!env?.SCHEDULE_OUTBOX_DELIVERY)await createNotificationFailure(
       db,
       leagueId,
       matchId,
@@ -280,7 +280,7 @@ export async function notifyScheduleOverride(
   );
 }
 
-export async function notifyMatchCheckinDue(env, db, leagueId, { matchId, dueAt, graceMinutes = 15 }) {
+export async function notifyMatchCheckinDue(env, db, leagueId, { matchId, dueAt, graceMinutes = 15, outstandingTeamKeys = [] }) {
   const match = await getMatchDisplay(db, leagueId, matchId);
   if (!match) return { posted: false, skipped: true };
   return postSchedulingMessage(
@@ -289,7 +289,7 @@ export async function notifyMatchCheckinDue(env, db, leagueId, { matchId, dueAt,
       "### Match check-in due",
       matchHeading(match),
       String(graceMinutes) + "-minute match-day check-in reached: <t:" + Number(dueAt) + ":t>.",
-      "Both teams: open Zenith Activity → Matches to confirm whether this match was played.",
+      (outstandingTeamKeys.length ? "Awaiting confirmation from: "+outstandingTeamKeys.join(", ")+". " : "Both teams: ")+"Open Zenith Activity → Matches to confirm whether this match was played.",
       "If a team cannot field its roster, either team can request an NCP; both franchises must agree before it is processed.",
       "If played, submit your own independent recording. No NCP is automatic.",
     ].join("\n")
