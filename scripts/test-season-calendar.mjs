@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync,readdirSync} from "node:fs";
+import {easternMidnight,normalizeCalendar} from "../backend/api/src/scheduling/season-structure.js";
+import {generateFixtures} from "../backend/api/src/scheduling/generator.js";
+import {getSeasonCalendar,saveSeasonCalendar,previewFixturePlan,publishFixturePlan} from "../backend/api/src/scheduling/calendar-service.js";
+import {handleSandboxRecorder} from "../backend/api/src/testing/recorder-auth.js";
+import {seedSandboxFixtures} from "../backend/api/src/testing/fixtures.js";
+const week=(key,startDate,endDate,kind="regular")=>({key,startDate,endDate,kind});
+function config(){
+ return {weeks:[week("week-1","2027-03-07","2027-03-14"),week("week-2","2027-03-14","2027-03-21"),week("break-1","2027-03-21","2027-03-28","break"),week("week-3","2027-03-28","2027-04-04")],divisions:[{
+ key:"3v3",teams:[{key:"sandbox-home",conference:"hot"},{key:"sandbox-away",conference:"hot"},{key:"sandbox-third",conference:"cold"},{key:"sandbox-fourth",conference:"cold"}],
+ weeklyQuotas:{"week-1":{default:1},"week-2":{default:1},"week-3":{default:1}},
+ constraints:{sameConference:{min:1,max:1},crossConference:{min:0,max:1},crossConferenceGames:{min:2,max:2},maxByeWeeks:0,minUniqueOpponents:3,rivalries:[{teams:["sandbox-home","sandbox-third"],min:1,max:1}]}
+ }]};
+}
+test("Eastern midnight follows DST and preserves original week/deadline semantics",()=>{
+ assert.equal(easternMidnight("2027-03-14"),Date.parse("2027-03-14T05:00:00Z")/1000);
+ assert.equal(easternMidnight("2027-03-15"),Date.parse("2027-03-15T04:00:00Z")/1000);
+ const n=normalizeCalendar(config());assert.equal(n.weeks[1].endsAt-n.weeks[1].startsAt,167*3600);
+ assert.equal(n.weeks[2].kind,"break");assert.equal(n.weeks[1].deadlineAt,n.weeks[1].endsAt);
+ assert.throws(()=>easternMidnight("2027-02-30"),/invalid_calendar_date/);
+ const bad=config();bad.weeks[1].startDate="2027-03-13";assert.throws(()=>normalizeCalendar(bad),/overlapping_calendar_weeks/);
+ const odd=config();odd.divisions[0].weeklyQuotas["week-1"].overrides={"sandbox-home":0};assert.throws(()=>normalizeCalendar(odd),/odd_weekly_quota/);
+ const breakQuota=config();breakQuota.divisions[0].weeklyQuotas["break-1"]={default:1};assert.throws(()=>normalizeCalendar(breakQuota),/quota_on_nonregular_week/);
+});
+test("generator satisfies all quotas, rivalry, conference bounds and balance deterministically",()=>{
+ const c=config(),plan=generateFixtures(c,"3v3",42);
+ assert.equal(plan.status,"ready");assert.deepEqual(plan,generateFixtures(c,"3v3",42));
+ assert.equal(plan.fixtures.length,6);
+ assert.equal(new Set(plan.fixtures.map(f=>[f.homeTeamKey,f.awayTeamKey].sort().join("|"))).size,6);
+ for(const t of plan.diagnostics){assert.equal(t.games,3);assert.equal(t.uniqueOpponents,3);assert.equal(t.crossConferenceGames,2);assert.ok(Math.abs(t.home-t.away)<=1);}
+ for(const w of ["week-1","week-2","week-3"])for(const t of c.divisions[0].teams)assert.equal(plan.fixtures.filter(f=>f.roundKey===w&&(f.homeTeamKey===t.key||f.awayTeamKey===t.key)).length,1);
+ assert.ok(!plan.fixtures.some(f=>f.roundKey==="break-1"));
+ assert.equal(generateFixtures(c,"3v3",42,{nodeLimit:1}).status,"search_limit");
+ const impossible=config();impossible.divisions[0].constraints.crossConferenceGames={min:3,max:3};
+ assert.equal(generateFixtures(impossible,"3v3",42).status,"infeasible");
+ const conflicting=config();conflicting.divisions[0].constraints.rivalries[0].min=2;conflicting.divisions[0].constraints.rivalries[0].max=2;
+ assert.equal(generateFixtures(conflicting,"3v3",42).reason,"conflicting_pair_constraints");
+});
+test("explicit team bye overrides and opponent constraints remain enforced",()=>{
+ const c=config(),d=c.divisions[0];
+ d.weeklyQuotas["week-3"].overrides={"sandbox-home":0,"sandbox-away":0};
+ d.constraints={sameConference:{min:0,max:1},crossConference:{min:0,max:1},crossConferenceGames:{min:0,max:3},maxByeWeeks:1,minUniqueOpponents:1,rivalries:[]};
+ const plan=generateFixtures(c,"3v3",123);
+ assert.equal(plan.status,"ready");assert.equal(plan.fixtures.length,5);
+ for(const t of ["sandbox-home","sandbox-away"])assert.equal(plan.diagnostics.find(x=>x.teamKey===t).byes,1);
+ d.constraints.maxByeWeeks=0;assert.throws(()=>normalizeCalendar(c),/too_many_bye_weeks/);
+});
+async function fixture(){
+ const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON");
+ const dir=new URL("../backend/api/migrations/",import.meta.url);
+ for(const f of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())sql.exec(readFileSync(new URL(f,dir),"utf8"));
+ const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},async batch(stmts){sql.exec("BEGIN");try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+ await seedSandboxFixtures({ZENITH_COMPETITION_ENVIRONMENT:"testing",OPS_CONTROL_DB:db},"Zenith");
+ const add=sql.prepare("INSERT INTO franchises(league_id,franchise_key,display_name,status,created_by_tmid_number,created_at,updated_at) VALUES('Zenith',?,?,'active',900001,1,1)");
+ add.run("sandbox-third","Third");add.run("sandbox-fourth","Fourth");
+ return {db,sql};
+}
+test("admin calendar revision and fixture preview/publish preserve identities; retry is idempotent",async()=>{
+ const {db,sql}=await fixture(),league="Zenith",season="sandbox-weekend",actor=900001;
+ assert.equal((await getSeasonCalendar(db,league,season)).revision,0);
+ const c=config();await saveSeasonCalendar(db,league,season,actor,{expectedRevision:0,confirm:true,config:c});
+ await assert.rejects(saveSeasonCalendar(db,league,season,actor,{expectedRevision:0,confirm:true,config:c}),/calendar_revision_conflict/);
+ const request={division:"3v3",seed:42,expectedRevision:1};
+ const preview=await previewFixturePlan(db,league,season,request);
+ assert.equal(preview.publishable,true);assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,1);
+ await saveSeasonCalendar(db,league,season,actor,{expectedRevision:1,confirm:true,config:c});
+ await assert.rejects(publishFixturePlan(db,league,season,actor,{...request,confirm:true,planHash:preview.planHash}),/calendar_revision_conflict/);
+ request.expectedRevision=2;
+ const fresh=await previewFixturePlan(db,league,season,request);
+ await assert.rejects(publishFixturePlan(db,league,season,actor,{...request,confirm:true,planHash:"0".repeat(64)}),/fixture_plan_changed/);
+ const input={...request,confirm:true,planHash:fresh.planHash};
+ const published=await publishFixturePlan(db,league,season,actor,input);
+ assert.equal(published.fixtures.length,6);assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,7);
+ assert.deepEqual(await publishFixturePlan(db,league,season,actor,input),published);
+ await assert.rejects(publishFixturePlan(db,league,season,actor,{...input,seed:9}),/already_published/);
+ const f=published.fixtures[0];sql.prepare("UPDATE matches SET scheduled_start_at=?,status='scheduled',schedule_version=1 WHERE match_id=?").run(Date.parse("2027-05-01T00:00:00Z")/1000,f.matchId);
+ assert.equal(sql.prepare("SELECT round_key FROM matches WHERE match_id=?").get(f.matchId).round_key,f.roundKey);
+ assert.throws(()=>sql.prepare("UPDATE matches SET round_key='other' WHERE match_id=?").run(f.matchId),/generated_fixture_identity_locked/);
+ await assert.rejects(saveSeasonCalendar(db,league,season,actor,{expectedRevision:2,confirm:true,config:c}),/calendar_published/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("existing manual fixtures block generation in their division and sandbox routes require operator",async()=>{
+ const {db,sql}=await fixture(),c=config();c.divisions[0].key="2v2";
+ const raw={ZENITH_COMPETITION_ENVIRONMENT:"testing",TEST_CONTROL_DB:db,TEST_RECORDINGS_BUCKET:{},TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(64)};
+ const call=(suffix,input,authorized=true)=>{const url=new URL("https://test.invalid/v1/sandbox/seasons/sandbox-weekend/"+suffix);return handleSandboxRecorder(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+(authorized?"b":"a").repeat(64),"Content-Type":"application/json"},body:JSON.stringify(input)}),url,raw,"Zenith");};
+ assert.equal((await call("calendar",{expectedRevision:0,confirm:true,config:c},false)).status,401);
+ assert.equal((await call("calendar",{expectedRevision:0,confirm:true,config:c})).status,201);
+ const request={division:"2v2",seed:42,expectedRevision:1};
+ const preview=await (await call("fixtures/preview",request)).json();
+ assert.equal(preview.publishable,false);assert.equal(preview.blockedBy,"existing_regular_fixtures");
+ assert.equal((await call("fixtures/publish",{...request,confirm:true,planHash:preview.planHash})).status,409);
+ assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,1);sql.close();
+});
