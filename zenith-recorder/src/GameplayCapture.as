@@ -37,6 +37,10 @@ namespace GameplayCapture {
     uint64 lastFinishSaveAt = 0;
     uint maxObservedPlayers = 128;
     bool truncatedFeed = false;
+    dictionary roundParticipants;
+    dictionary rosterObservations;
+    uint64 lastRosterObservationAt = 0;
+    string lastRosterSnapshot = "";
 
     void ResetPlayers() {
         lastPlayerSnapshots.DeleteAll();
@@ -49,6 +53,10 @@ namespace GameplayCapture {
         finishAttempts.DeleteAll();
         lastRespawnSignatures.DeleteAll();
         speedRespawnCounts.DeleteAll();
+        roundParticipants.DeleteAll();
+        rosterObservations.DeleteAll();
+        lastRosterSnapshot = "";
+        lastRosterObservationAt = 0;
         CheckpointSpeed::Reset();
     }
 
@@ -290,7 +298,20 @@ namespace GameplayCapture {
             d["spawnStatus"] = int(p.SpawnStatus);
             // Being unspawned is not sufficient to classify a spectator or DNF.
             d["spectatorStatus"] = Json::Value();
-            d["participantEvidence"] = p.PlayerIsRacing || p.IsFinished || p.CpCount > 0 ? "race_activity_observed" : "unconfirmed";
+            if (RaceEvents::active && p.PlayerIsRacing && !p.IsFinished && !p.Eliminated) roundParticipants.Set(key, true);
+            d["participantEvidence"] = roundParticipants.Exists(key) ? "race_activity_observed_in_segment" : p.IsFinished || p.CpCount > 0 ? "progress_or_finish_signal_unassociated" : "unconfirmed";
+            // No negative inference: the race feed does not establish a complete spectator roster.
+            auto role = Json::Object();
+            role["identityKey"] = key;
+            role["accountId"] = d["accountId"];
+            role["login"] = p.Login;
+            role["teamNumber"] = p.TeamNum;
+            role["racingSignal"] = p.PlayerIsRacing;
+            role["finishedSignal"] = p.IsFinished;
+            role["eliminatedSignal"] = p.Eliminated;
+            role["participationObservedInSegment"] = roundParticipants.Exists(key);
+            role["spectatorStatus"] = Json::Value();
+            rosterObservations.Set(key, Json::Write(role));
             d["playerIsRacing"] = p.PlayerIsRacing;
             d["reportedFinished"] = p.IsFinished;
             d["reportedEliminated"] = p.Eliminated;
@@ -392,10 +413,35 @@ namespace GameplayCapture {
                 if (finishByIdentity.Get(keys[i], finishId)) d["lastFinishEvidenceId"] = finishId;
                 CaptureJournal::Append("player_not_observed", d);
                 presentPlayers.Delete(keys[i]);
+                rosterObservations.Delete(keys[i]);
                 lastWaypointSignatures.Delete(keys[i]);
                 CheckpointSpeed::Forget(keys[i]);
                 speedRespawnCounts.Delete(keys[i]);
             }
+        }
+    }
+
+    void ObserveRoster(bool boundary) {
+        if (feedMissing || (!boundary && Time::Now - lastRosterObservationAt < 500)) return;
+        lastRosterObservationAt = Time::Now;
+        auto keys = rosterObservations.GetKeys();
+        keys.SortAsc();
+        auto members = Json::Array();
+        for (uint i = 0; i < keys.Length; i++) {
+            string raw;
+            if (rosterObservations.Get(keys[i], raw)) members.Add(Json::Parse(raw));
+        }
+        auto d = RaceEvents::Context();
+        d["source"] = "mlfeed_race_observed_roster";
+        d["observedPlayers"] = members;
+        d["rosterComplete"] = false;
+        d["spectatorListAvailable"] = false;
+        d["truncated"] = truncatedFeed;
+        d["positiveParticipantCount"] = roundParticipants.GetSize();
+        string serialized = Json::Write(d);
+        if (serialized != lastRosterSnapshot || boundary) {
+            CaptureJournal::Append("roster_observation", d);
+            lastRosterSnapshot = serialized;
         }
     }
 
@@ -511,7 +557,9 @@ namespace GameplayCapture {
             return;
         }
         if (missingSince != 0) { LogState("observation_resumed", "playground_available"); missingSince = 0; }
-        string uid = pg.Map.IdName;
+        // PROD uses the canonical MapInfo.MapUid, which matches the race-feed map key.
+        auto app = cast<CTrackMania>(GetApp());
+        string uid = app !is null && app.RootMap !is null && app.RootMap.MapInfo !is null ? app.RootMap.MapInfo.MapUid : pg.Map.IdName;
         if (uid.Length == 0) return;
         auto seq = pg.GameTerminals[0].UISequence_Current;
         int phase = int(seq);
@@ -543,6 +591,7 @@ namespace GameplayCapture {
         }
         ObserveRaceBoundary(uid, playing);
         ObservePlayers(uid, phase, transition);
+        ObserveRoster(transition);
         ObserveTeamContext();
         if (endRound || podium) RaceEvents::EndRound(podium ? "ui_podium" : "ui_end_round", false);
         if (podium && transition) {
@@ -608,6 +657,9 @@ namespace GameplayCapture {
             if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
             UI::Text("Events: " + tostring(CaptureJournal::records.Length));
             UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));
+            UI::Text("Latest checkpoint: " + tostring(CaptureJournal::lastSavedBytes) + " bytes");
+            UI::Text("Total checkpoint bytes written: " + tostring(CaptureJournal::totalWrittenBytes));
+            if (CaptureJournal::lastSavedBytes >= RecordingDelivery::UploadWarning) UI::TextWrapped("Recording is approaching or exceeds the 5 MiB upload limit. All evidence stays local; no truncation.");
             UI::Text("Finish observations: " + tostring(finishObservations));
             if (CaptureJournal::diskError) UI::TextWrapped("WARNING: Some evidence is not yet saved. Keep the recorder open until disk recovery succeeds.");
             UI::Text("Upload requires separate consent in Recordings.");
