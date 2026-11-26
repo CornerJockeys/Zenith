@@ -1,3 +1,4 @@
+import {validateManualRegularFixture} from "./scheduling/calendar-service.js";
 import { syncFranchiseAssignmentRoles } from "./discord-role-sync.js";
 import {
   reconcileFranchiseDiscord,
@@ -658,6 +659,15 @@ export async function createMatch(
 
   if (!season) return jsonError("season_not_found", 404);
   if (!home || !away) return jsonError("franchise_not_found", 404);
+
+  if(stage==="regular"){
+    try{
+      await validateManualRegularFixture(db,leagueId,{seasonId,roundKey,division,homeTeamKey,awayTeamKey});
+    }catch(error){
+      if(["manual_fixture_outside_calendar","manual_fixture_team_not_competing","published_fixture_scope"].includes(error.message))return jsonError(error.message,409);
+      return jsonError("calendar_unavailable",503);
+    }
+  }
 
   const matchId = requestedMatchId || crypto.randomUUID();
   const now = Math.floor(Date.now() / 1000);
