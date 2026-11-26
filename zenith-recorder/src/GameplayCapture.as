@@ -29,6 +29,8 @@ namespace GameplayCapture {
     int previousRulesStart = -123;
     string previousTeamMap = "";
     bool lastWarmupSignal = false;
+    bool haveTeamSignal = false;
+    string lastReportedOrder = "";
     uint mapOccurrence = 0;
     uint finishObservations = 0;
     uint64 lastFinishSaveAt = 0;
@@ -132,6 +134,8 @@ namespace GameplayCapture {
         previousRaceSignal = -123;
         previousRulesStart = -123;
         previousTeamMap = "";
+        haveTeamSignal = false;
+        lastReportedOrder = "";
         finishObservations = 0;
         mapOccurrence = 0;
         lastFinishSaveAt = 0;
@@ -389,6 +393,45 @@ namespace GameplayCapture {
         }
     }
 
+    // Keep source counters alongside UI lifecycle. Both may be delayed or reset.
+    // Only a corroborated change in race counter AND rules clock splits a still-playing segment.
+    void ObserveRaceBoundary(const string &in uid, bool playing) {
+        try {
+            auto feed = MLFeed::GetRaceData_V4();
+            auto teams = MLFeed::GetTeamsMMData_V1();
+            if (feed is null || teams is null || feed.Map != uid) return;
+            int signal = teams.StartNewRace;
+            int rules = int(feed.Rules_StartTime);
+            bool warmup = teams.WarmUpIsActive;
+            bool newMap = previousTeamMap != uid;
+            bool changed = !haveTeamSignal || newMap || signal != previousRaceSignal ||
+                rules != previousRulesStart || warmup != lastWarmupSignal;
+            if (!changed) return;
+            bool nextRace = haveTeamSignal && !newMap && signal > 0 && signal != previousRaceSignal &&
+                rules > 0 && rules != previousRulesStart;
+            if (nextRace && RaceEvents::active && playing) {
+                RaceEvents::EndRound("new_feed_race_and_rules_clock", true);
+                ResetPlayers();
+                RaceEvents::BeginRound(uid, true);
+            }
+            auto data = RaceEvents::Context();
+            data["source"] = "mlfeed_race_and_teams_counters";
+            data["startNewRace"] = signal;
+            data["rulesStartTimeMs"] = rules;
+            data["rulesEndTimeMs"] = int(feed.Rules_EndTime);
+            data["roundNumber"] = teams.RoundNumber;
+            data["warmupSignal"] = warmup;
+            data["competitionModeValidated"] = false;
+            data["corroboratedTransition"] = nextRace;
+            CaptureJournal::Append("race_context_observation", data);
+            previousTeamMap = uid;
+            previousRaceSignal = signal;
+            previousRulesStart = rules;
+            lastWarmupSignal = warmup;
+            haveTeamSignal = true;
+        } catch {}
+    }
+
     // Matchmaking feed is supplemental: its semantics in Competition Tool rooms are unverified.
     void ObserveTeamContext() {
         try {
@@ -415,6 +458,19 @@ namespace GameplayCapture {
                 for (uint i = 0; i < teams.PlayersFinishedLogins.Length && i < maxObservedPlayers; i++) finishOrder.Add(teams.PlayersFinishedLogins[i]);
             }
             d["reportedFinishOrder"] = finishOrder;
+            d["pointsRepartition"] = CopyIntObservations(teams.PointsRepartition);
+            // Associate order by login only. Never derive a position from poll ordering.
+            string order = tostring(teams.StartNewRace) + ":" + Json::Write(finishOrder);
+            if (order != lastReportedOrder && finishOrder.Length > 0) {
+                auto placement = RaceEvents::Context();
+                placement["source"] = "mlfeed_reported_finish_order";
+                placement["startNewRace"] = teams.StartNewRace;
+                placement["warmupSignal"] = teams.WarmUpIsActive;
+                placement["reportedFinishOrder"] = finishOrder;
+                placement["competitionModeValidated"] = false;
+                CaptureJournal::Append("finish_order_observation", placement);
+                lastReportedOrder = order;
+            }
             string serialized = Json::Write(d);
             if (serialized != lastTeamSnapshot) {
                 CaptureJournal::Append("team_context_observation", d);
@@ -479,6 +535,7 @@ namespace GameplayCapture {
             d["podium"] = podium;
             CaptureJournal::Append("ui_phase_observed", d);
         }
+        ObserveRaceBoundary(uid, playing);
         ObservePlayers(uid, phase, transition);
         ObserveTeamContext();
         if (endRound || podium) RaceEvents::EndRound(podium ? "ui_podium" : "ui_end_round", false);
@@ -486,6 +543,16 @@ namespace GameplayCapture {
             auto d = RaceEvents::Context();
             d["source"] = "client_ui_and_player_feed";
             d["officialPodium"] = Json::Value();
+            try {
+                auto teams = MLFeed::GetTeamsMMData_V1();
+                if (teams !is null) {
+                    d["reportedClanScores"] = CopyIntObservations(teams.ClanScores);
+                    d["reportedWinningClan"] = teams.RoundWinningClan;
+                    d["reportedRoundNumber"] = teams.RoundNumber;
+                    d["warmupSignal"] = teams.WarmUpIsActive;
+                    d["competitionModeValidated"] = false;
+                }
+            } catch {}
             CaptureJournal::Append("podium", d);
         }
         lastSequence = phase;
