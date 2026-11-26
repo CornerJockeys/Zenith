@@ -126,7 +126,7 @@ namespace CaptureJournal {
         if (Flush(true)) {
             sessionId = "";
             closingRequested = false;
-            RecordingDelivery::Refresh();
+            RecordingDelivery::refreshPending = true;
         }
     }
 }
