@@ -10,6 +10,8 @@ on:
       - "shared/room-provisioning/**"
       - "tools/nadeo-auth/**"
       - "tools/openplanet/**"
+      - "zenith-recorder/**"
+      - "scripts/package-zenith-recorder.py"
       - "scripts/package-profile.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "scripts/sync-league-config*.mjs"
@@ -86,3 +88,15 @@ jobs:
           test ! -e dist/ci/zenith-production/reference
           test ! -e dist/ci/zenith-production/runtime
           node --check dist/ci/zenith-production/backend/api/src/league-data.js
+
+      - name: Package sandbox-only Zenith Recorder
+        run: |
+          python3 scripts/package-zenith-recorder.py --out dist/ci/recorder-testing
+          (cd dist/ci/recorder-testing && sha256sum -c *.op.sha256)
+      - name: Attach recorder source package for in-game testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: zenith-recorder-testing
+          path: dist/ci/recorder-testing/*
+          if-no-files-found: error
+          retention-days: 14
