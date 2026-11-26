@@ -9,6 +9,8 @@ namespace CaptureJournal {
     string recordingId = "";
     uint checkpointNumber = 0;
     uint persistedCount = 0;
+    uint lastSavedBytes = 0;
+    uint64 totalWrittenBytes = 0;
     bool diskError = false;
     bool finalized = false;
     string status = "Idle";
@@ -24,6 +26,9 @@ namespace CaptureJournal {
         nextSequence = 0;
         checkpointNumber = 0;
         persistedCount = 0;
+        lastSavedBytes = 0;
+        totalWrittenBytes = 0;
+        nextCheckpointAt = Time::Now + 15000;
         diskError = false;
         finalized = false;
         @records = Json::Array();
@@ -71,11 +76,17 @@ namespace CaptureJournal {
                 Json::Write(check["events"]) != Json::Write(records)) {
                 throw("checkpoint readback failed");
             }
+            string verifiedBody = RecordingDelivery::Read(path);
+            if (verifiedBody.Length == 0) throw("checkpoint bytes unavailable");
+            lastSavedBytes = verifiedBody.Length;
+            totalWrittenBytes += lastSavedBytes;
             fileName = candidate;
             persistedCount = records.Length;
             diskError = false;
             finalized = closing;
             status = closing ? "Final recording saved" : "Checkpoint saved";
+            if (lastSavedBytes > RecordingDelivery::UploadLimit) status += " - exceeds upload limit; retained locally";
+            else if (lastSavedBytes >= RecordingDelivery::UploadWarning) status += " - approaching upload limit";
             return true;
         } catch {
             diskError = true;
