@@ -1,4 +1,4 @@
-import {handleCalendarAdmin,readCompetitionCalendar} from "./scheduling/calendar-http.js";
+import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} from "./scheduling/calendar-http.js";
 import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
@@ -1515,7 +1515,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return listActiveSeasonRegistrations(requireDb(env), leagueId);
   }
 
-  const calendarAdmin=url.pathname.match(/^\/api\/activity\/admin\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/(calendar|fixtures\/preview|fixtures\/publish)$/);
+  const draftAdmin=url.pathname.match(/^\/api\/activity\/admin\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel)$/);
+  if(draftAdmin){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    return handleFixtureDraftAdmin(request,requireDb(env),leagueId,auth.tmidNumber,draftAdmin[1]);
+  }
+  const calendarAdmin=url.pathname.match(/^\/api\/activity\/admin\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/(calendar|fixtures\/preview|fixtures\/publish|fixtures\/backups|fixtures\/backup-load|fixtures\/backup-compare)$/);
   if(calendarAdmin){
     const auth=await requireLeagueAdmin(request,env,leagueId);
     if(!auth.ok)return auth.response;
