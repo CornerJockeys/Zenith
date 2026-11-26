@@ -1,6 +1,8 @@
 // Explicit publication gate used by the authorized Activity admin route.
 // It never accepts a caller-generated scoreboard as authoritative.
-import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
+import { parseMatchExport } from "./match-export-parser.js";
+import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
+import { evaluateStoredMatchSubmissions,verifyMatchReceiptBytes } from "./match-submission-processing.js";
 import { storeDerivedMatchJson, readDerivedJson } from "./replay-derived-storage.js";
 import { getLatestMatchVerificationSnapshot } from "./match-verification-snapshots.js";
 
@@ -23,9 +25,9 @@ export async function publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber,
   // Re-evaluate current parsed records rather than trusting a stale passing case.
   const fresh=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist:false,bucket});
   if(fresh.status!=="pass"||current.input_revision==null||fresh.inputRevision!==Number(current.input_revision)||!fresh.primarySubmissionId)throw new Error("verification_changed_before_publication");
-  const match=await db.prepare(`SELECT status FROM matches WHERE league_id=? AND match_id=?`)
+  const match=await db.prepare(`SELECT status,scheduled_start_at FROM matches WHERE league_id=? AND match_id=?`)
     .bind(leagueId,matchId).first();
-  if(match?.status!=="played")throw new Error("match_not_confirmed_played");
+  if(!["scheduled","played"].includes(match?.status)||match.scheduled_start_at==null||Number(match.scheduled_start_at)>Math.floor(Date.now()/1000))throw new Error("match_not_confirmed_played");
   const evidence=await db.prepare(`SELECT p.parsed_json,p.parsed_object_key,p.parsed_sha256,s.submission_id
     FROM match_replay_submissions s JOIN match_replay_parsed p ON p.submission_id=s.submission_id
     WHERE s.league_id=? AND s.match_id=? AND s.submission_id=? AND s.provenance_version=1 AND s.credited_franchise_key IS NOT NULL
@@ -34,27 +36,87 @@ export async function publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber,
   if(!evidence)throw new Error("publishable_evidence_missing");
   const parsed=await readDerivedJson(bucket,{key:evidence.parsed_object_key,sha256:evidence.parsed_sha256,legacyJson:evidence.parsed_json});
   if(!parsed?.maps)throw new Error("publishable_evidence_missing");
-  // This record exposes derived map and scoring round detail; standings projection comes later.
-  const result={
-    schema:"zenith.published-match.v1",matchId,seasonId:snapshot.match.seasonId,
-    teams:{home:snapshot.match.homeTeamKey,away:snapshot.match.awayTeamKey},
-    configVersion:snapshot.version,sourceSubmissionId:evidence.submission_id,
-    maps:parsed.maps.map(m=>({uid:m.uid,name:m.name,finalTeamScores:m.finalTeamScores,
-      rounds:m.rounds.filter(r=>r.kind==="scoring")})),
-  };
-  const stored=await storeDerivedMatchJson(bucket,{leagueId,seasonId:snapshot.match.seasonId,matchId,kind:"published",id:String(expectedRevision),value:result});
-  const now=Math.floor(Date.now()/1000);
-  // Database-level conditions prevent publication if the case or match status changed.
-  const written=await db.prepare(`INSERT INTO match_publications
-    (publication_id,league_id,match_id,verification_case_id,verification_revision,config_version,result_json,published_at,result_object_key,result_sha256)
-    SELECT ?,?,?,c.case_id,c.revision,c.config_version,'{}',?,?,?
-    FROM match_verification_cases c JOIN matches m ON m.league_id=c.league_id AND m.match_id=c.match_id
-    WHERE c.league_id=? AND c.match_id=? AND c.status='pass'
-      AND c.revision=? AND c.config_version=?
-      AND c.staff_inbox_item_id IS NULL AND m.status='played'
-      AND c.input_revision=? AND m.verification_input_revision=c.input_revision
-    ON CONFLICT(league_id,match_id) DO NOTHING`)
-    .bind(crypto.randomUUID(),leagueId,matchId,now,stored.key,stored.sha256,leagueId,matchId,expectedRevision,snapshot.version,fresh.inputRevision).run();
-  if(Number(written.meta?.changes??0)!==1)throw new Error("already_published_or_conditions_changed");
-  return {matchId,status:"published",verificationRevision:expectedRevision,mapCount:result.maps.length};
+  return commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRevision,bucket,snapshot,current,fresh,parsed,sourceSubmissionId:evidence.submission_id,method:"normal"});
+}
+
+const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(value)))),x=>x.toString(16).padStart(2,"0")).join("");
+const fail=code=>{throw Error(code)};
+async function requireAdmin(db,leagueId,actor){
+ if(!Number.isSafeInteger(actor)||actor<1||!await db.prepare("SELECT 1 AS allowed FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(leagueId,actor).first())fail("league_admin_required");
+}
+const hardCodes=new Set(["locked_verification_snapshot_missing","match_teams_missing","selected_evidence_unavailable","snapshot_match_identity_changed","match_cancelled","match_outcome_already_recorded","match_ncp_pending","verification_receipt_limit_exceeded","missing_match_config","invalid_match_teams","unversioned_configuration","missing_player_roster","missing_map_configuration","eligibility_not_configured","usage_not_configured","format_not_configured","expected_participants_unknown","cup_rules_invalid"]);
+async function preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmissionId,bucket}){
+ await requireAdmin(db,leagueId,actorTmidNumber);
+ if(typeof sourceSubmissionId!=="string"||! /^[A-Za-z0-9._:-]{1,120}$/.test(sourceSubmissionId))fail("invalid_source_receipt");
+ const current=await db.prepare("SELECT * FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
+ const fresh=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,bucket,selectedSubmissionId:sourceSubmissionId});
+ const findings=[...(fresh.verification?.findings??[]),...(fresh.reconciliation?.findings??[])];
+ const blockers=findings.filter(f=>hardCodes.has(f.code)).map(f=>f.code);
+ const match=await db.prepare("SELECT status,scheduled_start_at,season_id,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ if(!match||!["scheduled","played"].includes(match.status)||match.scheduled_start_at==null||Number(match.scheduled_start_at)>Math.floor(Date.now()/1000))blockers.push("match_not_publishable");
+ if(await db.prepare("SELECT 1 AS found FROM match_publications WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first())blockers.push("already_published");
+ if(!current||Number(current.input_revision)!==fresh.inputRevision||current.config_version!==snapshot?.version)blockers.push("verification_case_refresh_required");
+ if(!snapshot||fresh.primarySubmissionId!==sourceSubmissionId)blockers.push("selected_evidence_unavailable");
+ let parsed=null,sourceHash=null,derivedHash=null;
+ if(snapshot&&fresh.primarySubmissionId===sourceSubmissionId){
+  const row=await db.prepare(`SELECT s.*,p.parsed_object_key,p.parsed_sha256 FROM match_replay_submissions s JOIN match_replay_parsed p ON p.submission_id=s.submission_id WHERE s.league_id=? AND s.match_id=? AND s.submission_id=? AND s.status='parsed' AND s.provenance_version=1`).bind(leagueId,matchId,sourceSubmissionId).first();
+  if(!row||await verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId:match.season_id})!=="verified")blockers.push("selected_evidence_integrity_failed");
+  else{
+   sourceHash=row.content_sha256;derivedHash=row.parsed_sha256;
+   const object=await bucket.get(rawReplayKey({leagueId,seasonId:match.season_id,sessionType:"MATCH",sessionId:matchId,receiptId:sourceSubmissionId}));
+   try{
+    if(!object||object.size>MAX_REPLAY_BYTES)throw Error("raw_missing");
+    const bytes=await object.arrayBuffer();
+    const rawHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(rawHash!==sourceHash||bytes.byteLength!==Number(row.raw_byte_length))throw Error("raw_mismatch");
+    const raw=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    // Explicit client match/session identifiers must agree with receipt scope.
+    if((raw.matchId!=null&&raw.matchId!==matchId)||(raw.sessionId!=null&&raw.sessionId!==matchId))blockers.push("selected_match_identity_mismatch");
+    const derived=await readDerivedJson(bucket,{key:row.parsed_object_key,sha256:row.parsed_sha256,legacyJson:null});
+    // Re-run the existing parser with the recorded participant-count provenance.
+    const first=derived?.maps?.[0];
+    const parserConfig=first?.expectedParticipantsSource==="configured"?{expectedParticipants:first.expectedParticipants}:first?.expectedParticipantsSource==="team_configuration"?{teamSize:first.expectedParticipants/2,teamCount:2}:{};
+    parsed=parseMatchExport(raw,parserConfig);
+    if(await hash(parsed)!==derivedHash)blockers.push("selected_evidence_requires_reprocessing");
+    if(!parsed.maps.length||!parsed.maps.some(m=>m.rounds.some(r=>r.kind==="scoring"&&r.players.length)))blockers.push("selected_scoring_evidence_missing");
+   }catch{blockers.push("selected_evidence_reparse_failed");parsed=null;}
+  }
+ }
+ const latest=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ if(Number(latest?.verification_input_revision)!==fresh.inputRevision)fail("verification_inputs_changed");
+ const preview={matchId,sourceSubmissionId,sourceHash,derivedHash,configVersion:snapshot?.version??null,expectedRevision:Number(current?.revision??0),inputRevision:fresh.inputRevision,verifierStatus:fresh.status,findings,blockers:[...new Set(blockers)]};
+ return {preview:{...preview,ready:preview.blockers.length===0,previewHash:await hash(preview)},fresh,current,snapshot,parsed};
+}
+export async function previewAdministrativePush(db,args){return (await preparePush(db,args)).preview;}
+export async function publishAdministrativePush(db,{leagueId,matchId,actorTmidNumber,bucket,input}){
+ if(input?.confirm!==true||typeof input.reason!=="string"||!input.reason.trim()||input.reason.trim().length>500||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1||typeof input.previewHash!=="string")fail("invalid_push_confirmation");
+ const sourceSubmissionId=input.sourceSubmissionId;
+ const {preview,fresh,current,snapshot,parsed}=await preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmissionId,bucket});
+ if(!preview.ready||!parsed)fail("administrative_push_blocked");
+ if(preview.previewHash!==input.previewHash||preview.expectedRevision!==input.expectedRevision)fail("verification_inputs_changed");
+ return commitPublication(db,{leagueId,matchId,actorTmidNumber,bucket,expectedRevision:input.expectedRevision,snapshot,current,fresh,parsed,sourceSubmissionId,method:"administrative_push",reason:input.reason.trim(),review:preview});
+}
+async function commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRevision,bucket,snapshot,current,fresh,parsed,sourceSubmissionId,method,reason=null,review=null}){
+ const result={schema:"zenith.published-match.v1",matchId,seasonId:snapshot.match.seasonId,
+ teams:{home:snapshot.match.homeTeamKey,away:snapshot.match.awayTeamKey},configVersion:snapshot.version,sourceSubmissionId,
+ publicationMethod:method,maps:parsed.maps.map(m=>({uid:m.uid,name:m.name,finalTeamScores:m.finalTeamScores,rounds:m.rounds.filter(r=>r.kind==="scoring")}))};
+ if(!result.maps.length||!result.maps.some(m=>m.rounds.some(r=>r.players?.length)))fail("publishable_evidence_missing");
+ const stored=await storeDerivedMatchJson(bucket,{leagueId,seasonId:snapshot.match.seasonId,matchId,kind:"published",id:String(expectedRevision),value:result});
+ const now=Math.floor(Date.now()/1000),publicationId=crypto.randomUUID();
+ const normal=method==="normal";
+ const reviewJson=JSON.stringify(review??{findings:[...(fresh.verification?.findings??[]),...(fresh.reconciliation?.findings??[])],sourceSubmissionId});
+ const writes=await db.batch([
+ db.prepare(`INSERT INTO match_publications(publication_id,league_id,match_id,verification_case_id,verification_revision,config_version,result_json,published_at,result_object_key,result_sha256,publication_method,source_submission_id,actor_tmid_number,input_revision,verifier_status,override_reason,review_json)
+ SELECT ?,?,?,c.case_id,c.revision,c.config_version,'{}',?,?,?,?,?,?,?,?,?,?
+ FROM match_verification_cases c JOIN matches m ON m.league_id=c.league_id AND m.match_id=c.match_id
+ WHERE c.league_id=? AND c.match_id=? AND c.revision=? AND c.config_version=? AND c.input_revision=? AND m.verification_input_revision=c.input_revision
+ AND m.status IN('scheduled','played') AND m.scheduled_start_at<=?
+ AND EXISTS(SELECT 1 FROM league_admins a WHERE a.league_id=c.league_id AND a.tmid_number=? AND a.status='active')
+ ${normal?"AND c.status='pass' AND c.staff_inbox_item_id IS NULL":""}
+ ON CONFLICT(league_id,match_id) DO NOTHING`).bind(publicationId,leagueId,matchId,now,stored.key,stored.sha256,method,sourceSubmissionId,actorTmidNumber,fresh.inputRevision,fresh.status,reason,reviewJson,leagueId,matchId,expectedRevision,snapshot.version,fresh.inputRevision,now,actorTmidNumber),
+ db.prepare("UPDATE matches SET status='played',updated_at=? WHERE league_id=? AND match_id=? AND status='scheduled' AND EXISTS(SELECT 1 FROM match_publications WHERE publication_id=?)").bind(now,leagueId,matchId,publicationId)
+ ]);
+ if(Number(writes[0]?.meta?.changes??0)!==1)fail("already_published_or_conditions_changed");
+ return {matchId,status:"published",publicationId,publicationMethod:method,verifierStatus:fresh.status,verificationRevision:expectedRevision,mapCount:result.maps.length};
 }
