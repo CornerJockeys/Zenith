@@ -93,7 +93,18 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
  let puts=0,fail=true;
  env.RECORDINGS_BUCKET={async head(k){return objects.get(k)??null;},async put(k,bytes,opts){if(fail)throw Error("test outage");puts++;assert.equal(opts.onlyIf.get("If-None-Match"),"*");const o={size:bytes.byteLength,customMetadata:opts.customMetadata,bytes:bytes.slice(0)};objects.set(k,o);return o;}};
  const url=new URL("https://fixture.invalid/v1/recorder/scrims/scrim1/recordings");
- const body=JSON.stringify({name:"évidence",maps:[]});
+ // Representative P0-4 journal; the transport must preserve ambiguous observations without normalization.
+ const events=[
+  ["session_open",{observedRoomId:"test-server",expectedRoomId:null,roomComparison:"unknown",captureAdapter:"mlfeed_v4_poll"}],
+  ["round_begin",{mapUid:"school-test",roundIndex:0,partialStart:true,warmupSignal:null}],
+  ["player_observation",{mapUid:"school-test",roundIndex:0,accountId:"account-a",displayName:"évidence",checkpointTimes:[0,1234],teamNumber:1,respawnRequests:0,roundPoints:0,finishPosition:null,checkpointSpeedKph:null}],
+  ["checkpoint_observation",{identityKey:"account:account-a",checkpointCount:1,checkpointTimeMs:1234,rawSpeed:80,rawSpeedUnit:"unverified",speedKph:null,sampleAgeMs:null,source:"local_script_api_polled_after_waypoint"}],
+  ["player_not_observed",{identityKey:"account:account-b",reason:"not_in_current_feed"}],
+  ["round_interrupted",{mapUid:"school-test",roundIndex:0,boundary:"observation_gap",interrupted:true,officialScoring:null}],
+  ["session_observation_end",{reason:"playground_unavailable"}],
+  ["capture_stopped",{}]
+ ].map(([kind,data],sequence)=>({sequence,kind,capturedAtMs:String(1000+sequence*100),data}));
+ const body=JSON.stringify({schemaVersion:1,source:"zenith-recorder",sessionId:"scrim1",captureKey:"synthetic",recordingId:"12345678-1234-8234-8234-123456789abc",complete:true,eventCount:events.length,events});
  const send=(value=body,token=p.capability)=>handleRecorderIntake(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Recording-Id":"12345678-1234-8234-8234-123456789abc","X-Recording-Filename":"test.json"},body:value}),url,env,"z");
  assert.equal((await send()).status,503);
  assert.equal(sql.prepare("SELECT archived_at FROM scrim_recording_receipts").get().archived_at,null);
@@ -103,6 +114,9 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
  assert.equal(ack.sha256,Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body))).toString("hex"));
  assert.deepEqual(await (await send()).json(),ack);
  assert.equal(puts,1);assert.equal(objects.size,1);
+ const stored=objects.values().next().value;
+ assert.equal(new TextDecoder().decode(stored.bytes),body);
+ assert.deepEqual(JSON.parse(new TextDecoder().decode(stored.bytes)).events,events);
  assert.equal((await send("changed")).status,409);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_recording_receipts").get().n,1);
  await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
