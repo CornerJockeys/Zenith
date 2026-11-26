@@ -3,7 +3,7 @@ import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} fro
 import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
-import { publishVerifiedMatch } from "./match-publication.js";
+import { publishVerifiedMatch,previewAdministrativePush,publishAdministrativePush } from "./match-publication.js";
 import {
   authenticateActivityRequest,
   exchangeActivityCode,
@@ -895,7 +895,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
-  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish))?$/);
+  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish|refresh|push-preview|push))?$/);
   if (verificationRoute) {
     const auth = await requireLeagueAdmin(request, env, leagueId);
     if (!auth.ok) return auth.response;
@@ -910,6 +910,24 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
     if (request.method !== "POST") return methodNotAllowed();
     const body=await request.json().catch(()=>null);
+    const action=verificationRoute[2];
+    if(action==="refresh"||action==="push-preview"||action==="push"){
+      try{
+        const args={leagueId,matchId,actorTmidNumber:auth.tmidNumber,bucket:env.RECORDINGS_BUCKET};
+        if(action==="refresh"){
+          if(body?.confirm!==true)return jsonError("confirmation_required",400);
+          return jsonNoStore(await evaluateStoredMatchSubmissions(db,{...args,persist:true}));
+        }
+        if(action==="push-preview")return jsonNoStore(await previewAdministrativePush(db,{...args,sourceSubmissionId:body?.sourceSubmissionId}));
+        return jsonNoStore(await publishAdministrativePush(db,{...args,input:body}));
+      }catch(error){
+        const code=error.message;
+        if(code==="league_admin_required")return jsonError(code,403);
+        if(["invalid_source_receipt","invalid_push_confirmation"].includes(code))return jsonError(code,400);
+        if(["verification_inputs_changed","administrative_push_blocked","already_published_or_conditions_changed","match_not_publishable"].includes(code))return jsonError(code,409);
+        return jsonError("verification_action_unavailable",503);
+      }
+    }
     const expectedRevision=body?.expectedRevision;
     if (!Number.isSafeInteger(expectedRevision)||expectedRevision<1 || body?.confirm !== true) return jsonError("confirmation_and_case_revision_required",400);
     try {
