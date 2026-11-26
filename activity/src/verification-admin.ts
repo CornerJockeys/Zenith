@@ -27,7 +27,7 @@ export function mountVerificationAdmin(section:HTMLElement,api:ActivityApi,onCha
  el('h4','Verified completion'),label('Actual completion (your local time)',completionDate),label('Reason',completionReason),label('Confirm independently verified completion',completionConfirm),saveCompletion,
  el('h4','Normal publication'),label('Confirm passing result publication',normalConfirm),normal,
  el('h4','Admin Push'),el('p','An administrative override preserves the verifier verdict and findings. Integrity, match scope and unresolved configuration cannot be overridden.'),label('Source receipt',receipt),pushPreview,pushDetails,label('Override reason',pushReason),label('Confirm exact reviewed source and findings',pushConfirm),push);
- let busy=false,loaded='',snapshot:SnapshotPreview|null=null,pendingPush:PushPreview|null=null,evaluation:Evaluation|null=null,stored:Case|null=null,completion:Completion|null=null;
+ let busy=false,loaded='',snapshot:SnapshotPreview|null=null,pendingPush:PushPreview|null=null,evaluation:Evaluation|null=null,stored:Case|null=null,completion:Completion|null=null,completionRevision=0,completionScheduleVersion:number|null=null;
  const endpoint=(suffix='')=>'/api/activity/admin/matches/'+encodeURIComponent(loaded)+'/verification'+suffix;
  const completionEndpoint=()=>'/api/activity/admin/matches/'+encodeURIComponent(loaded)+'/completion';
  const post=<T>(path:string,body:unknown)=>api<T>(path,{method:'POST',body:JSON.stringify(body)});
@@ -36,7 +36,7 @@ export function mountVerificationAdmin(section:HTMLElement,api:ActivityApi,onCha
   match.disabled=busy;load.disabled=busy||!match.value.trim();refresh.disabled=!active;
   snapshotPreview.disabled=!active;snapshotLock.disabled=!active||!snapshot?.ready||!snapshotConfirm.checked||!snapshotReason.value.trim()||(snapshot.requiresHistoricalAttestation&&!attest.checked);
   for(const n of [snapshotReason,attest,snapshotConfirm,completionDate,completionReason,completionConfirm,receipt,pushReason,pushConfirm,normalConfirm])n.disabled=!active;
-  saveCompletion.disabled=!active||!completionDate.value||!completionReason.value.trim()||!completionConfirm.checked;
+  saveCompletion.disabled=!active||completionScheduleVersion===null||!completionDate.value||!completionReason.value.trim()||!completionConfirm.checked;
   pushPreview.disabled=!active||!receipt.value;
   push.disabled=!active||!pendingPush?.ready||pendingPush.sourceSubmissionId!==receipt.value||!pushConfirm.checked||!pushReason.value.trim();
   normal.disabled=!active||evaluation?.status!=='pass'||stored?.status!=='pass'||stored.input_revision!==evaluation.inputRevision||!!stored.staff_inbox_item_id||!normalConfirm.checked;
@@ -44,13 +44,13 @@ export function mountVerificationAdmin(section:HTMLElement,api:ActivityApi,onCha
  function invalidate(){snapshot=null;pendingPush=null;snapshotConfirm.checked=false;attest.checked=false;pushConfirm.checked=false;normalConfirm.checked=false;completionConfirm.checked=false;snapshotDetails.textContent='';pushDetails.textContent='';}
  async function action(fn:()=>Promise<void>){if(busy)return;busy=true;controls();try{await fn();}catch(e){status.textContent=readableActionError(e);}finally{busy=false;controls();}}
  async function read(){
-  invalidate();evaluation=null;stored=null;completion=null;
+  invalidate();evaluation=null;stored=null;completion=null;completionRevision=0;completionScheduleVersion=null;
   const response=await api<{evaluation:Evaluation;storedCase:Case|null}>(endpoint());
   evaluation=response.evaluation;stored=response.storedCase;
   details.textContent=JSON.stringify({status:evaluation.status,storedCase:stored,findings:[...evaluation.verification.findings,...evaluation.reconciliation.findings]},null,2);
   receipt.replaceChildren(el('option',''));
   for(const r of evaluation.reconciliation.receipts){const o=el('option',r.submissionId+' · '+(r.team??'uncredited')+' · '+(r.integrity??'unknown'));o.value=r.submissionId;receipt.append(o);}
-  const result=await api<{completion:Completion|null}>(completionEndpoint());completion=result.completion;
+  const result=await api<{completion:Completion|null;latestRevision:number;scheduleVersion:number}>(completionEndpoint());completion=result.completion;completionRevision=result.latestRevision;completionScheduleVersion=result.scheduleVersion;
   completionDate.value='';
   if(completion){const d=new Date(completion.completed_at*1000);completionDate.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
   status.textContent=completion?'Completion recorded; submission window '+completion.window_seconds+' seconds.':'Completion not established; timing remains undetermined.';
@@ -60,7 +60,7 @@ export function mountVerificationAdmin(section:HTMLElement,api:ActivityApi,onCha
  refresh.addEventListener('click',()=>void action(async()=>{await post(endpoint('/refresh'),{confirm:true});await read();}));
  snapshotPreview.addEventListener('click',()=>void action(async()=>{snapshot=null;snapshotConfirm.checked=false;attest.checked=false;snapshot=await api<SnapshotPreview>(endpoint('/snapshot'));snapshotDetails.textContent=JSON.stringify(snapshot,null,2);}));
  snapshotLock.addEventListener('click',()=>void action(async()=>{if(!snapshot?.ready)return;await post(endpoint('/snapshot'),{confirm:true,reason:snapshotReason.value.trim(),attestHistorical:attest.checked,previewHash:snapshot.previewHash,expectedVersion:snapshot.expectedVersion});await read();status.textContent='Snapshot locked. Refresh the verification case.';}));
- saveCompletion.addEventListener('click',()=>void action(async()=>{const time=Math.floor(new Date(completionDate.value).getTime()/1000);await post(completionEndpoint(),{confirm:true,completedAt:time,reason:completionReason.value.trim(),expectedRevision:completion?.revision??0});await read();}));
+ saveCompletion.addEventListener('click',()=>void action(async()=>{const time=Math.floor(new Date(completionDate.value).getTime()/1000);await post(completionEndpoint(),{confirm:true,completedAt:time,reason:completionReason.value.trim(),expectedRevision:completionRevision,expectedScheduleVersion:completionScheduleVersion});await read();}));
  receipt.addEventListener('change',()=>{pendingPush=null;pushConfirm.checked=false;pushDetails.textContent='';controls();});
  pushPreview.addEventListener('click',()=>void action(async()=>{pendingPush=null;pushConfirm.checked=false;pendingPush=await post<PushPreview>(endpoint('/push-preview'),{sourceSubmissionId:receipt.value});pushDetails.textContent=JSON.stringify(pendingPush,null,2);}));
  push.addEventListener('click',()=>void action(async()=>{if(!pendingPush?.ready)return;await post(endpoint('/push'),{confirm:true,reason:pushReason.value.trim(),sourceSubmissionId:pendingPush.sourceSubmissionId,expectedRevision:pendingPush.expectedRevision,previewHash:pendingPush.previewHash});invalidate();status.textContent='Administrative publication recorded.';await onChanged();}));

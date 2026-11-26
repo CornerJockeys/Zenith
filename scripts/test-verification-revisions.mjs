@@ -1,3 +1,5 @@
+import {readMatchSubmissionStatus} from "../backend/api/src/match-submission-status.js";
+import {recordStaffMatchCompletion,readCompletionState} from "../backend/api/src/submission-timing.js";
 import {archiveAuditedMatchReceipt} from "../backend/api/src/match-submission-audit.js";
 import {recordReviewedMatchPermissionInputs,getLatestMatchPermissionInputs} from "../backend/api/src/match-permission-inputs.js";
 import test from "node:test";
@@ -267,5 +269,29 @@ test("receipt audit retains retries, archive failures and status transitions wit
  assert.equal(row.created_at,original);assert.ok(row.raw_archived_at>0);
  assert.throws(()=>sql.prepare("UPDATE match_submission_audit SET details_json='{}'").run(),/submission_audit_immutable/);
  assert.throws(()=>sql.prepare("UPDATE match_replay_submissions SET created_at=created_at+1 WHERE submission_id=?").run(scope.submissionId),/submission_received_at_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("current-schedule submission status distinguishes team confirmation, completion and archived evidence",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,submit,seed}=f,args=await prepareScheduled(f);
+ const readMatch=()=>sql.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId);
+ const confirmations=[{teamKey:seed.players[0].team,actorTmidNumber:seed.players[0].tmid,response:"played"},{teamKey:seed.players[2].team,actorTmidNumber:seed.players[2].tmid,response:"played"}];
+ const read=(c=confirmations)=>readMatchSubmissionStatus(db,leagueId,readMatch(),c);
+ const first=await read();assert.equal(first.bothPlayed,true);assert.equal(first.completion,null);assert.equal(first.submissionDeadlineAt,null);
+ assert.ok(first.teams.every(t=>t.state==="missing"));
+ assert.equal((await read([confirmations[0],{...confirmations[1],actorTmidNumber:confirmations[0].actorTmidNumber}])).bothPlayed,false);
+ const home=await submit(0);assert.equal((await read()).teams[0].state,"parsed_pending_verification");
+ const now=Math.floor(Date.now()/1000);
+ const completion=await recordStaffMatchCompletion(db,{...args,completedAt:now-10,expectedRevision:0,expectedScheduleVersion:1,reason:"Reviewed actual finish",now});
+ assert.equal(completion.deadline,now+290);assert.equal((await read()).deadlineState,"open");
+ assert.equal(sql.prepare("SELECT receipt_schedule_version FROM match_replay_submissions WHERE submission_id=?").get(home).receipt_schedule_version,1);
+ sql.prepare("UPDATE matches SET schedule_version=2,scheduled_start_at=? WHERE league_id=? AND match_id=?").run(now,leagueId,matchId);
+ const next=await read([]);
+ assert.equal(next.bothPlayed,false);assert.equal(next.submissionDeadlineAt,null);assert.equal(next.priorOrUnscopedReceipts,1);
+ assert.ok(next.teams.every(t=>t.state==="missing"));
+ assert.equal((await readCompletionState(db,leagueId,matchId)).latestRevision,1);
+ const evaluation=await evaluateStoredMatchSubmissions(db,{...args,persist:false});
+ assert.ok(evaluation.verification.findings.some(x=>x.code==="submission_prior_schedule"));
+ assert.deepEqual(evaluation.reconciliation.creditedSubmissionIds,[]);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

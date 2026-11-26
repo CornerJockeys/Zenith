@@ -1,7 +1,7 @@
 import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
 import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} from "./scheduling/calendar-http.js";
 import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
-import { recordStaffMatchCompletion } from "./submission-timing.js";
+import { recordStaffMatchCompletion,readCompletionState } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
 import { publishVerifiedMatch,previewAdministrativePush,publishAdministrativePush } from "./match-publication.js";
 import {
@@ -857,19 +857,19 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     const matchId = completionRoute[1], db = requireDb(env);
     if (request.method === "GET") {
-      const completion = await db.prepare("SELECT completed_at,source,recorded_at,revision,window_seconds FROM match_completion_observations WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
-      return jsonNoStore({matchId,completion:completion??null});
+      const state=await readCompletionState(db,leagueId,matchId);
+      return state?jsonNoStore(state):jsonError("match_not_found",404);
     }
     if (request.method !== "POST") return methodNotAllowed();
     const body = await request.json().catch(()=>null);
     if (body?.confirm !== true) return jsonError("confirmation_required",400);
     try {
-      return jsonNoStore(await recordStaffMatchCompletion(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,completedAt:body.completedAt,expectedRevision:body.expectedRevision,reason:body.reason}));
+      return jsonNoStore(await recordStaffMatchCompletion(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,completedAt:body.completedAt,expectedRevision:body.expectedRevision,expectedScheduleVersion:body.expectedScheduleVersion,reason:body.reason}));
     } catch(error) {
       const code=error.message;
       if(code==="invalid_completion_request")return jsonError(code,400);
       if(code==="league_admin_required")return jsonError(code,403);
-      if(["completion_revision_conflict","match_not_completable"].includes(code))return jsonError(code,409);
+      if(["completion_revision_conflict","completion_schedule_conflict","match_not_completable"].includes(code))return jsonError(code,409);
       console.error("Completion update failed");
       return jsonError("completion_update_failed",503);
     }

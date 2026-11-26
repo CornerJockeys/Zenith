@@ -1,3 +1,4 @@
+import {readMatchSubmissionStatus} from "./match-submission-status.js";
 import { getSchedulingAccess } from "./franchise-access.js";
 import { getLeagueSetting } from "./league-config.js";
 import { notifyMatchCheckinDue, notifyNcpRequested, notifyNcpDecision } from "./match-discord.js";
@@ -108,8 +109,8 @@ export async function readMatchDayState(db, leagueId, matchId) {
     graceSeconds(db, leagueId),
   ]);
   const votes = await caseVotes(db, ncp?.case_id);
-  const hasBothPlayed = [match.home_team_key, match.away_team_key]
-    .every((team) => confirmations.some((row) => row.teamKey === team && row.response === "played"));
+  const submissionStatus=await readMatchSubmissionStatus(db,leagueId,match,confirmations);
+  const hasBothPlayed=submissionStatus.bothPlayed;
   const hasDispute = confirmations.some((row) => row.response === "not_played");
   const now = Math.floor(Date.now() / 1000);
   const deadline = match.scheduled_start_at == null ? null : Number(match.scheduled_start_at) + grace;
@@ -128,6 +129,7 @@ export async function readMatchDayState(db, leagueId, matchId) {
     graceMinutes: grace / 60,
     state,
     confirmations,
+    submissionStatus,
     ncp: !ncp ? null : {
       caseId: ncp.case_id,
       penalizedTeamKey: ncp.penalized_team_key,

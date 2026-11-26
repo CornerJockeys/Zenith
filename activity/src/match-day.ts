@@ -8,6 +8,7 @@ type MatchDayState = {
   homeTeamKey: string;
   awayTeamKey: string;
   confirmations: Array<{ teamKey: string; response: string }>;
+  submissionStatus?: {bothPlayed:boolean;submissionDeadlineAt:number|null;deadlineState:string;priorOrUnscopedReceipts:number;teams:Array<{teamKey:string;state:string;receipts:number;archived:number;parsed:number}>};
   ncp: null | {
     caseId: string;
     penalizedTeamKey: string;
@@ -48,6 +49,10 @@ function dayMarkup(info: MatchDayState): string {
       <p>Confirmations: ${info.confirmations.length ?
         info.confirmations.map((row) => escape(row.teamKey) + ': ' + escape(row.response)).join(' · ')
         : 'Waiting for both franchises'}</p>
+      ${info.submissionStatus ? '<p><strong>Recording submissions:</strong> '+
+        info.submissionStatus.teams.map(t=>escape(t.teamKey)+': '+escape(t.state.replaceAll('_',' '))).join(' · ')+
+        '</p><p>Submission deadline: '+(info.submissionStatus.submissionDeadlineAt==null?'Not established':escape(new Date(info.submissionStatus.submissionDeadlineAt*1000).toLocaleString()))+'</p>'+
+        (info.submissionStatus.priorOrUnscopedReceipts?'<p>Earlier or unscoped receipts require review.</p>':'') : ''}
       ${info.ncp ? `
         <p><strong>NCP:</strong> ${escape(info.ncp.penalizedTeamKey)} —
           ${escape(info.ncp.status)} (Case ${escape(info.ncp.caseId)})</p>

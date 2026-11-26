@@ -15,6 +15,7 @@ const names = [
   "0001_ops_control.sql", "0002_player_registry.sql", "0003_ticketing.sql",
   "0004_beta_operations.sql", "0005_franchise_discord_sync.sql",
   "0006_match_intake.sql", "0028_fixture_admin_closeout.sql",
+  "0006_match_replay_submissions.sql","0010_replay_r2_intake.sql","0015_submission_provenance.sql","0017_completion_history.sql","0035_schedule_scoped_completion.sql",
 ];
 const sqlite = new DatabaseSync(":memory:");
 for (const name of names) {

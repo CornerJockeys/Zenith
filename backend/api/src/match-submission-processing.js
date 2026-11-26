@@ -91,7 +91,7 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  if(!match)throw Error("match_not_found");
  const inputRevision=Number(match.verification_input_revision);
  const rows=await db.prepare(`SELECT s.submission_id,s.submitting_franchise_key,s.credited_franchise_key,s.provenance_version,s.submitting_tmid_number,s.submitting_discord_id,s.timing_status,s.status,
- s.content_sha256,s.raw_object_key,s.raw_byte_length,p.parsed_json,p.parsed_object_key,p.parsed_sha256
+ s.content_sha256,s.raw_object_key,s.raw_byte_length,s.receipt_schedule_version,p.parsed_json,p.parsed_object_key,p.parsed_sha256
  FROM match_replay_submissions s LEFT JOIN match_replay_parsed p ON p.submission_id=s.submission_id
  WHERE s.league_id=? AND s.match_id=? ORDER BY s.created_at,s.submission_id LIMIT 51`).bind(leagueId,matchId).all();
  const submissions=[],additionalFindings=[];
@@ -135,6 +135,10 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
     }
    }
   }else if(!row.raw_object_key)integrity="missing";
+  if(row.receipt_schedule_version!=null&&Number(row.receipt_schedule_version)!==Number(match.schedule_version)){
+   additionalFindings.push({code:"submission_prior_schedule",severity:"review",submissionId:row.submission_id});
+   parsed=null; // retain original receipt and archive; no current-schedule quorum
+  }
   const actor=Number(row.submitting_tmid_number);
   const authenticated=row.provenance_version===1&&Number.isSafeInteger(actor)&&actor>0&&!!row.submitting_discord_id;
   submissions.push({submissionId:row.submission_id,submittingFranchiseKey:authenticated?row.credited_franchise_key:null,claimedFranchiseKey:row.submitting_franchise_key,

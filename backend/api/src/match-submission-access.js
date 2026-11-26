@@ -3,11 +3,11 @@ import { getActiveFranchiseAssignments } from "./franchise-access.js";
 
 export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey,now=Math.floor(Date.now()/1000)}) {
   if(!db||!leagueId||!matchId||!discordUserId||!franchiseKey) return {ok:false,reason:"invalid_request"};
-  const match=await db.prepare("SELECT season_id,home_team_key,away_team_key,status FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+  const match=await db.prepare("SELECT season_id,home_team_key,away_team_key,status,schedule_version FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
   if(!match)return {ok:false,reason:"match_not_found"};
   const player=await db.prepare("SELECT tmid_number FROM player_records WHERE league_id=? AND discord_user_id=?").bind(leagueId,discordUserId).first();
   if(!player)return {ok:false,reason:"registered_player_required"};
-  const accepted={ok:true,role:"registered_player",tmidNumber:Number(player.tmid_number),seasonId:match.season_id,creditedFranchiseKey:null};
+  const accepted={ok:true,role:"registered_player",tmidNumber:Number(player.tmid_number),seasonId:match.season_id,scheduleVersion:Number(match.schedule_version),creditedFranchiseKey:null};
   if(match.status==="cancelled"||(franchiseKey!==match.home_team_key&&franchiseKey!==match.away_team_key))return accepted;
   const roster=await db.prepare(`SELECT 1 AS member FROM season_roster_memberships rm
     JOIN player_records p ON p.league_id=rm.league_id AND p.tmid_number=rm.tmid_number
@@ -60,11 +60,11 @@ export async function createAuthorizedReplayReceipt(db,{leagueId,matchId,discord
   await db.prepare(`INSERT INTO match_replay_submissions
     (submission_id,league_id,match_id,source,submitting_discord_id,submitting_franchise_key,
      original_filename,original_discord_guild_id,original_discord_channel_id,
-     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at,retry_key,recovery_due_at,provenance_version,submitting_tmid_number,credited_franchise_key)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,'received',?,?,?,?,1,?,?)
+     original_discord_message_id,original_discord_attachment_id,status,created_at,updated_at,retry_key,recovery_due_at,provenance_version,submitting_tmid_number,credited_franchise_key,receipt_schedule_version)
+     SELECT ?,?,?,?,?,?,?,?,?,?,?,'received',?,?,?,?,1,?,?,? WHERE EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_version=?)
      ON CONFLICT(league_id,source,submitting_discord_id,retry_key) WHERE retry_key IS NOT NULL DO NOTHING`)
     .bind(submissionId,leagueId,matchId,source,discordUserId,franchiseKey,filename,
-      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,receivedAt,now,key,now+900,access.tmidNumber,access.creditedFranchiseKey).run();
+      originalGuildId,originalChannelId,originalMessageId,originalAttachmentId,receivedAt,now,key,now+900,access.tmidNumber,access.creditedFranchiseKey,access.scheduleVersion,leagueId,matchId,access.scheduleVersion).run();
   const saved=await lookup();
   if(!saved)throw new Error("receipt_insert_not_confirmed");
   await refreshSubmissionTiming(db,{leagueId,matchId});
