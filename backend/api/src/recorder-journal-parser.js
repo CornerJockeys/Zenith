@@ -1,8 +1,9 @@
+import {reconstructObservedRound,reconstructObservedMap} from "./recorder-performance-reconstruction.js";
 import {classifyObservedRound} from "./round-context-classifier.js";
 // Recorder v1 is observational, not an official scoring export.
 // Keep the immutable source journal in R2 and derive a review-only view.
-export const RECORDER_OBSERVATION_FORMAT="zenith.recorder-journal.observations.v2";
-export const isObservationOnly=p=>p?.format===RECORDER_OBSERVATION_FORMAT||p?.format==="zenith.recorder-journal.observations.v1"||p?.publicationReady===false;
+export const RECORDER_OBSERVATION_FORMAT="zenith.recorder-journal.observations.v3";
+export const isObservationOnly=p=>p?.format===RECORDER_OBSERVATION_FORMAT||p?.format==="zenith.recorder-journal.observations.v1"||p?.format==="zenith.recorder-journal.observations.v2"||p?.publicationReady===false;
 const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const string=v=>typeof v==="string"&&v.length?v:null;
 const integer=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -142,6 +143,7 @@ export function parseRecorderJournal(input){
    r.players=[...r.attempts.values()];
    r.classificationContext=[...r.classificationSignals.values()];r.observationIssues=[...r.observationIssues];
    r.classification=classifyObservedRound(r);
+   r.reconstruction=reconstructObservedRound(r);
    delete r.attempts;delete r.warmupSignals;delete r.classificationSignals;
    if(r.partialStart===true)warnings.add("partial_round_start");
   }
@@ -149,6 +151,7 @@ export function parseRecorderJournal(input){
   map.scoringRoundCount=0;map.warmupRoundCount=0;map.podiumCount=0;map.warnings=["official_scoring_unverified"];
   map.classificationCounts={scoring_candidate:0,warmup_candidate:0,interrupted:0,unresolved:0};
   for(const r of map.rounds)map.classificationCounts[r.classification.kind]++;
+  map.reconstruction=reconstructObservedMap(map);
  }
  return {format:RECORDER_OBSERVATION_FORMAT,publicationReady:false,sourceName:input.sessionId,sessionId:input.sessionId,
   recordingId:input.recordingId,complete:input.complete,createdTs:null,gameMode:null,session,roomContext,eventCount:input.eventCount,

@@ -71,10 +71,17 @@ test("journal classification uses matching active context and pre-finish score b
  ["team_context_observation",{...ctx,roundActive:false,source:"mlfeed_teams_mm_v1",startNewRace:8,roundNumber:1,warmupSignal:true}],
  stop];
  const p=parseMatchEvidence(journal(entries)),r=p.maps[0].rounds[0];
- assert.equal(p.format,"zenith.recorder-journal.observations.v2");
+ assert.equal(p.format,"zenith.recorder-journal.observations.v3");
  assert.equal(r.classification.kind,"scoring_candidate");assert.equal(r.classification.scoreEvidence[0].before,4);
  assert.equal(r.classificationContext.length,2);assert.equal(r.officialScoring,null);assert.equal(r.kind,"unclassified");
  assert.equal(p.maps[0].classificationCounts.scoring_candidate,1);assert.equal(p.maps[0].scoringRoundCount,0);
+ assert.equal(r.reconstruction.players[0].outcome,"finish_observed");
+ assert.equal(r.reconstruction.players[0].roundPoints,3);
+ assert.equal(r.reconstruction.players[0].cumulativePoints,7);
+ assert.equal(r.reconstruction.fieldComplete,null);
+ assert.equal(p.maps[0].reconstruction.players[0].observedAwardSum,3);
+ assert.equal(p.maps[0].reconstruction.finalTeamScores,null);
+ assert.equal(isObservationOnly({format:"zenith.recorder-journal.observations.v2"}),true);
  assert.equal(isObservationOnly(p),true);assert.equal(isObservationOnly({format:"zenith.recorder-journal.observations.v1"}),true);
  const missing=entries.filter(([kind])=>kind!=="finish_score_observation");
  assert.equal(parseMatchEvidence(journal(missing)).maps[0].rounds[0].classification.kind,"unresolved");
