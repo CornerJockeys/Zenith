@@ -12,7 +12,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0022_schedule_action_tokens.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -267,7 +267,8 @@ sqlite.prepare("UPDATE matches SET schedule_version=1 WHERE match_id='negotiatio
 assert((await respond(stale,away,"away")).status===409,"stale proposal accepted");
 const pending=await propose("negotiation-2");
 sqlite.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES('Zenith',10,'active',10,'fixture',?,?)").run(now,now);
-assert((await respond(pending,home,"away")).status===403,"admin impersonated away");
+assert((await respond(pending,home,"away")).ok,"admin assistance rejected");
+assert((await respond(pending,home,"home")).status===409,"single admin supplied both votes");
 const force=(body)=>forceScheduleMatch(post(body),env,db,"Zenith",home,"negotiation-2");
 assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:1})).status===400,"override without confirmation allowed");
 assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:0,confirm:true})).status===409,"stale override allowed");
@@ -276,3 +277,15 @@ assert(pstate(pending)==="superseded"&&state("negotiation-2").schedule_version==
 sqlite.prepare("UPDATE matches SET status='played' WHERE match_id='negotiation-2'").run();
 assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:2,confirm:true})).status===409,"played match overwritten");
 console.log("- independent team authority, rejection, stale/expired proposals and guarded overrides: verified");
+
+addMatch.run("admin-negotiation",now,now);
+const adminProposal=await propose("admin-negotiation");
+sqlite.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES('Zenith',11,'active',10,'fixture',?,?)").run(now,now);
+sqlite.prepare("UPDATE franchise_staff_assignments SET status='ended',ends_at=? WHERE league_id='Zenith'").run(now);
+assert((await respond(adminProposal,home,"home")).ok,"first independent admin vote failed");
+assert((await respond(adminProposal,home,"away")).status===409,"same admin voted twice");
+assert((await respond(adminProposal,away,"away")).ok,"second independent admin vote failed");
+assert(pstate(adminProposal)==="accepted","two independent admins did not commit");
+const authorities=sqlite.prepare("SELECT authority,tmid_number FROM match_schedule_acknowledgements WHERE proposal_id=? ORDER BY tmid_number").all(adminProposal);
+assert(authorities.length===2&&authorities.every(a=>a.authority==="administrator")&&authorities[0].tmid_number!==authorities[1].tmid_number,"admin assistance not attributed");
+console.log("- two distinct admins can accept on opposing sides: verified");
