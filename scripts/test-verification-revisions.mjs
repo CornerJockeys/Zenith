@@ -1,3 +1,4 @@
+import {prepareScrimEloApplication,applyScrimElo} from "../backend/api/src/scrim-elo-application.js";
 import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "../backend/api/src/scrim-elo-ledger.js";
 import {normalizeEloPolicy,seedEloState,calculateEloRound,simulateEloRounds} from "../backend/api/src/scrim-elo.js";
 import {previewScrimScoringReview,recordScrimScoringReview,readScrimScoringReview,readScrimEconomyInput} from "../backend/api/src/scrim-scoring-review.js";
@@ -1783,5 +1784,60 @@ test("Elo policies and initial ratings are prospective, explicit, season-scoped 
  assert.throws(()=>sql.prepare("DELETE FROM scrim_elo_ledger WHERE league_id=?").run(leagueId),/elo_ledger_immutable/);
  assert.throws(()=>sql.prepare("INSERT INTO scrim_elo_ledger(league_id,season_id,tmid_number,sequence,policy_revision,entry_kind,effective_at,recorded_at,prior_rating,prior_rounds,rating,rounds_played,provisional,source_scrim_id,source_result_sha256,reason) VALUES(?,?,900002,2,2,'scrim',?,?,1500,0,1550,1,0,'unverified',?,'blocked')").run(leagueId,seed.seasonId,now+7,now+7,"0".repeat(64)),/scrim_elo_application_uncommissioned/);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,2);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("Elo application plans exact prior states and atomically commits all players only behind commissioning locks",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const now=Math.floor(Date.now()/1000)-100;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,now,now);
+ const scope={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
+ const policy={method:"equal_interval_v1",initialRating:1500,provisionalRounds:2,kBase:16,kBonus:32,kDecay:0.15,denominator:400,teammateWeight:0.5,normalizeByLobbySize:false};
+ await recordEloPolicy(db,{...scope,input:{confirm:true,expectedRevision:0,effectiveAt:now+1,reason:"Synthetic Elo policy",policy}},{now});
+ const queueKey="elo-test",rules={enabled:true,teamSize:2,mapCount:1,minScoringRoundsPerMap:1,ratingAllowed:true,eligibilityPoints:1};
+ await recordScrimValidityPolicy(db,{...scope,queueKey,kind:"competitive",input:{confirm:true,expectedRevision:0,effectiveAt:now+1,reason:"Synthetic scoring",rules,scoring:{method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:1}}},{now});
+ for(const p of seed.players)await initializeEloPlayer(db,{...scope,tmidNumber:p.tmid,input:{confirm:true,expectedPolicyRevision:1,reason:"Synthetic initialization"}},{now:now+2});
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const make=async(scrimId,t)=>{
+  const registration=await registerScrimSession(db,{...scope,scrimId,queueKey,policy:"competitive",participantTmids:seed.players.map(p=>p.tmid),plan},{now:t});
+  await confirmScrimActivation(db,{leagueId,scrimId,planSha256:registration.planSha256,startedAt:t+1},{now:t+2});
+  // Deterministic synthetic lifecycle times; no production source claimed.
+  sql.prepare("UPDATE scrim_intake_sessions SET status='closed',closed_at=? WHERE league_id=? AND scrim_id=?").run(t+3,leagueId,scrimId);
+  const revision=sql.prepare("SELECT evidence_revision FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").get(leagueId,scrimId).evidence_revision;
+  return {schema:"zenith.scrim-economy-input.v1",status:"accepted",ratingAllowed:true,leagueId,scrimId,seasonId:seed.seasonId,queueKey,policy:"competitive",resultSha256:(scrimId==="elo-first"?"a":"b").repeat(64),result:{schema:"zenith.scrim-accepted-placement.v1",leagueId,scrimId,seasonId:seed.seasonId,queueKey,policy:"competitive",evidenceRevision:revision,validityRevision:1,planSha256:registration.planSha256,startedAt:t+1,closedAt:t+3,rounds:[{mapIndex:0,roundIndex:0,finishOrder:seed.players.map((p,i)=>({tmidNumber:p.tmid,position:i+1,side:i<2?"A":"B"}))}]}};
+ };
+ const first=await make("elo-first",now+3),second=await make("elo-second",now+8);
+ const assertBlocked=async()=>{const result=await applyScrimElo(db,bucket,{leagueId,scrimId:first.scrimId});assert.equal(result.status,"blocked");assert.deepEqual(result.updates,[]);};
+ await assertBlocked();
+ const insertAccepted=input=>sql.prepare("INSERT INTO scrim_accepted_results(league_id,scrim_id,result_object_key,result_sha256,verified_at) VALUES(?,?,?,?,?)").run(leagueId,input.scrimId,"synthetic-only",input.resultSha256,input.result.closedAt);
+ assert.throws(()=>insertAccepted(first),/scrim_authoritative_source_uncommissioned/);
+ // Test-only removal in this isolated in-memory database. Production
+ // migrations and service composition never remove either source lock.
+ sql.exec("DROP TRIGGER scrim_accepted_result_uncommissioned");insertAccepted(first);insertAccepted(second);
+ const prepare=input=>prepareScrimEloApplication(db,input,{now:now+20});
+ const p1=await prepare(first),p2=await prepare(second);
+ assert.deepEqual(p1.updates.map(p=>p.rating),[1560,1520,1480,1440]);
+ const insert=p=>sql.prepare("INSERT INTO scrim_elo_applications(league_id,scrim_id,season_id,result_sha256,plan_sha256,evidence_revision,validity_revision,policy_revision,started_at,closed_at,applied_at,round_count,updates_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(p.leagueId,p.scrimId,p.seasonId,p.resultSha256,p.planSha256,p.evidenceRevision,p.validityRevision,p.policyRevision,p.startedAt,p.closedAt,p.appliedAt,p.roundCount,JSON.stringify(p.updates));
+ assert.throws(()=>insert(p1),/scrim_elo_application_uncommissioned/);
+ sql.exec("DROP TRIGGER scrim_elo_application_gate");
+ await assertBlocked(); // Synthetic accepted row alone cannot unlock live service.
+ assert.throws(()=>insert(p2),/elo_application_earlier_or_overlapping_scrim/);
+ assert.throws(()=>insert({...p1,updates:p1.updates.map((p,i)=>i===3?{...p,priorRating:999}:p)}),/elo_application_prior_state_changed/);
+ assert.throws(()=>insert({...p1,updates:p1.updates.map((p,i)=>i===3?{...p,rating:1000000001}:p)}),/CHECK constraint failed/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_applications").get().n,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,4);
+ assert.equal(sql.prepare("SELECT rating_applied_at FROM scrim_accepted_results WHERE scrim_id='elo-first'").get().rating_applied_at,null);
+ insert(p1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,8);
+ assert.equal(sql.prepare("SELECT rating_applied_at FROM scrim_accepted_results WHERE scrim_id='elo-first'").get().rating_applied_at,now+20);
+ assert.throws(()=>insert(p1),/elo_application_context_changed|UNIQUE constraint failed/);
+ assert.throws(()=>insert(p2),/elo_application_prior_state_changed/);
+ const refreshed=await prepare(second);assert.ok(refreshed.updates.every(p=>p.priorSequence===2&&p.roundsPlayed===2&&!p.provisional));
+ sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id='elo-first'").run(leagueId);
+ assert.throws(()=>insert(refreshed),/elo_application_history_stale/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,8);
+ assert.throws(()=>sql.prepare("UPDATE scrim_accepted_results SET rating_applied_at=NULL WHERE scrim_id='elo-first'").run(),/elo_application_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM scrim_elo_applications WHERE scrim_id='elo-first'").run(),/elo_application_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
