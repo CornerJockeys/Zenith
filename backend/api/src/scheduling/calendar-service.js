@@ -41,7 +41,7 @@ export async function saveSeasonCalendar(db,leagueId,seasonId,actorTmid,input){
  return {seasonId,revision,config};
 }
 export async function previewFixturePlan(db,leagueId,seasonId,input){
- await season(db,leagueId,seasonId);
+ const s=await season(db,leagueId,seasonId);
  if(!id(input?.division)||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1)failure("invalid_fixture_request");
  const saved=await current(db,leagueId,seasonId);
  if(saved.revision!==input.expectedRevision)failure("calendar_revision_conflict");
@@ -52,7 +52,7 @@ export async function previewFixturePlan(db,leagueId,seasonId,input){
  const old=await publication(db,leagueId,seasonId,input.division);
  const conflict=await db.prepare("SELECT 1 AS found FROM matches WHERE league_id=? AND season_id=? AND stage='regular' AND (division=? OR division IS NULL) LIMIT 1").bind(leagueId,seasonId,input.division).first();
  const planHash=plan.status==="ready"?await sha({leagueId,seasonId,revision:saved.revision,division:input.division,seed:input.seed,fixtures:plan.fixtures}):null;
- return {...plan,seasonId,calendarRevision:saved.revision,division:input.division,seed:input.seed,planHash,publishable:plan.status==="ready"&&!old&&!conflict,blockedBy:old?"already_published":conflict?"existing_regular_fixtures":null};
+ return {...plan,seasonId,calendarRevision:saved.revision,division:input.division,seed:input.seed,planHash,publishable:plan.status==="ready"&&!old&&!conflict&&["planned","registration","active"].includes(s.status),blockedBy:old?"already_published":conflict?"existing_regular_fixtures":!["planned","registration","active"].includes(s.status)?"season_not_editable":null};
 }
 async function publishedResult(db,leagueId,seasonId,division,row){
  const {results}=await db.prepare("SELECT match_id AS matchId,round_key AS roundKey,division,home_team_key AS homeTeamKey,away_team_key AS awayTeamKey,status FROM matches WHERE league_id=? AND season_id=? AND division=? AND fixture_publication_id=? ORDER BY match_id").bind(leagueId,seasonId,division,row.publication_id).all();
@@ -60,12 +60,13 @@ async function publishedResult(db,leagueId,seasonId,division,row){
 }
 export async function publishFixturePlan(db,leagueId,seasonId,actorTmid,input){
  if(input?.confirm!==true||typeof input.planHash!=="string"||!/^[0-9a-f]{64}$/.test(input.planHash))failure("fixture_confirmation_required");
- const plan=await previewFixturePlan(db,leagueId,seasonId,input);
+ if(!id(seasonId)||!id(input.division)||!Number.isSafeInteger(input.expectedRevision)||!Number.isSafeInteger(input.seed))failure("invalid_fixture_request");
  const old=await publication(db,leagueId,seasonId,input.division);
  if(old){
   if(old.plan_hash===input.planHash&&Number(old.calendar_revision)===input.expectedRevision&&Number(old.seed)===input.seed)return publishedResult(db,leagueId,seasonId,input.division,old);
   failure("already_published");
  }
+ const plan=await previewFixturePlan(db,leagueId,seasonId,input);
  if(plan.status!=="ready")failure("fixture_plan_not_ready");
  if(plan.planHash!==input.planHash)failure("fixture_plan_changed");
  if(!plan.publishable)failure(plan.blockedBy??"fixture_plan_not_publishable");
