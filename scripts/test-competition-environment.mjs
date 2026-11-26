@@ -81,11 +81,13 @@ test("sandbox fixtures and repeat runs use actual migrated schema and preserve p
  const paired=await redeemed.json();
  const context=(kind,id,token=paired.capability)=>{const url=new URL("https://fixture.invalid/v1/recorder/"+kind+"/"+id+"/context");return handleSandboxRecorder(new Request(url,{headers:{Authorization:"Bearer "+token}}),url,raw,"Zenith");};
  assert.equal((await context("matches",a.matchId,"wrong")).status,401);
- const initial=await context("matches",a.matchId);assert.equal(initial.status,200);assert.equal((await initial.json()).expectedRoom,null);
+ const initial=await context("matches",a.matchId);assert.equal(initial.status,200);const initialContext=await initial.json();assert.equal(initialContext.expectedRoom,null);assert.equal(initialContext.manualRoomNumber,null);
+ sql.prepare("UPDATE matches SET manual_room_number=? WHERE league_id=? AND match_id=?").run("Room 04","Zenith",a.matchId);
+ const manualOnly=await (await context("matches",a.matchId)).json();assert.equal(manualOnly.manualRoomNumber,"Room 04");assert.equal(manualOnly.expectedRoom,null);
  sql.prepare("INSERT INTO match_room_assignments(league_id,match_id,provider,activity_id,internal_room_id,expected_server_login,expected_room_name,join_link,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("Zenith",a.matchId,"test-provider","test-activity","test-internal","test-login","Private room","private-join-link","ready",123);
  const response=await (await context("matches",a.matchId)).json();
- assert.deepEqual(response.expectedRoom,{provider:"test-provider",activityId:"test-activity",internalRoomId:"test-internal",serverLogin:"test-login",status:"ready",updatedAt:123});
- assert.equal(response.sessionId,a.matchId);assert.equal(response.seasonId,"sandbox-weekend");assert.equal(JSON.stringify(response).includes("private-join-link"),false);
+ assert.deepEqual(response.expectedRoom,{provider:"test-provider",activityId:"test-activity",internalRoomId:"test-internal",serverLogin:"test-login",roomName:"Private room",status:"ready",updatedAt:123});
+ assert.equal(response.manualRoomNumber,"Room 04");assert.equal(response.sessionId,a.matchId);assert.equal(response.seasonId,"sandbox-weekend");assert.equal(JSON.stringify(response).includes("private-join-link"),false);
  const scrim=await context("scrims",a.scrimId);assert.equal(scrim.status,200);assert.equal((await scrim.json()).expectedRoom,null);
  assert.equal((await context("matches","not-present")).status,404);
  await revokeOwnedRecorderDevice(env,"Zenith",player.discord_user_id,paired.deviceId);
