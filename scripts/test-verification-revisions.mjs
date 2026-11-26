@@ -2,7 +2,7 @@ import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,der
 import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm,extendSubstitute,swapActiveAndSubstitute,substituteTermAllowsMatch} from "../backend/api/src/substitute-transactions.js";
 import {classifyDivisionRoster,readClassifiedDivisionRoster} from "../backend/api/src/classified-division-roster.js";
 import {normalizeSuspensionServicePolicy} from "../backend/api/src/suspension-service-policy.js";
-import {recordSuspensionMatchCredit} from "../backend/api/src/suspension-match-service.js";
+import {recordSuspensionMatchCredit,processAutomaticSuspensionService} from "../backend/api/src/suspension-match-service.js";
 import {issueModerationSuspension,releaseModerationSuspension,readModerationRestrictions,combineSuspensionState,isModerationSuspensionActive,listModerationSuspensions} from "../backend/api/src/competition-suspensions.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,refreshHourlyEligibility,readHourlyEligibility} from "../backend/api/src/competition-projections.js";
 import {recordReviewedEligibility,readEligibility,easternDate} from "../backend/api/src/competition-eligibility.js";
@@ -1169,5 +1169,34 @@ test("overlapping service follows fixture-effective concurrent or consecutive po
   }else assert.equal((await run(event,second)).remainingMatches,0);
   assert.equal(sql.prepare("SELECT count(*) n FROM competition_suspension_match_credits").get().n,2);
   assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+ }
+});
+
+test("automatic suspension service is opt-in, preserves system provenance and is idempotent",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true,countNcp:true,suspensionService:{mode:"automatic",countNcp:true,overlap:"concurrent"}});
+ const {db,bucket,sql,leagueId}=f;
+ await recordSyntheticServiceNcp(f);
+ const env={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_AUTO_SUSPENSION_SERVICE_ENABLED:"true"};
+ const run=(e=env)=>processAutomaticSuspensionService(e,db,bucket,leagueId);
+ assert.equal((await run({})).credited,0);
+ assert.equal((await run({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"})).credited,0);
+ assert.equal((await run()).credited,1);
+ const credit=sql.prepare("SELECT execution_mode,actor_tmid_number FROM competition_suspension_match_credits").get();
+ assert.equal(credit.execution_mode,"automatic");assert.equal(credit.actor_tmid_number,null);
+ assert.equal((await run()).examined,0);
+ assert.equal((await readModerationRestrictions(db,{leagueId,tmidNumbers:[900002]}))[0].moderationActive,false);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("automatic service leaves staff-reviewed policy untouched and defers invalid evidence",async()=>{
+ for(const mode of ["reviewed","automatic"]){
+  const f=await managedPublicationFixture({suspendActive:true,countNcp:true,suspensionService:{mode,countNcp:true,overlap:"concurrent"}});
+  const {db,bucket,sql,leagueId}=f;
+  await recordSyntheticServiceNcp(f,{bilateral:false});
+  const env={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_AUTO_SUSPENSION_SERVICE_ENABLED:"true"};
+  const now=Math.floor(Date.now()/1000),run=()=>processAutomaticSuspensionService(env,db,bucket,leagueId,{now});
+  const result=await run();assert.equal(result.credited,0);assert.equal(result.deferred,mode==="automatic"?1:0);
+  assert.equal((await run()).examined,0);
+  assert.equal(sql.prepare("SELECT count(*) n FROM competition_suspension_match_credits").get().n,0);
+  sql.close();
  }
 });

@@ -9,8 +9,12 @@ const text=v=>typeof v==="string"&&v.trim().length>0&&v.trim().length<=500;
 const generation=async(db,leagueId)=>Number((await db.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").bind(leagueId).first())?.n??0);
 // Explicit staff-reviewed credit. No usage or participation ledger writes.
 // Completion takes effect at review, never retroactively at scheduled start.
-export async function recordSuspensionMatchCredit(db,bucket,{leagueId,suspensionId,actorTmidNumber,input},{now=Math.floor(Date.now()/1000)}={}){
- await requireSuspensionAuthority(db,leagueId,actorTmidNumber,now);
+export async function recordSuspensionMatchCredit(db,bucket,args,{now=Math.floor(Date.now()/1000)}={}){
+ await requireSuspensionAuthority(db,args.leagueId,args.actorTmidNumber,now);
+ return recordCredit(db,bucket,args,{now,automatic:false});
+}
+// Only the internal scheduled processor calls the automatic branch.
+async function recordCredit(db,bucket,{leagueId,suspensionId,actorTmidNumber,input},{now,automatic}){
  if(!text(suspensionId)||input?.confirm!==true||!text(input.reason)||!pos(input.eventId)||!text(input.expectedSourceId)||!Number.isSafeInteger(input.expectedGeneration)||input.expectedGeneration<0)fail("invalid_suspension_service");
  if(await generation(db,leagueId)!==input.expectedGeneration)fail("suspension_service_context_changed");
  const term=await db.prepare("SELECT s.*,t.required_matches,t.count_ncp,r.released_at,(SELECT count(*) FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id) AS served FROM competition_suspensions s JOIN competition_suspension_match_terms t ON t.league_id=s.league_id AND t.suspension_id=s.suspension_id LEFT JOIN competition_suspension_releases r ON r.league_id=s.league_id AND r.suspension_id=s.suspension_id WHERE s.league_id=? AND s.suspension_id=?").bind(leagueId,suspensionId).first();
@@ -22,6 +26,7 @@ export async function recordSuspensionMatchCredit(db,bucket,{leagueId,suspension
  const p=await getSeasonCompetitionPolicy(db,leagueId,s.seasonId,s.scheduledStartAt),r=await getSeasonDivisionRoster(db,leagueId,s.seasonId,s.scheduledStartAt);
  if(!p||!r||r.policyRevision!==p.revision||!p.policy.divisions.includes(s.fixtureDivision))fail("suspension_service_roster_unconfirmed");
  const rule=normalizeSuspensionServicePolicy(p.policy.suspensionService);
+ if(automatic&&rule?.mode!=="automatic")fail("suspension_service_automatic_disabled");
  if(event.sourceKind==="ncp"&&rule?.countNcp===false)fail("suspension_service_policy_ncp_disabled");
  if(rule?.overlap==="consecutive"){
   // FIFO by effective start, issuance time, and stable case ID. Eligibility for
@@ -52,7 +57,44 @@ export async function recordSuspensionMatchCredit(db,bucket,{leagueId,suspension
   const actual=publishedLineupFields(event,review);
   if(actual.some(m=>m.tmidNumbers.includes(term.tmid_number)))fail("suspension_service_player_participated");
  }else if(event.sourceKind!=="ncp")fail("suspension_service_event_unconfirmed");
- const w=await db.prepare("INSERT INTO competition_suspension_match_credits(league_id,suspension_id,match_id,event_id,actor_tmid_number,policy_revision,roster_revision,franchise_key,slot_key,expected_generation,recorded_at,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(leagueId,suspensionId,event.matchId,event.eventId,actorTmidNumber,p.revision,r.revision,member.franchiseKey,member.slotKey,input.expectedGeneration,now,input.reason.trim()).run();
+ const w=await db.prepare("INSERT INTO competition_suspension_match_credits(league_id,suspension_id,match_id,event_id,actor_tmid_number,policy_revision,roster_revision,franchise_key,slot_key,expected_generation,recorded_at,reason,execution_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(leagueId,suspensionId,event.matchId,event.eventId,actorTmidNumber,p.revision,r.revision,member.franchiseKey,member.slotKey,input.expectedGeneration,now,input.reason.trim(),automatic?"automatic":"staff").run();
  if(Number(w.meta?.changes??0)!==1)fail("suspension_service_context_changed");
  return {suspensionId,eventId:event.eventId,matchId:event.matchId,servedMatches:term.served+1,remainingMatches:term.required_matches-term.served-1,recordedAt:now};
+}
+
+
+// Internal, opt-in reconciliation worker. Candidate discovery is bounded per
+// invocation; durable backoff prevents a blocked candidate monopolizing a batch.
+export async function processAutomaticSuspensionService(env,db,bucket,leagueId,{now=Math.floor(Date.now()/1000),limit=8}={}){
+ if(env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||env?.ZENITH_AUTO_SUSPENSION_SERVICE_ENABLED!=="true"||!db||!bucket)return {examined:0,credited:0,deferred:0};
+ if(!pos(now)||!pos(limit)||limit>20)fail("invalid_suspension_service_batch");
+ const candidates=(await db.prepare(`SELECT s.suspension_id,e.event_id,e.source_id,COALESCE(a.attempt_count,0) AS attempts
+ FROM competition_suspensions s JOIN competition_suspension_match_terms t ON t.league_id=s.league_id AND t.suspension_id=s.suspension_id
+ JOIN league_competition_events e ON e.league_id=s.league_id AND e.scope_origin='at_source' AND e.scheduled_start_at>=s.starts_at AND e.source_recorded_at BETWEEN e.scheduled_start_at AND ?
+ JOIN season_competition_policies p ON p.league_id=e.league_id AND p.season_id=e.season_id AND p.revision=(SELECT revision FROM season_competition_policies WHERE league_id=e.league_id AND season_id=e.season_id AND effective_at<=e.scheduled_start_at ORDER BY effective_at DESC LIMIT 1)
+ JOIN season_division_rosters r ON r.league_id=e.league_id AND r.season_id=e.season_id AND r.revision=(SELECT revision FROM season_division_rosters WHERE league_id=e.league_id AND season_id=e.season_id AND effective_at<=e.scheduled_start_at ORDER BY effective_at DESC LIMIT 1)
+ LEFT JOIN suspension_service_attempts a ON a.league_id=s.league_id AND a.suspension_id=s.suspension_id AND a.event_id=e.event_id
+ WHERE s.league_id=? AND s.starts_at<=? AND COALESCE(a.next_attempt_at,0)<=?
+ AND json_extract(p.policy_json,'$.suspensionService.mode')='automatic'
+ AND (e.source_kind='publication' OR e.source_kind='ncp' AND t.count_ncp=1 AND json_extract(p.policy_json,'$.suspensionService.countNcp')=1)
+ AND NOT EXISTS(SELECT 1 FROM competition_suspension_releases x WHERE x.league_id=s.league_id AND x.suspension_id=s.suspension_id)
+ AND (SELECT count(*) FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id)<t.required_matches
+ AND NOT EXISTS(SELECT 1 FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id AND c.match_id=e.match_id)
+ AND EXISTS(SELECT 1 FROM json_each(r.roster_json,'$.groups') g JOIN json_each(g.value,'$.players') player
+ WHERE json_extract(g.value,'$.division')=e.fixture_division AND json_extract(g.value,'$.franchiseKey') IN(e.home_team_key,e.away_team_key) AND json_extract(player.value,'$.tmidNumber')=s.tmid_number)
+ ORDER BY COALESCE(a.next_attempt_at,0),e.scheduled_start_at,e.event_id,s.starts_at,s.recorded_at,s.suspension_id LIMIT ?`).bind(now,leagueId,now,now,limit).all()).results??[];
+ let credited=0,deferred=0;
+ for(const x of candidates){
+  try{
+   await recordCredit(db,bucket,{leagueId,suspensionId:x.suspension_id,actorTmidNumber:null,input:{confirm:true,eventId:x.event_id,expectedSourceId:x.source_id,expectedGeneration:await generation(db,leagueId),reason:"Automatic official suspension service"}},{now,automatic:true});
+   credited++;
+  }catch(error){
+   const message=String(error?.message??"");
+   const code=/^suspension_service_[a-z_]+$/.test(message)?message:"suspension_service_retry_required";
+   const delay=Math.min(86400,300*2**Math.min(9,x.attempts));
+   await db.prepare("INSERT INTO suspension_service_attempts(league_id,suspension_id,event_id,attempt_count,next_attempt_at,last_code) VALUES(?,?,?,1,?,?) ON CONFLICT(league_id,suspension_id,event_id) DO UPDATE SET attempt_count=attempt_count+1,next_attempt_at=MAX(next_attempt_at,excluded.next_attempt_at),last_code=excluded.last_code").bind(leagueId,x.suspension_id,x.event_id,now+delay,code).run();
+   deferred++;
+  }
+ }
+ return {examined:candidates.length,credited,deferred};
 }

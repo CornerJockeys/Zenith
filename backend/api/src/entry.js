@@ -1,3 +1,4 @@
+import {processAutomaticSuspensionService} from "./suspension-match-service.js";
 import {expireSubstituteAffiliations} from "./substitute-transactions.js";
 import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
@@ -103,6 +104,7 @@ export default {
         (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         expireSubstituteAffiliations(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
+        processAutomaticSuspensionService(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
           ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]
