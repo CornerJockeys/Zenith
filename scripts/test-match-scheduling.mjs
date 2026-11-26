@@ -289,6 +289,8 @@ assert((await respond(adminProposal,away,"away")).ok,"second independent admin v
 assert(pstate(adminProposal)==="accepted","two independent admins did not commit");
 const authorities=sqlite.prepare("SELECT authority,tmid_number FROM match_schedule_acknowledgements WHERE proposal_id=? ORDER BY tmid_number").all(adminProposal);
 assert(authorities.length===2&&authorities.every(a=>a.authority==="administrator")&&authorities[0].tmid_number!==authorities[1].tmid_number,"admin assistance not attributed");
+const votesAudit=sqlite.prepare("SELECT actor_tmid_number,request_json FROM ops_audit_events WHERE event_type='match.schedule.responded' AND json_extract(request_json,'$.proposalId')=? ORDER BY actor_tmid_number").all(adminProposal);
+assert(votesAudit.length===2&&votesAudit.every(a=>JSON.parse(a.request_json).authority==="administrator"),"admin vote audit missing or duplicate actor request recorded");
 console.log("- two distinct admins can accept on opposing sides: verified");
 
 const day=offset=>new Date((now+offset*86400)*1000).toISOString().slice(0,10);
@@ -332,17 +334,19 @@ assert(queue.length===2&&queue.every(r=>r.state==="pending"),"schedule commit no
 sqlite.prepare("UPDATE schedule_notification_outbox SET state='skipped' WHERE match_id<>'postpone-1'").run();
 const delivered=[];
 const send=async(kind,payload)=>{delivered.push({kind,payload});return {posted:false};};
-const retry=await deliverScheduleNotices(env,db,"Zenith",{now,send});
+const deliveryNow=Math.floor(Date.now()/1000)+10;
+const retry=await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow,send});
 assert(retry.retried===1&&retry.skipped>=1&&delivered.length===1&&delivered[0].kind==="committed","stale notice not suppressed or failed delivery not retained");
 assert(delivered[0].payload.administratorAssisted&&delivered[0].payload.acceptedByTmidNumbers.length===2,"committed notice missing admin actors");
-assert((await deliverScheduleNotices(env,db,"Zenith",{now,send})).retried===0,"retry ignored due timestamp");
-const success=await deliverScheduleNotices(env,db,"Zenith",{now:now+60,send:async()=>({posted:true})});
+assert((await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow,send})).retried===0,"retry ignored due timestamp");
+const success=await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow+60,send:async()=>({posted:true})});
 assert(success.sent===1,"due retry not delivered");
-assert((await deliverScheduleNotices(env,db,"Zenith",{now:now+600,send})).sent===0,"sent notice delivered again");
+assert((await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow+600,send})).sent===0,"sent notice delivered again");
 const overdue=await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)));
 assert(overdue.queued>0,"overdue notices not generated");
 const firstOverdue=sqlite.prepare("SELECT COUNT(*) n FROM schedule_notification_outbox WHERE kind='overdue'").get().n;
-await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)));
+for(let i=0;i<10;i++)if((await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)))).queued===0)break;
+assert((await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)))).queued===0,"overdue notices repeatedly enqueued");
 assert(sqlite.prepare("SELECT COUNT(DISTINCT event_id) n FROM schedule_notification_outbox WHERE kind='overdue'").get().n>=firstOverdue,"overdue identities not retained");
 const sandboxDelivery=await deliverScheduleNotices({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,"Zenith",{now:now+1000000,send:async()=>{throw Error("sandbox delivery must not run");}});
 assert(sandboxDelivery.sent===0&&sandboxDelivery.retried===0,"sandbox attempted notification delivery");
