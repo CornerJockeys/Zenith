@@ -1,6 +1,6 @@
 // Internal intake only. Caller supplies authenticated TMID, never a client-declared actor.
 import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
-import {parseMatchExport} from "./match-export-parser.js";
+import {parseMatchEvidence} from "./match-export-parser.js";
 import {storeDerivedSessionJson} from "./replay-derived-storage.js";
 const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,7 +74,7 @@ export async function parsePendingScrimRecordings(db,bucket,leagueId,{limit=8,no
    }
    let value;
    try{
-    value=parseMatchExport(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)));
+    value=parseMatchEvidence(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)));
     if(!value.maps.length)throw Error("empty_recording");
    }catch{permanent="invalid_recording";throw Error(permanent);}
    const stored=await storeDerivedSessionJson(bucket,{leagueId,seasonId:row.season_id,sessionType:"SCRIM",sessionId:row.scrim_id,kind:"parsed",id:row.receipt_id,value:{...value,session_type:"SCRIM",session_id:row.scrim_id}});

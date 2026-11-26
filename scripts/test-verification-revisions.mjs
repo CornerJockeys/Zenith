@@ -1,3 +1,5 @@
+import {archiveScrimRecording,parsePendingScrimRecordings} from "../backend/api/src/scrim-recording-intake.js";
+import {readScrimReconciliation} from "../backend/api/src/scrim-reconciliation.js";
 import {checkScrimAdmission} from "../backend/api/src/scrim-admission.js";
 import {handleScrimCoordinator} from "../backend/api/src/scrim-coordinator-http.js";
 import {dispatchCompetitionControl,readCompetitionControlRoster} from "../backend/api/src/competition-controls.js";
@@ -1383,4 +1385,52 @@ test("scrim admission is scoped to canonical identity and personal scrim restric
  const identity=await (await handleScrimCoordinator(request(env.SCRIM_COORDINATOR_TOKEN),url,env,leagueId)).json();
  assert.equal(identity.tmid,"TM900001");assert.equal(identity.membershipStatus,"active");assert.equal(identity.division,null);
  sql.close();
+});
+
+test("scrim reconciliation verifies immutable bytes, retains duplicate receipts and never accepts scoring",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,seed}=f;
+ const scrimId="reconcile-scrim",scope={leagueId,scrimId};
+ await registerScrimSession(db,{...scope,seasonId:seed.seasonId,queueKey:"test",policy:"competitive",participantTmids:seed.players.map(p=>p.tmid)});
+ const players=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
+ const data={sessionId:scrimId,gameMode:"Teams",maps:[{uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
+ const upload=async(i,raw=data)=>archiveScrimRecording(db,bucket,{...scope,actorTmid:seed.players[i].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify(raw)).buffer});
+ const first=await upload(0);
+ const parse=()=>parsePendingScrimRecordings(db,bucket,leagueId);
+ const read=()=>readScrimReconciliation(db,bucket,scope);
+ assert.equal((await read()).status,"blocked");assert.equal((await parse()).parsed,0);
+ await closeScrimSession(db,scope);assert.equal((await parse()).parsed,1);
+ assert.ok((await read()).findings.some(x=>x.code==="scrim_distinct_submitters_missing"));
+ await upload(0,{...data,name:"repeat from same actor"});await parse();
+ assert.ok((await read()).findings.some(x=>x.code==="scrim_distinct_submitters_missing"));
+ const same=await upload(1);await parse();
+ assert.equal(first.sha256,same.sha256);assert.notEqual(first.receiptId,same.receiptId);
+ // Different metadata can produce different hashes with identical scoring;
+ // this is only a candidate agreement, not proof of independent capture.
+ const candidate=await read();assert.equal(candidate.status,"candidate_agreement");assert.equal(candidate.receipts.length,3);assert.equal(candidate.acceptanceReady,false);
+ const bad=structuredClone(data);bad.maps[0].rounds[0].players[0].roundPoints=99;
+ await upload(2,bad);await parse();
+ assert.ok((await read()).findings.some(x=>x.code==="scrim_structured_evidence_disagreement"));
+ const row=sql.prepare("SELECT raw_object_key FROM scrim_recording_receipts WHERE receipt_id=?").get(first.receiptId);
+ new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
+ assert.ok((await read()).findings.some(x=>x.code==="scrim_raw_integrity_failure"));
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_recording_receipts WHERE scrim_id=?").get(scrimId).n,4);sql.close();
+});
+test("scrim journal derives observations without fabricating scoring and same-byte quorum remains unconfirmed",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,seed}=f;
+ const scrimId="journal-scrim",scope={leagueId,scrimId};
+ await registerScrimSession(db,{...scope,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid)});
+ const events=[["session_open",{}],["round_begin",{mapUid:"school",roundIndex:0}],["round_end",{mapUid:"school",roundIndex:0}],["capture_stopped",{}]].map(([kind,data],sequence)=>({kind,data,sequence,capturedAtMs:1000+sequence}));
+ const journal={source:"zenith-recorder",schemaVersion:1,sessionId:scrimId,recordingId:crypto.randomUUID(),complete:true,eventCount:events.length,events};
+ const upload=(i,raw)=>archiveScrimRecording(db,bucket,{...scope,actorTmid:seed.players[i].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify(raw)).buffer});
+ await upload(0,journal);await closeScrimSession(db,scope);
+ assert.equal((await parsePendingScrimRecordings(db,bucket,leagueId)).parsed,1);
+ const report=await readScrimReconciliation(db,bucket,scope);
+ assert.equal(report.receipts[0].comparison,"observation_only");assert.equal(report.receipts[0].integrity,"verified");assert.equal(report.acceptanceReady,false);
+ const legacyPlayers=seed.players.map((p,i)=>({name:"Sandbox "+p.tmid,login:p.accountId,team:i<2?1:2,finished:true,bestTime:20000+i,roundPoints:4-i,points:4-i}));
+ const raw={maps:[{uid:"school",rounds:[{players:legacyPlayers},{isOnPodium:true,players:legacyPlayers,teamScores:[0,7,3]}]}]};
+ await upload(1,raw);await upload(2,raw);await parsePendingScrimRecordings(db,bucket,leagueId);
+ const same=await readScrimReconciliation(db,bucket,scope);
+ assert.equal(same.status,"review");assert.ok(same.findings.some(x=>x.code==="scrim_independent_content_unconfirmed"));assert.equal(same.receipts.length,3);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);sql.close();
 });

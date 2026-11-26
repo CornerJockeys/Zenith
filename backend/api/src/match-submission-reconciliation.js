@@ -4,7 +4,7 @@ const key=v=>String(v??"").trim();
 const identity=p=>key(p.wsid)||key(p.login)||key(p.name).toLowerCase();
 const scalar=v=>v==null?null:v;
 export const verificationStatus=findings=>findings.some(f=>f.severity==="block")?"blocked":findings.some(f=>f.severity==="review")?"review":"pass";
-const fingerprint=parsed=>JSON.stringify((parsed?.maps??[]).map(m=>({
+export const scoringEvidenceFingerprint=parsed=>JSON.stringify((parsed?.maps??[]).map(m=>({
  uid:m.uid??null,
  rounds:(m.rounds??[]).filter(r=>r.kind==="scoring").map(r=>({
   players:(r.players??[]).map(p=>({id:identity(p),team:scalar(p.team),finished:p.finished===true,dnf:scalar(p.dnf),
@@ -49,7 +49,7 @@ export function reconcileMatchSubmissions(submissions,homeTeamKey,awayTeamKey){
  if(home.length&&away.length&&!home.some(h=>away.some(a=>key(h.actorId)!==key(a.actorId))))add("distinct_authenticated_submitters_required","block");
  const groups=new Map();
  for(const {s,authorized} of comparable){
-  const f=fingerprint(s.parsed),g=groups.get(f)??{members:[],credited:false};
+  const f=scoringEvidenceFingerprint(s.parsed),g=groups.get(f)??{members:[],credited:false};
   g.members.push({team:key(s.submittingFranchiseKey),submissionId:key(s.submissionId)});g.credited||=authorized;groups.set(f,g);
  }
  const compared=[...groups.values()];

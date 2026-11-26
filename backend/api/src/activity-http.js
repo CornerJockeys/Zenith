@@ -1,5 +1,6 @@
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {readScrimReconciliation} from "./scrim-reconciliation.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
 import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
 import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
@@ -930,6 +931,18 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const scrimReview=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/reconciliation$/);
+  if(scrimReview){
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    try{return jsonNoStore(await readScrimReconciliation(requireDb(env),env.RECORDINGS_BUCKET,{leagueId,scrimId:scrimReview[1]}));}
+    catch(error){
+      if(error?.message==="scrim_not_found")return jsonError("scrim_not_found",404);
+      if(error?.message==="invalid_scrim_identity")return jsonError("invalid_scrim_identity",400);
+      return jsonError("scrim_reconciliation_unavailable",503);
     }
   }
 
