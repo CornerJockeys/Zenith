@@ -6,7 +6,7 @@ export async function getLatestMatchVerificationSnapshot(db,leagueId,matchId) {
     WHERE league_id=? AND match_id=? ORDER BY version DESC LIMIT 1`).bind(leagueId,matchId).first();
   if(!row)return null;
   const snapshot=JSON.parse(row.snapshot_json);
-  return {...snapshot,version:String(row.version),resolution:{...(snapshot.resolution??{}),source:"locked_snapshot",historicalSnapshot:true}};
+  return {...snapshot,version:String(row.version),resolution:{...(snapshot.resolution??{}),source:"locked_snapshot",historicalSnapshot:snapshot.resolution?.source==="staff_reviewed_current_d1"?false:true,locked:true}};
 }
 export async function lockMatchVerificationSnapshot(db,{leagueId,matchId,snapshot,actorTmidNumber}) {
   if(!db)throw new TypeError("database_required");
