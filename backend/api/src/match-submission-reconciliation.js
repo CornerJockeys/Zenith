@@ -32,7 +32,7 @@ export function reconcileMatchSubmissions(submissions,homeTeamKey,awayTeamKey){
    continue;
   }
   if(!usable){
-   add(s.archived!==true?"submission_evidence_not_archived":"submission_not_parsed","review",{submissionId:id,team});
+   add(s.archived!==true?"submission_evidence_not_archived":"submission_not_parsed",["received","archived","parsing"].includes(s.status)&&s.integrity!=="corrupt"?"info":"review",{submissionId:id,team});
    continue;
   }
   comparable.push({s,authorized:true});
