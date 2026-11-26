@@ -1,3 +1,4 @@
+import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
 import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} from "./scheduling/calendar-http.js";
 import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
@@ -871,6 +872,26 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["completion_revision_conflict","match_not_completable"].includes(code))return jsonError(code,409);
       console.error("Completion update failed");
       return jsonError("completion_update_failed",503);
+    }
+  }
+
+  const snapshotRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([A-Za-z0-9._:-]{1,96})\/verification\/snapshot$/);
+  if(snapshotRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:snapshotRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await previewVerificationSnapshot(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(await confirmVerificationSnapshot(db,{...args,input}));
+    }catch(error){
+      const code=error.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="match_not_found")return jsonError(code,404);
+      if(["invalid_snapshot_confirmation","historical_attestation_required"].includes(code))return jsonError(code,400);
+      if(["snapshot_requirements_unresolved","verification_inputs_changed"].includes(code))return jsonError(code,409);
+      return jsonError("verification_snapshot_unavailable",503);
     }
   }
 
