@@ -13,11 +13,13 @@ namespace CaptureJournal {
     bool finalized = false;
     string status = "Idle";
 
-    void Start(const string &in newSessionId) {
+    bool Start(const string &in newSessionId) {
         if (sessionId.Length > 0) {
             status = "Existing recording must be closed first";
-            return;
+            return false;
         }
+        if (newSessionId.Length == 0) return false;
+        closingRequested = false;
         sessionId = newSessionId;
         nextSequence = 0;
         checkpointNumber = 0;
@@ -38,6 +40,7 @@ namespace CaptureJournal {
         } catch {}
         recordingId = RecordingDelivery::NewId(captureKey);
         Flush();
+        return true;
     }
 
     bool Flush(bool closing = false) {
@@ -80,7 +83,7 @@ namespace CaptureJournal {
     }
 
     void Append(const string &in kind, Json::Value@ payload) {
-        if (sessionId.Length == 0 || finalized) return;
+        if (sessionId.Length == 0 || finalized || closingRequested) return;
         auto record = Json::Object();
         record["sequence"] = int(nextSequence++);
         record["kind"] = kind;
@@ -88,7 +91,15 @@ namespace CaptureJournal {
         record["data"] = payload;
         records.Add(record);
         // Commit at lifecycle boundaries, not each high-frequency checkpoint event.
-        if (kind == "session_open" || kind == "round_end" || kind == "podium") Flush();
+        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium") Flush();
+    }
+
+    uint64 nextCheckpointAt = 0;
+    void Tick() {
+        if (sessionId.Length == 0 || Time::Now < nextCheckpointAt) return;
+        nextCheckpointAt = Time::Now + (diskError ? 5000 : 15000);
+        if (closingRequested) Close();
+        else if (diskError || persistedCount != records.Length) Flush();
     }
 
     bool closingRequested = false;
