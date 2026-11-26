@@ -1,3 +1,4 @@
+import {publishedLineupFields} from "./covered-slot-accounting.js";
 import {buildParticipantResolver} from "./match-evidence-identity.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
 import { verifyCupScoring } from "./cup-scoring.js";
@@ -47,6 +48,13 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   }
   const cupReport=config.expectedRoomMode?.toLowerCase()==="cup" ? verifyCupScoring(parsed,config.cup) : null;
   if(cupReport) findings.push(...cupReport.findings);
+  if(config.enforceMatchLineup===true){
+   const review=snapshot.resolution?.matchLineup;
+   if(!review||review.lineup?.matchId!==match.matchId||review.lineup?.seasonId!==match.seasonId||review.lineup?.division!==match.division||review.lineup?.scheduleVersion!==match.scheduleVersion||review.lineup?.scheduledStartAt!==match.scheduledStartAt||review.lineup?.roundKey!==match.roundKey)add("managed_lineup_unconfirmed","block");
+   else try{
+    publishedLineupFields({snapshot,result:{parserVersion:parsed.format,maps:parsed.maps.map((m,mapIndex)=>({mapIndex,finalPodium:m.finalPodium,rounds:(m.rounds??[]).filter(r=>r.kind==="scoring")}))}},review);
+   }catch{add("managed_lineup_field_mismatch","block");}
+  }
   const rosterSeen=new Set();
   for(const [mapIndex,map] of parsed.maps.entries()){
     const uid=normalized(map.uid);

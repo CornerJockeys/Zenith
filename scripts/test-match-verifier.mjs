@@ -76,3 +76,19 @@ test("personal moderation restriction is independent of optional eligibility and
   assert.equal(result.status,"blocked");assert.ok(result.findings.some(f=>f.code===code));
  }
 });
+
+test("managed map lineups require exact stable scoring fields and allow authorized map-boundary changes",()=>{
+ const match={...snapshot.match,division:"ML",roundKey:"w1",scheduleVersion:1,scheduledStartAt:100};
+ const players=[1,2,3,4,5].map(n=>({tmidNumber:n,name:"P"+n,login:"account-"+n,franchiseKey:n===3||n===4?"a":"h",division:"ML",eligible:true,usageAllowed:true,moderationActive:false}));
+ const maps=[[1,2,3,4],[1,5,3,4]].map((ids,mapIndex)=>({mapIndex,players:ids.map(n=>({tmidNumber:n,accountId:"account-"+n,franchiseKey:players.find(p=>p.tmidNumber===n).franchiseKey}))}));
+ const lineup={matchId:match.matchId,seasonId:match.seasonId,division:match.division,roundKey:match.roundKey,scheduleVersion:match.scheduleVersion,scheduledStartAt:match.scheduledStartAt,maps};
+ const s={...snapshot,match,players,maps:{allowedUids:["map-a"]},rules:{...snapshot.rules,strictParticipantIdentity:true,enforceModeration:true,enforceMatchLineup:true,expectedParticipants:4,mapCount:2},resolution:{matchLineup:{revision:1,lineup}}};
+ const evidence={format:"zenith.match-export.v2",maps:maps.map(m=>({uid:"map-a",expectedParticipants:4,rounds:[{kind:"scoring",roundIndex:0,players:m.players.map(p=>({accountId:p.accountId}))}]}))};
+ assert.equal(verifyParsedMatch(evidence,s,submissions).status,"pass");
+ const wrong=structuredClone(evidence);wrong.maps[1].rounds[0].players[1].accountId="account-2";
+ assert.ok(verifyParsedMatch(wrong,s,submissions).findings.some(f=>f.code==="managed_lineup_field_mismatch"&&f.severity==="block"));
+ const empty=structuredClone(evidence);empty.maps[1].rounds=[];
+ assert.ok(verifyParsedMatch(empty,s,submissions).findings.some(f=>f.code==="managed_lineup_field_mismatch"));
+ const absent={...s,resolution:{}};
+ assert.ok(verifyParsedMatch(evidence,absent,submissions).findings.some(f=>f.code==="managed_lineup_unconfirmed"));
+});

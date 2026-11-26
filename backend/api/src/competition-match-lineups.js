@@ -68,6 +68,22 @@ export function normalizeMatchLineup({match,policy,roster,maps,eligibilityRows,m
  if(reviewedSubstitutes.some(id=>!usedSubs.has(id)))fail("lineup_unused_substitute_review");
  return {schema:"zenith.match-lineup.v1",...matchScope(match),seasonId:match.season_id,division:match.division,policyRevision:policy.revision,rosterRevision:roster.revision,granularity:rule.granularity,maps:normalized,reviewedSubstitutes:[...usedSubs].sort((a,b)=>a-b)};
 }
+// Reuse the same historical checks for prospective review and snapshot construction.
+export async function validateEffectiveMatchLineup(db,{leagueId,match,policy,roster,eligibility,maps,reviewedSubstitutes,requireCurrentMembership=false}){
+ const asOf=match.scheduled_start_at,matchId=match.match_id,args={leagueId,seasonId:match.season_id,division:match.division,asOf};
+ const ids=[...new Set([match.home_team_key,match.away_team_key].flatMap(t=>{const g=groupFor(roster,match,t);return [...(g?.players??[]),...(g?.substitutePlayers??[])].map(p=>p.tmidNumber)}))];
+ const moderationRows=await readModerationRestrictions(db,{leagueId,tmidNumbers:ids,asOf});
+ const usage=policy.policy.verification?.enforceUsage===true?await readUsageLedger(db,{...args,stage:match.stage,beforeEventsAt:asOf}):null;
+ if(usage&&await db.prepare("SELECT 1 AS pending FROM matches m WHERE m.league_id=? AND m.season_id=? AND m.division=? AND m.stage=? AND m.match_id<>? AND m.status<>'cancelled' AND (m.scheduled_start_at IS NULL OR m.scheduled_start_at<=?) AND (m.home_team_key IN (?,?) OR m.away_team_key IN (?,?)) AND NOT EXISTS(SELECT 1 FROM league_competition_events e WHERE e.league_id=m.league_id AND e.match_id=m.match_id AND e.scheduled_start_at<?) LIMIT 1").bind(leagueId,match.season_id,match.division,match.stage,matchId,asOf,match.home_team_key,match.away_team_key,match.home_team_key,match.away_team_key,asOf).first())fail("lineup_prior_usage_unresolved");
+ const lineup=normalizeMatchLineup({match,policy,roster,maps,reviewedSubstitutes,eligibilityRows:eligibility.rows,moderationRows,usage});
+ // Confirm actual membership intervals and identity for each selected racer.
+ const chosen=new Map(lineup.maps.flatMap(m=>m.players).map(x=>[x.tmidNumber,x]));
+ for(const x of chosen.values()){
+  const row=await db.prepare("SELECT m.franchise_key,m.tmid_number,p.tm_account_id,p.membership_status FROM season_roster_memberships m JOIN player_records p ON p.league_id=m.league_id AND p.tmid_number=m.tmid_number WHERE m.league_id=? AND m.season_id=? AND m.membership_id=? AND m.joined_at<=? AND (m.left_at IS NULL OR m.left_at>?)").bind(leagueId,match.season_id,x.membershipId,asOf,asOf).first();
+  if(!row||row.franchise_key!==x.franchiseKey||row.tmid_number!==x.tmidNumber||row.tm_account_id!==x.accountId||requireCurrentMembership&&row.membership_status!=="active")fail("lineup_membership_unconfirmed");
+ }
+ return lineup;
+}
 export async function recordReviewedMatchLineup(db,{leagueId,matchId,actorTmidNumber,input},{now=Math.floor(Date.now()/1000)}={}){
  if(!key(leagueId)||!key(matchId)||!pos(actorTmidNumber)||input?.confirm!==true||input.attestSubstituteEligibility!==true||!text(input.reason)||input.reason.trim().length>500||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||!Number.isSafeInteger(input.expectedGeneration)||input.expectedGeneration<0)fail("invalid_lineup_review");
  if(!await db.prepare("SELECT 1 AS ok FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(leagueId,actorTmidNumber).first())fail("league_admin_required");
@@ -77,17 +93,7 @@ export async function recordReviewedMatchLineup(db,{leagueId,matchId,actorTmidNu
  const asOf=match.scheduled_start_at,args={leagueId,seasonId:match.season_id,division:match.division,asOf};
  const [policy,roster,eligibility]=await Promise.all([getSeasonCompetitionPolicy(db,leagueId,match.season_id,asOf),getSeasonDivisionRoster(db,leagueId,match.season_id,asOf),readEligibility(db,args)]);
  if(!policy||!roster||policy.revision!==input.expectedPolicyRevision||roster.revision!==input.expectedRosterRevision)fail("lineup_context_changed");
- const ids=[...new Set([match.home_team_key,match.away_team_key].flatMap(t=>{const g=groupFor(roster,match,t);return [...(g?.players??[]),...(g?.substitutePlayers??[])].map(p=>p.tmidNumber)}))];
- const moderationRows=await readModerationRestrictions(db,{leagueId,tmidNumbers:ids,asOf});
- const usage=policy.policy.verification?.enforceUsage===true?await readUsageLedger(db,{...args,stage:match.stage,beforeEventsAt:asOf}):null;
- if(usage&&await db.prepare("SELECT 1 AS pending FROM matches m WHERE m.league_id=? AND m.season_id=? AND m.division=? AND m.stage=? AND m.match_id<>? AND m.status<>'cancelled' AND (m.scheduled_start_at IS NULL OR m.scheduled_start_at<=?) AND (m.home_team_key IN (?,?) OR m.away_team_key IN (?,?)) AND NOT EXISTS(SELECT 1 FROM league_competition_events e WHERE e.league_id=m.league_id AND e.match_id=m.match_id AND e.scheduled_start_at<?) LIMIT 1").bind(leagueId,match.season_id,match.division,match.stage,matchId,asOf,match.home_team_key,match.away_team_key,match.home_team_key,match.away_team_key,asOf).first())fail("lineup_prior_usage_unresolved");
- const lineup=normalizeMatchLineup({match,policy,roster,maps:input.maps,reviewedSubstitutes:input.reviewedSubstitutes,eligibilityRows:eligibility.rows,moderationRows,usage});
- // Confirm actual membership intervals and identity for each selected racer.
- const chosen=new Map(lineup.maps.flatMap(m=>m.players).map(x=>[x.tmidNumber,x]));
- for(const x of chosen.values()){
-  const row=await db.prepare("SELECT m.franchise_key,m.tmid_number,p.tm_account_id,p.membership_status FROM season_roster_memberships m JOIN player_records p ON p.league_id=m.league_id AND p.tmid_number=m.tmid_number WHERE m.league_id=? AND m.season_id=? AND m.membership_id=? AND m.joined_at<=? AND (m.left_at IS NULL OR m.left_at>?)").bind(leagueId,match.season_id,x.membershipId,asOf,asOf).first();
-  if(!row||row.franchise_key!==x.franchiseKey||row.tmid_number!==x.tmidNumber||row.tm_account_id!==x.accountId||row.membership_status!=="active")fail("lineup_membership_unconfirmed");
- }
+ const lineup=await validateEffectiveMatchLineup(db,{leagueId,match,policy,roster,eligibility,maps:input.maps,reviewedSubstitutes:input.reviewedSubstitutes,requireCurrentMembership:true});
  const revision=input.expectedRevision+1;
  await db.prepare("INSERT INTO competition_match_lineups(league_id,match_id,revision,season_id,division,schedule_version,scheduled_start_at,policy_revision,roster_revision,expected_generation,lineup_json,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(leagueId,matchId,revision,match.season_id,match.division,match.schedule_version,asOf,policy.revision,roster.revision,input.expectedGeneration,JSON.stringify(lineup),actorTmidNumber,input.reason.trim(),now).run();
  return {revision,lineup};

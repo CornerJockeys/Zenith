@@ -893,6 +893,17 @@ test("substitute signing and release are audited atomic roster revisions with ex
  assert.equal(planned.revision,1);
  assert.equal(planned.lineup.maps[1].players.find(p=>p.tmidNumber===900005).rosterSlotKey,"S1");
  assert.equal((await readLatestMatchLineup(db,leagueId,matchId)).revision,1);
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'managed-map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'managed-map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ const managedPreview=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});
+ assert.equal(managedPreview.ready,true,JSON.stringify(managedPreview.blockers));
+ assert.deepEqual(managedPreview.candidate.resolution.matchLineup,{revision:planned.revision,lineup:planned.lineup});
+ assert.equal(managedPreview.candidate.players.length,5);
+ const reserve=managedPreview.candidate.players.find(p=>p.tmidNumber===900005);
+ assert.equal(reserve.slotKey,"B");assert.equal(reserve.rosterSlotKey,"S1");assert.equal(reserve.eligible,true);
+ assert.equal(managedPreview.candidate.rules.enforceMatchLineup,true);
+ const locked=await confirmVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001,input:{confirm:true,attestHistorical:true,reason:"Managed lineup snapshot",previewHash:managedPreview.previewHash,expectedVersion:managedPreview.expectedVersion}});
+ assert.equal(locked.status,"locked");
  const actual=plan.map(m=>({mapIndex:m.mapIndex,tmidNumbers:m.players.map(p=>p.tmidNumber)}));
  const allocation=deriveCoveredSlotCharges(planned.lineup,actual);
  assert.equal(allocation.charges.length,4);assert.equal(allocation.players.length,5);
@@ -907,6 +918,8 @@ test("substitute signing and release are audited atomic roster revisions with ex
  assert.equal((await home(now+60)).substitutes.length,0);assert.equal((await home(now+60)).substituteSlots[0].status,"expired");
  await assert.rejects(extendSubstitute(db,args(2,900005,now+50),{now:now+1}),/substitute_extension_term_changed/);
  const extended=await extendSubstitute(db,args(2,900005,now+70),{now:now+2});assert.equal(extended.rosterRevision,3);
+ const stalePreview=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});
+ assert.equal(stalePreview.ready,false);assert.ok(stalePreview.blockers.includes("managed_lineup_stale"));
  assert.equal((await home(now+60)).substitutes[0].tmidNumber,900005);
  assert.equal((await home(now+1)).substitutes[0].signing.expiresAt,now+60);
  await assert.rejects(signSubstitute(db,args(3,900006,now+100),{now:now+3}),/substitute_slot_occupied/);
