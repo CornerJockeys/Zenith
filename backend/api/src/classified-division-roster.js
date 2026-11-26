@@ -1,3 +1,4 @@
+import {readDisplacedEligibility} from "./displaced-eligibility.js";
 import {getSeasonCompetitionPolicy,getSeasonDivisionRoster} from "./season-competition-policy.js";
 import {readEligibility} from "./competition-eligibility.js";
 import {readModerationRestrictions,combineSuspensionState} from "./competition-suspensions.js";
@@ -5,7 +6,7 @@ const fail=code=>{throw Error(code)};
 const text=v=>typeof v==="string"&&v.trim().length>0;
 const pos=v=>Number.isSafeInteger(v)&&v>0;
 // A suspension changes effective occupancy, not persisted slot designation.
-export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[],moderationRows=[],asOf}){
+export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[],moderationRows=[],displacedEligibilityRows=[],asOf}){
  if(!text(division)||!pos(asOf)||!Array.isArray(eligibilityRows)||!Array.isArray(moderationRows))fail("invalid_classified_roster_scope");
  const issues=[],groups=[];
  if(!policy?.policy?.divisions?.includes(division)||!roster||roster.policyRevision!==policy.revision)issues.push("classified_roster_context_unconfirmed");
@@ -36,8 +37,11 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
   }
   for(const p of g.displacedPlayers??[]){
    const m=moderationRows.find(x=>x.tmidNumber===p.tmidNumber);
-   const state=combineSuspensionState({eligibility:null,moderationActive:m?.moderationActive??null});
-   displaced.push({...p,designation:"displaced",classification:state.suspended?"suspended":"pending_clearance",eligible:null,...state,playable:false});
+   const e=displacedEligibilityRows.find(x=>x.displacementId===p.displacementId&&x.tmidNumber===p.tmidNumber&&x.franchiseKey===g.franchiseKey);
+   const eligible=ready?e?.eligible??null:null;
+   const state=combineSuspensionState({eligibility:eligible,moderationActive:m?.moderationActive??null});
+   const vacantSlots=ready&&state.competitiveClearance===true?(g.slots??[]).filter(x=>x.membershipId===null).map(x=>x.slotKey):[];
+   displaced.push({...p,designation:"displaced",classification:state.suspended?"suspended":state.competitiveClearance===true?"pending_reinstatement":"pending_clearance",eligible,eligibleThrough:e?.eligibleThrough??null,daysRemaining:e?.daysRemaining??null,reviewEffectiveAt:e?.reviewEffectiveAt??null,...state,vacantSlots,playable:false});
   }
   const designated=[...active,...suspended.filter(x=>x.designation==="active")],subDesignated=[...substitutes,...suspended.filter(x=>x.designation==="substitute")];
   for(const s of g.slots??[]){
@@ -72,6 +76,7 @@ export async function readClassifiedDivisionRoster(db,{leagueId,seasonId,divisio
  const ids=[...new Set((roster?.roster?.groups??[]).filter(g=>g.division===division).flatMap(g=>[...(g.players??[]),...(g.substitutePlayers??[]),...(g.displacedPlayers??[])].map(p=>p.tmidNumber)))];
  const moderationRows=[];
  for(let i=0;i<ids.length;i+=80)moderationRows.push(...await readModerationRestrictions(db,{leagueId,tmidNumbers:ids.slice(i,i+80),asOf,activity:"official"}));
+ const displacedEligibilityRows=await readDisplacedEligibility(db,{leagueId,seasonId,division,asOf,policy,roster});
  if(before!==await generation(db,leagueId)||eligibility.rosterRevision!==(roster?.revision??null)||eligibility.policyRevision!==(policy?.revision??null))fail("classified_roster_inputs_changed");
- return {leagueId,seasonId,...classifyDivisionRoster({policy,roster,division,asOf,eligibilityRows:eligibility.rows,moderationRows})};
+ return {leagueId,seasonId,...classifyDivisionRoster({policy,roster,division,asOf,eligibilityRows:eligibility.rows,moderationRows,displacedEligibilityRows})};
 }

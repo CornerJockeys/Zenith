@@ -1,3 +1,4 @@
+import {recordDisplacedEligibility} from "../backend/api/src/displaced-eligibility.js";
 import {permanentlyReplaceSuspendedPlayer} from "../backend/api/src/roster-displacement.js";
 import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
 import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm,extendSubstitute,swapActiveAndSubstitute,substituteTermAllowsMatch} from "../backend/api/src/substitute-transactions.js";
@@ -1217,6 +1218,16 @@ test("permanent replacement retains affiliation, usage slot and suspension servi
  const stale=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});assert.equal(stale.ready,false);
  const event=await recordSyntheticServiceNcp(f);assert.equal((await recordSuspensionMatchCredit(db,bucket,serviceRequest(f,event))).remainingMatches,0);
  const cleared=await view(Math.floor(Date.now()/1000));assert.equal(cleared.displaced[0].classification,"pending_clearance");assert.equal(cleared.slots.find(x=>x.slotKey==="B").designatedTmidNumber,900005);
+ const at=Math.floor(Date.now()/1000)+1;
+ const personal=()=>({leagueId,seasonId:seed.seasonId,division:"ML",franchiseKey:"sandbox-home",actorTmidNumber:900001,input:{confirm:true,displacementId:result.transactionId,tmidNumber:900002,expectedPolicyRevision:1,expectedRosterRevision:3,expectedGeneration:gen(),decision:"window",eligibleFrom:easternDate(at),eligibleThrough:easternDate(at+86400),reason:"Independent clearance",sourceReference:"Reviewed eligibility"}});
+ await assert.rejects(recordDisplacedEligibility(db,{...personal(),actorTmidNumber:900003},{now:at}),/league_admin_required/);
+ await assert.rejects(recordDisplacedEligibility(db,{...personal(),input:{...personal().input,tmidNumber:900005}},{now:at}),/displaced_eligibility_context_changed/);
+ await recordDisplacedEligibility(db,personal(),{now:at});
+ assert.equal((await view(at-1)).displaced[0].classification,"pending_clearance");
+ const ready=await view(at);assert.equal(ready.displaced[0].classification,"pending_reinstatement");assert.equal(ready.displaced[0].eligible,true);assert.equal(ready.displaced[0].playable,false);assert.deepEqual(ready.displaced[0].vacantSlots,["C"]);assert.equal(ready.slots.find(x=>x.slotKey==="B").designatedTmidNumber,900005);
+ assert.equal((await view(at+3*86400)).displaced[0].classification,"suspended");
+ await assert.rejects(recordDisplacedEligibility(db,personal(),{now:at}),/displaced_eligibility_review_out_of_order/);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_displaced_eligibility_reviews").run(),/displaced_eligibility_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM competition_roster_displacements").run(),/roster_displacement_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
