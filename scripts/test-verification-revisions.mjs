@@ -47,7 +47,7 @@ test("actual schema: waiting quorum, clean late evidence, immutable case history
  sql.prepare("UPDATE match_replay_submissions SET timing_status='late' WHERE submission_id=?").run(away);
  await assert.rejects(recordMatchVerificationCase(db,{leagueId,matchId,verification:clean.verification,reconciliation:clean.reconciliation,inputRevision:clean.inputRevision}),/verification_inputs_changed/);
  const raw=sql.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id=?").get(home);
- const entry=objects.get(raw.raw_object_key);
+ const entry=await bucket.get(raw.raw_object_key);
  new Uint8Array(entry.body)[0]^=1;
  const corrupted=await evaluate();assert.equal(corrupted.status,"blocked");assert.ok(corrupted.case.staffInboxItemId);
  const history=sql.prepare("SELECT revision,status FROM match_verification_history ORDER BY revision").all();
