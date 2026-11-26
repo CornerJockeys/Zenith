@@ -1,4 +1,5 @@
 // Authenticated adapters supply receipt provenance. New derived evidence lives in R2.
+import { rawReplayKey, MAX_REPLAY_BYTES } from "./replay-r2-archive.js";
 import { refreshSubmissionTiming } from "./submission-timing.js";
 import { parseMatchExport } from "./match-export-parser.js";
 import { evaluateMatchSubmissions } from "./match-verification-pipeline.js";
@@ -32,23 +33,59 @@ export async function processStructuredReplaySubmission(db,{leagueId,matchId,sub
   return {submissionId,matchId,parserVersion:parsed.format,mapCount:parsed.maps.length,warnings:parsed.warnings};
 }
 
-export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket}) {
-  if(!db)throw new TypeError("database_required");
-  if(persist)await refreshSubmissionTiming(db,{leagueId,matchId});
-  const rows=await db.prepare(`SELECT s.submission_id,s.submitting_franchise_key,s.credited_franchise_key,s.provenance_version,s.submitting_discord_id,s.timing_status,s.status,
-    s.content_sha256,s.dump_discord_message_id,s.raw_object_key,p.parsed_json,p.parsed_object_key,p.parsed_sha256
-    FROM match_replay_submissions s
-    LEFT JOIN match_replay_parsed p ON p.submission_id=s.submission_id
-    WHERE s.league_id=? AND s.match_id=?
-    ORDER BY s.created_at,s.submission_id`).bind(leagueId,matchId).all();
-  const submissions=[];
-  for(const row of rows.results??[]){
-    // A referenced object missing or corrupted must never be replaced by legacy JSON.
-    const parsed=await readDerivedJson(bucket,{key:row.parsed_object_key,sha256:row.parsed_sha256,legacyJson:row.parsed_json});
-    const archived=row.raw_object_key?Boolean(bucket&&await bucket.head(row.raw_object_key)):row.dump_discord_message_id!=null;
-    submissions.push({submissionId:row.submission_id,submittingFranchiseKey:row.provenance_version===1?row.credited_franchise_key:row.submitting_franchise_key,
-      claimedFranchiseKey:row.submitting_franchise_key,actorId:row.submitting_discord_id,provenanceVersion:row.provenance_version,timingStatus:row.timing_status,
-      status:row.status,archived,contentSha256:row.content_sha256,parsed:row.status==="parsed"?parsed:null});
-  }
-  return evaluateMatchSubmissions(db,{leagueId,matchId,submissions,persist});
+// Read-only integrity check: a successful HEAD is not proof that the body is unchanged.
+export async function verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId}){
+ if(!row.raw_object_key||!row.content_sha256||!Number.isSafeInteger(Number(row.raw_byte_length))||!bucket)return "missing";
+ const key=rawReplayKey({leagueId,seasonId,sessionType:"MATCH",sessionId:matchId,receiptId:row.submission_id});
+ if(row.raw_object_key!==key)return "corrupt";
+ const object=await bucket.get(key);
+ if(!object)return "missing";
+ if(!Number.isSafeInteger(object.size)||object.size<1||object.size>MAX_REPLAY_BYTES||object.size!==Number(row.raw_byte_length)||object.customMetadata?.receiptId!==row.submission_id||object.customMetadata?.sha256!==row.content_sha256)return "corrupt";
+ const bytes=await object.arrayBuffer();
+ if(bytes.byteLength!==object.size)return "corrupt";
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ return hash===row.content_sha256?"verified":"corrupt";
+}
+
+export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket}){
+ if(!db)throw new TypeError("database_required");
+ if(persist)await refreshSubmissionTiming(db,{leagueId,matchId});
+ const match=await db.prepare("SELECT season_id,status,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ if(!match)throw Error("match_not_found");
+ const inputRevision=Number(match.verification_input_revision);
+ const rows=await db.prepare(`SELECT s.submission_id,s.submitting_franchise_key,s.credited_franchise_key,s.provenance_version,s.submitting_tmid_number,s.submitting_discord_id,s.timing_status,s.status,
+ s.content_sha256,s.raw_object_key,s.raw_byte_length,p.parsed_json,p.parsed_object_key,p.parsed_sha256
+ FROM match_replay_submissions s LEFT JOIN match_replay_parsed p ON p.submission_id=s.submission_id
+ WHERE s.league_id=? AND s.match_id=? ORDER BY s.created_at,s.submission_id LIMIT 51`).bind(leagueId,matchId).all();
+ const submissions=[],additionalFindings=[];
+ if((rows.results??[]).length>50)additionalFindings.push({code:"verification_receipt_limit_exceeded",severity:"block",limit:50});
+ if(match.status==="cancelled")additionalFindings.push({code:"match_cancelled",severity:"block"});
+ for(const row of (rows.results??[]).slice(0,50)){
+  let parsed=null,integrity="unverified";
+  // A malformed or incomplete receipt remains visible but cannot meet quorum.
+  if(row.status==="parsed"){
+   integrity=await verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId:match.season_id});
+   if(integrity==="verified"){
+    try{
+     // Legacy inline JSON is not an integrity-checked derivation.
+     if(!row.parsed_object_key||!row.parsed_sha256)integrity="corrupt";
+     else parsed=await readDerivedJson(bucket,{key:row.parsed_object_key,sha256:row.parsed_sha256,legacyJson:null});
+     if(!Array.isArray(parsed?.maps)||!parsed.maps.length){parsed=null;integrity="corrupt";}
+    }catch(error){
+     // Known integrity failures require review; transient storage failures retry.
+     if(!/missing|mismatch|invalid|corrupt|integrity/i.test(String(error?.message??"")))throw error;
+     parsed=null;integrity="corrupt";
+    }
+   }
+  }else if(!row.raw_object_key)integrity="missing";
+  const actor=Number(row.submitting_tmid_number);
+  const authenticated=row.provenance_version===1&&Number.isSafeInteger(actor)&&actor>0&&!!row.submitting_discord_id;
+  submissions.push({submissionId:row.submission_id,submittingFranchiseKey:authenticated?row.credited_franchise_key:null,claimedFranchiseKey:row.submitting_franchise_key,
+   actorId:authenticated?String(actor):null,provenanceVersion:row.provenance_version,timingStatus:row.timing_status,status:row.status,
+   archived:integrity==="verified",integrity,contentSha256:row.content_sha256,parsed});
+ }
+ const result=await evaluateMatchSubmissions(db,{leagueId,matchId,submissions,persist,inputRevision,additionalFindings});
+ const current=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ if(Number(current?.verification_input_revision)!==inputRevision)throw Error("verification_inputs_changed");
+ return result;
 }
