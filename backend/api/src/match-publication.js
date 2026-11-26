@@ -45,7 +45,7 @@ const fail=code=>{throw Error(code)};
 async function requireAdmin(db,leagueId,actor){
  if(!Number.isSafeInteger(actor)||actor<1||!await db.prepare("SELECT 1 AS allowed FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(leagueId,actor).first())fail("league_admin_required");
 }
-const hardCodes=new Set(["permission_inputs_snapshot_stale","locked_verification_snapshot_missing","match_teams_missing","selected_evidence_unavailable","snapshot_match_identity_changed","match_cancelled","match_outcome_already_recorded","match_ncp_pending","verification_receipt_limit_exceeded","missing_match_config","invalid_match_teams","unversioned_configuration","missing_player_roster","missing_map_configuration","eligibility_not_configured","usage_not_configured","format_not_configured","expected_participants_unknown","cup_rules_invalid"]);
+const hardCodes=new Set(["expected_room_snapshot_stale","permission_inputs_snapshot_stale","locked_verification_snapshot_missing","match_teams_missing","selected_evidence_unavailable","snapshot_match_identity_changed","match_cancelled","match_outcome_already_recorded","match_ncp_pending","verification_receipt_limit_exceeded","missing_match_config","invalid_match_teams","unversioned_configuration","missing_player_roster","missing_map_configuration","eligibility_not_configured","usage_not_configured","format_not_configured","expected_participants_unknown","cup_rules_invalid"]);
 async function preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmissionId,bucket}){
  await requireAdmin(db,leagueId,actorTmidNumber);
  if(typeof sourceSubmissionId!=="string"||! /^[A-Za-z0-9._:-]{1,120}$/.test(sourceSubmissionId))fail("invalid_source_receipt");
@@ -53,7 +53,7 @@ async function preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmission
  const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
  const fresh=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,bucket,selectedSubmissionId:sourceSubmissionId});
  const findings=[...(fresh.verification?.findings??[]),...(fresh.reconciliation?.findings??[])];
- const blockers=findings.filter(f=>hardCodes.has(f.code)).map(f=>f.code);
+ const blockers=findings.filter(f=>hardCodes.has(f.code)||f.submissionId===sourceSubmissionId&&["recording_match_identity_mismatch","recording_session_context_mismatch","recording_room_observations_conflict","recording_server_login_mismatch"].includes(f.code)).map(f=>f.code);
  const match=await db.prepare("SELECT status,scheduled_start_at,season_id,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(!match||!["scheduled","played"].includes(match.status)||match.scheduled_start_at==null||Number(match.scheduled_start_at)>Math.floor(Date.now()/1000))blockers.push("match_not_publishable");
  if(await db.prepare("SELECT 1 AS found FROM match_publications WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first())blockers.push("already_published");

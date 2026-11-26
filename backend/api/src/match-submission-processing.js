@@ -1,3 +1,4 @@
+import {inspectRecordingRoom,readExpectedMatchRoom,roomIdentity} from "./match-evidence-identity.js";
 import {getLatestMatchPermissionInputs} from "./match-permission-inputs.js";
 import {compareCrossFormatEvidence} from "./cross-format-comparison.js";
 // Authenticated adapters supply receipt provenance. New derived evidence lives in R2.
@@ -102,6 +103,7 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  if(ncp)additionalFindings.push({code:"match_ncp_pending",severity:"block"});
  const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
  const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
+ if(snapshot&&Object.hasOwn(snapshot,"expectedRoom")&&roomIdentity(snapshot.expectedRoom)!==roomIdentity(await readExpectedMatchRoom(db,leagueId,matchId)))additionalFindings.push({code:"expected_room_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.resolution?.permissionInputs?.revision??null)!==(permissionInputs?.revision??null))additionalFindings.push({code:"permission_inputs_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.match?.seasonId!==match.season_id||snapshot.match?.homeTeamKey!==match.home_team_key||snapshot.match?.awayTeamKey!==match.away_team_key||
  (snapshot.match?.scheduleVersion!=null&&snapshot.match.scheduleVersion!==Number(match.schedule_version))||
@@ -111,7 +113,8 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
   let parsed=null,integrity="unverified";
   // A malformed or incomplete receipt remains visible but cannot meet quorum.
   if(row.status==="parsed"){
-   integrity=await verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId:match.season_id});
+   const evidence=await readVerifiedMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId:match.season_id});
+   integrity=evidence.integrity;
    if(integrity==="verified"){
     try{
      // Legacy inline JSON is not an integrity-checked derivation.
@@ -119,6 +122,12 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
      if(row.parsed_object_key!==derivedKey||! /^[a-f0-9]{64}$/.test(row.parsed_sha256??""))integrity="corrupt";
      else parsed=await readDerivedJson(bucket,{key:row.parsed_object_key,sha256:row.parsed_sha256,legacyJson:null});
      if(!Array.isArray(parsed?.maps)||!parsed.maps.length){parsed=null;integrity="corrupt";}
+     if(parsed&&snapshot){
+      const raw=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(evidence.bytes));
+      const authenticated=row.provenance_version===1&&Number.isSafeInteger(Number(row.submitting_tmid_number))&&Number(row.submitting_tmid_number)>0&&!!row.submitting_discord_id;
+      const credited=authenticated&&[match.home_team_key,match.away_team_key].includes(row.credited_franchise_key);
+      for(const f of inspectRecordingRoom(raw,snapshot))additionalFindings.push({...f,severity:credited||row.submission_id===selectedSubmissionId?f.severity:"review",submissionId:row.submission_id});
+     }
     }catch(error){
      // Known integrity failures require review; transient storage failures retry.
      if(!(error instanceof SyntaxError)&&!/missing|mismatch|invalid|corrupt|integrity/i.test(String(error?.message??"")))throw error;

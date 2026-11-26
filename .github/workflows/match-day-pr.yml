@@ -16,6 +16,7 @@ on:
       - "scripts/test-round-context-classifier.mjs"
       - "scripts/test-recorder-performance-reconstruction.mjs"
       - "scripts/test-cross-format-comparison.mjs"
+      - "scripts/test-match-evidence-identity.mjs"
       - "scripts/test-match-submission-reconciliation.mjs"
       - "scripts/test-match-verification-pipeline.mjs"
       - "scripts/test-verification-revisions.mjs"
@@ -54,7 +55,7 @@ jobs:
         run: |
           node --check backend/api/src/replay-r2-archive.js
           node --check backend/api/src/replay-manual-interactions.js
-          node --disable-warning=ExperimentalWarning --test scripts/test-replay-r2-archive.mjs scripts/test-replay-manual-interactions.mjs scripts/test-replay-derived-storage.mjs scripts/test-match-submission-processing.mjs scripts/test-recorder-journal-parser.mjs scripts/test-round-context-classifier.mjs scripts/test-recorder-performance-reconstruction.mjs scripts/test-cross-format-comparison.mjs
+          node --disable-warning=ExperimentalWarning --test scripts/test-replay-r2-archive.mjs scripts/test-replay-manual-interactions.mjs scripts/test-replay-derived-storage.mjs scripts/test-match-submission-processing.mjs scripts/test-recorder-journal-parser.mjs scripts/test-round-context-classifier.mjs scripts/test-recorder-performance-reconstruction.mjs scripts/test-cross-format-comparison.mjs scripts/test-match-evidence-identity.mjs scripts/test-match-verifier.mjs
       - name: Test independent verification and case revisions
         run: node --disable-warning=ExperimentalWarning --test scripts/test-match-submission-reconciliation.mjs scripts/test-match-verification-pipeline.mjs scripts/test-verification-revisions.mjs
       - name: Test submission timing and completion corrections

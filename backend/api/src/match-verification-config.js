@@ -1,3 +1,4 @@
+import {readExpectedMatchRoom} from "./match-evidence-identity.js";
 import {getLatestMatchPermissionInputs,getMatchPermissionRoster,resolveMatchPermissions} from "./match-permission-inputs.js";
 // Read-only resolver: produce a match-effective verification snapshot from current D1.
 // Historical snapshots must eventually be persisted when match rules are locked.
@@ -40,10 +41,12 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const unresolved=[...(enforceEligibility&&!eligibilityKnown?["player_eligibility"]:[]),...(enforceUsage&&!usageKnown?["player_usage"]:[]),...(divisionEnabled&&!skillKnown?["player_skill_division"]:[]),...(expectedParticipants==null?["participant_count"]:[]),...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[]),...(!ordered.length?["map_pool"]:[]),...(!formatKnown?["format_settings"]:[])];
   if(expectedParticipants!=null&&[match.home_team_key,match.away_team_key].some(team=>players.filter(p=>p.franchiseKey===team).length<expectedParticipants/2))unresolved.push("insufficient_roster");
   if(new Set(players.map(p=>p.tmidNumber)).size!==players.length||new Set(players.map(p=>p.login)).size!==players.length||players.some(p=>!p.login||p.login==="null"||p.login==="undefined"))unresolved.push("ambiguous_roster_identity");
+  const expectedRoom=await readExpectedMatchRoom(db,leagueId,matchId);
   const snapshot={
+    expectedRoom,
     version:null, // Never manufacture a historical configuration version.
     match:{matchId:match.match_id,seasonId:match.season_id,division:match.division,format:permissions.format,skillDivision:permissions.skillDivision,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key,stage:match.stage,roundKey:match.round_key,scheduleVersion:Number(match.schedule_version),scheduledStartAt:asOf},
-    rules:{enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown,expectedRoomMode:mode,cup:{finalistThreshold,pointsDistribution,finishTimeout,winnersRequired},playerEligibilityKnown:eligibilityKnown,usageKnown:usageKnown,expectedParticipants,mapCount},
+    rules:{strictParticipantIdentity:true,enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown,expectedRoomMode:mode,cup:{finalistThreshold,pointsDistribution,finishTimeout,winnersRequired},playerEligibilityKnown:eligibilityKnown,usageKnown:usageKnown,expectedParticipants,mapCount},
     maps:ordered.length?{allowedUids:[...new Set(ordered)]}:{},
     players,
     resolution:{source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},

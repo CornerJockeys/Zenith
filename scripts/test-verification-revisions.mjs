@@ -222,3 +222,22 @@ test("match-effective permission inputs preserve historical roster, unknowns, an
  assert.equal(sql.prepare("SELECT count(*) n FROM match_permission_inputs").get().n,3);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
+
+test("locked room assignment changes invalidate snapshot, not a normal ready-to-closed transition",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ sql.prepare("INSERT INTO league_settings(league_id,setting_key,setting_json,updated_at) VALUES(?,'match.format.map_count','1',1) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json=excluded.setting_json").run(leagueId);
+ const preview=()=>previewVerificationSnapshot(db,args);
+ const p0=await preview();assert.equal(p0.ready,true,JSON.stringify(p0.blockers));
+ sql.prepare("INSERT INTO match_room_assignments(league_id,match_id,provider,activity_id,expected_server_login,expected_room_name,status,updated_at) VALUES(?,?,'nadeo','activity-one','server-one','Room one','ready',1)").run(leagueId,matchId);
+ await assert.rejects(confirmVerificationSnapshot(db,{...args,input:{confirm:true,attestHistorical:true,reason:"Review",expectedVersion:p0.expectedVersion,previewHash:p0.previewHash}}),/verification_inputs_changed/);
+ const p=await preview();assert.equal(p.candidate.expectedRoom.serverLogin,"server-one");
+ await confirmVerificationSnapshot(db,{...args,input:{confirm:true,attestHistorical:true,reason:"Review",expectedVersion:p.expectedVersion,previewHash:p.previewHash}});
+ sql.prepare("UPDATE match_room_assignments SET status='closed',updated_at=2 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ const evaluate=()=>evaluateStoredMatchSubmissions(db,{...args,persist:false});
+ assert.ok(!(await evaluate()).verification.findings.some(f=>f.code==="expected_room_snapshot_stale"));
+ sql.prepare("UPDATE match_room_assignments SET expected_server_login='server-two',updated_at=3 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ assert.ok((await evaluate()).verification.findings.some(f=>f.code==="expected_room_snapshot_stale"));
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});

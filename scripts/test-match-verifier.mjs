@@ -52,3 +52,17 @@ test("map count is configured, not hardcoded",()=>{
  const result=verifyParsedMatch(parsed,s,submissions);
  assert.ok(result.findings.some(f=>f.code==="map_count_mismatch"&&f.expected===5));
 });
+
+test("three-player rosters are not three-racer fields: strict 2v2 validates only active racers",()=>{
+ const roster=["h","a"].flatMap(team=>[1,2,3].map(i=>({tmidNumber:(team==="h"?100:200)+i,name:team+i,login:team+"-account-"+i,franchiseKey:team,division:"ML",eligible:true,usageAllowed:true})));
+ const s={...snapshot,match:{...snapshot.match,division:"ML",skillDivision:"ML",format:"2v2"},rules:{...snapshot.rules,expectedParticipants:4,enforceSkillDivisions:true,strictParticipantIdentity:true},players:roster};
+ const players=roster.filter(p=>!p.name.endsWith("3")).map(p=>({name:p.name,login:p.login}));
+ const p={maps:[{uid:"map-a",expectedParticipants:4,rounds:[{kind:"scoring",roundIndex:0,players}],spectators:[{name:"unrelated observer"}]}]};
+ assert.equal(verifyParsedMatch(p,s,submissions).status,"pass");
+ const extra=structuredClone(p);extra.maps[0].rounds[0].players.push({name:roster[2].name,login:roster[2].login});
+ assert.ok(verifyParsedMatch(extra,s,submissions).findings.some(f=>f.code==="round_franchise_field_exceeds_expected"));
+ const wrong=structuredClone(p);wrong.maps[0].rounds[0].players[0].login="wrong-account";
+ assert.ok(verifyParsedMatch(wrong,s,submissions).findings.some(f=>f.code==="participant_stable_identity_unconfirmed"));
+ const duplicate=structuredClone(p);duplicate.maps[0].rounds[0].players[1]={...duplicate.maps[0].rounds[0].players[0]};
+ assert.ok(verifyParsedMatch(duplicate,s,submissions).findings.some(f=>f.code==="duplicate_round_participant"));
+});
