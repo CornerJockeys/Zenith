@@ -1,3 +1,4 @@
+import {recordReviewedEligibility,readEligibility,easternDate} from "../backend/api/src/competition-eligibility.js";
 import {recordReviewedUsageAllocation,readUsageLedger} from "../backend/api/src/competition-usage.js";
 import {readCompetitionStatisticsPage} from "../backend/api/src/competition-statistics.js";
 import {readCompetitionOutcomePage} from "../backend/api/src/competition-standings.js";
@@ -655,7 +656,7 @@ test("statistics reads exact official raw source and historical six-player roste
  const gen=()=>sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n;
  const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
  const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Synthetic reviewed stats context"});
- await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:1},verification:{enforceEligibility:false,enforceUsage:false},usage:{unit:"match",limits:{ML:{[sql.prepare("SELECT stage FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId).stage]:2}},ncpUsage:"reviewed_slots"}}}},{now});
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:1},verification:{enforceEligibility:false,enforceUsage:false},usage:{unit:"match",limits:{ML:{[sql.prepare("SELECT stage FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId).stage]:2}},ncpUsage:"reviewed_slots"},eligibility:{method:"reviewed_window"}}}},{now});
  const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:["sandbox-roster-900001","sandbox-roster-900002",ids[0]].map((membershipId,i)=>({slotKey:"ABC"[i],membershipId}))},{division:"ML",franchiseKey:"sandbox-away",slots:["sandbox-roster-900003","sandbox-roster-900004",ids[1]].map((membershipId,i)=>({slotKey:"ABC"[i],membershipId}))}];
  await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
  sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
@@ -678,8 +679,8 @@ test("statistics reads exact official raw source and historical six-player roste
  const event=(await listCompetitionEvents(db,{leagueId})).events[0];
  const usageArgs={leagueId,seasonId:seed.seasonId,division:"ML",stage:event.scope.stage,asOf:now};
  const before=await readUsageLedger(db,usageArgs);assert.equal(before.complete,false);
- const input={confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:1,expectedSourceId:event.sourceId,tmidNumbers:[900001,900002,900003,900004],reason:"Reviewed recorded participants",sourceReference:"Synthetic staff review"};
- const reviewArgs={leagueId,eventId:event.eventId,actorTmidNumber:900001,input};
+ const usageInput={confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:1,expectedSourceId:event.sourceId,tmidNumbers:[900001,900002,900003,900004],reason:"Reviewed recorded participants",sourceReference:"Synthetic staff review"};
+ const reviewArgs={leagueId,eventId:event.eventId,actorTmidNumber:900001,input:usageInput};
  await assert.rejects(recordReviewedUsageAllocation(db,bucket,{...reviewArgs,actorTmidNumber:900002}),/league_admin_required/);
  const reviewed=await recordReviewedUsageAllocation(db,bucket,reviewArgs,{now});
  assert.equal(reviewed.allocation.kind,"played");
@@ -688,6 +689,19 @@ test("statistics reads exact official raw source and historical six-player roste
  assert.equal(ledger.complete,true,JSON.stringify(ledger.issues));
  assert.equal(ledger.players.length,4);assert.equal(ledger.slots.find(s=>s.tmidNumber===900001).remaining,1);assert.equal(ledger.slots.find(s=>s.tmidNumber===900005).remaining,2);
  assert.throws(()=>sql.prepare("DELETE FROM competition_usage_reviews").run(),/usage_review_immutable/);
+ const eligibilityArgs={leagueId,seasonId:seed.seasonId,division:"ML",asOf:now};
+ assert.equal((await readEligibility(db,eligibilityArgs)).rows.find(x=>x.tmidNumber===900001).eligible,null);
+ const eligibilityInput={confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber:900001,franchiseKey:"sandbox-home",slotKey:"A",decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Reviewed eligibility dates",sourceReference:"Synthetic staff review"};
+ const eligibilityWrite={leagueId,seasonId:seed.seasonId,division:"ML",actorTmidNumber:900001,input:eligibilityInput};
+ await assert.rejects(recordReviewedEligibility(db,{...eligibilityWrite,actorTmidNumber:900002},{now}),/league_admin_required/);
+ await assert.rejects(recordReviewedEligibility(db,{...eligibilityWrite,input:{...eligibilityInput,expectedEligibilityEpoch:99}},{now}),/eligibility_slot_unconfirmed/);
+ await recordReviewedEligibility(db,eligibilityWrite,{now});
+ const eligible=await readEligibility(db,eligibilityArgs);
+ assert.equal(eligible.rows.find(x=>x.tmidNumber===900001).eligible,true);
+ assert.equal(eligible.rows.find(x=>x.tmidNumber===900005).eligible,null);
+ assert.throws(()=>sql.prepare("UPDATE competition_eligibility_reviews SET reason='rewrite'").run(),/eligibility_review_immutable/);
+ await assert.rejects(recordReviewedEligibility(db,{...eligibilityWrite,input:{...eligibilityInput,expectedGeneration:gen(),effectiveAt:effective+1}},{now}),/eligibility_history_requires_correction/);
+
 
  new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
  const corrupt=(await read()).statistics[0];assert.equal(corrupt.status,"unresolved");assert.ok(corrupt.issues.includes("statistics_raw_integrity_corrupt"));

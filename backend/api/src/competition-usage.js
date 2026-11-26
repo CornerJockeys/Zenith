@@ -54,7 +54,10 @@ export async function recordReviewedUsageAllocation(db,bucket,{leagueId,eventId,
 // Derive stable slot epochs from complete roster history. A vacancy preserves
 // the last occupant. A new key introduced later or missing historical group/key
 // is deliberately unresolved until a reviewed baseline/correction is supported.
-export function buildSlotUsageLineage({division,franchiseKey,rosters,policies,asOf}){
+export function buildSlotUsageLineage(args){return buildSlotLineage({...args,axis:"usage"});}
+export function buildSlotLineage({division,franchiseKey,rosters,policies,asOf,axis}){
+ if(!["usage","eligibility"].includes(axis))fail("invalid_slot_lineage_axis");
+ rosters=[...rosters].sort((a,b)=>a.effectiveAt-b.effectiveAt);policies=[...policies].sort((a,b)=>a.effectiveAt-b.effectiveAt);
  const history=rosters.filter(r=>r.effectiveAt<=asOf),states=new Map(),issues=[];
  let first=true;
  for(const r of history){
@@ -70,9 +73,9 @@ export function buildSlotUsageLineage({division,franchiseKey,rosters,policies,as
    if(!state){state={slotKey:slot.slotKey,epoch:r.revision,lastOccupant:null,occupant:null,known:first,present:true,history:[]};states.set(slot.slotKey,state);if(!first)issues.push("slot_new_key_baseline_unknown");}
    if(occupant===undefined){state.known=false;issues.push("slot_occupant_unknown");}
    else if(occupant!==null&&state.lastOccupant!==null&&occupant!==state.lastOccupant){
-    const mode=p.policy.slotInheritance?.usage;
-    if(mode==="fresh")state.epoch=r.revision;
-    else if(mode!=="inherit_slot"){state.known=false;issues.push("slot_usage_inheritance_unconfigured");}
+    const mode=p.policy.slotInheritance?.[axis];
+    if(mode===(axis==="usage"?"fresh":"recalculate"))state.epoch=r.revision;
+    else if(mode!=="inherit_slot"){state.known=false;issues.push("slot_"+axis+"_inheritance_unconfigured");}
    }
    if(pos(occupant))state.lastOccupant=occupant;
    state.occupant=occupant??null;state.present=true;

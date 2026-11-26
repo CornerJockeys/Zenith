@@ -1,3 +1,4 @@
+import {normalizeEligibilityPolicy} from "./eligibility-policy.js";
 import {normalizeUsagePolicy} from "./usage-policy.js";
 import {normalizeStandingsPolicy} from "./standings-policy.js";
 import {getLeagueSettings} from "./league-config.js";
@@ -19,7 +20,7 @@ export function normalizeCompetitionPolicy(input){
  !Array.isArray(input.divisions)||input.divisions.length<1||input.divisions.length>8||input.divisions.some(d=>!key(d)||formatKey(d))||new Set(input.divisions).size!==input.divisions.length)fail("invalid_competition_structure");
  // No guessed standings, usage, eligibility, NCP or playoff rules. Extend these
  // contracts with actual approved rule schemas in their owning implementation batch.
- for(const k of ["eligibility","ncp","playoffs"])if(input[k]!=null)fail("competition_rule_contract_not_defined");
+ for(const k of ["ncp","playoffs"])if(input[k]!=null)fail("competition_rule_contract_not_defined");
  const scoring=input.scoring??null,verification=input.verification??null;
  if(scoring!==null&&(!exact(scoring,["mode","mapCount","cup"])||!["Cup","Teams"].includes(scoring.mode)||!int(scoring.mapCount,1,100)))fail("invalid_competition_scoring");
  let cup=null;
@@ -29,7 +30,7 @@ export function normalizeCompetitionPolicy(input){
   cup={finalistThreshold:c.finalistThreshold,pointsDistribution:c.pointsDistribution.join(","),finishTimeout:c.finishTimeout,winnersRequired:c.winnersRequired};
  }else if(scoring?.cup!=null)fail("invalid_competition_cup");
  if(verification!==null&&(!exact(verification,["enforceEligibility","enforceUsage"])||!nullable(verification.enforceEligibility,v=>typeof v==="boolean")||!nullable(verification.enforceUsage,v=>typeof v==="boolean")))fail("invalid_competition_verification");
- return {schema:"zenith.season-competition-policy.v1",format:"2v2",rosterSize:3,teamSize:2,slotInheritance:normalizeSlotInheritance(input.slotInheritance),divisions:[...input.divisions].sort(),scoring:scoring?{mode:scoring.mode,mapCount:scoring.mapCount,cup}:null,verification:verification?{enforceSkillDivisions:true,enforceEligibility:verification.enforceEligibility,enforceUsage:verification.enforceUsage}:null,standings:normalizeStandingsPolicy(input.standings),usage:normalizeUsagePolicy(input.usage,input.divisions),eligibility:null,ncp:null,playoffs:null};
+ return {schema:"zenith.season-competition-policy.v1",format:"2v2",rosterSize:3,teamSize:2,slotInheritance:normalizeSlotInheritance(input.slotInheritance),divisions:[...input.divisions].sort(),scoring:scoring?{mode:scoring.mode,mapCount:scoring.mapCount,cup}:null,verification:verification?{enforceSkillDivisions:true,enforceEligibility:verification.enforceEligibility,enforceUsage:verification.enforceUsage}:null,standings:normalizeStandingsPolicy(input.standings),usage:normalizeUsagePolicy(input.usage,input.divisions),eligibility:normalizeEligibilityPolicy(input.eligibility),ncp:null,playoffs:null};
 }
 const tables={policy:"season_competition_policies",roster:"season_division_rosters"};
 async function readRevision(db,kind,leagueId,seasonId,effectiveAt=null){
