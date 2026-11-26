@@ -14,11 +14,15 @@ namespace GameplayCapture {
     int lastSequence = -1;
     dictionary lastPlayerSnapshots;
     dictionary presentPlayers;
+    dictionary lastWaypointSignatures;
+    string lastTeamSnapshot = "";
     uint maxObservedPlayers = 128;
 
     void ResetPlayers() {
         lastPlayerSnapshots.DeleteAll();
         presentPlayers.DeleteAll();
+        lastWaypointSignatures.DeleteAll();
+        lastTeamSnapshot = "";
     }
 
     string ObservedServerLogin() {
@@ -81,7 +85,7 @@ namespace GameplayCapture {
         feedMissing = false;
         dictionary seen;
         auto list = feed.SortedPlayers_Race;
-        uint count = Math::Min(list.Length, maxObservedPlayers);
+        uint count = list.Length < maxObservedPlayers ? list.Length : maxObservedPlayers;
         if (list.Length > count) LogState("feed_truncated", "player_limit");
         for (uint i = 0; i < count; i++) {
             auto p = cast<MLFeed::PlayerCpInfo_V4>(list[i]);
@@ -99,7 +103,8 @@ namespace GameplayCapture {
             }
             seen.Set(key, true);
             auto d = RaceEvents::Context();
-            d["accountId"] = account.Length > 0 ? Json::Value(account) : Json::Value();
+            if (account.Length > 0) d["accountId"] = account;
+            else d["accountId"] = Json::Value();
             d["login"] = p.Login;
             d["displayName"] = p.Name;
             d["identityKey"] = key;
@@ -119,7 +124,7 @@ namespace GameplayCapture {
             d["bestTimeMs"] = p.BestTime;
             auto times = Json::Array();
             if (p.CpTimes !is null) {
-                uint timeCount = Math::Min(p.CpTimes.Length, uint(512));
+                uint timeCount = p.CpTimes.Length < 512 ? p.CpTimes.Length : 512;
                 for (uint j = 0; j < timeCount; j++) times.Add(p.CpTimes[j]);
                 d["checkpointTimesTruncated"] = p.CpTimes.Length > timeCount;
             }
@@ -138,6 +143,33 @@ namespace GameplayCapture {
                 lastPlayerSnapshots.Set(key, serialized);
             }
             presentPlayers.Set(key, true);
+            // Keep a separately labelled raw speed sample at observation time, not an exact checkpoint speed.
+            string signature = tostring(p.StartTime) + ":" + tostring(p.CpCount) + ":" + tostring(p.LastCpTime);
+            string lastSignature;
+            bool hadSignature = lastWaypointSignatures.Get(key, lastSignature);
+            if (RaceEvents::active && p.CpCount > 0 && p.LastCpTime >= 0 && (!hadSignature || lastSignature != signature)) {
+                auto sample = RaceEvents::Context();
+                sample["identityKey"] = key;
+                sample["checkpointCount"] = p.CpCount;
+                sample["checkpointTimeMs"] = p.LastCpTime;
+                sample["initialObservation"] = !hadSignature;
+                sample["sampleAgeMs"] = Json::Value();
+                sample["speedKph"] = Json::Value();
+                sample["source"] = "unavailable";
+                if (p.IsSpawned && p.IsLocalPlayer) {
+                    auto player = p.FindCSmPlayer();
+                    if (player !is null && player.ScriptAPI !is null) {
+                        auto api = cast<CSmScriptPlayer>(player.ScriptAPI);
+                        if (api !is null) {
+                            sample["rawSpeed"] = api.Speed;
+                            sample["rawSpeedUnit"] = "unverified";
+                            sample["source"] = "local_script_api_polled_after_waypoint";
+                        }
+                    }
+                }
+                CaptureJournal::Append("checkpoint_observation", sample);
+            }
+            lastWaypointSignatures.Set(key, signature);
         }
         // Absence in this feed is an observation, not a confirmed disconnect or DNF.
         if (list.Length <= count) {
@@ -149,6 +181,7 @@ namespace GameplayCapture {
                 d["reason"] = "not_in_current_feed";
                 CaptureJournal::Append("player_not_observed", d);
                 presentPlayers.Delete(keys[i]);
+                lastWaypointSignatures.Delete(keys[i]);
             }
         }
     }
