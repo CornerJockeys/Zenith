@@ -260,6 +260,7 @@ export async function notifyScheduleOverride(
     scheduledStartAt,
     actorTmidNumber,
     reason,
+    cancelled = false,
   },
 ) {
   const match = await getMatchDisplay(db, leagueId, matchId);
@@ -271,9 +272,9 @@ export async function notifyScheduleOverride(
     leagueId,
     matchId,
     [
-      "### Match time set by league staff",
+      cancelled ? "### Match cancelled by league staff" : "### Match time set by league staff",
       matchHeading(match),
-      `Official time: <t:${Number(scheduledStartAt)}:F>`,
+      cancelled ? "The fixture has been cancelled. No automatic penalty has been applied." : `Official time: <t:${Number(scheduledStartAt)}:F>`,
       `Set by: TM${Number(actorTmidNumber)}`,
       `Reason: ${String(reason).slice(0, 500)}`,
     ].join("\n"),
