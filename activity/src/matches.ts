@@ -40,6 +40,7 @@ type MatchRecord = {
   status: string;
   scheduledStartAt: number | null;
   scheduledByTmidNumber: number | null;
+  scheduleVersion: number;
   proposals: ScheduleProposal[];
   access: {
     canPropose: boolean;
@@ -103,7 +104,7 @@ function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string 
         <span>Proposed by ${escapeHtml(proposal.proposerTeamKey)} · ${escapeHtml(proposal.status)}</span>
         <span>${acknowledgements}</span>
       </div>
-      ${proposal.status === 'open' && match.access.canPropose ? `
+      ${proposal.status === 'open' && proposal.proposedStartAt > Date.now()/1000 && match.access.canPropose && match.access.actingFranchises.length>0 ? `
         <div class="proposal-actions">
           ${responseTeamControl(match)}
           <button type="button" class="mini-action resolve" data-proposal-response="accepted">Accept</button>
@@ -120,7 +121,7 @@ function matchMarkup(match: MatchRecord): string {
   );
 
   return `
-    <article class="match-card" data-match-id="${escapeHtml(match.matchId)}">
+    <article class="match-card" data-match-id="${escapeHtml(match.matchId)}" data-schedule-version="${match.scheduleVersion}">
       <div class="match-heading">
         <div>
           <span class="queue-meta">
@@ -167,6 +168,7 @@ function matchMarkup(match: MatchRecord): string {
             Reason
             <input type="text" name="reason" maxlength="500" required />
           </label>
+          <label><input type="checkbox" name="confirm" required /> Confirm staff override (replaces current schedule and supersedes open proposals)</label>
           <button type="submit" class="action secondary">Set official time</button>
         </form>
       ` : ''}
@@ -321,7 +323,7 @@ export function mountMatchesPanel(
                 `/api/activity/matches/${encodeURIComponent(matchId)}/force-schedule`,
                 {
                   method: 'POST',
-                  body: JSON.stringify({ scheduledStartAt, reason }),
+                  body: JSON.stringify({ scheduledStartAt, reason, expectedScheduleVersion: Number(card?.dataset.scheduleVersion), confirm: values.get("confirm")==="on" }),
                 },
               );
               await onChanged();
