@@ -2,6 +2,7 @@ import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionC
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
 import {readScrimValidityPolicy,recordScrimValidityPolicy} from "./scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "./scrim-development-review.js";
+import {previewScrimScoringReview,recordScrimScoringReview,readScrimScoringReview} from "./scrim-scoring-review.js";
 import {readScrimReconciliation} from "./scrim-reconciliation.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
 import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
@@ -970,6 +971,25 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["invalid_scrim_identity","invalid_scrim_review_confirmation"].includes(code))return jsonError(code,400);
       if(["scrim_review_context_changed","scrim_review_already_recorded","scrim_review_requirements_unresolved"].includes(code))return jsonError(code,409);
       return jsonError("scrim_review_unavailable",503);
+    }
+  }
+
+  const scoringReviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/scoring-review(?:\/(preview))?$/);
+  if(scoringReviewRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:scoringReviewRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!scoringReviewRoute[2])return jsonNoStore(await readScrimScoringReview(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(scoringReviewRoute[2]?await previewScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await recordScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="scrim_not_found")return jsonError(code,404);
+      if(["invalid_scrim_identity","invalid_scrim_round_selection","invalid_scrim_scoring_review_confirmation"].includes(code))return jsonError(code,400);
+      if(["scrim_scoring_review_context_changed","scrim_scoring_review_already_recorded","scrim_scoring_review_requirements_unresolved"].includes(code))return jsonError(code,409);
+      return jsonError("scrim_scoring_review_unavailable",503);
     }
   }
 
