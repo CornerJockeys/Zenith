@@ -1,4 +1,5 @@
 // Authenticated adapters supply receipt provenance. New derived evidence lives in R2.
+import {getLatestMatchVerificationSnapshot} from "./match-verification-snapshots.js";
 import { rawReplayKey, MAX_REPLAY_BYTES } from "./replay-r2-archive.js";
 import { refreshSubmissionTiming } from "./submission-timing.js";
 import { parseMatchExport } from "./match-export-parser.js";
@@ -50,7 +51,7 @@ export async function verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seaso
 export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket}){
  if(!db)throw new TypeError("database_required");
  if(persist)await refreshSubmissionTiming(db,{leagueId,matchId});
- const match=await db.prepare("SELECT season_id,status,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ const match=await db.prepare("SELECT season_id,status,schedule_version,home_team_key,away_team_key,round_key,division,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(!match)throw Error("match_not_found");
  const inputRevision=Number(match.verification_input_revision);
  const rows=await db.prepare(`SELECT s.submission_id,s.submitting_franchise_key,s.credited_franchise_key,s.provenance_version,s.submitting_tmid_number,s.submitting_discord_id,s.timing_status,s.status,
@@ -60,6 +61,15 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  const submissions=[],additionalFindings=[];
  if((rows.results??[]).length>50)additionalFindings.push({code:"verification_receipt_limit_exceeded",severity:"block",limit:50});
  if(match.status==="cancelled")additionalFindings.push({code:"match_cancelled",severity:"block"});
+ const outcome=await db.prepare("SELECT 1 AS found FROM match_outcome_events WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ const ncp=await db.prepare("SELECT 1 AS found FROM match_ncp_cases WHERE league_id=? AND match_id=? AND schedule_version=? AND status='pending'").bind(leagueId,matchId,match.schedule_version).first();
+ if(outcome)additionalFindings.push({code:"match_outcome_already_recorded",severity:"block"});
+ if(ncp)additionalFindings.push({code:"match_ncp_pending",severity:"block"});
+ const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
+ if(snapshot&&(snapshot.match?.seasonId!==match.season_id||snapshot.match?.homeTeamKey!==match.home_team_key||snapshot.match?.awayTeamKey!==match.away_team_key||
+ (snapshot.match?.scheduleVersion!=null&&snapshot.match.scheduleVersion!==Number(match.schedule_version))||
+ (snapshot.match?.roundKey!=null&&snapshot.match.roundKey!==match.round_key)||
+ (snapshot.match?.division!=null&&snapshot.match.division!==match.division)))additionalFindings.push({code:"snapshot_match_identity_changed",severity:"block"});
  for(const row of (rows.results??[]).slice(0,50)){
   let parsed=null,integrity="unverified";
   // A malformed or incomplete receipt remains visible but cannot meet quorum.
