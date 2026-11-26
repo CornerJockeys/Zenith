@@ -1,3 +1,4 @@
+import {salaryToHalfUnits,estimateSalaryFromRating,readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary,readPublicSalary} from "../backend/api/src/player-salary.js";
 import {prepareScrimEloApplication,applyScrimElo} from "../backend/api/src/scrim-elo-application.js";
 import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "../backend/api/src/scrim-elo-ledger.js";
 import {normalizeEloPolicy,seedEloState,calculateEloRound,simulateEloRounds} from "../backend/api/src/scrim-elo.js";
@@ -1839,5 +1840,46 @@ test("Elo application plans exact prior states and atomically commits all player
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,8);
  assert.throws(()=>sql.prepare("UPDATE scrim_accepted_results SET rating_applied_at=NULL WHERE scrim_id='elo-first'").run(),/elo_application_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM scrim_elo_applications WHERE scrim_id='elo-first'").run(),/elo_application_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("salary is an independent prospective ledger with exact half-units and historical reads",async()=>{
+ const {sql,db,leagueId,seed}=await fixture();
+ const now=Math.floor(Date.now()/1000)-30;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,now,now);
+ const scope={leagueId,seasonId:seed.seasonId,tmidNumber:900002,actorTmidNumber:900001};
+ const write=(over={},at=now)=>recordPlayerSalary(db,{...scope,input:{confirm:true,expectedRevision:0,effectiveAt:now+1,salary:15.5,reason:"Synthetic independent salary assignment",...over}},{now:at});
+ assert.equal(salaryToHalfUnits(15.5),31);assert.equal(salaryToHalfUnits(0),0);
+ for(const value of [null,undefined,NaN,Infinity,-1,1.25,"15.5"])assert.throws(()=>salaryToHalfUnits(value),/invalid_salary_value/);
+ assert.equal(estimateSalaryFromRating(1549,{ratingPerHalfUnit:50}).salary,15);
+ assert.equal(estimateSalaryFromRating(1550,{ratingPerHalfUnit:50}).salary,15.5);
+ assert.equal(estimateSalaryFromRating(1550,{ratingPerHalfUnit:50}).automaticAssignmentAllowed,false);
+ assert.throws(()=>estimateSalaryFromRating(1550),/invalid_salary_estimate/);
+ assert.equal((await readPlayerSalary(db,scope,{asOf:now})).entry,null);
+ await assert.rejects(write({effectiveAt:now-1}),/invalid_salary_confirmation/);
+ await assert.rejects(recordPlayerSalary(db,{...scope,actorTmidNumber:900002,input:{confirm:true,expectedRevision:0,effectiveAt:now+1,salary:15,reason:"Denied"}},{now}),/league_admin_required/);
+ const first=await write();assert.equal(first.salaryHalfUnits,31);assert.equal(first.revision,1);
+ assert.equal((await readPlayerSalary(db,scope,{asOf:now})).status,"unassigned");
+ assert.deepEqual((await readPlayerSalary(db,scope,{asOf:now+1})).entry,first);
+ assert.deepEqual(await write({},now+4),first);
+ await assert.rejects(write({salary:16}),/salary_revision_conflict/);
+ await assert.rejects(write({expectedRevision:1,effectiveAt:now+1},now+1),/salary_revision_conflict/);
+ const second=await write({expectedRevision:1,effectiveAt:now+10,salary:17},now+3);
+ assert.equal(second.revision,2);
+ assert.equal((await readPlayerSalary(db,scope,{asOf:now+9})).entry.salary,15.5);
+ assert.equal((await readPlayerSalary(db,scope,{asOf:now+10})).entry.salary,17);
+ assert.equal((await readPlayerSalary(db,{...scope,seasonId:"other"},{asOf:now+10})).entry,null);
+ const page=await readPlayerSalaryHistory(db,scope,{limit:1});assert.deepEqual(page.entries,[second]);assert.equal(page.nextBeforeRevision,2);
+ assert.deepEqual((await readPlayerSalaryHistory(db,scope,{beforeRevision:2})).entries,[first]);
+ assert.deepEqual((await readPublicSalary(db,scope,{asOf:now+10})).entry,{revision:2,effectiveAt:now+10,salaryHalfUnits:34,salary:17});
+ // Elo seeding or policy changes do not create or change salary events.
+ const policy={method:"equal_interval_v1",initialRating:2000,provisionalRounds:10,kBase:16,kBonus:32,kDecay:0.15,denominator:400,teammateWeight:0.5,normalizeByLobbySize:false};
+ await recordEloPolicy(db,{...scope,input:{confirm:true,expectedRevision:0,effectiveAt:now+4,reason:"Independent synthetic Elo",policy}},{now:now+3});
+ await initializeEloPlayer(db,{...scope,input:{confirm:true,expectedPolicyRevision:1,reason:"Independent Elo seed"}},{now:now+5});
+ assert.equal((await readPlayerSalary(db,scope,{asOf:now+5})).entry.salary,15.5);
+ assert.equal(sql.prepare("SELECT count(*) n FROM player_salary_history").get().n,2);
+ assert.throws(()=>sql.prepare("UPDATE player_salary_history SET salary_half_units=1 WHERE league_id=?").run(leagueId),/salary_history_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM player_salary_history WHERE league_id=?").run(leagueId),/salary_history_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

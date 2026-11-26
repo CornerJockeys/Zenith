@@ -1,5 +1,6 @@
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary} from "./player-salary.js";
 import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "./scrim-elo-ledger.js";
 import {readScrimValidityPolicy,recordScrimValidityPolicy} from "./scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "./scrim-development-review.js";
@@ -935,6 +936,28 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const salaryRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(history))?$/);
+  if(salaryRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:salaryRoute[1],tmidNumber:Number(salaryRoute[2]),actorTmidNumber:auth.tmidNumber};
+    try{
+      const queryNumber=(name,fallback)=>url.searchParams.has(name)?Number(url.searchParams.get(name)):fallback;
+      if(salaryRoute[3]){
+        if(request.method!=="GET")return methodNotAllowed();
+        return jsonNoStore(await readPlayerSalaryHistory(db,args,{beforeRevision:queryNumber("beforeRevision",null),limit:queryNumber("limit",50)}));
+      }
+      if(request.method==="GET")return jsonNoStore(await readPlayerSalary(db,args,{asOf:queryNumber("asOf",Math.floor(Date.now()/1000))}));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordPlayerSalary(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_salary_scope","invalid_salary_value","invalid_salary_confirmation"].includes(code))return jsonError(code,400);
+      if(code==="salary_revision_conflict")return jsonError(code,409);
+      return jsonError("salary_history_unavailable",503);
     }
   }
 
