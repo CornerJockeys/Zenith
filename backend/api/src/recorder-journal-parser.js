@@ -1,7 +1,8 @@
+import {classifyObservedRound} from "./round-context-classifier.js";
 // Recorder v1 is observational, not an official scoring export.
 // Keep the immutable source journal in R2 and derive a review-only view.
-export const RECORDER_OBSERVATION_FORMAT="zenith.recorder-journal.observations.v1";
-export const isObservationOnly=p=>p?.format===RECORDER_OBSERVATION_FORMAT||p?.publicationReady===false;
+export const RECORDER_OBSERVATION_FORMAT="zenith.recorder-journal.observations.v2";
+export const isObservationOnly=p=>p?.format===RECORDER_OBSERVATION_FORMAT||p?.format==="zenith.recorder-journal.observations.v1"||p?.publicationReady===false;
 const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const string=v=>typeof v==="string"&&v.length?v:null;
 const integer=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -52,7 +53,8 @@ export function parseRecorderJournal(input){
    if(!current||current.uid!==d.mapUid)newMap(d.mapUid);
    const r={roundIndex:d.roundIndex,mapUid:d.mapUid,kind:"unclassified",partialStart:bool(d.partialStart),
     startSequence:i,endSequence:null,boundary:null,interrupted:null,officialScoring:null,warmupObservation:null,
-    warmupSignals:new Set(),attempts:new Map(),finishes:[],rosterObservation:null,reportedTeamContext:null,reportedFinishOrder:null};
+    warmupSignals:new Set(),attempts:new Map(),finishes:[],rosterObservation:null,reportedTeamContext:null,reportedFinishOrder:null,
+    classificationSignals:new Map(),observationIssues:new Set()};
    current.rounds.push(r);rounds.set(d.roundIndex,r);active=r;observeWarmup(r,d);
   }else if(e.kind==="round_end"||e.kind==="round_interrupted"){
    const r=getRound(d);if(!r||active!==r)invalid();
@@ -65,13 +67,14 @@ export function parseRecorderJournal(input){
    if(!old&&!(r===active&&d.roundActive===true&&d.playerIsRacing===true&&d.reportedFinished===false&&
     d.reportedEliminated===false&&d.participantEvidence==="race_activity_observed_in_segment"))continue;
    const row=old??{identityKey:d.identityKey,raceStartTime:d.raceStartTime,spawnIndex:d.spawnIndex,
-    accountId:null,login:null,name:null,checkpointObservations:[],respawnObservation:null,lastObservation:null};
+    accountId:null,login:null,name:null,checkpointObservations:[],respawnObservation:null,firstObservation:null,lastObservation:null};
    row.accountId=string(d.accountId)??row.accountId;row.login=string(d.login)??row.login;row.name=string(d.displayName)??row.name;
    row.lastObservation={sequence:i,teamNumber:integer(d.teamNumber),checkpointTimes:numbers(d.checkpointTimes),
     checkpointTimesTruncated:bool(d.checkpointTimesTruncated),reportedFinished:bool(d.reportedFinished),
     reportedEliminated:bool(d.reportedEliminated),reportedFinishTimeMs:positive(d.reportedFinishTimeMs),
     reportedRoundPoints:integer(d.roundPoints),reportedTotalPoints:integer(d.totalPoints),
     respawnRequests:integer(d.respawnRequests),respawnTimesMs:numbers(d.respawnTimesMs)};
+   if(!row.firstObservation)row.firstObservation=row.lastObservation;
    r.attempts.set(key,row);
   }else if(e.kind==="checkpoint_observation"||e.kind==="respawn_observation"){
    const r=getRound(d),row=r?.attempts.get(attemptKey(d));if(!row)continue;
@@ -109,6 +112,15 @@ export function parseRecorderJournal(input){
    }
   }else if(e.kind==="race_context_observation"||e.kind==="team_context_observation"||e.kind==="finish_order_observation"){
    const r=getRound(d);observeWarmup(r,d);
+   // Do not use context from after a round closes to classify that round.
+   if(r&&r===active&&d.roundActive===true&&
+      (e.kind==="race_context_observation"&&d.source==="mlfeed_race_and_teams_counters"||
+       e.kind==="team_context_observation"&&d.source==="mlfeed_teams_mm_v1")){
+    const observation={source:d.source,warmupSignal:bool(d.warmupSignal),startNewRace:integer(d.startNewRace),
+     roundNumber:integer(d.roundNumber),rulesStartTimeMs:Number.isSafeInteger(d.rulesStartTimeMs)?d.rulesStartTimeMs:null};
+    const signature=JSON.stringify(observation);
+    if(!r.classificationSignals.has(signature))r.classificationSignals.set(signature,{...observation,sequence:i});
+   }
    if(r&&e.kind==="team_context_observation")r.reportedTeamContext=pick(d,["source","roundNumber","startNewRace","clanScores","roundWinningClan","pointsLimit","pointsRepartition"]);
    if(r&&e.kind==="finish_order_observation")r.reportedFinishOrder=Array.isArray(d.reportedFinishOrder)?d.reportedFinishOrder:null;
   }else if(e.kind==="roster_observation"){
@@ -118,18 +130,25 @@ export function parseRecorderJournal(input){
    current.podiumObservations.push({sequence:i,reportedClanScores:numbers(d.reportedClanScores),
     reportedWinningClan:integer(d.reportedWinningClan),reportedRoundNumber:integer(d.reportedRoundNumber),officialPodium:null});
   }else if(e.kind==="capture_stopped"){stopped=true;}
-  else if(["observation_gap","feed_unavailable","feed_truncated","identity_unavailable","identity_ambiguous","adapter_error"].includes(e.kind))warnings.add(e.kind);
+  else if(["observation_gap","feed_unavailable","feed_truncated","identity_unavailable","identity_ambiguous","adapter_error"].includes(e.kind)){
+   warnings.add(e.kind);if(active)active.observationIssues.add(e.kind);
+  }
  }
  if(!maps.length)throw new TypeError("empty_recording");
  if(active){active.kind="interrupted";active.interrupted=true;warnings.add("round_end_not_observed");}
  if(input.complete&&!stopped)warnings.add("capture_stop_not_observed");
  for(const map of maps){
   for(const r of map.rounds){
-   r.players=[...r.attempts.values()];delete r.attempts;delete r.warmupSignals;
+   r.players=[...r.attempts.values()];
+   r.classificationContext=[...r.classificationSignals.values()];r.observationIssues=[...r.observationIssues];
+   r.classification=classifyObservedRound(r);
+   delete r.attempts;delete r.warmupSignals;delete r.classificationSignals;
    if(r.partialStart===true)warnings.add("partial_round_start");
   }
   map.rawRoundCount=map.rounds.length+map.podiumObservations.length;
   map.scoringRoundCount=0;map.warmupRoundCount=0;map.podiumCount=0;map.warnings=["official_scoring_unverified"];
+  map.classificationCounts={scoring_candidate:0,warmup_candidate:0,interrupted:0,unresolved:0};
+  for(const r of map.rounds)map.classificationCounts[r.classification.kind]++;
  }
  return {format:RECORDER_OBSERVATION_FORMAT,publicationReady:false,sourceName:input.sessionId,sessionId:input.sessionId,
   recordingId:input.recordingId,complete:input.complete,createdTs:null,gameMode:null,session,roomContext,eventCount:input.eventCount,

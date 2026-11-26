@@ -57,3 +57,25 @@ test("observational receipts cannot establish independent quorum or verify",()=>
  const verified=verifyParsedMatch(parsed,{match:{matchId:"match-1"},version:"1"});
  assert.equal(verified.status,"blocked");assert.equal(verified.findings[0].code,"recorder_observation_only");
 });
+
+test("journal classification uses matching active context and pre-finish score baseline without publishing",()=>{
+ const context=[
+  ["race_context_observation",{...ctx,source:"mlfeed_race_and_teams_counters",startNewRace:7,roundNumber:0,rulesStartTimeMs:1000,warmupSignal:false}],
+  ["team_context_observation",{...ctx,source:"mlfeed_teams_mm_v1",startNewRace:7,roundNumber:0,warmupSignal:false}]
+ ];
+ const entries=[open,map,begin,...context,
+ ["player_observation",{...ctx,...identity,playerIsRacing:true,reportedFinished:false,reportedEliminated:false,participantEvidence:"race_activity_observed_in_segment",totalPoints:4,teamNumber:1}],
+ ["finish_observation",{...ctx,...identity,finishEvidenceId:"6",finishTimeMs:220,source:"mlfeed_explicit_finish",explicitFinish:true,attemptObservedInRound:true,roundAssociation:"observed_attempt",roundPoints:3,totalPoints:4,teamNumber:1}],
+ end,
+ ["finish_score_observation",{...ctx,roundActive:false,...identity,finishEvidenceId:"6",roundPoints:3,totalPoints:7,teamNumber:1,source:"mlfeed_score_observed_after_finish"}],
+ ["team_context_observation",{...ctx,roundActive:false,source:"mlfeed_teams_mm_v1",startNewRace:8,roundNumber:1,warmupSignal:true}],
+ stop];
+ const p=parseMatchEvidence(journal(entries)),r=p.maps[0].rounds[0];
+ assert.equal(p.format,"zenith.recorder-journal.observations.v2");
+ assert.equal(r.classification.kind,"scoring_candidate");assert.equal(r.classification.scoreEvidence[0].before,4);
+ assert.equal(r.classificationContext.length,2);assert.equal(r.officialScoring,null);assert.equal(r.kind,"unclassified");
+ assert.equal(p.maps[0].classificationCounts.scoring_candidate,1);assert.equal(p.maps[0].scoringRoundCount,0);
+ assert.equal(isObservationOnly(p),true);assert.equal(isObservationOnly({format:"zenith.recorder-journal.observations.v1"}),true);
+ const missing=entries.filter(([kind])=>kind!=="finish_score_observation");
+ assert.equal(parseMatchEvidence(journal(missing)).maps[0].rounds[0].classification.kind,"unresolved");
+});
