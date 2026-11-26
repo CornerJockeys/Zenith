@@ -1,3 +1,4 @@
+import {normalizeRosterManagement} from "./roster-management-policy.js";
 import {normalizePlayoffPolicy} from "./playoff-policy.js";
 import {normalizeEligibilityPolicy} from "./eligibility-policy.js";
 import {normalizeUsagePolicy} from "./usage-policy.js";
@@ -17,7 +18,7 @@ export function normalizeSlotInheritance(value){
  return {usage:inheritance(value?.usage,["inherit_slot","fresh"]),eligibility:inheritance(value?.eligibility,["inherit_slot","recalculate"])};
 }
 export function normalizeCompetitionPolicy(input){
- if(!exact(input,["format","rosterSize","divisions","scoring","verification","standings","usage","eligibility","ncp","playoffs","slotInheritance"])||input.format!=="2v2"||input.rosterSize!==3||
+ if(!exact(input,["format","rosterSize","divisions","scoring","verification","standings","usage","eligibility","ncp","playoffs","slotInheritance","rosterManagement"])||input.format!=="2v2"||input.rosterSize!==3||
  !Array.isArray(input.divisions)||input.divisions.length<1||input.divisions.length>8||input.divisions.some(d=>!key(d)||formatKey(d))||new Set(input.divisions).size!==input.divisions.length)fail("invalid_competition_structure");
  // No guessed standings, usage, eligibility, NCP or playoff rules. Extend these
  // contracts with actual approved rule schemas in their owning implementation batch.
@@ -31,7 +32,7 @@ export function normalizeCompetitionPolicy(input){
   cup={finalistThreshold:c.finalistThreshold,pointsDistribution:c.pointsDistribution.join(","),finishTimeout:c.finishTimeout,winnersRequired:c.winnersRequired};
  }else if(scoring?.cup!=null)fail("invalid_competition_cup");
  if(verification!==null&&(!exact(verification,["enforceEligibility","enforceUsage"])||!nullable(verification.enforceEligibility,v=>typeof v==="boolean")||!nullable(verification.enforceUsage,v=>typeof v==="boolean")))fail("invalid_competition_verification");
- return {schema:"zenith.season-competition-policy.v1",format:"2v2",rosterSize:3,teamSize:2,slotInheritance:normalizeSlotInheritance(input.slotInheritance),divisions:[...input.divisions].sort(),scoring:scoring?{mode:scoring.mode,mapCount:scoring.mapCount,cup}:null,verification:verification?{enforceSkillDivisions:true,enforceEligibility:verification.enforceEligibility,enforceUsage:verification.enforceUsage}:null,standings:normalizeStandingsPolicy(input.standings),usage:normalizeUsagePolicy(input.usage,input.divisions),eligibility:normalizeEligibilityPolicy(input.eligibility),ncp:null,playoffs:normalizePlayoffPolicy(input.playoffs)};
+ return {schema:"zenith.season-competition-policy.v1",format:"2v2",rosterSize:3,teamSize:2,rosterManagement:normalizeRosterManagement(input.rosterManagement,input.divisions),slotInheritance:normalizeSlotInheritance(input.slotInheritance),divisions:[...input.divisions].sort(),scoring:scoring?{mode:scoring.mode,mapCount:scoring.mapCount,cup}:null,verification:verification?{enforceSkillDivisions:true,enforceEligibility:verification.enforceEligibility,enforceUsage:verification.enforceUsage}:null,standings:normalizeStandingsPolicy(input.standings),usage:normalizeUsagePolicy(input.usage,input.divisions),eligibility:normalizeEligibilityPolicy(input.eligibility),ncp:null,playoffs:normalizePlayoffPolicy(input.playoffs)};
 }
 const tables={policy:"season_competition_policies",roster:"season_division_rosters"};
 async function readRevision(db,kind,leagueId,seasonId,effectiveAt=null){
@@ -69,7 +70,7 @@ export function normalizeDivisionRoster(input,policy,identityRows,activeTeams){
  if(!Array.isArray(input)||input.length<1||input.length>192)fail("invalid_division_roster");
  const rows=new Map(identityRows.map(p=>[p.membership_id,p])),teams=new Set(activeTeams),scopes=new Set(),players=new Set(),accounts=new Set(),groups=[];
  for(const g of input){
-  if(!exact(g,["division","franchiseKey","membershipIds","slots"])||!policy.divisions.includes(g.division)||!teams.has(g.franchiseKey)||Object.hasOwn(g,"membershipIds")===Object.hasOwn(g,"slots"))fail("invalid_division_roster_group");
+  if(!exact(g,["division","franchiseKey","membershipIds","slots","substituteSlots"])||!policy.divisions.includes(g.division)||!teams.has(g.franchiseKey)||Object.hasOwn(g,"membershipIds")===Object.hasOwn(g,"slots"))fail("invalid_division_roster_group");
   let slots=null,ids=g.membershipIds;
   if(Object.hasOwn(g,"slots")){
    if(!Array.isArray(g.slots)||g.slots.length>policy.rosterSize)fail("invalid_division_roster_group");
@@ -83,16 +84,28 @@ export function normalizeDivisionRoster(input,policy,identityRows,activeTeams){
   if(!Array.isArray(ids)||ids.length>policy.rosterSize)fail("invalid_division_roster_group");
   const scope=JSON.stringify([g.division,g.franchiseKey]);
   if(scopes.has(scope))fail("duplicate_division_roster_group");scopes.add(scope);
-  const members=[];
-  for(const id of ids){
+  let substituteSlots=null,substituteIds=[];
+  if(Object.hasOwn(g,"substituteSlots")){
+   const cap=policy.rosterManagement?.substituteCapacity?.[g.division];
+   if(!Number.isSafeInteger(cap)||!Array.isArray(g.substituteSlots)||g.substituteSlots.length>cap||!Array.isArray(slots))fail("substitute_capacity_unconfirmed");
+   const keys=new Set(slots.map(s=>s.slotKey));
+   substituteSlots=g.substituteSlots.map(x=>{
+    if(!exact(x,["slotKey","membershipId"])||!key(x.slotKey)||keys.has(x.slotKey)||!(x.membershipId===null||typeof x.membershipId==="string"&&x.membershipId.length>0))fail("invalid_substitute_slot");
+    keys.add(x.slotKey);return {slotKey:x.slotKey,membershipId:x.membershipId};
+   }).sort((a,b)=>a.slotKey.localeCompare(b.slotKey));
+   substituteIds=substituteSlots.filter(x=>x.membershipId!==null).map(x=>x.membershipId);
+  }
+  const members=[],substitutePlayers=[];
+  for(const id of [...ids,...substituteIds]){
    const p=rows.get(id);
    if(!p||p.franchise_key!==g.franchiseKey||p.role_key!=="player"||!int(p.tmid_number,1)||typeof p.tm_account_id!=="string"||!p.tm_account_id.trim()||typeof p.tm_name!=="string"||!p.tm_name.trim())fail("division_roster_membership_mismatch");
    // A franchise member has a single competitive division in this revision.
    if(players.has(p.tmid_number)||accounts.has(p.tm_account_id))fail("duplicate_division_roster_player");
    players.add(p.tmid_number);accounts.add(p.tm_account_id);
-   members.push({membershipId:id,tmidNumber:p.tmid_number,accountId:p.tm_account_id,name:p.tm_name,slotKey:slots?.find(s=>s.membershipId===id)?.slotKey??null});
+   const sub=substituteIds.includes(id)&&!ids.includes(id);
+   (sub?substitutePlayers:members).push({membershipId:id,tmidNumber:p.tmid_number,accountId:p.tm_account_id,name:p.tm_name,slotKey:(sub?substituteSlots:slots)?.find(s=>s.membershipId===id)?.slotKey??null});
   }
-  groups.push({division:g.division,franchiseKey:g.franchiseKey,slots,players:members.sort((a,b)=>a.tmidNumber-b.tmidNumber)});
+  groups.push({division:g.division,franchiseKey:g.franchiseKey,slots,players:members.sort((a,b)=>a.tmidNumber-b.tmidNumber),...(substituteSlots===null?{}:{substituteSlots,substitutePlayers:substitutePlayers.sort((a,b)=>a.tmidNumber-b.tmidNumber)})});
  }
  return {schema:"zenith.season-division-roster.v1",groups:groups.sort((a,b)=>a.division.localeCompare(b.division)||a.franchiseKey.localeCompare(b.franchiseKey))};
 }
@@ -103,6 +116,21 @@ export async function recordSeasonDivisionRoster(db,args,{now=Math.floor(Date.no
  const identities=(await db.prepare("SELECT rm.membership_id,rm.tmid_number,rm.franchise_key,rm.role_key,pr.tm_account_id,pr.tm_name FROM season_roster_memberships rm JOIN player_records pr ON pr.league_id=rm.league_id AND pr.tmid_number=rm.tmid_number WHERE rm.league_id=? AND rm.season_id=? AND rm.joined_at<=? AND (rm.left_at IS NULL OR rm.left_at>?)").bind(leagueId,seasonId,input.effectiveAt,input.effectiveAt).all()).results??[];
  const teams=(await db.prepare("SELECT franchise_key FROM franchises WHERE league_id=? AND status='active'").bind(leagueId).all()).results??[];
  const roster=normalizeDivisionRoster(input.groups,p.policy,identities,teams.map(t=>t.franchise_key));
+ // Until S3/S5, ordinary full-roster writes cannot silently drop or swap
+ // occupied active/substitute designations in a managed roster.
+ const previous=await getSeasonDivisionRoster(db,leagueId,seasonId,input.effectiveAt);
+ if(previous&&(p.policy.rosterManagement||previous.roster.groups.some(g=>Array.isArray(g.substituteSlots)))){
+  for(const group of previous.roster.groups){
+   const next=roster.groups.find(g=>g.division===group.division&&g.franchiseKey===group.franchiseKey);
+   for(const [slotField,playerField] of [["slots","players"],["substituteSlots","substitutePlayers"]]){
+    for(const slot of group[slotField]??[]){
+     const replacement=next?.[slotField]?.find(x=>x.slotKey===slot.slotKey);
+     if(!replacement||replacement.membershipId!==slot.membershipId)fail("managed_roster_transaction_required");
+    }
+    if((group[playerField]??[]).some(x=>!next?.[playerField]?.some(y=>y.membershipId===x.membershipId&&y.tmidNumber===x.tmidNumber&&y.accountId===x.accountId)))fail("managed_roster_transaction_required");
+   }
+  }
+ }
  const write=await db.prepare("INSERT INTO season_division_rosters(league_id,season_id,revision,effective_at,policy_revision,roster_json,actor_tmid_number,reason,recorded_at) SELECT ?,?,?,?,?,?,?,?,? WHERE "+guard).bind(leagueId,seasonId,state.revision,input.effectiveAt,p.revision,JSON.stringify(roster),actorTmidNumber,state.reason,now,...guardArgs(leagueId,seasonId,actorTmidNumber,input)).run();
  if(Number(write.meta?.changes??0)!==1)fail("competition_revision_conflict");
  return {revision:state.revision,effectiveAt:input.effectiveAt,policyRevision:p.revision,roster};
@@ -118,6 +146,8 @@ export async function resolveSeasonCompetitionContext(db,leagueId,match){
  if(!policy)issues.push("season_competition_policy_missing");
  if(!policy?.policy.divisions.includes(division))issues.push("skill_division_unconfigured");
  if(!roster)issues.push("season_division_roster_missing");
+ // Fail closed until match-specific substitute coverage and suspension enforcement.
+ if(policy?.policy.rosterManagement||roster?.roster.groups.some(g=>Array.isArray(g.substituteSlots)))issues.push("managed_roster_match_integration_pending");
  // A policy revision that changes divisions invalidates the old roster contract;
  // even a scoring-only change requires explicitly carrying the roster forward.
  if(roster&&policy&&roster.policyRevision!==policy.revision)issues.push("division_roster_policy_stale");
