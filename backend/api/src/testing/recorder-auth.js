@@ -1,5 +1,5 @@
 import {expireScheduleProposals} from "../scheduling/maintenance.js";
-import {handleCalendarAdmin} from "../scheduling/calendar-http.js";
+import {handleCalendarAdmin,handleFixtureDraftAdmin} from "../scheduling/calendar-http.js";
 import {inspectSandboxEvidence} from "./evidence.js";
 import {seedSandboxFixtures,createSandboxRun} from "./fixtures.js";
 import {recoverPendingMatchReceipts} from "../replay-recovery.js";
@@ -35,7 +35,12 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    const scrims=await parsePendingScrimRecordings(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
    return reply({status:"ok",matches,scrims});
   }
-  const calendar=url.pathname.match(/^\/v1\/sandbox\/seasons\/(sandbox-weekend)\/(calendar|fixtures\/preview|fixtures\/publish)$/);
+  const drafts=url.pathname.match(/^\/v1\/sandbox\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel)$/);
+  if(drafts){
+   if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
+   return handleFixtureDraftAdmin(request,env.OPS_CONTROL_DB,leagueId,900001,drafts[1]);
+  }
+  const calendar=url.pathname.match(/^\/v1\/sandbox\/seasons\/(sandbox-weekend)\/(calendar|fixtures\/preview|fixtures\/publish|fixtures\/backups|fixtures\/backup-load|fixtures\/backup-compare)$/);
   if(calendar){
    if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
    return handleCalendarAdmin(request,env.OPS_CONTROL_DB,leagueId,calendar[1],900001,calendar[2].split("/").pop());
