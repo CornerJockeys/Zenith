@@ -1,3 +1,4 @@
+import {expireScheduleProposals} from "../scheduling/maintenance.js";
 import {handleCalendarAdmin} from "../scheduling/calendar-http.js";
 import {inspectSandboxEvidence} from "./evidence.js";
 import {seedSandboxFixtures,createSandboxRun} from "./fixtures.js";
@@ -23,10 +24,11 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
  if(!commissioned)return reply({error:"sandbox_not_commissioned"},503);
  const env={...isolated,TM_OPS_SESSION_SIGNING_SECRET:signing};
  try{
-  if(url.pathname==="/v1/sandbox/fixtures/new-run"||url.pathname==="/v1/sandbox/fixtures/seed"||url.pathname==="/v1/sandbox/recovery/run"){
+  if(url.pathname==="/v1/sandbox/fixtures/new-run"||url.pathname==="/v1/sandbox/fixtures/seed"||url.pathname==="/v1/sandbox/recovery/run"||url.pathname==="/v1/sandbox/scheduling/maintenance"){
    if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
    if(request.method!=="POST")return reply({error:"method_not_allowed"},405);
    if(request.headers.get("X-Zenith-Confirm")!=="true")return reply({error:"confirmation_required"},400);
+   if(url.pathname.endsWith("/maintenance"))return reply(await expireScheduleProposals(env.OPS_CONTROL_DB,leagueId));
    if(url.pathname.endsWith("/new-run"))return reply(await createSandboxRun(env,leagueId));
    if(url.pathname.endsWith("/seed"))return reply(await seedSandboxFixtures(env,leagueId));
    const matches=await recoverPendingMatchReceipts(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
