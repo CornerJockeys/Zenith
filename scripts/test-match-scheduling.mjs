@@ -7,12 +7,13 @@ import {
   respondToScheduleProposal,
   listMatchesForActor,
   forceScheduleMatch,
+  postponeScheduledMatch,
 } from '../backend/api/src/match-scheduling.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -289,3 +290,32 @@ assert(pstate(adminProposal)==="accepted","two independent admins did not commit
 const authorities=sqlite.prepare("SELECT authority,tmid_number FROM match_schedule_acknowledgements WHERE proposal_id=? ORDER BY tmid_number").all(adminProposal);
 assert(authorities.length===2&&authorities.every(a=>a.authority==="administrator")&&authorities[0].tmid_number!==authorities[1].tmid_number,"admin assistance not attributed");
 console.log("- two distinct admins can accept on opposing sides: verified");
+
+const day=offset=>new Date((now+offset*86400)*1000).toISOString().slice(0,10);
+const {saveSeasonCalendar}=await import("../backend/api/src/scheduling/calendar-service.js");
+const {easternMidnight}=await import("../backend/api/src/scheduling/season-structure.js");
+await saveSeasonCalendar(db,"Zenith","beta",10,{expectedRevision:0,confirm:true,config:{weeks:[{key:"week-2",kind:"regular",startDate:day(2),endDate:day(9),deadlineDate:day(4)}],divisions:[{key:"2v2",teams:[{key:"home",conference:"test"},{key:"away",conference:"test"}],weeklyQuotas:{"week-2":{default:1}},constraints:{sameConference:{min:1,max:1},crossConference:{min:0,max:0},crossConferenceGames:{min:0,max:0},maxByeWeeks:0,minUniqueOpponents:1}}]}});
+addMatch.run("postpone-1",now,now);
+const originalStart=easternMidnight(day(3))+3600;
+const outside=easternMidnight(day(10))+3600;
+assert((await createScheduleProposal(post({proposedStartAt:outside}),env,db,"Zenith",home,"postpone-1")).status===409,"outside-window proposal allowed");
+const before=await propose("postpone-1",originalStart);
+await respond(before,home,"home");await respond(before,away,"away");
+assert(state("postpone-1").scheduled_start_at===originalStart,"within-window proposal not accepted");
+const postponed=body=>postponeScheduledMatch(post(body),env,db,"Zenith",home,"postpone-1");
+const extension={startDate:day(9),endDate:day(16),deadlineDate:day(11),reason:"synthetic extension",expectedScheduleVersion:1,confirm:true};
+assert((await postponed({...extension,expectedScheduleVersion:0})).status===409,"stale postponement accepted");
+assert((await postponed({...extension,confirm:false})).status===400,"unconfirmed postponement accepted");
+const result=await postponed(extension);assert(result.ok,"postponement failed "+result.status);
+const body=await result.json();
+assert(body.match.originalCompetitiveWeek==="week-2"&&body.match.scheduleVersion===2&&body.match.scheduledStartAt===null&&body.schedulingWindow.postponed,"postponement changed week or retained obsolete time");
+const recorded=sqlite.prepare("SELECT previous_start_at,actor_tmid_number,reason FROM match_schedule_postponements WHERE match_id='postpone-1'").get();
+assert(recorded.previous_start_at===originalStart&&recorded.actor_tmid_number===10&&recorded.reason===extension.reason,"postponement history missing");
+assert((await createScheduleProposal(post({proposedStartAt:originalStart}),env,db,"Zenith",home,"postpone-1")).status===409,"old window still permitted");
+const after=await propose("postpone-1",outside);
+await respond(after,home,"home");await respond(after,away,"away");
+assert(state("postpone-1").scheduled_start_at===outside&&state("postpone-1").schedule_version===3,"postponed match not rescheduled");
+assert(sqlite.prepare("SELECT round_key FROM matches WHERE match_id='postpone-1'").get().round_key==="week-2","reschedule changed competitive week");
+const {schedulingWindow}=await import("../backend/api/src/scheduling/windows.js");
+assert(schedulingWindow({stage:"regular",round_key:"week-2",status:"unscheduled"}, {weeks:[{key:"week-2",kind:"regular",startsAt:1,endsAt:100,deadlineAt:40}]},null,40).state==="overdue","deadline boundary not detected");
+console.log("- effective calendar windows, deadline status and immutable postponement history: verified");
