@@ -1,3 +1,4 @@
+import {handleCalendarAdmin} from "../scheduling/calendar-http.js";
 import {inspectSandboxEvidence} from "./evidence.js";
 import {seedSandboxFixtures,createSandboxRun} from "./fixtures.js";
 import {recoverPendingMatchReceipts} from "../replay-recovery.js";
@@ -31,6 +32,11 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    const matches=await recoverPendingMatchReceipts(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
    const scrims=await parsePendingScrimRecordings(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,leagueId);
    return reply({status:"ok",matches,scrims});
+  }
+  const calendar=url.pathname.match(/^\/v1\/sandbox\/seasons\/(sandbox-weekend)\/(calendar|fixtures\/preview|fixtures\/publish)$/);
+  if(calendar){
+   if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
+   return handleCalendarAdmin(request,env.OPS_CONTROL_DB,leagueId,calendar[1],900001,calendar[2].split("/").pop());
   }
   const evidence=url.pathname.match(/^\/v1\/sandbox\/evidence\/(matches|scrims)\/(sandbox-[A-Za-z0-9-]{1,100})$/);
   if(evidence){
