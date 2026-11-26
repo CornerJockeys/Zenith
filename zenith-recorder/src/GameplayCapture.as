@@ -39,6 +39,8 @@ namespace GameplayCapture {
     bool truncatedFeed = false;
     dictionary roundParticipants;
     dictionary rosterObservations;
+    dictionary spectateRequests;
+    dictionary spectateRequestSampleAt;
     uint64 lastRosterObservationAt = 0;
     string lastRosterSnapshot = "";
 
@@ -55,6 +57,8 @@ namespace GameplayCapture {
         speedRespawnCounts.DeleteAll();
         roundParticipants.DeleteAll();
         rosterObservations.DeleteAll();
+        spectateRequests.DeleteAll();
+        spectateRequestSampleAt.DeleteAll();
         lastRosterSnapshot = "";
         lastRosterObservationAt = 0;
         CheckpointSpeed::Reset();
@@ -257,6 +261,32 @@ namespace GameplayCapture {
         return out;
     }
 
+    // MLFeed's own source reads CSmScriptPlayer.RequestsSpectate. Read the
+    // native property when present so a missing handle cannot be mistaken for false.
+    void AttachSpectateRequest(Json::Value@ data, const string &in key, const MLFeed::PlayerCpInfo_V4@ p) {
+        uint64 last = 0;
+        string value = "unknown";
+        bool known = spectateRequestSampleAt.Get(key, last);
+        if (!known || Time::Now - last >= 500) {
+            try {
+                auto player = p.FindCSmPlayer();
+                if (player !is null && player.ScriptAPI !is null) {
+                    auto script = cast<CSmScriptPlayer>(player.ScriptAPI);
+                    if (script !is null) value = script.RequestsSpectate ? "yes" : "no";
+                }
+            } catch {}
+            spectateRequests.Set(key, value);
+            spectateRequestSampleAt.Set(key, Time::Now);
+        } else {
+            spectateRequests.Get(key, value);
+        }
+        if (value == "unknown") data["requestsSpectate"] = Json::Value();
+        else data["requestsSpectate"] = value == "yes";
+        data["spectateRequestSource"] = value == "unknown" ? "unavailable" : "native_script_player";
+        // A request is not proof that a player was a spectator for the entire round.
+        data["spectatorStatus"] = Json::Value();
+    }
+
     void ObservePlayers(const string &in mapUid, int phase, bool boundary) {
         auto feed = MLFeed::GetRaceData_V4();
         if (feed is null || feed.Map != mapUid || feed.SortedPlayers_Race_Respawns is null) {
@@ -310,7 +340,7 @@ namespace GameplayCapture {
             role["finishedSignal"] = p.IsFinished;
             role["eliminatedSignal"] = p.Eliminated;
             role["participationObservedInSegment"] = roundParticipants.Exists(key);
-            role["spectatorStatus"] = Json::Value();
+            AttachSpectateRequest(role, key, p);
             rosterObservations.Set(key, Json::Write(role));
             d["playerIsRacing"] = p.PlayerIsRacing;
             d["reportedFinished"] = p.IsFinished;
@@ -414,6 +444,8 @@ namespace GameplayCapture {
                 CaptureJournal::Append("player_not_observed", d);
                 presentPlayers.Delete(keys[i]);
                 rosterObservations.Delete(keys[i]);
+                spectateRequests.Delete(keys[i]);
+                spectateRequestSampleAt.Delete(keys[i]);
                 lastWaypointSignatures.Delete(keys[i]);
                 CheckpointSpeed::Forget(keys[i]);
                 speedRespawnCounts.Delete(keys[i]);
