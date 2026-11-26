@@ -1,3 +1,4 @@
+import {queueScheduleNotice} from "./notification-outbox.js";
 import {normalizeFixtureDraft} from "./fixture-drafts.js";
 import {getSeasonCalendar} from "./calendar-service.js";
 import {validateFixturePlan} from "./generator.js";
@@ -67,7 +68,7 @@ export async function administerFixture(db,leagueId,actor,input){
  const writes=await db.batch([
  db.prepare("UPDATE matches SET manual_room_number=?,fixture_admin_revision=?,schedule_commit_token=?,updated_at=?"+(cancel?",status='cancelled',schedule_version=schedule_version+1":"")+" WHERE league_id=? AND match_id=? AND fixture_admin_revision=? AND schedule_version=? AND status IN('unscheduled','proposal_open','scheduled') AND "+protectedSql).bind(room,revision,actionId,now,leagueId,m.match_id,input.expectedRevision,input.expectedScheduleVersion),
  db.prepare("INSERT INTO fixture_admin_actions(action_id,league_id,match_id,actor_tmid_number,kind,reason,before_json,after_json,created_at) SELECT ?,?,?,?,?,?,?,?,? WHERE "+guard).bind(actionId,leagueId,m.match_id,actor,input.kind,input.reason.trim(),JSON.stringify({room:m.manual_room_number,status:m.status,scheduleVersion:m.schedule_version}),JSON.stringify({room,status:cancel?"cancelled":m.status,scheduleVersion:m.schedule_version+(cancel?1:0)}),now,...args),
- ...(cancel?[db.prepare("UPDATE match_schedule_proposals SET status='superseded',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Fixture cancelled by administrator' WHERE league_id=? AND match_id=? AND status='open' AND "+guard).bind(now,actor,leagueId,m.match_id,...args)]:[])
+ ...(cancel?[queueScheduleNotice(db,{eventId:"cancel:"+actionId,leagueId,matchId:m.match_id,version:m.schedule_version+1,kind:"override",payload:{cancelled:true,actorTmidNumber:actor,reason:input.reason.trim()},now,guard,args}),db.prepare("UPDATE match_schedule_proposals SET status='superseded',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Fixture cancelled by administrator' WHERE league_id=? AND match_id=? AND status='open' AND "+guard).bind(now,actor,leagueId,m.match_id,...args)]:[])
  ]);
  if(!writes[0]?.meta?.changes)fail("fixture_locked");
  return {matchId:m.match_id,revision,scheduleVersion:m.schedule_version+(cancel?1:0),status:cancel?"cancelled":m.status,roomNumber:room,actionId};
