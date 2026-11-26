@@ -12,8 +12,10 @@ namespace RaceEvents {
         mapUid = "";
         active = false;
         auto data = Json::Object();
-        data["observedRoomId"] = roomId.Length > 0 ? Json::Value(roomId) : Json::Value();
-        data["expectedRoomId"] = expectedRoomId.Length > 0 ? Json::Value(expectedRoomId) : Json::Value();
+        if (roomId.Length > 0) data["observedRoomId"] = roomId;
+        else data["observedRoomId"] = Json::Value();
+        if (expectedRoomId.Length > 0) data["expectedRoomId"] = expectedRoomId;
+        else data["expectedRoomId"] = Json::Value();
         data["roomComparison"] = expectedRoomId.Length == 0 || roomId.Length == 0 ? "unknown" : expectedRoomId == roomId ? "matches" : "mismatch";
         data["roomIdentifierType"] = "server_login";
         data["expectedRoomSource"] = "operator_entered";
@@ -25,6 +27,7 @@ namespace RaceEvents {
         auto data = Json::Object();
         data["mapUid"] = mapUid;
         data["roundIndex"] = roundIndex;
+        data["roundActive"] = active;
         return data;
     }
     void BeginRound(const string &in uid, bool partial) {
