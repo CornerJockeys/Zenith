@@ -27,8 +27,11 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
    const row=resolve(p,"active");
    if(row.suspended)suspended.push(row);else active.push(row);
   }
+  const expired=new Set((g.substitutePlayers??[]).filter(p=>pos(p.signing?.expiresAt)&&p.signing.expiresAt<=asOf).map(p=>p.membershipId));
   for(const p of g.substitutePlayers??[]){
-   const row=resolve(p,"substitute");
+   if(expired.has(p.membershipId))continue;
+   if(rule?.transactions&&!p.signing)groupIssues.push("substitute_signing_unconfirmed");
+   const row={...resolve(p,"substitute"),signing:p.signing??null};
    if(row.suspended)suspended.push(row);else substitutes.push(row);
   }
   const designated=[...active,...suspended.filter(x=>x.designation==="active")],subDesignated=[...substitutes,...suspended.filter(x=>x.designation==="substitute")];
@@ -40,6 +43,7 @@ export function classifyDivisionRoster({policy,roster,division,eligibilityRows=[
    slots.push({slotKey:s.slotKey,designatedTmidNumber:p?.tmidNumber??null,occupyingTmidNumber:relieved?null:p?.tmidNumber??null,status:relieved?"suspension_relief":p?.suspended?"suspended_reserved":p?"occupied":s.membershipId===null?"vacant":"unknown",availableForPermanentSigning:false});
   }
   for(const s of g.substituteSlots??[]){
+   if(expired.has(s.membershipId)){substituteSlots.push({slotKey:s.slotKey,designatedTmidNumber:null,status:"expired"});continue;}
    const p=subDesignated.find(x=>x.membershipId===s.membershipId);
    if(s.membershipId!==null&&!p)groupIssues.push("substitute_slot_occupant_unknown");
    substituteSlots.push({slotKey:s.slotKey,designatedTmidNumber:p?.tmidNumber??null,status:p?.suspended?"suspended_reserved":p?"occupied":s.membershipId===null?"vacant":"unknown"});

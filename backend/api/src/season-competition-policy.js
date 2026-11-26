@@ -119,6 +119,7 @@ export async function recordSeasonDivisionRoster(db,args,{now=Math.floor(Date.no
  // Until S3/S5, ordinary full-roster writes cannot silently drop or swap
  // occupied active/substitute designations in a managed roster.
  const previous=await getSeasonDivisionRoster(db,leagueId,seasonId,input.effectiveAt);
+ if(p.policy.rosterManagement?.transactions&&roster.groups.some(g=>(g.substitutePlayers??[]).some(x=>!previous?.roster.groups.find(h=>h.division===g.division&&h.franchiseKey===g.franchiseKey)?.substitutePlayers?.some(y=>y.membershipId===x.membershipId&&y.slotKey===x.slotKey))))fail("managed_roster_transaction_required");
  if(previous&&(p.policy.rosterManagement||previous.roster.groups.some(g=>Array.isArray(g.substituteSlots)))){
   for(const group of previous.roster.groups){
    const next=roster.groups.find(g=>g.division===group.division&&g.franchiseKey===group.franchiseKey);
@@ -128,6 +129,7 @@ export async function recordSeasonDivisionRoster(db,args,{now=Math.floor(Date.no
      if(!replacement||replacement.membershipId!==slot.membershipId)fail("managed_roster_transaction_required");
     }
     if((group[playerField]??[]).some(x=>!next?.[playerField]?.some(y=>y.membershipId===x.membershipId&&y.tmidNumber===x.tmidNumber&&y.accountId===x.accountId)))fail("managed_roster_transaction_required");
+    if(playerField==="substitutePlayers")for(const y of next?.substitutePlayers??[]){const old=group.substitutePlayers?.find(x=>x.membershipId===y.membershipId&&x.slotKey===y.slotKey);if(!old&&p.policy.rosterManagement?.transactions)fail("managed_roster_transaction_required");if(old?.signing)y.signing=old.signing;}
    }
   }
  }

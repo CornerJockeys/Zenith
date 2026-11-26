@@ -1,3 +1,4 @@
+import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm} from "../backend/api/src/substitute-transactions.js";
 import {classifyDivisionRoster,readClassifiedDivisionRoster} from "../backend/api/src/classified-division-roster.js";
 import {issueModerationSuspension,releaseModerationSuspension,readModerationRestrictions,combineSuspensionState,isModerationSuspensionActive,listModerationSuspensions} from "../backend/api/src/competition-suspensions.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,refreshHourlyEligibility,readHourlyEligibility} from "../backend/api/src/competition-projections.js";
@@ -850,5 +851,47 @@ test("managed roster revision keeps historical identities and blocks legacy matc
  assert.ok((await resolveSeasonCompetitionContext(db,leagueId,match)).issues.includes("managed_roster_match_integration_pending"));
  const changed=structuredClone(groups);changed[0].slots[1].membershipId=null;
  await assert.rejects(recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedRevision:1,effectiveAt:now+10,expectedPolicyRevision:1,groups:changed}},{now}),/managed_roster_transaction_required/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("substitute signing terms use frozen calendar bounds and explicit windows",()=>{
+ const rule={duration:"week",signingWindows:null},calendar={revision:2,config:{weeks:[{key:"w1",kind:"regular",startsAt:100,endsAt:200}]}};
+ assert.deepEqual(resolveSubstituteTerm({rule,now:120,seasonEnd:500,calendar,roundKey:"w1"}),{duration:"week",expiresAt:200,calendarRevision:2,roundKey:"w1"});
+ assert.throws(()=>resolveSubstituteTerm({rule,now:200,seasonEnd:500,calendar,roundKey:"w1"}),/substitute_match_week_unconfirmed/);
+ assert.throws(()=>resolveSubstituteTerm({rule:{...rule,signingWindows:[]},now:120,seasonEnd:500}),/substitute_signing_window_closed/);
+ assert.equal(resolveSubstituteTerm({rule:{...rule,duration:"season"},now:120,seasonEnd:500}).expiresAt,500);
+ assert.equal(resolveSubstituteTerm({rule:{...rule,duration:"custom"},now:120,seasonEnd:500,customExpiresAt:250}).expiresAt,250);
+ assert.throws(()=>resolveSubstituteTerm({rule:{...rule,duration:"custom"},now:120,seasonEnd:500,customExpiresAt:501}),/invalid_substitute_expiration/);
+});
+test("substitute signing and release are audited atomic roster revisions with exact expiry",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f;await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000),effective=now-120;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+500,leagueId,seed.seasonId);
+ for(const n of [900005,900006])sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,membership_status,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?,?)").run(leagueId,n,"9900000000"+n,"Reserve "+n,"Reserve "+n,"https://trackmania.io/#/player/reserve-"+n,"reserve-"+n,seed.players[0].discordId,now,now);
+ const gen=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+ const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
+ const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Reviewed setup"});
+ const txPolicy={duration:"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,cooldownSeconds:0,maxSignings:3};
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy}}}},{now});
+ const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:[{slotKey:"A",membershipId:"sandbox-roster-900001"},{slotKey:"B",membershipId:"sandbox-roster-900002"},{slotKey:"C",membershipId:null}],substituteSlots:[{slotKey:"S1",membershipId:null}]},{division:"ML",franchiseKey:"sandbox-away",slots:[{slotKey:"A",membershipId:"sandbox-roster-900003"},{slotKey:"B",membershipId:"sandbox-roster-900004"},{slotKey:"C",membershipId:null}],substituteSlots:[]}];
+ await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
+ sql.prepare("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES('sub-tx-gm',?,900002,'sandbox-home','gm',?,900001,?,?)").run(leagueId,now-1,now,now);
+ const args=(revision,tmidNumber,expiresAt,actorTmidNumber=900002)=>({...write,actorTmidNumber,division:"ML",franchiseKey:"sandbox-home",input:{confirm:true,reason:"Reviewed transaction",slotKey:"S1",expectedPolicyRevision:1,expectedRosterRevision:revision,expectedGeneration:gen(),tmidNumber,expiresAt}});
+ await assert.rejects(signSubstitute(db,args(1,900005,now+60,900003),{now}),/substitute_authority_required/);
+ const first=await signSubstitute(db,args(1,900005,now+60),{now});
+ assert.equal(first.rosterRevision,2);assert.equal(first.expiresAt,now+60);
+ const home=async t=>(await readClassifiedDivisionRoster(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf:t})).groups.find(g=>g.franchiseKey==="sandbox-home");
+ assert.equal((await home(now-1)).substitutes.length,0);assert.equal((await home(now)).substitutes[0].tmidNumber,900005);
+ assert.equal((await home(now+60)).substitutes.length,0);assert.equal((await home(now+60)).substituteSlots[0].status,"expired");
+ await assert.rejects(signSubstitute(db,args(2,900006,now+100),{now:now+1}),/substitute_slot_occupied/);
+ assert.equal((await expireSubstituteAffiliations(db,leagueId,{now:now+60})).ended,1);
+ assert.equal((await expireSubstituteAffiliations(db,leagueId,{now:now+61})).ended,0);
+ const second=await signSubstitute(db,args(2,900006,now+120),{now:now+61});
+ assert.equal(second.rosterRevision,3);
+ const released=await releaseSubstitute(db,args(3,900006,null),{now:now+62});
+ assert.equal(released.rosterRevision,4);assert.equal((await home(now+62)).substitutes.length,0);
+ assert.equal((await home(now+61)).substitutes[0].tmidNumber,900006);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM competition_substitute_transactions").get().n,3);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_substitute_transactions").run(),/substitute_transaction_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

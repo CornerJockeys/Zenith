@@ -192,9 +192,10 @@ async function getActiveRosterMembership(
          AND srm.season_id = ?
          AND srm.tmid_number = ?
          AND srm.status = 'active'
+         AND (srm.left_at IS NULL OR srm.left_at > ?)
        LIMIT 1`,
     )
-    .bind(leagueId, seasonId, tmidNumber)
+    .bind(leagueId, seasonId, tmidNumber,Math.floor(Date.now()/1000))
     .first();
 
   if (!row) return null;
