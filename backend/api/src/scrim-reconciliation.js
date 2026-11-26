@@ -1,3 +1,4 @@
+import {readFrozenScrimPlan,inspectScrimPlanEvidence} from "./scrim-frozen-plan.js";
 import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import {parseMatchEvidence} from "./match-export-parser.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
@@ -42,11 +43,14 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
  const getReceipts=async()=>((await db.prepare("SELECT receipt_id,tmid_number,raw_object_key,raw_sha256,raw_byte_length,archived_at,status,parsed_object_key,parsed_sha256,received_at,error_code FROM scrim_recording_receipts WHERE league_id=? AND scrim_id=? ORDER BY received_at,receipt_id LIMIT ?").bind(leagueId,scrimId,MAX_RECEIPTS+1).all()).results??[]);
  const session=await getSession();if(!session)fail("scrim_not_found");
  const participants=await getParticipants(),rows=await getReceipts();
+ const frozen=await readFrozenScrimPlan(db,{leagueId,scrimId});
+ const plan=frozen?.plan??null;
  const findings=[],receipts=[],groups=new Map(),actors=new Map();
  const add=(code,severity,details={})=>findings.push({code,severity,...details});
  if(session.status!=="closed")add("scrim_session_not_closed","block");
  if(participants.length<2||participants.length>64)add("scrim_participant_scope_unconfirmed","block");
  if(rows.length>MAX_RECEIPTS)add("scrim_receipt_limit_exceeded","block");
+ if(plan&&(plan.seasonId!==session.season_id||plan.queueKey!==session.queue_key||plan.policy!==session.policy||plan.frozenAt!==session.created_at||JSON.stringify(plan.participants.map(p=>p.tmidNumber))!==JSON.stringify(participants)))add("scrim_frozen_plan_scope_mismatch","block");
  // Return bounded descriptors even when coverage is incomplete; do not silently
  // exclude additional receipts and call the subset a reconciled result.
  for(const row of rows.slice(0,MAX_RECEIPTS)){
@@ -71,6 +75,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
   // not a claim of authenticated racer identities, current-run finish times,
   // authoritative teams or a trusted final score.
   receipt.comparison="structured_candidate";
+  if(plan){const checks=inspectScrimPlanEvidence(parsed,plan);receipt.planComparison=checks.length?"unconfirmed":"matches_static_plan";for(const finding of checks)findings.push({...finding,receiptId:id});}
   const fingerprint=scoringEvidenceFingerprint(parsed),g=groups.get(fingerprint)??[];
   g.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256});groups.set(fingerprint,g);
   const seen=actors.get(tmidNumber)??new Set();seen.add(row.raw_sha256);actors.set(tmidNumber,seen);
@@ -80,9 +85,10 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
  if(actors.size<2)add("scrim_distinct_submitters_missing","block");
  const distinctEvidence=comparable.some(g=>g.some(a=>g.some(b=>a.tmidNumber!==b.tmidNumber&&a.rawSha256!==b.rawSha256)));
  if(actors.size>=2&&!distinctEvidence)add("scrim_independent_content_unconfirmed","review");
+ if(plan){const side=new Map(plan.participants.map(p=>[p.tmidNumber,p.side]));const opposite=comparable.some(g=>g.some(a=>g.some(b=>side.get(a.tmidNumber)!==side.get(b.tmidNumber)&&a.rawSha256!==b.rawSha256)));if(!opposite)add("scrim_opposing_side_evidence_unconfirmed","review");}
  // A same-hash upload remains its own receipt; neither identical nor different
  // hashes prove independent recording. A future frozen plan sets actual quorum.
- if(JSON.stringify(session)!==JSON.stringify(await getSession())||JSON.stringify(participants)!==JSON.stringify(await getParticipants())||JSON.stringify(rows)!==JSON.stringify(await getReceipts()))add("scrim_reconciliation_inputs_changed","block");
+ if(JSON.stringify(session)!==JSON.stringify(await getSession())||JSON.stringify(participants)!==JSON.stringify(await getParticipants())||JSON.stringify(rows)!==JSON.stringify(await getReceipts())||frozen?.sha256!==(await readFrozenScrimPlan(db,{leagueId,scrimId}))?.sha256)add("scrim_reconciliation_inputs_changed","block");
  const status=findings.some(f=>f.severity==="block")?"blocked":findings.some(f=>f.severity==="review")?"review":"candidate_agreement";
- return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,status,acceptanceReady:false,acceptanceBlockers:["scrim_frozen_plan_required","scrim_scoring_policy_required","scrim_authoritative_verification_required"],participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
+ return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,status,acceptanceReady:false,acceptanceBlockers:[...(!plan?["scrim_frozen_plan_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
 }

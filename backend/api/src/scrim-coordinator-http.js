@@ -30,11 +30,11 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
   if(route[1]!=="admission")return reply({error:"not_found"},404);
   return reply(await checkScrimAdmission(env.OPS_CONTROL_DB,{leagueId,seasonId:body.seasonId,queueKey:body.queueKey,participants:body.participants}));
  }
- const result=route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids}):await closeScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
+ const result=route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null}):await closeScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
  return reply({status:"ok",...result});
  }catch(e){
- if(["invalid_scrim_identity","invalid_scrim_policy","invalid_scrim_participants"].includes(e.message))return reply({error:e.message},400);
- if(["scrim_registration_conflict","scrim_not_closable","scrim_participant_suspended","scrim_season_unavailable"].includes(e.message))return reply({error:e.message},409);
+ if(["invalid_scrim_identity","invalid_scrim_policy","invalid_scrim_participants","invalid_scrim_plan"].includes(e.message))return reply({error:e.message},400);
+ if(["scrim_registration_conflict","scrim_not_closable","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed"].includes(e.message))return reply({error:e.message},409);
  return reply({error:"coordinator_operation_failed"},503);
  }
 }
