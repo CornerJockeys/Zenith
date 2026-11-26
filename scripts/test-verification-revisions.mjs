@@ -1,3 +1,4 @@
+import {recordReviewedUsageAllocation,readUsageLedger} from "../backend/api/src/competition-usage.js";
 import {readCompetitionStatisticsPage} from "../backend/api/src/competition-statistics.js";
 import {readCompetitionOutcomePage} from "../backend/api/src/competition-standings.js";
 import {upsertLeagueSetting,getLeagueSettings} from "../backend/api/src/league-config.js";
@@ -540,7 +541,7 @@ test("season policy rejects non-Zenith formats and undefined downstream rules",(
  assert.throws(()=>normalizeCompetitionPolicy({...basic,format:"3v3"}),/invalid_competition_structure/);
  assert.throws(()=>normalizeCompetitionPolicy({...basic,rosterSize:4}),/invalid_competition_structure/);
  assert.throws(()=>normalizeCompetitionPolicy({...basic,divisions:["2v2"]}),/invalid_competition_structure/);
- assert.throws(()=>normalizeCompetitionPolicy({...basic,usage:{cap:10}}),/competition_rule_contract_not_defined/);
+ assert.throws(()=>normalizeCompetitionPolicy({...basic,usage:{cap:10}}),/invalid_usage_policy/);
 });
 test("division rosters and policies resolve by scheduled time and invalidate stale verification without importing other divisions",async()=>{
  const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
@@ -654,7 +655,7 @@ test("statistics reads exact official raw source and historical six-player roste
  const gen=()=>sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n;
  const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
  const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Synthetic reviewed stats context"});
- await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:1},verification:{enforceEligibility:false,enforceUsage:false}}}},{now});
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:1},verification:{enforceEligibility:false,enforceUsage:false},usage:{unit:"match",limits:{ML:{[sql.prepare("SELECT stage FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId).stage]:2}},ncpUsage:"reviewed_slots"}}}},{now});
  const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:["sandbox-roster-900001","sandbox-roster-900002",ids[0]].map((membershipId,i)=>({slotKey:"ABC"[i],membershipId}))},{division:"ML",franchiseKey:"sandbox-away",slots:["sandbox-roster-900003","sandbox-roster-900004",ids[1]].map((membershipId,i)=>({slotKey:"ABC"[i],membershipId}))}];
  await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
  sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
@@ -674,6 +675,20 @@ test("statistics reads exact official raw source and historical six-player roste
  assert.equal(stats.rows.find(r=>r.tmidNumber===900001).slotKey,"A");
  const row=sql.prepare("SELECT s.raw_object_key,s.content_sha256 FROM match_publications p JOIN match_replay_submissions s ON s.submission_id=p.source_submission_id WHERE p.publication_id=?").get(publication.publicationId);
  assert.equal(stats.sourceRawSha256,row.content_sha256);
+ const event=(await listCompetitionEvents(db,{leagueId})).events[0];
+ const usageArgs={leagueId,seasonId:seed.seasonId,division:"ML",stage:event.scope.stage,asOf:now};
+ const before=await readUsageLedger(db,usageArgs);assert.equal(before.complete,false);
+ const input={confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:1,expectedSourceId:event.sourceId,tmidNumbers:[900001,900002,900003,900004],reason:"Reviewed recorded participants",sourceReference:"Synthetic staff review"};
+ const reviewArgs={leagueId,eventId:event.eventId,actorTmidNumber:900001,input};
+ await assert.rejects(recordReviewedUsageAllocation(db,bucket,{...reviewArgs,actorTmidNumber:900002}),/league_admin_required/);
+ const reviewed=await recordReviewedUsageAllocation(db,bucket,reviewArgs,{now});
+ assert.equal(reviewed.allocation.kind,"played");
+ await assert.rejects(recordReviewedUsageAllocation(db,bucket,reviewArgs,{now}),/usage_review_already_recorded/);
+ const ledger=await readUsageLedger(db,usageArgs);
+ assert.equal(ledger.complete,true,JSON.stringify(ledger.issues));
+ assert.equal(ledger.players.length,4);assert.equal(ledger.slots.find(s=>s.tmidNumber===900001).remaining,1);assert.equal(ledger.slots.find(s=>s.tmidNumber===900005).remaining,2);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_usage_reviews").run(),/usage_review_immutable/);
+
  new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
  const corrupt=(await read()).statistics[0];assert.equal(corrupt.status,"unresolved");assert.ok(corrupt.issues.includes("statistics_raw_integrity_corrupt"));
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
