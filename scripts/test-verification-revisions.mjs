@@ -1,3 +1,4 @@
+import {buildRawScrimRoundEvidence,summarizeRawScrimRoundEvidence,selectReviewedScrimRounds} from "../backend/api/src/scrim-round-evidence.js";
 import {recordScrimValidityPolicy,readScrimValidityPolicy,readBoundScrimValidity} from "../backend/api/src/scrim-validity-policy.js";
 import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "../backend/api/src/scrim-development-review.js";
 import {confirmScrimActivation} from "../backend/api/src/scrim-plan-activation.js";
@@ -1607,6 +1608,41 @@ test("scrim validity revisions are prospective, scoped and frozen with new plans
  assert.ok(!b.findings.some(x=>x.code==="scrim_validity_minimum_rounds_unconfirmed"));
  assert.equal(a.validityPolicy.revision,1);assert.equal(b.validityPolicy.revision,2);
  assert.equal(b.competitiveCreditAllowed,false);assert.equal(b.acceptanceReady,false);
+ assert.ok(b.acceptanceBlockers.includes("scrim_round_classification_required"));
+ assert.ok(b.receipts.every(r=>r.rawScoringEvidence.maps[0].rounds[0].kind==="unclassified"&&r.rawScoringEvidence.maps[0].rounds[0].fieldComplete));
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("raw scrim scoring facts retain full-field warmups, missing values, DNFs and reported score semantics",()=>{
+ const participants=[1,2,3,4].map(n=>({tmidNumber:n,name:"Player "+n,accountId:"account-"+n,side:n<3?"A":"B"}));
+ const plan={participants,maps:[{uid:"school"}]};
+ const players=participants.map((p,i)=>({name:p.name,login:p.accountId,team:i<2?1:2,finished:true,dnf:false,roundPoints:4-i,points:4-i,bestTime:20000+i,cpTimes:[0,20000+i]}));
+ const warmup={isOnPodium:false,players:structuredClone(players),roundWinningTeam:0,teamScores:[],rulesStart:-1};
+ const scoring={isOnPodium:false,players:structuredClone(players),roundWinningTeam:2,teamScores:[0,0,0],rulesStart:100};
+ scoring.players[0].roundPoints=0;delete scoring.players[1].roundPoints;scoring.players[2].roundPoints="0";
+ scoring.players[3].finished=false;scoring.players[3].dnf=true;scoring.players[3].bestTime=-1;
+ const podium={isOnPodium:true,players:structuredClone(players),teamScores:[0,0,1]};
+ const raw={gameMode:"Teams",maps:[{uid:"school",rounds:[warmup,scoring,podium]}]};
+ const report=buildRawScrimRoundEvidence(raw,plan),m=report.maps[0];
+ assert.equal(report.status,"observed");assert.deepEqual(m.rounds.map(r=>r.kind),["unclassified","unclassified","podium"]);
+ assert.equal(m.rounds[0].fieldComplete,true);assert.equal(m.rounds[0].rulesStart.value,-1);
+ assert.equal(m.rounds[1].reportedWinningTeam.value,2);assert.deepEqual(m.rounds[1].reportedTeamScores.value,[0,0,0]);
+ assert.deepEqual(m.rounds[1].players.map(p=>p.roundPoints),[{state:"reported",value:0},{state:"missing",value:null},{state:"invalid",value:null},{state:"reported",value:1}]);
+ assert.equal(m.rounds[1].players[3].dnf.value,true);assert.equal(m.rounds[1].players[3].reportedBestTime.value,-1);
+ assert.equal(summarizeRawScrimRoundEvidence(report).maps[0].rounds[1].unknownRoundPoints,2);
+ const validity={rules:{mapCount:1,minScoringRoundsPerMap:1}};
+ const selection=[{mapIndex:0,rounds:[{roundIndex:0,kind:"non_scoring"},{roundIndex:1,kind:"scoring"}]}];
+ const selected=selectReviewedScrimRounds(report,validity,selection);
+ assert.deepEqual(selected.maps[0].selectedRoundIndices,[1]);assert.equal(selected.scoringVerified,false);assert.equal(selected.competitiveCreditAllowed,false);
+ assert.throws(()=>selectReviewedScrimRounds(report,validity,[{mapIndex:0,rounds:[{roundIndex:1,kind:"scoring"}]}]),/invalid_scrim_round_selection/);
+ assert.ok(selectReviewedScrimRounds(report,{rules:{mapCount:1,minScoringRoundsPerMap:2}},selection).findings.some(x=>x.code==="scrim_selected_minimum_rounds_unconfirmed"));
+ const wrong=structuredClone(raw);wrong.maps[0].rounds[1].players[1].team=2;
+ const invalid=selectReviewedScrimRounds(buildRawScrimRoundEvidence(wrong,plan),validity,selection);assert.ok(invalid.findings.some(x=>x.code==="scrim_raw_side_partition_unconfirmed"));
+ const unknown=structuredClone(raw);delete unknown.maps[0].rounds[1].isOnPodium;
+ assert.throws(()=>selectReviewedScrimRounds(buildRawScrimRoundEvidence(unknown,plan),validity,selection),/invalid_scrim_round_selection/);
+ const earlyPodium=structuredClone(raw);earlyPodium.maps[0].rounds.reverse();
+ assert.equal(buildRawScrimRoundEvidence(earlyPodium,plan).status,"review");
+ const excess=structuredClone(raw);excess.maps[0].rounds=Array(513).fill(warmup);
+ assert.equal(buildRawScrimRoundEvidence(excess,plan).findings[0].code,"scrim_raw_scoring_limit_exceeded");
 });
