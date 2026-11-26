@@ -274,6 +274,7 @@ export async function processDueMatchCheckins(env, db, leagueId, now = Math.floo
  const saved=await db.prepare("INSERT OR IGNORE INTO match_checkin_prompts(league_id,match_id,schedule_version,due_at,prompted_at,next_attempt_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM matches m WHERE m.league_id=? AND m.match_id=? AND m.schedule_version=? AND "+eligible+")").bind(leagueId,m.match_id,m.schedule_version,Number(m.scheduled_start_at)+grace,now,now,leagueId,m.match_id,m.schedule_version).run();
  prompted+=Number(saved.meta?.changes??0);
  }
+ await db.prepare("UPDATE match_checkin_prompts SET delivery_status='failed',lease_token=NULL,lease_until=NULL WHERE league_id=? AND delivery_status='pending' AND attempts>=8 AND (lease_until IS NULL OR lease_until<=?)").bind(leagueId,now).run();
  const due=await db.prepare("SELECT p.* FROM match_checkin_prompts p WHERE p.league_id=? AND p.delivery_status IN('pending','failed') AND p.attempts<8 AND p.next_attempt_at<=? AND (p.lease_until IS NULL OR p.lease_until<=?) ORDER BY p.next_attempt_at,p.match_id LIMIT 20").bind(leagueId,now,now).all();
  for(const p of due.results??[]){
   const token=crypto.randomUUID();
