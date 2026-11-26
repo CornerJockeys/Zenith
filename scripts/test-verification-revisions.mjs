@@ -1,3 +1,4 @@
+import {archiveAuditedMatchReceipt} from "../backend/api/src/match-submission-audit.js";
 import {recordReviewedMatchPermissionInputs,getLatestMatchPermissionInputs} from "../backend/api/src/match-permission-inputs.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -239,5 +240,32 @@ test("locked room assignment changes invalidate snapshot, not a normal ready-to-
  assert.ok(!(await evaluate()).verification.findings.some(f=>f.code==="expected_room_snapshot_stale"));
  sql.prepare("UPDATE match_room_assignments SET expected_server_login='server-two',updated_at=3 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
  assert.ok((await evaluate()).verification.findings.some(f=>f.code==="expected_room_snapshot_stale"));
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("receipt audit retains retries, archive failures and status transitions without rewriting receipt times",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,matchId,seed}=f;
+ const p=seed.players[0];
+ const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId:p.discordId,franchiseKey:p.team,filename:"audit.json",source:"recorder",retryKey:crypto.randomUUID()});
+ assert.equal(receipt.ok,true);
+ const scope={leagueId,matchId,submissionId:receipt.submissionId,bytes:new TextEncoder().encode("{}").buffer};
+ const original=sql.prepare("SELECT created_at FROM match_replay_submissions WHERE submission_id=?").get(scope.submissionId).created_at;
+ const put=bucket.put;bucket.put=async()=>{throw Error("temporary storage error");};
+ await assert.rejects(archiveAuditedMatchReceipt(db,bucket,scope),/temporary storage error/);
+ bucket.put=put;
+ const a=await archiveAuditedMatchReceipt(db,bucket,scope);
+ await archiveAuditedMatchReceipt(db,bucket,scope);
+ await assert.rejects(archiveAuditedMatchReceipt(db,bucket,{...scope,bytes:new TextEncoder().encode("different").buffer}),/receipt_evidence_conflict/);
+ const events=sql.prepare("SELECT kind,attempt_id,details_json FROM match_submission_audit WHERE submission_id=? ORDER BY event_id").all(scope.submissionId);
+ assert.equal(events.filter(e=>e.kind==="receipt_created").length,1);
+ assert.equal(events.filter(e=>e.kind==="archive_attempt_started").length,4);
+ assert.equal(events.filter(e=>e.kind==="archive_attempt_succeeded").length,2);
+ assert.equal(events.filter(e=>e.kind==="archive_attempt_failed").length,2);
+ for(const e of events.filter(e=>e.kind==="archive_attempt_started"))assert.equal(events.filter(x=>x.attempt_id===e.attempt_id).length,2);
+ assert.ok(events.some(e=>e.kind==="receipt_state_changed"&&JSON.parse(e.details_json).after.sha256===a.sha256));
+ const row=sql.prepare("SELECT created_at,raw_archived_at FROM match_replay_submissions WHERE submission_id=?").get(scope.submissionId);
+ assert.equal(row.created_at,original);assert.ok(row.raw_archived_at>0);
+ assert.throws(()=>sql.prepare("UPDATE match_submission_audit SET details_json='{}'").run(),/submission_audit_immutable/);
+ assert.throws(()=>sql.prepare("UPDATE match_replay_submissions SET created_at=created_at+1 WHERE submission_id=?").run(scope.submissionId),/submission_received_at_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

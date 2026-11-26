@@ -5,7 +5,8 @@ import { authorizeReplaySubmission, createAuthorizedReplayReceipt } from "./matc
 import { processStructuredReplaySubmission, evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
 
 const DUMP_GUILD="1551670368463495249";
-import { archiveRawMatchReceipt, MAX_REPLAY_BYTES } from "./replay-r2-archive.js";
+import { MAX_REPLAY_BYTES } from "./replay-r2-archive.js";
+import { archiveAuditedMatchReceipt } from "./match-submission-audit.js";
 const MAX_BYTES=MAX_REPLAY_BYTES;
 const option=(options,name)=>options?.find(o=>o.name===name)?.value;
 const validKey=value=>/^[A-Za-z0-9._:-]{1,120}$/.test(String(value??""));
@@ -72,7 +73,7 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
     });
     if(!receipt.ok)throw new Error("receipt_denied_"+receipt.reason);
     submissionId=receipt.submissionId;
-    await archiveRawMatchReceipt(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,{leagueId,matchId,submissionId,bytes});
+    await archiveAuditedMatchReceipt(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,{leagueId,matchId,submissionId,bytes});
     rawArchived=true;
     // A durable receipt and raw object exist now; retries can safely resume.
     // Preserve even malformed authorized evidence before parsing; do not log raw data.

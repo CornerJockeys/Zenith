@@ -18,7 +18,7 @@ export async function archiveRawMatchReceipt(db, bucket, {leagueId, matchId, sub
   if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0 || bytes.byteLength > MAX_REPLAY_BYTES)
     throw new Error("invalid_replay_size");
   // Derive season and match scope from the already-authorized receipt, not a client claim.
-  const row = await db.prepare(`SELECT s.raw_object_key,s.raw_byte_length,s.content_sha256,m.season_id
+  const row = await db.prepare(`SELECT s.raw_object_key,s.raw_byte_length,s.content_sha256,s.raw_archived_at,m.season_id
     FROM match_replay_submissions s JOIN matches m ON m.league_id=s.league_id AND m.match_id=s.match_id
     WHERE s.league_id=? AND s.match_id=? AND s.submission_id=?`).bind(leagueId,matchId,submissionId).first();
   if (!row) throw new Error("submission_receipt_not_found");
@@ -40,17 +40,23 @@ export async function archiveRawMatchReceipt(db, bucket, {leagueId, matchId, sub
   }
   if (!object || object.size !== bytes.byteLength || object.customMetadata?.sha256 !== sha256 ||
       object.customMetadata?.receiptId !== submissionId) throw new Error("archive_evidence_conflict");
-  if (!row.raw_object_key) {
+  // Verify the stored body, not merely client-supplied metadata or HEAD.
+  const stored=await bucket.get(key);
+  if(!stored||stored.size!==bytes.byteLength||stored.customMetadata?.receiptId!==submissionId||stored.customMetadata?.sha256!==sha256)throw Error("archive_evidence_conflict");
+  const storedBytes=await stored.arrayBuffer();
+  const storedHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",storedBytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  if(storedBytes.byteLength!==bytes.byteLength||storedHash!==sha256)throw Error("archive_evidence_conflict");
+  if (!row.raw_object_key||row.raw_archived_at==null) {
     const written = await db.prepare(`UPDATE match_replay_submissions
-      SET raw_object_key=?,raw_byte_length=?,content_sha256=?,updated_at=?
-      WHERE league_id=? AND match_id=? AND submission_id=? AND raw_object_key IS NULL
-        AND (content_sha256 IS NULL OR content_sha256=?)`)
-      .bind(key,bytes.byteLength,sha256,Math.floor(Date.now()/1000),leagueId,matchId,submissionId,sha256).run();
+      SET raw_object_key=?,raw_byte_length=?,content_sha256=?,updated_at=?,raw_archived_at=COALESCE(raw_archived_at,unixepoch())
+      WHERE league_id=? AND match_id=? AND submission_id=? AND (raw_object_key IS NULL OR raw_object_key=?)
+        AND (content_sha256 IS NULL OR content_sha256=?) AND (raw_object_key IS NULL OR raw_archived_at IS NULL)`)
+      .bind(key,bytes.byteLength,sha256,Math.floor(Date.now()/1000),leagueId,matchId,submissionId,key,sha256).run();
     if (Number(written.meta?.changes ?? 0) !== 1) {
-      const current = await db.prepare(`SELECT raw_object_key,raw_byte_length,content_sha256 FROM match_replay_submissions
+      const current = await db.prepare(`SELECT raw_object_key,raw_byte_length,content_sha256,raw_archived_at FROM match_replay_submissions
         WHERE league_id=? AND match_id=? AND submission_id=?`).bind(leagueId,matchId,submissionId).first();
       if (current?.raw_object_key !== key || current?.content_sha256 !== sha256 ||
-          Number(current?.raw_byte_length) !== bytes.byteLength) throw new Error("archive_receipt_update_failed");
+          Number(current?.raw_byte_length) !== bytes.byteLength||current?.raw_archived_at==null) throw new Error("archive_receipt_update_failed");
     }
   }
   return {key,sha256,byteLength:bytes.byteLength};

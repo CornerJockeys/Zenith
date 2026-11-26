@@ -1,6 +1,7 @@
 import {authorizeCapabilityRequest} from "./capability-sessions.js";
 import {createAuthorizedReplayReceipt} from "./match-submission-access.js";
-import {archiveRawMatchReceipt,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
+import {MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
+import {archiveAuditedMatchReceipt} from "./match-submission-audit.js";
 import {archiveScrimRecording} from "./scrim-recording-intake.js";
 import {recoverPendingMatchReceipts} from "./replay-recovery.js";
 
@@ -59,7 +60,7 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
   }
   const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId:route[2],discordUserId:actor.discordUserId,franchiseKey:team,filename,source:"recorder",retryKey:uploadUuid,receivedAt});
   if(!receipt.ok)return fail(receipt.reason,receipt.reason==="retry_identity_conflict"?409:403);
-  const archive=await archiveRawMatchReceipt(db,bucket,{leagueId,matchId:route[2],submissionId:receipt.submissionId,bytes});
+  const archive=await archiveAuditedMatchReceipt(db,bucket,{leagueId,matchId:route[2],submissionId:receipt.submissionId,bytes});
   // Durable ack is independent of processing success. Queue only outstanding work.
   await db.prepare("UPDATE match_replay_submissions SET recovery_due_at=? WHERE league_id=? AND submission_id=? AND status NOT IN ('parsed','review') AND recovery_lease IS NULL AND (recovery_due_at IS NULL OR recovery_due_at>?)")
    .bind(Math.floor(Date.now()/1000),leagueId,receipt.submissionId,Math.floor(Date.now()/1000)).run();

@@ -14,6 +14,7 @@ function fixture(){
   receipt.run("away-1","away");
   // Validate the additive migration on a database that already contains receipts.
   sqlite.exec(readFileSync(new URL("../backend/api/migrations/0010_replay_r2_intake.sql",import.meta.url),"utf8"));
+  sqlite.exec(readFileSync(new URL("../backend/api/migrations/0015_submission_provenance.sql",import.meta.url),"utf8"));
   let writes=0,puts=0;
   const db={prepare(sql){return {bind(...args){return {
     async first(){return sqlite.prepare(sql).get(...args)??null;},
@@ -90,4 +91,14 @@ test("recovery never acknowledges an absent or corrupt object",async()=>{
   await assert.rejects(recoverRawMatchReceipt(f.db,f.bucket,input("home-1")),/archive_evidence_conflict/);
   f.objects.delete(a.key);
   await assert.rejects(recoverRawMatchReceipt(f.db,f.bucket,input("home-1")),/archived_object_missing/);
+});
+
+test("archive acknowledgment verifies stored bytes and preserves first archive timestamp",async()=>{
+ const f=fixture();
+ const a=await archiveRawMatchReceipt(f.db,f.bucket,input("home-1"));
+ const read=()=>f.sqlite.prepare("SELECT raw_archived_at FROM match_replay_submissions WHERE submission_id='home-1'").get().raw_archived_at;
+ const time=read();assert.ok(Number.isSafeInteger(time)&&time>0);
+ await archiveRawMatchReceipt(f.db,f.bucket,input("home-1"));assert.equal(read(),time);
+ f.objects.get(a.key).bytes=bytes("corrupted");
+ await assert.rejects(archiveRawMatchReceipt(f.db,f.bucket,input("home-1")),/archive_evidence_conflict/);
 });
