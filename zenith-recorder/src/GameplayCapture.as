@@ -6,6 +6,7 @@ namespace GameplayCapture {
     string sessionLabel = "";
     string sessionMode = "matches";
     string expectedServerLogin = "";
+    string operatorObservedRoomName = "";
     string status = "Idle";
     string currentMap = "";
     string currentServer = "";
@@ -71,7 +72,7 @@ namespace GameplayCapture {
             status = "Join an online room before arming";
             return false;
         }
-        if (sessionLabel.Length == 0 || sessionLabel.Length > 120 || expectedServerLogin.Length > 120) {
+        if (sessionLabel.Length == 0 || sessionLabel.Length > 120 || expectedServerLogin.Length > 120 || operatorObservedRoomName.Length > 256) {
             status = "Enter a session label (1-120 characters)";
             return false;
         }
@@ -86,6 +87,16 @@ namespace GameplayCapture {
         else context["backendContext"] = Json::Value();
         context["manualExpectedLogin"] = expectedServerLogin;
         context["observedServerLogin"] = login;
+        string expectedName = bound ? RoomContext::RoomName() : "";
+        if (expectedName.Length > 0) context["expectedRoomName"] = expectedName;
+        else context["expectedRoomName"] = Json::Value();
+        if (bound && RoomContext::ManualRoomNumber().Length > 0) context["manualRoomNumber"] = RoomContext::ManualRoomNumber();
+        else context["manualRoomNumber"] = Json::Value();
+        // An operator transcription is not a native observation or an authoritative room identity.
+        if (operatorObservedRoomName.Length > 0) context["operatorObservedRoomName"] = operatorObservedRoomName;
+        else context["operatorObservedRoomName"] = Json::Value();
+        context["roomNameComparison"] = expectedName.Length == 0 || operatorObservedRoomName.Length == 0 ? "unknown" : expectedName == operatorObservedRoomName ? "matches" : "mismatch";
+        context["roomNameComparisonSource"] = "operator_transcription";
         CaptureJournal::Append("room_context", context);
         CaptureJournal::Flush();
         currentServer = login;
@@ -438,6 +449,12 @@ namespace GameplayCapture {
                 sessionLabel = UI::InputText("Session ID / local label", sessionLabel);
                 if (RecorderPairing::IsLinked() && !RoomContext::busy && UI::Button("Load backend room context")) startnew(RoomContext::Fetch);
                 UI::TextWrapped(RoomContext::status);
+                if (RoomContext::Fresh(sessionMode, sessionLabel)) {
+                    if (RoomContext::RoomName().Length > 0) UI::TextWrapped("Expected room name: " + RoomContext::RoomName());
+                    if (RoomContext::ManualRoomNumber().Length > 0) UI::TextWrapped("Scheduled room number: " + RoomContext::ManualRoomNumber());
+                }
+                operatorObservedRoomName = UI::InputText("Observed room name (optional manual entry)", operatorObservedRoomName);
+                if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::RoomName().Length > 0 && operatorObservedRoomName.Length > 0 && RoomContext::RoomName() != operatorObservedRoomName) UI::TextWrapped("WARNING: entered room name differs from assigned name. Name comparison is advisory.");
                 if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::ServerLogin().Length > 0 && RoomContext::ServerLogin() != ObservedServerLogin()) UI::TextWrapped("WARNING: observed room differs from backend expected server login. Evidence will be retained with mismatch.");
                 expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
                 UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
