@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createScheduleProposal,
   respondToScheduleProposal,
+  listMatchesForActor,
 } from '../backend/api/src/match-scheduling.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,6 +27,7 @@ function createD1Adapter(db) {
     prepare(sql) {
       return {
         bind(...values) {
+          assert(values.length<=100,"D1 statement exceeds binding limit");
           return {
             async run() {
               const result = db.prepare(sql).run(...values);
@@ -230,3 +232,15 @@ console.log('- TMID-backed proposal actor: verified');
 console.log('- one acceptance does not commit: verified');
 console.log('- two franchise acceptances commit: verified');
 console.log('- official UTC timestamp and schedule version: verified');
+
+const addMatch=sqlite.prepare("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,created_at,updated_at) VALUES('Zenith',?,'beta','regular','week-2','2v2','home','away','proposal_open',?,?)");
+const addProposal=sqlite.prepare("INSERT INTO match_schedule_proposals(proposal_id,league_id,match_id,proposed_start_at,proposed_by_tmid_number,proposer_team_key,base_schedule_version,status,created_at) VALUES(?,'Zenith',?,?,10,'home',0,'open',?)");
+const addAck=sqlite.prepare("INSERT INTO match_schedule_acknowledgements(league_id,proposal_id,team_key,tmid_number,response,responded_at) VALUES('Zenith',?,'home',10,'accepted',?)");
+for(let i=0;i<105;i++){
+ const matchId="bulk-match-"+i,id="bulk-proposal-"+i;
+ addMatch.run(matchId,now,now);addProposal.run(id,matchId,proposedStartAt,now);addAck.run(id,now);
+}
+const listed=await (await listMatchesForActor(db,"Zenith","100000000000000010",new URL("https://zenith.test/matches?season=beta"))).json();
+assert(listed.matches.length===106,"large schedule dropped fixtures");
+assert(listed.matches.every(m=>m.originalCompetitiveWeek===m.roundKey&&m.proposals.length===1&&m.proposals[0].acknowledgements.length>=1),"large schedule lost week/proposal/ack data");
+console.log("- large schedule read respects D1 bind limit: verified");
