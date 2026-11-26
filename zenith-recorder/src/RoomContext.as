@@ -29,6 +29,22 @@ namespace RoomContext {
             return string(login);
         } catch { return ""; }
     }
+    string RoomName() {
+        try {
+            auto room = snapshot["expectedRoom"];
+            if (Json::Write(room) == "null") return "";
+            auto name = room["roomName"];
+            if (Json::Write(name) == "null") return "";
+            return string(name);
+        } catch { return ""; }
+    }
+    string ManualRoomNumber() {
+        try {
+            auto number = snapshot["manualRoomNumber"];
+            if (Json::Write(number) == "null") return "";
+            return string(number);
+        } catch { return ""; }
+    }
     void Fetch() {
         if (busy || GameplayCapture::armed || !RecorderPairing::IsLinked() ||
             !RecordingDelivery::Key(GameplayCapture::sessionLabel)) return;
