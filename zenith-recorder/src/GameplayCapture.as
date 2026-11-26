@@ -26,6 +26,8 @@ namespace GameplayCapture {
     uint finishObservations = 0;
     uint64 lastFinishSaveAt = 0;
     uint maxObservedPlayers = 128;
+    uint64 nextGapWarningAt = 0;
+    bool truncatedFeed = false;
 
     void ResetPlayers() {
         lastPlayerSnapshots.DeleteAll();
@@ -81,7 +83,8 @@ namespace GameplayCapture {
         context["sessionType"] = sessionMode;
         context["requestedSessionId"] = sessionLabel;
         context["backendContextAvailable"] = bound;
-        context["backendContext"] = bound ? RoomContext::snapshot : Json::Value();
+        if (bound) context["backendContext"] = RoomContext::snapshot;
+        else context["backendContext"] = Json::Value();
         context["manualExpectedLogin"] = expectedServerLogin;
         context["observedServerLogin"] = login;
         CaptureJournal::Append("room_context", context);
@@ -91,6 +94,8 @@ namespace GameplayCapture {
         lastSequence = -1;
         missingSince = 0;
         feedMissing = false;
+        truncatedFeed = false;
+        nextGapWarningAt = 0;
         ResetPlayers();
         finishSignatures.DeleteAll();
         finishObservations = 0;
@@ -188,13 +193,15 @@ namespace GameplayCapture {
         dictionary seen;
         auto list = feed.SortedPlayers_Race;
         uint count = list.Length < maxObservedPlayers ? list.Length : maxObservedPlayers;
-        if (list.Length > count) LogState("feed_truncated", "player_limit");
+        if (list.Length > count && !truncatedFeed) LogState("feed_truncated", "player_limit");
+        if (list.Length <= count && truncatedFeed) LogState("feed_resumed_full_roster", "player_limit_no_longer_exceeded");
+        truncatedFeed = list.Length > count;
         for (uint i = 0; i < count; i++) {
             auto p = cast<const MLFeed::PlayerCpInfo_V4>(list[i]);
             if (p is null) continue;
             string account = p.WebServicesUserId;
             // Never merge unidentified players by display name.
-            string key = account.Length > 0 ? "account:" + account : p.Login.Length > 0 ? "login:" + p.Login : "";
+            string key = p.Login.Length > 0 ? "login:" + p.Login : account.Length > 0 ? "account:" + account : "";
             if (key.Length == 0) {
                 if (boundary) LogState("identity_unavailable", "feed_player_missing_account_and_login");
                 continue;
@@ -212,9 +219,10 @@ namespace GameplayCapture {
             d["identityKey"] = key;
             d["localPlayer"] = p.IsLocalPlayer;
             d["currentLap"] = p.CurrentLap;
-            d["feedLatencyEstimateMs"] = p.latencyEstimate;
-            d["feedGameTime"] = MLFeed::GameTime;
             d["spawnStatus"] = int(p.SpawnStatus);
+            // Being unspawned is not sufficient to classify a spectator or DNF.
+            d["spectatorStatus"] = Json::Value();
+            d["participantEvidence"] = p.IsSpawned || p.CpCount > 0 ? "race_activity_observed" : "unconfirmed";
             d["teamNumber"] = p.TeamNum;
             d["spawned"] = p.IsSpawned;
             d["spawnIndex"] = p.SpawnIndex;
