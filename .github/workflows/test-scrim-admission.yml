@@ -1,0 +1,24 @@
+name: Test Zenith Scrim Admission
+on:
+  pull_request:
+    paths:
+      - "bot/Zenith/scrim/**"
+      - "backend/api/src/scrim-admission.js"
+      - "backend/api/src/scrim-coordinator-http.js"
+      - "shared/room-provisioning/**"
+      - ".github/workflows/test-scrim-admission.yml"
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Install scrim bot dependencies
+        working-directory: bot/Zenith/scrim
+        run: npm install --no-audit --no-fund
+      - name: Test canonical identity and queue admission
+        working-directory: bot/Zenith/scrim
+        run: npx vitest run tests/player-resolver.test.ts tests/queue-service.test.ts

@@ -5,6 +5,7 @@ import { InteractionHandler } from './discord/interaction-handler.js';
 import { handleSealReply } from './discord/seal-reply.js';
 import { TM_LEAGUE_CONFIG } from './generated/league-config.generated.js';
 import { TmLeagueApiPlayerProfileProvider } from './integrations/tm-league-api-player-profile.js';
+import { ScrimCoordinatorClient } from './integrations/scrim-coordinator-client.js';
 import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-resolver.js';
 import { PostgresMapHistoryRepository } from './persistence/postgres-map-history-repository.js';
 import { PostgresMatchPlanRepository } from './persistence/postgres-match-plan-repository.js';
@@ -34,7 +35,9 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const mapHistoryRepository = new PostgresMapHistoryRepository(pool);
   const roomPlanRepository = new PostgresRoomPlanRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
+  const coordinator=new ScrimCoordinatorClient(options.apiBaseUrl,options.recordingCoordinator?.token);
   const queueService = new QueueService({
+    admissionCheck:coordinator.admissionCheck(TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??''),
     queueRepository,
     scrimRepository,
     matchPlanRepository,
@@ -42,7 +45,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     roomPlanRepository,
     outbox,
   });
-  const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl);
+  const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl,options.recordingCoordinator?.token);
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,

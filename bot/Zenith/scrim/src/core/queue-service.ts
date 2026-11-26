@@ -24,7 +24,11 @@ export type ScrimRoomPlanFactory = (
 
 export type ScrimRoomPlanExecutor = (planId: string) => Promise<ProvisionedRoom | null>;
 
+export type ScrimAdmissionCheck = (leagueId: LeagueId, queueKey: string, participants: readonly {playerId:PlayerId;discordUserId:string}[]) => Promise<void>;
+
 export interface QueueServiceDeps {
+  // Inject the canonical admission boundary at the application composition root.
+  admissionCheck?: ScrimAdmissionCheck;
   queueRepository: QueueRepository;
   scrimRepository: ScrimRepository;
   matchPlanRepository?: MatchPlanRepository;
@@ -84,6 +88,7 @@ export class QueueService {
   }
 
   async join(input: JoinQueueInput): Promise<QueueJoinResult> {
+    await this.deps.admissionCheck?.(input.leagueId,input.queueKey,[input]);
     const activeBefore = await this.deps.queueRepository.listActive(input.leagueId, input.queueKey);
     const duplicate = activeBefore.find((entry) => entry.playerId === input.playerId);
     if (duplicate) {
@@ -176,26 +181,31 @@ export class QueueService {
     if (!existingParticipant) {
       throw new Error(`Player ${playerId} is not a participant in scrim ${scrimId}`);
     }
-    if (existingParticipant.checkedInAt) return scrim;
-
+    await this.deps.admissionCheck?.(scrim.leagueId,scrim.queueKey,[existingParticipant]);
     const checkedInAt = this.now();
-    await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt);
-
+    // A previous all-ready attempt may have been deferred by an unavailable
+    // admission service. Retrying check-in must be able to resume activation.
+    if (!existingParticipant.checkedInAt) {
+      await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt);
+      await this.deps.outbox.publish({
+        id: this.newId(),
+        leagueId: scrim.leagueId,
+        topic: 'scrim.checked_in',
+        aggregateId: scrimId,
+        payload: { playerId },
+        occurredAt: checkedInAt,
+      });
+    }
     const updated = await this.deps.scrimRepository.get(scrimId);
     if (!updated) throw new Error(`Scrim ${scrimId} disappeared after check-in`);
-
-    await this.deps.outbox.publish({
-      id: this.newId(),
-      leagueId: updated.leagueId,
-      topic: 'scrim.checked_in',
-      aggregateId: scrimId,
-      payload: { playerId },
-      occurredAt: checkedInAt,
-    });
+    if (updated.status !== 'checkin') return updated;
 
     if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
       const assignments = createSlotOrderAssignments(updated);
       const plannedMaps = await this.selectMaps(updated, checkedInAt);
+      // Recheck the entire field immediately before activation, including
+      // participants who checked in earlier. Do not disclose another player's reason.
+      await this.deps.admissionCheck?.(updated.leagueId,updated.queueKey,updated.participants);
       const activated = await this.matchPlanRepository.activateWithPlan(
         scrimId,
         assignments,

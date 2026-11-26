@@ -1,3 +1,5 @@
+import {checkScrimAdmission} from "../backend/api/src/scrim-admission.js";
+import {handleScrimCoordinator} from "../backend/api/src/scrim-coordinator-http.js";
 import {dispatchCompetitionControl,readCompetitionControlRoster} from "../backend/api/src/competition-controls.js";
 import {queueCompetitionLifecycleNotices} from "../backend/api/src/competition-lifecycle-notices.js";
 import {readScheduleClearanceWarnings} from "../backend/api/src/schedule-clearance.js";
@@ -1361,4 +1363,24 @@ test("match-bound completion frees capacity only after exact official event and 
  assert.equal((await queueCompetitionLifecycleNotices(env,db,leagueId,{now:at+2})).queued,0);
  assert.equal(sql.prepare("SELECT count(*) n FROM staff_inbox_items WHERE entity_type='substitute_completion'").get().n,1);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("scrim admission is scoped to canonical identity and personal scrim restrictions",async()=>{
+ const f=await managedPublicationFixture({suspendActive:true}),{db,sql,leagueId,seed,now}=f;
+ const participant=n=>({tmidNumber:n,discordUserId:sql.prepare("SELECT discord_user_id FROM player_records WHERE league_id=? AND tmid_number=?").get(leagueId,n).discord_user_id});
+ const args={leagueId,seasonId:seed.seasonId,queueKey:"test",participants:[participant(900001),participant(900002),participant(900003)]};
+ const result=await checkScrimAdmission(db,args,{now:now+40});
+ assert.equal(result.allowed,false);assert.deepEqual(result.participants.map(x=>x.code),[null,"scrim_restricted",null]);
+ const tampered=await checkScrimAdmission(db,{...args,participants:[{...participant(900001),discordUserId:participant(900003).discordUserId}]},{now:now+40});
+ assert.equal(tampered.participants[0].code,"identity_unconfirmed");
+ await issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:900003,scope:"official",startsAt:now+2,endsAt:null,reason:"Official only"}},{now:now+2});
+ assert.equal((await checkScrimAdmission(db,{...args,participants:[participant(900003)]},{now:now+40})).allowed,true);
+ sql.prepare("UPDATE player_records SET membership_status='inactive' WHERE league_id=? AND tmid_number=900003").run(leagueId);
+ assert.equal((await checkScrimAdmission(db,{...args,participants:[participant(900003)]},{now:now+40})).participants[0].code,"membership_inactive");
+ const env={OPS_CONTROL_DB:db,SCRIM_COORDINATOR_TOKEN:"x".repeat(32)},url=new URL("https://test.example/v1/internal/scrim-intake/identity/resolve");
+ const request=token=>new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token},body:JSON.stringify({discordUserId:participant(900001).discordUserId})});
+ assert.equal((await handleScrimCoordinator(request("wrong"),url,env,leagueId)).status,401);
+ const identity=await (await handleScrimCoordinator(request(env.SCRIM_COORDINATOR_TOKEN),url,env,leagueId)).json();
+ assert.equal(identity.tmid,"TM900001");assert.equal(identity.membershipStatus,"active");assert.equal(identity.division,null);
+ sql.close();
 });
