@@ -6,10 +6,12 @@ const nonempty=v=>typeof v==="string"&&v.length>0;
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const scope=e=>({seasonId:e.season_id,stage:e.stage,roundKey:e.round_key,fixtureDivision:e.fixture_division,homeTeamKey:e.home_team_key,awayTeamKey:e.away_team_key,scheduleVersion:e.schedule_version,scheduledStartAt:e.scheduled_start_at,origin:e.scope_origin});
 const descriptor=e=>({eventId:Number(e.event_id),leagueId:e.league_id,matchId:e.match_id,sourceKind:e.source_kind,sourceId:e.source_id,sourceRecordedAt:e.source_recorded_at,indexedAt:e.indexed_at,scope:scope(e)});
-export async function listCompetitionEvents(db,{leagueId,afterEventId=0,throughEventId=null,limit=50}){
+export async function listCompetitionEvents(db,{leagueId,afterEventId=0,throughEventId=null,limit=50,seasonId=null,division=null,stage=null}){
  if(!db||!nonempty(leagueId)||!Number.isSafeInteger(afterEventId)||afterEventId<0||!Number.isSafeInteger(limit)||limit<1||limit>100||throughEventId!==null&&(!Number.isSafeInteger(throughEventId)||throughEventId<afterEventId))fail("invalid_competition_cursor");
  const max=throughEventId??Math.max(afterEventId,Number((await db.prepare("SELECT COALESCE(MAX(event_id),0) AS n FROM league_competition_events WHERE league_id=?").bind(leagueId).first())?.n??0));
- const rows=(await db.prepare("SELECT * FROM league_competition_events WHERE league_id=? AND event_id>? AND event_id<=? ORDER BY event_id LIMIT ?").bind(leagueId,afterEventId,max,limit+1).all()).results??[];
+ const filters=[["season_id",seasonId],["fixture_division",division],["stage",stage]].filter(([,v])=>v!==null);
+ if(filters.some(([,v])=>!nonempty(v)))fail("invalid_competition_cursor");
+ const rows=(await db.prepare("SELECT * FROM league_competition_events WHERE league_id=? AND event_id>? AND event_id<=?"+filters.map(([k])=>" AND ("+k+"=? OR "+k+" IS NULL)").join("")+" ORDER BY event_id LIMIT ?").bind(leagueId,afterEventId,max,...filters.map(([,v])=>v),limit+1).all()).results??[];
  const events=rows.slice(0,limit).map(descriptor);
  return {schema:"zenith.competition-feed.v1",throughEventId:max,events,nextAfterEventId:events.at(-1)?.eventId??afterEventId,hasMore:rows.length>limit};
 }

@@ -1,3 +1,4 @@
+import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
 import {processSubmissionNotices} from "./match-submission-notices.js";
 import {handleRecorderContext} from "./recorder-context-http.js";
@@ -102,7 +103,7 @@ export default {
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
-          ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID)]
+          ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]
           : []),
       ]),
     );

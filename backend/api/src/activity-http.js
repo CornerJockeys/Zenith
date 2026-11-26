@@ -1,3 +1,4 @@
+import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
 import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
 import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
 import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} from "./scheduling/calendar-http.js";
@@ -873,6 +874,33 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["completion_revision_conflict","completion_schedule_conflict","match_not_completable"].includes(code))return jsonError(code,409);
       console.error("Completion update failed");
       return jsonError("completion_update_failed",503);
+    }
+  }
+
+  if(url.pathname==="/api/activity/admin/competition/projection"||url.pathname==="/api/activity/admin/competition/eligibility-cache"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    const db=requireDb(env);
+    try{
+      const scope={leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),stage:url.searchParams.get("stage")};
+      if(url.pathname.endsWith("/eligibility-cache")){
+        if(request.method!=="GET")return methodNotAllowed();
+        if(![scope.seasonId,scope.division].every(x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,96}$/.test(x)))return jsonError("invalid_projection_scope",400);
+        return jsonNoStore(await readHourlyEligibility(db,scope));
+      }
+      if(request.method==="GET")return jsonNoStore(await readCompetitionProjection(db,scope));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      if(input?.confirm!==true)return jsonError("projection_confirmation_required",400);
+      if(input.action==="start")return jsonNoStore(await startCompetitionRebuild(db,scope));
+      if(input.action==="advance")return jsonNoStore(await advanceCompetitionRebuild(db,env.RECORDINGS_BUCKET,{leagueId,jobId:input.jobId}));
+      return jsonError("invalid_projection_action",400);
+    }catch(error){
+      const code=error.message;
+      if(["invalid_projection_scope","invalid_projection_job"].includes(code))return jsonError(code,400);
+      if(code==="projection_job_not_found")return jsonError(code,404);
+      if(["projection_scope_unconfigured","projection_inputs_changed","projection_size_limit","projection_event_limit","projection_page_mismatch"].includes(code))return jsonError(code,409);
+      return jsonError("competition_projection_unavailable",503);
     }
   }
 

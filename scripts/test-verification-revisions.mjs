@@ -1,3 +1,4 @@
+import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,refreshHourlyEligibility,readHourlyEligibility} from "../backend/api/src/competition-projections.js";
 import {recordReviewedEligibility,readEligibility,easternDate} from "../backend/api/src/competition-eligibility.js";
 import {recordReviewedUsageAllocation,readUsageLedger} from "../backend/api/src/competition-usage.js";
 import {readCompetitionStatisticsPage} from "../backend/api/src/competition-statistics.js";
@@ -701,6 +702,33 @@ test("statistics reads exact official raw source and historical six-player roste
  assert.equal(eligible.rows.find(x=>x.tmidNumber===900005).eligible,null);
  assert.throws(()=>sql.prepare("UPDATE competition_eligibility_reviews SET reason='rewrite'").run(),/eligibility_review_immutable/);
  await assert.rejects(recordReviewedEligibility(db,{...eligibilityWrite,input:{...eligibilityInput,expectedGeneration:gen(),effectiveAt:effective+1}},{now}),/eligibility_history_requires_correction/);
+ const projectionScope={leagueId,seasonId:seed.seasonId,division:"ML",stage:event.scope.stage};
+ assert.equal((await readCompetitionProjection(db,projectionScope)).status,"missing");
+ const job=await startCompetitionRebuild(db,projectionScope,{now});
+ assert.equal(job.status,"building");
+ assert.equal((await startCompetitionRebuild(db,projectionScope,{now})).job_id,job.job_id);
+ const scanned=await advanceCompetitionRebuild(db,bucket,{leagueId,jobId:job.job_id});
+ assert.equal(scanned.scan_complete,1);
+ assert.equal((await readCompetitionProjection(db,projectionScope)).status,"building");
+ const finished=await advanceCompetitionRebuild(db,bucket,{leagueId,jobId:job.job_id});
+ assert.equal(finished.status,"ready");
+ const projected=await readCompetitionProjection(db,projectionScope);
+ assert.equal(projected.status,"ready");assert.equal(projected.data.statistics.eventsCounted,1);
+ assert.equal(projected.data.usage.complete,true);assert.equal(projected.data.standings.ranked,false);
+ assert.equal(projected.data.eligibility.rows.find(x=>x.tmidNumber===900001).eligible,true);
+ const cacheTime=Math.ceil(now/3600)*3600;
+ assert.equal((await refreshHourlyEligibility(db,leagueId,{now:cacheTime})).refreshed,1);
+ assert.equal((await refreshHourlyEligibility(db,leagueId,{now:cacheTime})).refreshed,0);
+ assert.equal((await readHourlyEligibility(db,{...projectionScope,now:cacheTime})).status,"ready");
+ assert.equal((await readHourlyEligibility(db,{...projectionScope,now:cacheTime+3600})).status,"stale");
+ const second=await startCompetitionRebuild(db,projectionScope,{now});
+ assert.notEqual(second.job_id,job.job_id);
+ sql.prepare("UPDATE matches SET round_key='changed' WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ assert.equal((await advanceCompetitionRebuild(db,bucket,{leagueId,jobId:second.job_id})).status,"stale");
+ assert.equal((await readCompetitionProjection(db,projectionScope)).data,null);
+ assert.equal((await readHourlyEligibility(db,{...projectionScope,now:cacheTime})).data,null);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM competition_projection_results WHERE job_id=?").get(job.job_id).n,4);
+
 
 
  new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
