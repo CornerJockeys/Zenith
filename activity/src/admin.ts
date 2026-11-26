@@ -1,3 +1,4 @@
+import { mountCalendarAdmin } from './calendar-admin';
 import {
   requireSecondClick,
   runButtonAction,
@@ -581,6 +582,11 @@ export function mountLeagueAdminPanel(
       competition.innerHTML = `<div class="admin-section-heading"><div><h3>Match verification and publication</h3>
         <p>Match-specific evidence and publication controls will appear here once the verifier integration and publication projections are tested. No unverified match can be published from this interface.</p></div></div>`;
       panel.append(competition);
+      const calendarSection=document.createElement("section");
+      calendarSection.className="admin-section";
+      calendarSection.dataset.adminArea="competition";
+      panel.append(calendarSection);
+      mountCalendarAdmin(calendarSection,api,config.seasons,onChanged);
       // Route match format and verifier toggles to Competition, not Discord.
       const discordSettings = sections.find(section =>
         section.querySelector('h3')?.textContent?.includes('Discord mappings'));
