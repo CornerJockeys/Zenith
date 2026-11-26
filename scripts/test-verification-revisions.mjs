@@ -1,3 +1,4 @@
+import {normalizeMatchLineup,recordReviewedMatchLineup,readLatestMatchLineup,deriveCoveredSlotCharges} from "../backend/api/src/competition-match-lineups.js";
 import {signSubstitute,releaseSubstitute,expireSubstituteAffiliations,resolveSubstituteTerm,extendSubstitute,swapActiveAndSubstitute,substituteTermAllowsMatch} from "../backend/api/src/substitute-transactions.js";
 import {classifyDivisionRoster,readClassifiedDivisionRoster} from "../backend/api/src/classified-division-roster.js";
 import {issueModerationSuspension,releaseModerationSuspension,readModerationRestrictions,combineSuspensionState,isModerationSuspensionActive,listModerationSuspensions} from "../backend/api/src/competition-suspensions.js";
@@ -872,15 +873,35 @@ test("substitute signing and release are audited atomic roster revisions with ex
  const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
  const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Reviewed setup"});
  const txPolicy={duration:"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,allowExtensions:true,cooldownSeconds:0,maxSignings:4};
- await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy}}}},{now});
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:false},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
  const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:[{slotKey:"A",membershipId:"sandbox-roster-900001"},{slotKey:"B",membershipId:"sandbox-roster-900002"},{slotKey:"C",membershipId:null}],substituteSlots:[{slotKey:"S1",membershipId:null}]},{division:"ML",franchiseKey:"sandbox-away",slots:[{slotKey:"A",membershipId:"sandbox-roster-900003"},{slotKey:"B",membershipId:"sandbox-roster-900004"},{slotKey:"C",membershipId:null}],substituteSlots:[]}];
  await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
  await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber:900001,franchiseKey:"sandbox-home",slotKey:"A",decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
  sql.prepare("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES('sub-tx-gm',?,900002,'sandbox-home','gm',?,900001,?,?)").run(leagueId,now-1,now,now);
  const args=(revision,tmidNumber,expiresAt,actorTmidNumber=900002)=>({...write,actorTmidNumber,division:"ML",franchiseKey:"sandbox-home",input:{confirm:true,reason:"Reviewed transaction",slotKey:"S1",expectedPolicyRevision:1,expectedRosterRevision:revision,expectedGeneration:gen(),tmidNumber,expiresAt}});
  await assert.rejects(signSubstitute(db,args(1,900005,now+60,900003),{now}),/substitute_authority_required/);
+ for(const [tmidNumber,franchiseKey,slotKey] of [[900002,"sandbox-home","B"],[900003,"sandbox-away","A"],[900004,"sandbox-away","B"]])await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber,franchiseKey,slotKey,decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
+ sql.prepare("UPDATE matches SET division='ML',scheduled_start_at=?,schedule_version=2 WHERE league_id=? AND match_id=?").run(now+40,leagueId,matchId);
  const first=await signSubstitute(db,args(1,900005,now+60),{now});
  assert.equal(first.rosterRevision,2);assert.equal(first.expiresAt,now+60);
+ const racers=[["sandbox-home","A",900001],["sandbox-home","B",900002],["sandbox-away","A",900003],["sandbox-away","B",900004]].map(([franchiseKey,activeSlotKey,tmidNumber])=>({franchiseKey,activeSlotKey,tmidNumber}));
+ const plan=[{mapIndex:0,players:racers},{mapIndex:1,players:racers.map(p=>p.tmidNumber===900002?{...p,tmidNumber:900005}:p)}];
+ const lineupArgs={leagueId,matchId,actorTmidNumber:900001,input:{confirm:true,attestSubstituteEligibility:true,reason:"Reviewed match plan",expectedRevision:0,expectedGeneration:gen(),expectedPolicyRevision:1,expectedRosterRevision:2,expectedScheduleVersion:2,maps:plan,reviewedSubstitutes:[900005]}};
+ await assert.rejects(recordReviewedMatchLineup(db,{...lineupArgs,actorTmidNumber:900002},{now:now+1}),/league_admin_required/);
+ await assert.rejects(recordReviewedMatchLineup(db,{...lineupArgs,input:{...lineupArgs.input,reviewedSubstitutes:[]}},{now:now+1}),/lineup_substitute_eligibility_review_required/);
+ const planned=await recordReviewedMatchLineup(db,lineupArgs,{now:now+1});
+ assert.equal(planned.revision,1);
+ assert.equal(planned.lineup.maps[1].players.find(p=>p.tmidNumber===900005).rosterSlotKey,"S1");
+ assert.equal((await readLatestMatchLineup(db,leagueId,matchId)).revision,1);
+ const actual=plan.map(m=>({mapIndex:m.mapIndex,tmidNumbers:m.players.map(p=>p.tmidNumber)}));
+ const allocation=deriveCoveredSlotCharges(planned.lineup,actual);
+ assert.equal(allocation.charges.length,4);assert.equal(allocation.players.length,5);
+ assert.equal(allocation.players.find(p=>p.tmidNumber===900005).slotKey,"B");
+ assert.deepEqual(allocation.players.find(p=>p.tmidNumber===900002).mapIndices,[0]);
+ assert.throws(()=>deriveCoveredSlotCharges(planned.lineup,[actual[0],{...actual[1],tmidNumbers:[900001,900002,900003,900004]}]),/lineup_actual_participation_mismatch/);
+ await assert.rejects(recordReviewedMatchLineup(db,lineupArgs,{now:now+1}),/lineup_context_changed/);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_match_lineups").run(),/lineup_immutable/);
+
  const home=async t=>(await readClassifiedDivisionRoster(db,{leagueId,seasonId:seed.seasonId,division:"ML",asOf:t})).groups.find(g=>g.franchiseKey==="sandbox-home");
  assert.equal((await home(now-1)).substitutes.length,0);assert.equal((await home(now)).substitutes[0].tmidNumber,900005);
  assert.equal((await home(now+60)).substitutes.length,0);assert.equal((await home(now+60)).substituteSlots[0].status,"expired");
@@ -931,4 +952,26 @@ test("match-only signing freezes fixture and schedule version; term cutoff is ex
  assert.equal(substituteTermAllowsMatch(signing,{...match,roundKey:"w2"}),false);
  assert.throws(()=>resolveSubstituteTerm({rule,now:160,seasonEnd:500,match,customExpiresAt:200}),/substitute_match_term_unconfirmed/);
  assert.throws(()=>resolveSubstituteTerm({rule,now:120,seasonEnd:500,match,customExpiresAt:160}),/substitute_match_term_unconfirmed/);
+});
+
+test("lineup enforces match-only versus map changes, covered-slot usage and emergency-only coverage",()=>{
+ const match={match_id:"m",season_id:"s",division:"ML",round_key:"w1",schedule_version:2,scheduled_start_at:200,home_team_key:"h",away_team_key:"a"};
+ const group=(franchiseKey,ids)=>({division:"ML",franchiseKey,slots:ids.map((n,i)=>({slotKey:"ABC"[i],membershipId:n===null?null:"m"+n})),players:ids.flatMap((n,i)=>n===null?[]:[{tmidNumber:n,membershipId:"m"+n,accountId:"account-"+n,slotKey:"ABC"[i]}]),substituteSlots:franchiseKey==="h"?[{slotKey:"S1",membershipId:"m7"}]:[],substitutePlayers:franchiseKey==="h"?[{tmidNumber:7,membershipId:"m7",accountId:"account-7",slotKey:"S1",signing:{duration:"match",startsAt:100,expiresAt:250,matchId:"m",scheduleVersion:2,roundKey:"w1",transactionId:"tx"}}]:[]});
+ const roster={revision:1,policyRevision:1,roster:{groups:[group("h",[1,2,3]),group("a",[4,5,6])]}};
+ const policy={revision:1,policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mapCount:2},verification:{enforceUsage:true},rosterManagement:{matchCoverage:{allowFullRoster:true,granularity:"map"}}}};
+ const players=[["h","A",1],["h","B",2],["a","A",4],["a","B",5]].map(([franchiseKey,activeSlotKey,tmidNumber])=>({franchiseKey,activeSlotKey,tmidNumber}));
+ const maps=[{mapIndex:0,players},{mapIndex:1,players:players.map(x=>x.tmidNumber===2?{...x,tmidNumber:7}:x)}];
+ const eligibilityRows=roster.roster.groups.flatMap(g=>g.players.map(x=>({tmidNumber:x.tmidNumber,franchiseKey:g.franchiseKey,slotKey:x.slotKey,eligible:true})));
+ const moderationRows=[1,2,3,4,5,6,7].map(tmidNumber=>({tmidNumber,moderationActive:false}));
+ const usage={complete:true,slots:roster.roster.groups.flatMap(g=>g.slots.map(x=>({franchiseKey:g.franchiseKey,slotKey:x.slotKey,remaining:1})))};
+ const args={match,policy,roster,maps,eligibilityRows,moderationRows,usage,reviewedSubstitutes:[7]};
+ assert.equal(deriveCoveredSlotCharges(normalizeMatchLineup(args),maps.map(m=>({mapIndex:m.mapIndex,tmidNumbers:m.players.map(x=>x.tmidNumber)}))).charges.length,4);
+ const rule=(allowFullRoster,granularity)=>({...policy,policy:{...policy.policy,rosterManagement:{matchCoverage:{allowFullRoster,granularity}}}});
+ assert.throws(()=>normalizeMatchLineup({...args,policy:rule(true,"match")}),/lineup_map_changes_disabled/);
+ assert.throws(()=>normalizeMatchLineup({...args,policy:rule(false,"map")}),/lineup_full_roster_substitution_disabled/);
+ assert.throws(()=>normalizeMatchLineup({...args,match:{...match,schedule_version:3}}),/lineup_substitute_term_invalid/);
+ assert.throws(()=>normalizeMatchLineup({...args,usage:{...usage,complete:false}}),/lineup_slot_usage_unconfirmed/);
+ assert.throws(()=>normalizeMatchLineup({...args,moderationRows:moderationRows.map(x=>x.tmidNumber===7?{...x,moderationActive:true}:x)}),/lineup_moderation_unconfirmed/);
+ const emergency={...args,policy:rule(false,"map"),maps:maps.map(m=>({mapIndex:m.mapIndex,players:maps[1].players})),eligibilityRows:eligibilityRows.map(x=>x.tmidNumber===2?{...x,eligible:false}:x)};
+ assert.equal(normalizeMatchLineup(emergency).maps[0].players.find(x=>x.tmidNumber===7).activeSlotKey,"B");
 });
