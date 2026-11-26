@@ -10,10 +10,10 @@ export function normalizeRosterManagement(v,divisions){
 
 export function normalizeSubstituteTransactions(v){
  if(v==null)return null;
- const keys=["duration","signingWindows","leadershipRoles","staffApprovalRequired","allowSwaps","cooldownSeconds","maxSignings"];
+ const keys=["duration","signingWindows","leadershipRoles","staffApprovalRequired","allowSwaps","cooldownSeconds","maxSignings","allowExtensions"];
  if(!obj(v)||Object.keys(v).some(k=>!keys.includes(k))||!["season","week","custom","match"].includes(v.duration)||
  !Array.isArray(v.leadershipRoles)||v.leadershipRoles.some(r=>!["gm","agm","captain"].includes(r))||new Set(v.leadershipRoles).size!==v.leadershipRoles.length||
- typeof v.staffApprovalRequired!=="boolean"||typeof v.allowSwaps!=="boolean"||
+ typeof v.staffApprovalRequired!=="boolean"||typeof v.allowSwaps!=="boolean"||![null,true,false].includes(v.allowExtensions??null)||
  !(v.cooldownSeconds===null||Number.isSafeInteger(v.cooldownSeconds)&&v.cooldownSeconds>=0&&v.cooldownSeconds<=366*86400)||
  !(v.maxSignings===null||Number.isSafeInteger(v.maxSignings)&&v.maxSignings>=0&&v.maxSignings<=10000))throw Error("invalid_substitute_transaction_policy");
  let windows=null;
@@ -25,5 +25,5 @@ export function normalizeSubstituteTransactions(v){
   }).sort((a,b)=>a.startsAt-b.startsAt);
   if(windows.some((w,i)=>i>0&&w.startsAt<windows[i-1].endsAt))throw Error("invalid_substitute_signing_windows");
  }
- return {duration:v.duration,signingWindows:windows,leadershipRoles:[...v.leadershipRoles].sort(),staffApprovalRequired:v.staffApprovalRequired,allowSwaps:v.allowSwaps,cooldownSeconds:v.cooldownSeconds,maxSignings:v.maxSignings};
+ return {duration:v.duration,signingWindows:windows,leadershipRoles:[...v.leadershipRoles].sort(),staffApprovalRequired:v.staffApprovalRequired,allowSwaps:v.allowSwaps,allowExtensions:v.allowExtensions??null,cooldownSeconds:v.cooldownSeconds,maxSignings:v.maxSignings};
 }

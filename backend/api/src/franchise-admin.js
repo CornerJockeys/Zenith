@@ -569,7 +569,7 @@ export async function endRosterMembership(
     .first();
 
   if (!existing) return jsonError("roster_membership_not_found", 404);
-  if((await getSeasonCompetitionPolicy(db,leagueId,existing.season_id,Math.floor(Date.now()/1000)))?.policy?.rosterManagement?.transactions||await db.prepare("SELECT 1 AS ok FROM competition_substitute_transactions WHERE league_id=? AND membership_id=? LIMIT 1").bind(leagueId,membershipId).first())return jsonError("managed_roster_transaction_required",409);
+  if((await getSeasonCompetitionPolicy(db,leagueId,existing.season_id,Math.floor(Date.now()/1000)))?.policy?.rosterManagement?.transactions||await db.prepare("SELECT 1 AS ok FROM (SELECT league_id,membership_id FROM competition_substitute_transactions UNION ALL SELECT league_id,membership_id FROM competition_substitute_amendments UNION ALL SELECT league_id,promoted_membership_id AS membership_id FROM competition_substitute_amendments) WHERE league_id=? AND membership_id=? LIMIT 1").bind(leagueId,membershipId).first())return jsonError("managed_roster_transaction_required",409);
 
   const now = Math.floor(Date.now() / 1000);
   await db
