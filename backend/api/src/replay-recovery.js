@@ -23,22 +23,26 @@ export async function recoverPendingMatchReceipts(db,bucket,leagueId,{now=nowSec
       const raw=await recoverRawMatchReceipt(db,bucket,{leagueId,matchId,submissionId:id});
       if(!raw)throw new Error("raw_not_yet_available");
       const current=await db.prepare(`SELECT status FROM match_replay_submissions WHERE league_id=? AND submission_id=?`).bind(leagueId,id).first();
-      if(current?.status!=="parsed"){
+      if(current?.status!=="parsed"&&current?.status!=="review"){
         let exportData;
         try{exportData=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw.bytes));}catch{throw new Error("invalid_replay_json");}
         if(Array.isArray(exportData?.maps)&&!exportData.maps.length)throw new Error("empty_recording");
         await processStructuredReplaySubmission(db,{leagueId,matchId,submissionId:id,exportData,bucket});
       }
       const evaluation=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist:false,bucket});
-      if(evaluation.reconciliation?.creditedTeams?.length===2&&evaluation.verification)
-        await evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist:true,bucket});
+      if(evaluation.verification) await evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist:true,bucket});
       await db.prepare(`UPDATE match_replay_submissions SET recovery_due_at=NULL,recovery_lease=NULL
         WHERE league_id=? AND submission_id=? AND recovery_lease=?`).bind(leagueId,id,lease).run();
       recovered++;
     }catch(error){
       if(permanentRecordingError(error)){
         const changed=await db.prepare("UPDATE match_replay_submissions SET status='review',error_code=?,updated_at=?,recovery_due_at=NULL,recovery_lease=NULL WHERE league_id=? AND submission_id=? AND recovery_lease=?").bind(error.message,now,leagueId,id,lease).run();
-        review+=Number(changed.meta?.changes??0);continue;
+        review+=Number(changed.meta?.changes??0);
+        // Preserve review status even when evidence cannot be parsed. A waiting/blocked case is inspectable.
+        try{await evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist:true,bucket});}catch{
+          await db.prepare("UPDATE match_replay_submissions SET recovery_due_at=? WHERE league_id=? AND submission_id=? AND recovery_lease IS NULL AND status='review'").bind(now+300,leagueId,id).run();
+        }
+        continue;
       }
       // Keep evidence and receipt intact. Back off instead of hot-looping on a missing upload.
       const attempt=Number(row.recovery_attempts??0)+1;
