@@ -66,7 +66,9 @@ namespace CaptureJournal {
             if (string(check["captureKey"]) != captureKey ||
                 uint(check["eventCount"]) != records.Length ||
                 check["events"].Length != records.Length ||
-                bool(check["complete"]) != closing) {
+                bool(check["complete"]) != closing ||
+                string(check["recordingId"]) != recordingId ||
+                Json::Write(check["events"]) != Json::Write(records)) {
                 throw("checkpoint readback failed");
             }
             fileName = candidate;
