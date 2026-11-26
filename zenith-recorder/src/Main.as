@@ -26,3 +26,11 @@ void RenderInterface() {
     RecordingDelivery::Draw();
     GameplayCapture::Draw();
 }
+
+// Best-effort synchronous persistence on plugin unload; hard crashes recover the last valid checkpoint.
+void OnDestroyed() {
+    if (CaptureJournal::sessionId.Length > 0) {
+        if (CaptureJournal::closingRequested) CaptureJournal::Close();
+        else GameplayCapture::Stop("plugin_unload");
+    }
+}
