@@ -59,7 +59,7 @@ export async function administerFixture(db,leagueId,actor,input){
  const room=input.kind==="room"?normalizeFixtureDraft({roomNumber:input.roomNumber}).roomNumber:m.manual_room_number;
  const now=Math.floor(Date.now()/1000),actionId=crypto.randomUUID(),revision=m.fixture_admin_revision+1;
  // Never cancel a fixture with any match evidence, check-in, NCP, provider room or completed result.
- const protectedSql=["match_replay_submissions","match_submission_receipts","match_outcome_events","match_ncp_cases","match_play_confirmations","match_room_assignments","match_checkin_prompts"].map(t=>"NOT EXISTS(SELECT 1 FROM "+t+" x WHERE x.league_id=matches.league_id AND x.match_id=matches.match_id)").join(" AND ");
+ const protectedSql=["match_replay_submissions","match_submission_receipts","match_outcome_events","match_ncp_cases","match_play_confirmations","match_room_assignments","match_checkin_prompts","match_completion_observations","match_verification_snapshots"].map(t=>"NOT EXISTS(SELECT 1 FROM "+t+" x WHERE x.league_id=matches.league_id AND x.match_id=matches.match_id)").join(" AND ");
  const cancel=input.kind==="cancel";
  const guard="EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND fixture_admin_revision=? AND schedule_commit_token=?)";
  const args=[leagueId,m.match_id,revision,actionId];
@@ -75,4 +75,35 @@ export async function administerFixture(db,leagueId,actor,input){
 export async function listFixtureAdministration(db,leagueId,seasonId){
  const {results}=await db.prepare("SELECT match_id AS matchId,round_key AS roundKey,division,home_team_key AS homeTeamKey,away_team_key AS awayTeamKey,status,manual_room_number AS roomNumber,fixture_admin_revision AS revision,schedule_version AS scheduleVersion FROM matches WHERE league_id=? AND season_id=? ORDER BY round_key,match_id LIMIT 1001").bind(leagueId,seasonId).all();
  return {fixtures:(results??[]).slice(0,1000),truncated:(results??[]).length>1000};
+}
+
+export async function listScheduleDelivery(db,leagueId){
+ const outbox=await db.prepare("SELECT event_id AS eventId,match_id AS matchId,kind,state,attempts,next_attempt_at AS nextAttemptAt,last_error AS lastError FROM schedule_notification_outbox WHERE league_id=? AND state IN('pending','failed') ORDER BY state='failed' DESC,next_attempt_at LIMIT 100").bind(leagueId).all();
+ const checkins=await db.prepare("SELECT match_id AS matchId,schedule_version AS scheduleVersion,delivery_status AS state,attempts,next_attempt_at AS nextAttemptAt FROM match_checkin_prompts WHERE league_id=? AND delivery_status IN('pending','failed') ORDER BY attempts DESC,next_attempt_at LIMIT 100").bind(leagueId).all();
+ return {notices:outbox.results??[],checkins:checkins.results??[]};
+}
+export async function retryScheduleDelivery(db,leagueId,actor,input){
+ if(input?.confirm!==true||typeof input.reason!=="string"||!input.reason.trim()||input.reason.trim().length>500||!["notice","checkin"].includes(input.kind))fail("invalid_delivery_retry");
+ const now=Math.floor(Date.now()/1000);
+ // A retry is explicitly authorized; no direct send from the admin route.
+ if(input.kind==="notice"){
+ if(typeof input.eventId!=="string"||input.eventId.length>512)fail("invalid_delivery_retry");
+ const row=await db.prepare("SELECT * FROM schedule_notification_outbox WHERE league_id=? AND event_id=?").bind(leagueId,input.eventId).first();
+ if(!row||row.state!=="failed")fail("delivery_not_retryable");
+ const token=crypto.randomUUID();
+ const writes=await db.batch([
+ db.prepare("UPDATE schedule_notification_outbox SET state='pending',attempts=0,next_attempt_at=?,completed_at=NULL,lease_token=?,lease_until=NULL WHERE league_id=? AND event_id=? AND state='failed'").bind(now,token,leagueId,input.eventId),
+ db.prepare("INSERT INTO ops_audit_events(event_id,league_id,event_type,event_at,actor_tmid_number,source,request_json,result_json,created_at) SELECT ?,?,'admin.schedule.delivery.retry',?,?,'activity',?,?,? WHERE EXISTS(SELECT 1 FROM schedule_notification_outbox WHERE league_id=? AND event_id=? AND lease_token=?)").bind(crypto.randomUUID(),leagueId,now,actor,JSON.stringify({eventId:input.eventId,reason:input.reason.trim(),previousAttempts:row.attempts}),JSON.stringify({state:"pending"}),now,leagueId,input.eventId,token)
+ ]);
+ if(!writes[0]?.meta?.changes)fail("delivery_not_retryable");
+ }else{
+ if(!validId(input.matchId)||!Number.isSafeInteger(input.scheduleVersion))fail("invalid_delivery_retry");
+ const token=crypto.randomUUID();
+ const writes=await db.batch([
+ db.prepare("UPDATE match_checkin_prompts SET attempts=0,next_attempt_at=?,delivery_status='pending',lease_token=?,lease_until=NULL WHERE league_id=? AND match_id=? AND schedule_version=? AND delivery_status='failed' AND attempts>=8 AND (lease_until IS NULL OR lease_until<=?)").bind(now,token,leagueId,input.matchId,input.scheduleVersion,now),
+ db.prepare("INSERT INTO ops_audit_events(event_id,league_id,event_type,event_at,actor_tmid_number,source,request_json,result_json,created_at) SELECT ?,?,'admin.checkin.delivery.retry',?,?,'activity',?,?,? WHERE EXISTS(SELECT 1 FROM match_checkin_prompts WHERE league_id=? AND match_id=? AND schedule_version=? AND lease_token=?)").bind(crypto.randomUUID(),leagueId,now,actor,JSON.stringify({matchId:input.matchId,scheduleVersion:input.scheduleVersion,reason:input.reason.trim()}),JSON.stringify({state:"pending"}),now,leagueId,input.matchId,input.scheduleVersion,token)
+ ]);
+ if(!writes[0]?.meta?.changes)fail("delivery_not_retryable");
+ }
+ return {status:"queued"};
 }
