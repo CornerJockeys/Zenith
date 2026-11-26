@@ -26,7 +26,6 @@ namespace GameplayCapture {
     uint finishObservations = 0;
     uint64 lastFinishSaveAt = 0;
     uint maxObservedPlayers = 128;
-    uint64 nextGapWarningAt = 0;
     bool truncatedFeed = false;
 
     void ResetPlayers() {
@@ -95,7 +94,6 @@ namespace GameplayCapture {
         missingSince = 0;
         feedMissing = false;
         truncatedFeed = false;
-        nextGapWarningAt = 0;
         ResetPlayers();
         finishSignatures.DeleteAll();
         finishObservations = 0;
@@ -341,6 +339,8 @@ namespace GameplayCapture {
             string serialized = Json::Write(d);
             if (serialized != lastTeamSnapshot) {
                 CaptureJournal::Append("team_context_observation", d);
+                // Context transitions may contain scoring information no longer present on rollover.
+                CaptureJournal::Flush();
                 lastTeamSnapshot = serialized;
             }
         } catch {
@@ -364,7 +364,9 @@ namespace GameplayCapture {
                 ResetPlayers();
                 lastSequence = -1;
             }
-            if (Time::Now - missingSince >= 5000) Stop("playground_unavailable");
+            // A map-loading gap is normal; preserve the session while the server identity is stable.
+            // If the login disappears, allow up to 60s for recovery before finalizing.
+            if (Time::Now - missingSince >= (login == currentServer ? 120000 : 60000)) Stop("playground_unavailable_timeout");
             return;
         }
         if (missingSince != 0) { LogState("observation_resumed", "playground_available"); missingSince = 0; }
