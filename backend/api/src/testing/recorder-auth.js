@@ -1,7 +1,7 @@
 import {handleRecorderContext} from "../recorder-context-http.js";
 import {expireScheduleProposals} from "../scheduling/maintenance.js";
 import {handleCalendarAdmin,handleFixtureDraftAdmin} from "../scheduling/calendar-http.js";
-import {inspectSandboxEvidence} from "./evidence.js";
+import {inspectSandboxEvidence,verifySandboxReceipt} from "./evidence.js";
 import {seedSandboxFixtures,createSandboxRun} from "./fixtures.js";
 import {recoverPendingMatchReceipts} from "../replay-recovery.js";
 import {parsePendingScrimRecordings} from "../scrim-recording-intake.js";
@@ -45,6 +45,13 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
   if(calendar){
    if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
    return handleCalendarAdmin(request,env.OPS_CONTROL_DB,leagueId,calendar[1],900001,calendar[2].split("/").pop());
+  }
+  const verify=url.pathname.match(/^\/v1\/sandbox\/evidence\/(matches|scrims)\/(sandbox-[A-Za-z0-9-]{1,100})\/receipts\/([A-Za-z0-9-]{1,120})$/);
+  if(verify){
+   if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
+   if(request.method!=="GET")return reply({error:"method_not_allowed"},405);
+   const result=await verifySandboxReceipt(env,leagueId,verify[1],verify[2],verify[3]);
+   return result?reply(result):reply({error:"receipt_not_found"},404);
   }
   const evidence=url.pathname.match(/^\/v1\/sandbox\/evidence\/(matches|scrims)\/(sandbox-[A-Za-z0-9-]{1,100})$/);
   if(evidence){
