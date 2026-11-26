@@ -43,8 +43,11 @@
   "env": {
     "testing": {
       "name": "zenith-api-test",
+      "workers_dev": true,
+      "preview_urls": false,
       "vars": {
-        "ZENITH_COMPETITION_ENVIRONMENT": "testing"
+        "ZENITH_COMPETITION_ENVIRONMENT": "testing",
+        "TEST_RECORDER_ENABLED": "true"
       },
       "d1_databases": [
         {
