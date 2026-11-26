@@ -144,7 +144,7 @@ async function getAcknowledgements(db, proposalIds) {
     const chunk=proposalIds.slice(offset,offset+80);
     const placeholders=chunk.map(()=>"?").join(", ");
     const result=await db.prepare(
-      `SELECT proposal_id, team_key, tmid_number, response, responded_at
+      `SELECT proposal_id, team_key, tmid_number, response, responded_at, authority
        FROM match_schedule_acknowledgements
        WHERE proposal_id IN (${placeholders}) ORDER BY responded_at`
     ).bind(...chunk).all();
@@ -160,6 +160,7 @@ async function getAcknowledgements(db, proposalIds) {
       tmidNumber: Number(row.tmid_number),
       response: String(row.response),
       respondedAt: Number(row.responded_at),
+      authority: row.authority ?? "legacy",
     });
     byProposal.set(key, list);
   }
@@ -220,13 +221,16 @@ export async function listMatchesForActor(
         canPropose: !["played","cancelled"].includes(row.status)&&canProposeMatchTime(access, row),
         canForce: !["played","cancelled"].includes(row.status)&&canForceMatchTime(access),
         actingFranchises: actualTeams(access, row),
+        responseTeams: access.isAdmin?[row.home_team_key,row.away_team_key]:actualTeams(access,row),
+        administratorAssistance: access.isAdmin,
+        actorTmidNumber: access.actorTmidNumber,
       },
     })),
   });
 }
 
 // League staff may propose as the league or use the explicit override path.
-// A franchise acknowledgement must come from an actual assigned representative.
+// Administrators may assist either side; the same TMID cannot vote for both.
 function ownsTeam(access,key){return access.franchiseAssignments.some(a=>a.franchiseKey===key);}
 function actualTeams(access,match){return [match.home_team_key,match.away_team_key].filter(k=>ownsTeam(access,k));}
 const schedulableSql="matches.status IN ('unscheduled','proposal_open','scheduled') AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=matches.league_id AND o.match_id=matches.match_id) AND NOT EXISTS (SELECT 1 FROM match_ncp_cases n WHERE n.league_id=matches.league_id AND n.match_id=matches.match_id AND n.status='pending' AND n.schedule_version=matches.schedule_version) AND (SELECT COUNT(*) FROM match_play_confirmations c WHERE c.league_id=matches.league_id AND c.match_id=matches.match_id AND c.schedule_version=matches.schedule_version AND c.response='played' AND c.team_key IN(matches.home_team_key,matches.away_team_key))<2";
@@ -360,25 +364,15 @@ export async function createScheduleProposal(
 }
 
 function resolveResponseTeam(access, proposal, requestedTeamKey) {
-  const home = String(proposal.home_team_key);
-  const away = String(proposal.away_team_key);
-  const requested = String(requestedTeamKey ?? "").trim();
-
-  if (requested) {
-    if (requested !== home && requested !== away) {
-      return { ok: false, error: "invalid_team_key" };
-    }
-    return ownsTeam(access, requested)
-      ? { ok: true, teamKey: requested }
-      : { ok: false, error: "forbidden" };
-  }
-
-  const acting = [home, away].filter((team) => ownsTeam(access, team));
-  if (acting.length === 1) return { ok: true, teamKey: acting[0] };
-  if (acting.length > 1 || access.ops || access.isAdmin) {
-    return { ok: false, error: "team_key_required" };
-  }
-  return { ok: false, error: "forbidden" };
+ const teams=[String(proposal.home_team_key),String(proposal.away_team_key)];
+ const requested=String(requestedTeamKey??"").trim();
+ if(requested&&!teams.includes(requested))return {ok:false,error:"invalid_team_key"};
+ const actual=teams.filter(t=>ownsTeam(access,t));
+ const allowed=access.isAdmin?teams:actual;
+ const selected=requested||(allowed.length===1?allowed[0]:"");
+ if(!selected)return {ok:false,error:allowed.length?"team_key_required":"forbidden"};
+ if(!allowed.includes(selected))return {ok:false,error:"forbidden"};
+ return {ok:true,teamKey:selected,authority:actual.includes(selected)?"franchise":"administrator"};
 }
 
 export async function respondToScheduleProposal(
@@ -417,12 +411,12 @@ export async function respondToScheduleProposal(
   const actionToken=crypto.randomUUID();
   const ownAck="EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE league_id=? AND proposal_id=? AND team_key=? AND action_token=?)";
   const ownArgs=[leagueId,proposalId,team.teamKey,actionToken];
-  const ack=db.prepare(`INSERT INTO match_schedule_acknowledgements(league_id,proposal_id,team_key,tmid_number,response,responded_at,action_token)
-    SELECT ?,?,?,?,?,?,? WHERE ${valid} AND NOT EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE proposal_id=? AND team_key<>? AND tmid_number=?)
-    ON CONFLICT(proposal_id,team_key) DO UPDATE SET tmid_number=excluded.tmid_number,response=excluded.response,responded_at=excluded.responded_at,action_token=excluded.action_token`).bind(leagueId,proposalId,team.teamKey,actor,response,now,actionToken,leagueId,proposalId,now,proposalId,team.teamKey,actor);
+  const ack=db.prepare(`INSERT INTO match_schedule_acknowledgements(league_id,proposal_id,team_key,tmid_number,response,responded_at,action_token,authority)
+    SELECT ?,?,?,?,?,?,?,? WHERE ${valid} AND NOT EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE proposal_id=? AND team_key<>? AND tmid_number=?)
+    ON CONFLICT(proposal_id,team_key) DO UPDATE SET tmid_number=excluded.tmid_number,response=excluded.response,responded_at=excluded.responded_at,action_token=excluded.action_token,authority=excluded.authority`).bind(leagueId,proposalId,team.teamKey,actor,response,now,actionToken,team.authority,leagueId,proposalId,now,proposalId,team.teamKey,actor);
   const steps=[ack];
   if(response==="rejected"){
-    steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='rejected',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Rejected by franchise staff'
+    steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='rejected',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Rejected by authorized representative'
       WHERE league_id=? AND proposal_id=? AND status='open' AND ${ownAck} AND ${valid}`).bind(now,actor,leagueId,proposalId,...ownArgs,leagueId,proposalId,now));
     steps.push(db.prepare(`UPDATE matches SET status=CASE WHEN scheduled_start_at IS NOT NULL THEN 'scheduled' WHEN EXISTS(SELECT 1 FROM match_schedule_proposals p WHERE p.league_id=matches.league_id AND p.match_id=matches.match_id AND p.status='open' AND p.base_schedule_version=matches.schedule_version AND p.proposed_start_at>?) THEN 'proposal_open' ELSE 'unscheduled' END,updated_at=?
       WHERE league_id=? AND match_id=? AND ${ownAck} AND ${schedulableSql}`).bind(now,now,leagueId,proposal.match_id,...ownArgs));
@@ -431,7 +425,7 @@ export async function respondToScheduleProposal(
       WHERE league_id=? AND match_id=? AND ${ownAck} AND ${schedulableSql} AND ${valid}
       AND (SELECT COUNT(DISTINCT tmid_number) FROM match_schedule_acknowledgements WHERE proposal_id=? AND response='accepted' AND team_key IN(matches.home_team_key,matches.away_team_key))=2
       AND NOT EXISTS(SELECT 1 FROM match_schedule_acknowledgements WHERE proposal_id=? AND response='rejected')`).bind(proposal.proposed_start_at,actor,proposalId,now,leagueId,proposal.match_id,...ownArgs,leagueId,proposalId,now,proposalId,proposalId));
-    steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='accepted',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Accepted by both franchises'
+    steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='accepted',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Accepted by two distinct authorized representatives'
       WHERE league_id=? AND proposal_id=? AND status='open' AND ${ownAck} AND EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)`).bind(now,actor,leagueId,proposalId,...ownArgs,leagueId,proposal.match_id,proposalId));
     steps.push(db.prepare(`UPDATE match_schedule_proposals SET status='superseded',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Another proposed time was accepted'
       WHERE league_id=? AND match_id=? AND proposal_id<>? AND status='open' AND ${ownAck} AND EXISTS(SELECT 1 FROM matches WHERE league_id=? AND match_id=? AND schedule_commit_token=?)`).bind(now,actor,leagueId,proposal.match_id,proposalId,...ownArgs,leagueId,proposal.match_id,proposalId));
@@ -442,7 +436,7 @@ export async function respondToScheduleProposal(
   const rejected=response==="rejected"&&Boolean(writes[1]?.meta?.changes);
   const current=await getProposal(db,leagueId,proposalId);
   const acknowledgements=(await getAcknowledgements(db,[proposalId])).get(proposalId)??[];
-  await appendAudit(db,{leagueId,eventType:committed?"match.schedule.committed":rejected?"match.schedule.rejected":"match.schedule.accepted_by_team",actorDiscordUserId,actorTmidNumber:actor,request:{proposalId,teamKey:team.teamKey,response},result:{committed,status:current.status}});
+  await appendAudit(db,{leagueId,eventType:committed?"match.schedule.committed":rejected?"match.schedule.rejected":"match.schedule.accepted_by_team",actorDiscordUserId,actorTmidNumber:actor,request:{proposalId,teamKey:team.teamKey,response,authority:team.authority},result:{committed,status:current.status}});
   if(committed)await notifyScheduleCommitted(env,db,leagueId,{matchId:String(proposal.match_id),proposalId,scheduledStartAt:Number(proposal.proposed_start_at),acceptedByTmidNumbers:acknowledgements.filter(a=>a.response==="accepted").map(a=>a.tmidNumber)});
   if(rejected)await notifyScheduleRejected(env,db,leagueId,{matchId:String(proposal.match_id),proposalId,proposedStartAt:Number(proposal.proposed_start_at),rejectedByTmidNumber:actor});
   return jsonNoStore({status:"ok",committed,proposal:publicProposal(current,acknowledgements),...(committed?{match:publicMatch(await getMatch(db,leagueId,proposal.match_id))}:{})});
