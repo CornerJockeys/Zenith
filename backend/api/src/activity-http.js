@@ -1515,7 +1515,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return listActiveSeasonRegistrations(requireDb(env), leagueId);
   }
 
-  const draftAdmin=url.pathname.match(/^\/api\/activity\/admin\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel)$/);
+  const draftAdmin=url.pathname.match(/^\/api\/activity\/admin\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel|import-preview|import|fixture-list|audit|fixture-action|delivery|delivery-retry)$/);
   if(draftAdmin){
     const auth=await requireLeagueAdmin(request,env,leagueId);
     if(!auth.ok)return auth.response;
