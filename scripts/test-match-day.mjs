@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const names = [
   "0001_ops_control.sql", "0002_player_registry.sql", "0003_ticketing.sql",
   "0004_beta_operations.sql", "0005_franchise_discord_sync.sql",
-  "0006_match_intake.sql",
+  "0006_match_intake.sql", "0028_fixture_admin_closeout.sql",
 ];
 const sqlite = new DatabaseSync(":memory:");
 for (const name of names) {
@@ -157,3 +157,15 @@ const teams = sqlite.prepare("SELECT COUNT(DISTINCT team_key) AS count FROM matc
 assert(teams.count === 2, "Team quorum counted individual uploads");
 
 console.log("Match-day NCP checks passed: grace, cron, authorization, two-team votes, outcome, dedupe.");
+
+insert("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,scheduled_start_at,schedule_version,created_at,updated_at) VALUES('Zenith','retry-checkin','beta','regular','week-1','2v2','home','away','scheduled',?,1,?,?)",now-1200,now,now);
+let delivered=[];
+const failed=await processDueMatchCheckins({},db,"Zenith",now,async payload=>{delivered.push(payload);return {posted:false};});
+assert(failed.prompted===1&&failed.retried===1,"failed check-in not persisted");
+assert((await processDueMatchCheckins({},db,"Zenith",now,async()=>{throw Error("early retry");})).retried===0,"retry before due");
+await recordMatchConfirmation(request({response:"played"}),db,"Zenith",ids[0],"retry-checkin");
+delivered=[];
+const retried=await processDueMatchCheckins({},db,"Zenith",now+60,async payload=>{delivered.push(payload);return {posted:true};});
+assert(retried.sent===1&&delivered.length===1&&delivered[0].outstandingTeamKeys.join(",")==="away","retry did not target outstanding team");
+assert((await processDueMatchCheckins({},db,"Zenith",now+120,async()=>({posted:true}))).sent===0,"sent check-in repeated");
+console.log("- check-in retry and outstanding confirmation recovery: verified");
