@@ -74,3 +74,20 @@ test("sandbox fixtures and repeat runs use actual migrated schema and preserve p
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
  sql.close();
 });
+
+import {inspectSandboxEvidence} from "../backend/api/src/testing/evidence.js";
+import {rawReplayKey} from "../backend/api/src/replay-r2-archive.js";
+test("sandbox inspection is scoped, read-only and distinguishes missing and mismatched archives",async()=>{
+ const key=rawReplayKey({leagueId:"Zenith",seasonId:"sandbox-weekend",sessionType:"MATCH",sessionId:"sandbox-match-1",receiptId:"r1"});
+ const hash="a".repeat(64);
+ let object={size:12,customMetadata:{sha256:hash,receiptId:"r1"}},heads=0;
+ const db={prepare(query){assert.match(query,/^SELECT/);return {bind(){return {async first(){return {season_id:"sandbox-weekend",status:"unscheduled"};},async all(){return {results:[{receiptId:"r1",tmid:900001,creditedTeam:"sandbox-home",status:"received",objectKey:key,sha256:hash,byteLength:12}]};}};}};}};
+ const env={ZENITH_COMPETITION_ENVIRONMENT:"testing",OPS_CONTROL_DB:db,RECORDINGS_BUCKET:{async head(k){assert.equal(k,key);heads++;return object;}}};
+ const inspect=()=>inspectSandboxEvidence(env,"Zenith","matches","sandbox-match-1");
+ const a=await inspect();assert.equal(a.receipts[0].integrity,"metadata_matches");assert.equal(Object.hasOwn(a.receipts[0],"objectKey"),false);
+ object=null;assert.equal((await inspect()).receipts[0].integrity,"missing");
+ object={size:13,customMetadata:{sha256:hash,receiptId:"r1"}};assert.equal((await inspect()).receipts[0].integrity,"metadata_mismatch");
+ await assert.rejects(inspectSandboxEvidence(env,"Zenith","matches","production-match"),/invalid_fixture/);
+ await assert.rejects(inspectSandboxEvidence({...env,ZENITH_COMPETITION_ENVIRONMENT:"production"},"Zenith","matches","sandbox-match-1"),/test_environment_required/);
+ assert.equal(heads,3);
+});
