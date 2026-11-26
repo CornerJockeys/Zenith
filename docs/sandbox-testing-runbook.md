@@ -1,0 +1,40 @@
+# Zenith sandbox testing runbook
+
+## Status — 2026-11-25
+P0-1 and P0-2 implementation closeout; live acceptance pending. All five CI workflows passed at 20880047ac5c1d9206804b1ae449af87fa1c9df1. Cloudflare commissioning reported successful by operator at 76592d62be6bb211fb08fe97199ac0f06878608b, deployment version 8345ccd6-ba1e-4a21-b37f-69a11d1c3469. No production deployment or merge. New routes after that deployed checkpoint need sandbox redeployment.
+
+## Deployment
+Checkout feature/p0-1-r2-recording-intake, confirm expected HEAD and green CI. Build Activity (npm install --prefix activity; npm run --prefix activity build, from repository root). From backend/api:
+- npx wrangler@4.125.0 d1 migrations list zenith-test --env testing --remote
+- npx wrangler@4.125.0 deploy --env testing --dry-run
+- Verify only TEST_CONTROL_DB (zenith-test, 851fff56-d485-4f91-ac98-0966f51dd430) and TEST_RECORDINGS_BUCKET (zenith-test-recordings), testing flag true, no cron or production routes.
+- npx wrangler@4.125.0 deploy --env testing
+- Verify secrets list contains TEST_RECORDER_SIGNING_SECRET and TEST_RECORDER_OPERATOR_TOKEN only. Never expose secret values.
+- Verify GET https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health returns HTTP 200, testing, commissioned:true. Confirm preview URLs disabled. Health is configuration-only.
+No new migrations since 0020 in this batch. If unexpected pending migrations appear, review before applying. Never deploy without --env testing.
+
+## Operator commands
+Use a secure shell with TEST_OPERATOR_TOKEN set locally (not in source, terminal transcript or chat). Disable shell tracing. Never share the token. Base URL fixed to the testing Worker:
+```sh
+BASE=https://zenith-api-test.zenithtrackmania.workers.dev
+curl --fail-with-body -sS -X POST "$BASE/v1/sandbox/fixtures/seed" \
+ -H "Authorization: Bearer $TEST_OPERATOR_TOKEN" -H "X-Zenith-Confirm: true"
+```
+Expected: seeded or already_seeded; season sandbox-weekend; sandbox-match-1 and sandbox-scrim-1. Four synthetic identities TM900001–TM900004; take Discord IDs and franchise keys from response. These identities are for transport tests, not actual Trackmania account mapping.
+Use same headers for POST /v1/sandbox/fixtures/new-run (fresh match/scrim IDs) and POST /v1/sandbox/recovery/run (bounded existing pipeline, honors recovery due times). No destructive resets.
+Approve a code displayed by the development plugin:
+```sh
+curl --fail-with-body -sS -X POST "$BASE/v1/sandbox/players/$TEST_DISCORD_ID/recorder/approve" \
+ -H "Authorization: Bearer $TEST_OPERATOR_TOKEN" -H "X-Zenith-Pairing-Code: $PAIRING_CODE"
+```
+Code must be 16 uppercase hexadecimal characters without hyphens. Use seeded Discord ID for TEST_DISCORD_ID. GET /v1/sandbox/players/{discordId}/recorder/devices with operator bearer lists device IDs; POST /v1/sandbox/players/{discordId}/recorder/revoke with operator bearer and X-Zenith-Device-Id revokes owned device.
+GET /v1/sandbox/evidence/matches/{matchId} or /v1/sandbox/evidence/scrims/{scrimId} with operator bearer returns bounded receipt inspection, metadata checks only.
+
+## Weekend acceptance
+- Compile Openplanet development plugin; confirm fixed testing origin and testing-specific credential file. No production build or credentials.
+- Link synthetic player using operator approval, restart plugin, verify renewal, revoke remotely and verify subsequent authorization fails.
+- Use a synthetic journal/fixture file for transport testing if live gameplay capture hooks are not implemented. Preserve exact bytes and record hash. Verify recovery after interrupted checkpoint write, explicit consent, declined evidence retained, restart retry, successful persisted acknowledgment.
+- Upload both match and scrim evidence; confirm receipt IDs/hash/byte length and actual private R2 object in testing. Compare raw bytes independently, not only metadata. Retry same UUID/bytes and verify no duplicate object; same UUID changed bytes must conflict. Independent opposite team submissions remain distinct.
+- Verify production routes denied, no production bindings/notifications/data changes, no test cron. Test wrong credentials and revoked device.
+- Parser incompatibility is expected for experimental journal format; archive acknowledgment is not parser success or official publication. Capture hooks, real account identity binding, Discord Activity integration and parser improvements remain later work.
+- Record results/errors and deployed SHA; do not share credentials. Do not delete evidence to reset tests.
