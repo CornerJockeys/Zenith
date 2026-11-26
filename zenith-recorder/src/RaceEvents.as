@@ -5,7 +5,7 @@ namespace RaceEvents {
     int roundIndex = -1;
     bool active = false;
 
-    bool OpenSession(const string &in sessionId, const string &in observedRoomId, const string &in expectedRoomId) {
+    bool OpenSession(const string &in sessionId, const string &in observedRoomId, const string &in expectedRoomId, const string &in expectedRoomSource) {
         if (!CaptureJournal::Start(sessionId)) return false;
         roomId = observedRoomId;
         roundIndex = -1;
@@ -18,7 +18,7 @@ namespace RaceEvents {
         else data["expectedRoomId"] = Json::Value();
         data["roomComparison"] = expectedRoomId.Length == 0 || roomId.Length == 0 ? "unknown" : expectedRoomId == roomId ? "matches" : "mismatch";
         data["roomIdentifierType"] = "server_login";
-        data["expectedRoomSource"] = "operator_entered";
+        data["expectedRoomSource"] = expectedRoomSource;
         data["captureAdapter"] = "mlfeed_v4_poll";
         CaptureJournal::Append("session_open", data);
         return true;
