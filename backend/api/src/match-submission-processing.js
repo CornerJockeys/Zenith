@@ -68,12 +68,13 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
    if(integrity==="verified"){
     try{
      // Legacy inline JSON is not an integrity-checked derivation.
-     if(!row.parsed_object_key||!row.parsed_sha256)integrity="corrupt";
+     const derivedKey=rawReplayKey({leagueId,seasonId:match.season_id,sessionType:"MATCH",sessionId:matchId,receiptId:row.submission_id}).replace(/\/raw\/[^/]+$/,"/parsed/"+encodeURIComponent(row.submission_id)+"/"+row.parsed_sha256+".json");
+     if(row.parsed_object_key!==derivedKey||! /^[a-f0-9]{64}$/.test(row.parsed_sha256??""))integrity="corrupt";
      else parsed=await readDerivedJson(bucket,{key:row.parsed_object_key,sha256:row.parsed_sha256,legacyJson:null});
      if(!Array.isArray(parsed?.maps)||!parsed.maps.length){parsed=null;integrity="corrupt";}
     }catch(error){
      // Known integrity failures require review; transient storage failures retry.
-     if(!/missing|mismatch|invalid|corrupt|integrity/i.test(String(error?.message??"")))throw error;
+     if(!(error instanceof SyntaxError)&&!/missing|mismatch|invalid|corrupt|integrity/i.test(String(error?.message??"")))throw error;
      parsed=null;integrity="corrupt";
     }
    }
