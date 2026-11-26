@@ -1,3 +1,4 @@
+import {easternSalaryCutoff,readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "../backend/api/src/weekly-salary-snapshot.js";
 import {salaryToHalfUnits,estimateSalaryFromRating,readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary,readPublicSalary} from "../backend/api/src/player-salary.js";
 import {prepareScrimEloApplication,applyScrimElo} from "../backend/api/src/scrim-elo-application.js";
 import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "../backend/api/src/scrim-elo-ledger.js";
@@ -1881,5 +1882,50 @@ test("salary is an independent prospective ledger with exact half-units and hist
  assert.equal(sql.prepare("SELECT count(*) n FROM player_salary_history").get().n,2);
  assert.throws(()=>sql.prepare("UPDATE player_salary_history SET salary_half_units=1 WHERE league_id=?").run(leagueId),/salary_history_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM player_salary_history WHERE league_id=?").run(leagueId),/salary_history_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("weekly salary cutoffs respect Eastern civil time and reject ambiguous or missing minutes",()=>{
+ assert.equal(easternSalaryCutoff("2026-03-08T00:00"),Date.parse("2026-03-08T05:00:00Z")/1000);
+ assert.equal(easternSalaryCutoff("2026-03-09T00:00"),Date.parse("2026-03-09T04:00:00Z")/1000);
+ assert.equal(easternSalaryCutoff("2026-11-02T00:00"),Date.parse("2026-11-02T05:00:00Z")/1000);
+ for(const value of ["2026-03-08T02:30","2026-11-01T01:30","2026-02-30T00:00","2026-03-08T00:00Z",null])assert.throws(()=>easternSalaryCutoff(value),/invalid_salary_cutoff/);
+});
+test("weekly salary snapshot is atomic, calendar-pinned, idempotent and historically independent",async()=>{
+ const {sql,db,leagueId,seed}=await fixture();
+ const seasonId=seed.seasonId,actorTmidNumber=900001,cutoffLocal="2026-03-08T00:00",cutoff=easternSalaryCutoff(cutoffLocal);
+ const week2=easternSalaryCutoff("2026-03-15T00:00"),end=easternSalaryCutoff("2026-03-22T00:00");
+ assert.equal(week2-cutoff,167*3600);
+ sql.prepare("UPDATE seasons SET status='active',starts_at=?,ends_at=? WHERE league_id=? AND season_id=?").run(cutoff,end,leagueId,seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,cutoff-100,cutoff-100);
+ const config={timeZone:"America/New_York",weeks:[{key:"week-1",startsAt:cutoff,endsAt:week2},{key:"week-2",startsAt:week2,endsAt:end}]};
+ sql.prepare("INSERT INTO season_calendar_revisions(league_id,season_id,revision,config_json,created_by_tmid_number,created_at) VALUES(?,?,1,?,900001,?)").run(leagueId,seasonId,JSON.stringify(config),cutoff-100);
+ const args={leagueId,seasonId,calendarRevision:1,weekKey:"week-1",actorTmidNumber};
+ const assign=(tmidNumber,expectedRevision,effectiveAt,salary,now)=>recordPlayerSalary(db,{leagueId,seasonId,tmidNumber,actorTmidNumber,input:{confirm:true,expectedRevision,effectiveAt,salary,reason:"Synthetic salary"}},{now});
+ await assign(900002,0,cutoff-5,15.5,cutoff-10);
+ await assign(900002,1,cutoff+2,17,cutoff-4);
+ await assign(900003,0,cutoff,0,cutoff-1);
+ await assign(900004,0,cutoff+3,9,cutoff-1);
+ const record=(a={},i={},now=cutoff+1)=>recordWeeklySalarySnapshot(db,{...args,...a,input:{confirm:true,cutoffLocal,reason:"Reviewed synthetic cutoff",...i}},{now});
+ assert.equal((await readWeeklyPlayerSalary(db,{...args,tmidNumber:900002})).playerStatus,"snapshot_missing");
+ await assert.rejects(record({}, {},cutoff),/invalid_salary_cutoff/);
+ await assert.rejects(record({actorTmidNumber:900002}),/league_admin_required/);
+ await assert.rejects(record({weekKey:"unknown"}),/salary_snapshot_conflict/);
+ await assert.rejects(record({}, {cutoffLocal:"2026-03-08T00:01"},cutoff+100),/salary_snapshot_conflict/);
+ const first=await record();assert.equal(first.snapshot.entryCount,2);
+ assert.deepEqual(await record({}, {},cutoff+5),first);
+ await assert.rejects(record({}, {reason:"Conflicting retry"}),/salary_snapshot_conflict/);
+ const p=await readWeeklySalarySnapshot(db,args,{limit:1});
+ assert.equal(p.entries[0].salary,15.5);assert.equal(p.nextAfterTmid,900002);
+ assert.equal((await readWeeklySalarySnapshot(db,args,{afterTmid:900002})).entries[0].salary,0);
+ assert.equal((await readWeeklyPlayerSalary(db,{...args,tmidNumber:900004})).playerStatus,"unassigned");
+ await assign(900002,2,cutoff+20,18,cutoff+10);
+ assert.equal((await readWeeklyPlayerSalary(db,{...args,tmidNumber:900002})).entry.salary,15.5);
+ const second=await record({weekKey:"week-2"},{cutoffLocal:"2026-03-15T00:00"},week2+1);
+ assert.equal(second.snapshot.entryCount,3);
+ assert.equal((await readWeeklyPlayerSalary(db,{...args,weekKey:"week-2",tmidNumber:900002})).entry.salary,18);
+ assert.throws(()=>sql.prepare("UPDATE weekly_salary_snapshots SET entry_count=0").run(),/salary_snapshot_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM weekly_salary_snapshot_entries").run(),/salary_snapshot_immutable/);
+ assert.throws(()=>sql.prepare("INSERT INTO weekly_salary_snapshot_entries VALUES(?,?,1,'week-1',900004,1)").run(leagueId,seasonId),/salary_snapshot_conflict/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

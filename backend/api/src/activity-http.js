@@ -1,3 +1,4 @@
+import {readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "./weekly-salary-snapshot.js";
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
 import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
 import {readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary} from "./player-salary.js";
@@ -936,6 +937,27 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const weeklySalaryRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/weeks\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120})$/);
+  if(weeklySalaryRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:weeklySalaryRoute[1],calendarRevision:Number(weeklySalaryRoute[2]),weekKey:weeklySalaryRoute[3],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"){
+        const number=(name,fallback)=>url.searchParams.has(name)?Number(url.searchParams.get(name)):fallback;
+        if(url.searchParams.has("tmid"))return jsonNoStore(await readWeeklyPlayerSalary(db,{...args,tmidNumber:number("tmid",null)}));
+        return jsonNoStore(await readWeeklySalarySnapshot(db,args,{afterTmid:number("afterTmid",0),limit:number("limit",50)}));
+      }
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordWeeklySalarySnapshot(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_salary_snapshot_scope","invalid_salary_cutoff","invalid_salary_snapshot_confirmation"].includes(code))return jsonError(code,400);
+      if(code==="salary_snapshot_conflict")return jsonError(code,409);
+      return jsonError("salary_snapshot_unavailable",503);
     }
   }
 
