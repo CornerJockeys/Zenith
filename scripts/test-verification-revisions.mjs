@@ -1,3 +1,4 @@
+import {issueModerationSuspension,releaseModerationSuspension,readModerationRestrictions,combineSuspensionState,isModerationSuspensionActive,listModerationSuspensions} from "../backend/api/src/competition-suspensions.js";
 import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,refreshHourlyEligibility,readHourlyEligibility} from "../backend/api/src/competition-projections.js";
 import {recordReviewedEligibility,readEligibility,easternDate} from "../backend/api/src/competition-eligibility.js";
 import {recordReviewedUsageAllocation,readUsageLedger} from "../backend/api/src/competition-usage.js";
@@ -733,5 +734,60 @@ test("statistics reads exact official raw source and historical six-player roste
 
  new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
  const corrupt=(await read()).statistics[0];assert.equal(corrupt.status,"unresolved");assert.ok(corrupt.issues.includes("statistics_raw_integrity_corrupt"));
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("independent suspension causes, unknown eligibility and half-open moderation interval",()=>{
+ assert.deepEqual(combineSuspensionState({eligibility:false,moderationActive:true}),{eligibilitySuspended:true,moderationSuspended:true,suspended:true,competitiveClearance:false});
+ assert.equal(combineSuspensionState({eligibility:true,moderationActive:true}).suspended,true);
+ assert.equal(combineSuspensionState({eligibility:false,moderationActive:false}).suspended,true);
+ assert.equal(combineSuspensionState({eligibility:true,moderationActive:false}).competitiveClearance,true);
+ assert.equal(combineSuspensionState({eligibility:null,moderationActive:false}).suspended,false);
+ assert.equal(combineSuspensionState({eligibility:null,moderationActive:false}).competitiveClearance,null);
+ const s={scope:"official",startsAt:100,endsAt:200,releasedAt:null};
+ assert.equal(isModerationSuspensionActive(s,99,"official"),false);
+ assert.equal(isModerationSuspensionActive(s,100,"official"),true);
+ assert.equal(isModerationSuspensionActive(s,100,"scrims"),false);
+ assert.equal(isModerationSuspensionActive(s,200,"official"),false);
+ assert.equal(isModerationSuspensionActive({...s,releasedAt:150},150,"official"),false);
+});
+test("personal moderation suspension issuance, independent overlap, release, authority and immutable history",async()=>{
+ const f=await fixture(),{db,sql,leagueId,matchId}=f;await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000);
+ sql.prepare("UPDATE matches SET scheduled_start_at=? WHERE league_id=? AND match_id=?").run(now+60,leagueId,matchId);
+ const rev=()=>sql.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId).verification_input_revision;
+ const generation=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+ const issue=(actorTmidNumber,input)=>issueModerationSuspension(db,{leagueId,actorTmidNumber,input},{now});
+ const base={confirm:true,tmidNumber:900004,scope:"official",startsAt:now,endsAt:now+120,reason:"Synthetic reviewed case"};
+ await assert.rejects(issue(900002,base),/suspension_staff_required/);
+ await assert.rejects(issue(900001,{...base,tmidNumber:900001}),/invalid_suspension_request/);
+ await assert.rejects(issue(900001,{...base,startsAt:now-1}),/invalid_suspension_request/);
+ sql.prepare("INSERT OR IGNORE INTO staff_departments(league_id,department_key,display_name,created_by_tmid_number,created_at,updated_at) VALUES(?,'security','Security',900001,?,?)").run(leagueId,now,now);
+ sql.prepare("INSERT INTO staff_assignments(assignment_id,league_id,tmid_number,department,position,scope_type,scope_key,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES('suspension-test-scoped',?,900002,'security','member','division','ML',?,900001,?,?)").run(leagueId,now-1,now,now);
+ await assert.rejects(issue(900002,base),/suspension_staff_required/);
+ sql.prepare("INSERT INTO staff_assignments(assignment_id,league_id,tmid_number,department,position,scope_type,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES('suspension-test-league',?,900003,'security','member','league',?,900001,?,?)").run(leagueId,now-1,now,now);
+ const prior=rev(),gen=generation();
+ const a=await issue(900003,base);
+ assert.ok(rev()>prior);assert.ok(generation()>gen);
+ const b=await issue(900001,{...base,scope:"both",endsAt:null});
+ const read=async(time,activity="official")=>(await readModerationRestrictions(db,{leagueId,tmidNumbers:[900004,900002],asOf:time,activity}));
+ assert.equal((await read(now-1))[0].moderationActive,false);
+ assert.equal((await read(now))[0].activeModerationCases,2);
+ assert.equal((await read(now,"scrims"))[0].activeModerationCases,1);
+ assert.equal((await read(now))[1].moderationActive,false);
+ const release=(actorTmidNumber,id,time)=>releaseModerationSuspension(db,{leagueId,actorTmidNumber,suspensionId:id,input:{confirm:true,reason:"Reviewed release"}},{now:time});
+ await assert.rejects(release(900002,b.suspensionId,now+10),/suspension_staff_required/);
+ await release(900003,b.suspensionId,now+10);
+ assert.equal((await read(now+9))[0].activeModerationCases,2);
+ assert.equal((await read(now+10))[0].activeModerationCases,1);
+ assert.equal((await read(now+10,"scrims"))[0].moderationActive,false);
+ assert.equal((await read(now+120))[0].moderationActive,false);
+ await assert.rejects(release(900001,b.suspensionId,now+11),/suspension_not_releasable/);
+ const history=await listModerationSuspensions(db,{leagueId,actorTmidNumber:900001,tmidNumber:900004,limit:1},{now:now+11});
+ assert.equal(history.truncated,true);
+ const next=await listModerationSuspensions(db,{leagueId,actorTmidNumber:900001,tmidNumber:900004,before:history.nextCursor,limit:1},{now:now+11});
+ assert.equal(next.rows.length,1);assert.notEqual(next.rows[0].suspension_id,history.rows[0].suspension_id);
+ assert.throws(()=>sql.prepare("UPDATE competition_suspensions SET ends_at=NULL").run(),/suspension_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM competition_suspension_releases").run(),/suspension_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
