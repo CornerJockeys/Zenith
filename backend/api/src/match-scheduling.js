@@ -142,13 +142,13 @@ export async function listMatchesForActor(
   const seasonId = String(url.searchParams.get("season") ?? "").trim();
   const access = await getSchedulingAccess(db, leagueId, actorDiscordUserId);
 
-  let query = `SELECT * FROM matches WHERE league_id = ?`;
+  let query = `SELECT m.*,o.outcome_type FROM matches m LEFT JOIN match_outcome_events o ON o.league_id=m.league_id AND o.match_id=m.match_id WHERE m.league_id = ?`;
   const bindings = [leagueId];
   if (seasonId) {
-    query += " AND season_id = ?";
+    query += " AND m.season_id = ?";
     bindings.push(seasonId);
   }
-  query += " ORDER BY season_id, round_key, match_id";
+  query += " ORDER BY m.season_id, m.round_key, m.match_id";
 
   const matchesResult = await db.prepare(query).bind(...bindings).all();
   const matches = matchesResult?.results ?? [];
@@ -186,8 +186,8 @@ export async function listMatchesForActor(
       schedulingWindow:schedulingWindow(row,windows.calendars.get(row.season_id),windows.postponements.get(row.match_id)),
       proposals: proposalsByMatch.get(String(row.match_id)) ?? [],
       access: {
-        canPropose: !["played","cancelled"].includes(row.status)&&canProposeMatchTime(access, row),
-        canForce: !["played","cancelled"].includes(row.status)&&canForceMatchTime(access),
+        canPropose: !row.outcome_type&&!["played","cancelled"].includes(row.status)&&canProposeMatchTime(access, row),
+        canForce: !row.outcome_type&&!["played","cancelled"].includes(row.status)&&canForceMatchTime(access),
         actingFranchises: actualTeams(access, row),
         responseTeams: access.isAdmin?[row.home_team_key,row.away_team_key]:actualTeams(access,row),
         administratorAssistance: access.isAdmin,
