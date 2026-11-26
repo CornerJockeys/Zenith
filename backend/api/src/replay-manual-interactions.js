@@ -84,9 +84,8 @@ async function process(interaction,env,leagueId,{matchId,teamKey,attachment,acto
     const parsed=await processStructuredReplaySubmission(env.OPS_CONTROL_DB,{
       leagueId,matchId,submissionId:receipt.submissionId,exportData,bucket:env.RECORDINGS_BUCKET});
     let evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:false,bucket:env.RECORDINGS_BUCKET});
-    // Don't create missing-evidence cases after just the first team's upload.
-    // Once both teams have parsed archived evidence, save the verification case.
-    if (evaluation.reconciliation?.creditedTeams?.length===2 && evaluation.verification) {
+    // Waiting quorum is persisted without opening an inbox item solely for missing evidence.
+    if (evaluation.verification) {
       evaluation=await evaluateStoredMatchSubmissions(env.OPS_CONTROL_DB,{leagueId,matchId,persist:true,bucket:env.RECORDINGS_BUCKET});
     }
     await env.OPS_CONTROL_DB.prepare(`UPDATE match_replay_submissions SET recovery_due_at=NULL WHERE league_id=? AND submission_id=? AND recovery_lease IS NULL AND recovery_due_at IS NOT NULL`).bind(leagueId,submissionId).run();
