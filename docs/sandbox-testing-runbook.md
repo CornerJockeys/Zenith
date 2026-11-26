@@ -11,7 +11,7 @@ Checkout feature/p0-1-r2-recording-intake, confirm expected HEAD and green CI. B
 - npx wrangler@4.125.0 deploy --env testing
 - Verify secrets list contains TEST_RECORDER_SIGNING_SECRET and TEST_RECORDER_OPERATOR_TOKEN only. Never expose secret values.
 - Verify GET https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health returns HTTP 200, testing, commissioned:true. Confirm preview URLs disabled. Health is configuration-only.
-No new migrations since 0020 in this batch. If unexpected pending migrations appear, review before applying. Never deploy without --env testing.
+P0-3 adds 0021_season_calendar.sql. When deploying the P0-3 checkpoint, review pending migrations and apply only to zenith-test: npx wrangler@4.125.0 d1 migrations apply zenith-test --env testing --remote. Verify no migrations remain. Never apply to production. Never deploy without --env testing.
 
 ## Operator commands
 Use a secure shell with TEST_OPERATOR_TOKEN set locally (not in source, terminal transcript or chat). Disable shell tracing. Never share the token. Base URL fixed to the testing Worker:
@@ -29,6 +29,9 @@ curl --fail-with-body -sS -X POST "$BASE/v1/sandbox/players/$TEST_DISCORD_ID/rec
 ```
 Code must be 16 uppercase hexadecimal characters without hyphens. Use seeded Discord ID for TEST_DISCORD_ID. GET /v1/sandbox/players/{discordId}/recorder/devices with operator bearer lists device IDs; POST /v1/sandbox/players/{discordId}/recorder/revoke with operator bearer and X-Zenith-Device-Id revokes owned device.
 GET /v1/sandbox/evidence/matches/{matchId} or /v1/sandbox/evidence/scrims/{scrimId} with operator bearer returns bounded receipt inspection, metadata checks only.
+
+## P0-3 calendar smoke test
+See [season-calendar-and-fixtures.md](season-calendar-and-fixtures.md) for a synthetic calendar payload and authorized preview/publication sequence. Run after fixture seed and test-only 0021 migration. Verify a stale preview fails, a repeat publication is idempotent, and original competitive week survives actual time changes. Calendar is locked after publication; retain fixtures and do not reset destructively.
 
 ## Weekend acceptance
 - Compile Openplanet development plugin; confirm fixed testing origin and testing-specific credential file. No production build or credentials.
