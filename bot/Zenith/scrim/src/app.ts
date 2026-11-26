@@ -1,3 +1,4 @@
+import { PostgresScrimActivation } from './integrations/postgres-scrim-activation.js';
 import { RecordingIntakeSync } from "./integrations/recording-intake-sync.js";
 import { Client, GatewayIntentBits } from 'discord.js';
 import { QueueService } from './core/queue-service.js';
@@ -31,12 +32,14 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const queueRepository = new PostgresQueueRepository(pool);
   const scrimRepository = new PostgresScrimRepository(pool);
   const eligibilityRepository = new PostgresEligibilityRepository(pool);
-  const matchPlanRepository = new PostgresMatchPlanRepository(pool);
+  const matchPlanRepository = new PostgresMatchPlanRepository(pool,true);
   const mapHistoryRepository = new PostgresMapHistoryRepository(pool);
   const roomPlanRepository = new PostgresRoomPlanRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
   const coordinator=new ScrimCoordinatorClient(options.apiBaseUrl,options.recordingCoordinator?.token);
+  const activation=new PostgresScrimActivation(pool,coordinator,TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??'');
   const queueService = new QueueService({
+    prepareActivation:activation.prepare.bind(activation),
     admissionCheck:coordinator.admissionCheck(TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??''),
     queueRepository,
     scrimRepository,
@@ -67,7 +70,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   let recordingTask: Promise<void> | null = null;
   const sweepRecordings = () => {
     if (!recordingSync || recordingTask) return;
-    recordingTask = recordingSync.sweep().catch(()=>console.error('Scrim recording reconciliation failed')).finally(()=>{recordingTask=null;});
+    recordingTask = (async()=>{await activation.sweepCancelled();await recordingSync.sweep();})().catch(()=>console.error('Scrim recording reconciliation failed')).finally(()=>{recordingTask=null;});
   };
 
   client.on('interactionCreate', async (interaction) => {

@@ -13,6 +13,7 @@ import {
   SLOT_ORDER_POLICY_VERSION,
   type MatchPlanRepository,
   type PlannedScrimMap,
+  type SideAssignment,
 } from './match-plan.js';
 import type { RoomPlanRepository } from './room-plan-repository.js';
 import type { LeagueId, PlayerId, QueueEntry, ScrimSession } from './types.js';
@@ -26,7 +27,10 @@ export type ScrimRoomPlanExecutor = (planId: string) => Promise<ProvisionedRoom 
 
 export type ScrimAdmissionCheck = (leagueId: LeagueId, queueKey: string, participants: readonly {playerId:PlayerId;discordUserId:string}[]) => Promise<void>;
 
+export type PreparedScrimPlan = {assignments:SideAssignment[];maps:PlannedScrimMap[];policyVersion:string};
+export type PrepareScrimActivation = (session:ScrimSession,selectMaps:()=>Promise<PlannedScrimMap[]>)=>Promise<PreparedScrimPlan|null>;
 export interface QueueServiceDeps {
+  prepareActivation?:PrepareScrimActivation;
   // Inject the canonical admission boundary at the application composition root.
   admissionCheck?: ScrimAdmissionCheck;
   queueRepository: QueueRepository;
@@ -201,8 +205,11 @@ export class QueueService {
     if (updated.status !== 'checkin') return updated;
 
     if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
-      const assignments = createSlotOrderAssignments(updated);
-      const plannedMaps = await this.selectMaps(updated, checkedInAt);
+      const prepared=this.deps.prepareActivation
+        ? await this.deps.prepareActivation(updated,()=>this.selectMaps(updated,checkedInAt))
+        : {assignments:createSlotOrderAssignments(updated),maps:await this.selectMaps(updated,checkedInAt),policyVersion:SLOT_ORDER_POLICY_VERSION};
+      if(!prepared)return (await this.deps.scrimRepository.get(scrimId))??updated;
+      const {assignments,maps:plannedMaps,policyVersion}=prepared;
       // Recheck the entire field immediately before activation, including
       // participants who checked in earlier. Do not disclose another player's reason.
       await this.deps.admissionCheck?.(updated.leagueId,updated.queueKey,updated.participants);
@@ -210,7 +217,7 @@ export class QueueService {
         scrimId,
         assignments,
         plannedMaps,
-        SLOT_ORDER_POLICY_VERSION,
+        policyVersion,
         checkedInAt,
       );
 
@@ -280,7 +287,7 @@ export class QueueService {
           payload: {
             playerIds: updated.participants.map((participant) => participant.playerId),
             sideAssignments: assignments,
-            sideAssignmentPolicy: SLOT_ORDER_POLICY_VERSION,
+            sideAssignmentPolicy: policyVersion,
             maps: plannedMaps,
             roomPlanId: roomPlan?.planId ?? null,
           },

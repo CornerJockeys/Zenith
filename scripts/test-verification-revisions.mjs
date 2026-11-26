@@ -1,3 +1,4 @@
+import {cancelFrozenScrimPlan} from "../backend/api/src/scrim-plan-cancellation.js";
 import {readFrozenScrimPlan} from "../backend/api/src/scrim-frozen-plan.js";
 import {archiveScrimRecording,parsePendingScrimRecordings} from "../backend/api/src/scrim-recording-intake.js";
 import {readScrimReconciliation} from "../backend/api/src/scrim-reconciliation.js";
@@ -1474,5 +1475,25 @@ test("prospective scrim plan freezes identities, maps and sides without permitti
  await upload(3,wrong);await parsePendingScrimRecordings(db,bucket,leagueId);
  const bad=await read();assert.ok(bad.findings.some(x=>x.code==="scrim_plan_map_order_mismatch"));assert.ok(bad.findings.some(x=>x.code==="scrim_plan_side_partition_mismatch"));
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("cancelled scrim reservation tombstones an ambiguous registration and preserves evidence",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const now=Math.floor(Date.now()/1000);sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const scope={leagueId,scrimId:"cancelled-plan",seasonId:seed.seasonId,queueKey:"test",policy:"development"};
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const register=(s=scope)=>registerScrimSession(db,{...s,plan,participantTmids:seed.players.map(p=>p.tmid)},{now});
+ assert.equal((await cancelFrozenScrimPlan(db,scope,{now})).status,"cancelled");
+ assert.equal((await cancelFrozenScrimPlan(db,scope,{now:now+1})).status,"cancelled");
+ await assert.rejects(register(),/scrim_plan_cancelled/);
+ await assert.rejects(cancelFrozenScrimPlan(db,{...scope,queueKey:"other"},{now}),/scrim_plan_cancellation_conflict/);
+ const existing={...scope,scrimId:"cancel-after-register"};await register(existing);
+ await archiveScrimRecording(db,bucket,{leagueId,scrimId:existing.scrimId,actorTmid:seed.players[0].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode("{}").buffer});
+ await cancelFrozenScrimPlan(db,existing,{now:now+1});
+ assert.equal((await register(existing)).status,"cancelled");
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_recording_receipts WHERE scrim_id=?").get(existing.scrimId).n,1);
+ await assert.rejects(closeScrimSession(db,existing),/scrim_not_closable/);
+ assert.equal((await parsePendingScrimRecordings(db,bucket,leagueId)).parsed,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

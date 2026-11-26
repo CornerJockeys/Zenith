@@ -2,7 +2,7 @@ import type { PlannedScrimMap, MatchPlanRepository, SideAssignment } from '../co
 import type { DatabasePool } from './pool.js';
 
 export class PostgresMatchPlanRepository implements MatchPlanRepository {
-  constructor(private readonly pool: DatabasePool) {}
+  constructor(private readonly pool: DatabasePool,private readonly requireRegisteredPlan=false) {}
 
   async activateWithPlan(
     scrimId: string,
@@ -15,6 +15,22 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
     try {
       await client.query('BEGIN');
 
+      // Serialize activation/cancellation on the session row and require the
+      // same acknowledged reservation, not a new map selection.
+      if(this.requireRegisteredPlan){
+        const lock=await client.query("SELECT id FROM scrim_sessions WHERE id=$1 AND status='checkin' FOR UPDATE",[scrimId]);
+        if(lock.rowCount!==1){await client.query('ROLLBACK');return false;}
+        const reservation=await client.query<{season_id:string;policy:string;registered_at:Date}>(
+          "SELECT season_id,policy,registered_at FROM scrim_plan_reservations WHERE scrim_id=$1 AND plan_sha256 IS NOT NULL AND registered_at IS NOT NULL AND cancelled_at IS NULL AND plan_json->'assignments'=$2::jsonb AND plan_json->'maps'=$3::jsonb AND plan_json->>'policyVersion'=$4",
+          [scrimId,JSON.stringify(assignments),JSON.stringify(maps),policyVersion]);
+        if(reservation.rowCount!==1)throw Error('Scrim plan registration is not confirmed.');
+        const r=reservation.rows[0]!;
+        const sync=await client.query(`INSERT INTO scrim_recording_sync(scrim_id,season_id,policy,registered_at)
+          VALUES($1,$2,$3,$4) ON CONFLICT(scrim_id) DO UPDATE SET registered_at=COALESCE(scrim_recording_sync.registered_at,EXCLUDED.registered_at)
+          WHERE scrim_recording_sync.season_id=EXCLUDED.season_id AND scrim_recording_sync.policy=EXCLUDED.policy AND scrim_recording_sync.closed_at IS NULL RETURNING scrim_id`,
+          [scrimId,r.season_id,r.policy,r.registered_at]);
+        if(sync.rowCount!==1)throw Error('Scrim recording context conflict.');
+      }
       const activated = await client.query(
         `UPDATE scrim_sessions ss
          SET status = 'active', started_at = COALESCE(started_at, $2)

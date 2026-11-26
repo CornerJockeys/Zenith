@@ -11,6 +11,22 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: scrim_test
+          POSTGRES_PASSWORD: scrim_test
+          POSTGRES_DB: scrim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scrim_test -d scrim_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://scrim_test:scrim_test@localhost:5432/scrim_test
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -19,6 +35,9 @@ jobs:
       - name: Install scrim bot dependencies
         working-directory: bot/Zenith/scrim
         run: npm install --no-audit --no-fund
+      - name: Apply isolated PostgreSQL migrations
+        working-directory: bot/Zenith/scrim
+        run: npm run db:migrate
       - name: Test canonical identity and queue admission
         working-directory: bot/Zenith/scrim
-        run: npx vitest run tests/player-resolver.test.ts tests/queue-service.test.ts
+        run: npx vitest run tests/player-resolver.test.ts tests/queue-service.test.ts tests/postgres-registered-activation.integration.test.ts

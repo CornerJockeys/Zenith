@@ -27,6 +27,7 @@ export class RecordingIntakeSync {
         `INSERT INTO scrim_recording_sync(scrim_id,season_id,policy)
          SELECT id,$2,'development' FROM scrim_sessions
          WHERE league_id=$1 AND started_at IS NOT NULL AND status IN ('active','submitted','verified')
+           AND NOT EXISTS(SELECT 1 FROM scrim_plan_reservations p WHERE p.scrim_id=scrim_sessions.id)
          ON CONFLICT(scrim_id) DO NOTHING`, [this.options.leagueId,this.options.seasonId]);
       const due = await this.pool.query<{scrim_id:string;season_id:string;policy:string;queue_key:string;status:string;registered_at:Date|null;attempts:number;player_ids:string[]}>(
         `SELECT r.scrim_id,r.season_id,r.policy,r.registered_at,r.attempts,s.queue_key,s.status,
@@ -34,6 +35,7 @@ export class RecordingIntakeSync {
          FROM scrim_recording_sync r JOIN scrim_sessions s ON s.id=r.scrim_id
          WHERE s.league_id=$1 AND r.next_attempt_at<=now() AND s.status IN ('active','submitted','verified')
            AND (r.registered_at IS NULL OR (r.closed_at IS NULL AND s.status IN ('submitted','verified')))
+           AND NOT EXISTS(SELECT 1 FROM scrim_plan_reservations p WHERE p.scrim_id=s.id AND (r.registered_at IS NULL OR p.plan_sha256 IS NULL OR p.cancelled_at IS NOT NULL))
          ORDER BY r.next_attempt_at,r.scrim_id LIMIT 20`, [this.options.leagueId]);
       for (const row of due.rows) {
         try {
