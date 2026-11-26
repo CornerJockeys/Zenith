@@ -1005,3 +1005,89 @@ test("moderation restriction freezes at scheduled start and stale legacy snapsho
  assert.ok(!JSON.stringify(preview.candidate).includes("historical fixture test"));
  sql.close();
 });
+
+async function managedPublicationFixture(){
+ const f=await fixture(),{sql,db,leagueId,matchId,seed,bucket,submit}=f;await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000)-120,effective=now-120;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+500,leagueId,seed.seasonId);
+ for(const n of [900005,900006])sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,membership_status,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?,?)").run(leagueId,n,"9900000000"+n,"Reserve "+n,"Reserve "+n,"https://trackmania.io/#/player/reserve-"+n,"reserve-"+n,seed.players[0].discordId,now,now);
+ const gen=()=>sql.prepare("SELECT generation FROM verification_config_generations WHERE league_id=?").get(leagueId).generation;
+ const write={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
+ const input=()=>({confirm:true,attestHistorical:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:effective,reason:"Reviewed setup"});
+ const txPolicy={duration:"custom",signingWindows:null,leadershipRoles:["gm"],staffApprovalRequired:false,allowSwaps:true,allowExtensions:true,cooldownSeconds:0,maxSignings:4};
+ await recordSeasonCompetitionPolicy(db,{...write,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],scoring:{mode:"Teams",mapCount:2},verification:{enforceEligibility:true,enforceUsage:true},usage:{unit:"match",limits:{ML:{regular:3}},ncpUsage:"reviewed_slots"},slotInheritance:{usage:"inherit_slot",eligibility:"inherit_slot"},eligibility:{method:"reviewed_window"},rosterManagement:{substituteCapacity:{ML:1},suspensionCapacityRelief:true,transactions:txPolicy,matchCoverage:{allowFullRoster:true,granularity:"map"}}}}},{now});
+ const groups=[{division:"ML",franchiseKey:"sandbox-home",slots:[{slotKey:"A",membershipId:"sandbox-roster-900001"},{slotKey:"B",membershipId:"sandbox-roster-900002"},{slotKey:"C",membershipId:null}],substituteSlots:[{slotKey:"S1",membershipId:null}]},{division:"ML",franchiseKey:"sandbox-away",slots:[{slotKey:"A",membershipId:"sandbox-roster-900003"},{slotKey:"B",membershipId:"sandbox-roster-900004"},{slotKey:"C",membershipId:null}],substituteSlots:[]}];
+ await recordSeasonDivisionRoster(db,{...write,input:{...input(),expectedPolicyRevision:1,groups}},{now});
+ await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber:900001,franchiseKey:"sandbox-home",slotKey:"A",decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
+ sql.prepare("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES('sub-tx-gm',?,900002,'sandbox-home','gm',?,900001,?,?)").run(leagueId,now-1,now,now);
+ const args=(revision,tmidNumber,expiresAt,actorTmidNumber=900002)=>({...write,actorTmidNumber,division:"ML",franchiseKey:"sandbox-home",input:{confirm:true,reason:"Reviewed transaction",slotKey:"S1",expectedPolicyRevision:1,expectedRosterRevision:revision,expectedGeneration:gen(),tmidNumber,expiresAt}});
+ await assert.rejects(signSubstitute(db,args(1,900005,now+60,900003),{now}),/substitute_authority_required/);
+ for(const [tmidNumber,franchiseKey,slotKey] of [[900002,"sandbox-home","B"],[900003,"sandbox-away","A"],[900004,"sandbox-away","B"]])await recordReviewedEligibility(db,{...write,division:"ML",input:{confirm:true,attestHistorical:true,effectiveAt:effective,expectedPolicyRevision:1,expectedRosterRevision:1,expectedEligibilityEpoch:1,expectedGeneration:gen(),tmidNumber,franchiseKey,slotKey,decision:"window",eligibleFrom:easternDate(effective),eligibleThrough:easternDate(now+86400),reason:"Synthetic eligibility",sourceReference:"Reviewed"}},{now});
+ sql.prepare("UPDATE matches SET division='ML',scheduled_start_at=?,schedule_version=2 WHERE league_id=? AND match_id=?").run(now+40,leagueId,matchId);
+ const first=await signSubstitute(db,args(1,900005,now+60),{now});
+ assert.equal(first.rosterRevision,2);assert.equal(first.expiresAt,now+60);
+ const racers=[["sandbox-home","A",900001],["sandbox-home","B",900002],["sandbox-away","A",900003],["sandbox-away","B",900004]].map(([franchiseKey,activeSlotKey,tmidNumber])=>({franchiseKey,activeSlotKey,tmidNumber}));
+ const plan=[{mapIndex:0,players:racers},{mapIndex:1,players:racers.map(p=>p.tmidNumber===900002?{...p,tmidNumber:900005}:p)}];
+ const lineupArgs={leagueId,matchId,actorTmidNumber:900001,input:{confirm:true,attestSubstituteEligibility:true,reason:"Reviewed match plan",expectedRevision:0,expectedGeneration:gen(),expectedPolicyRevision:1,expectedRosterRevision:2,expectedScheduleVersion:2,maps:plan,reviewedSubstitutes:[900005]}};
+ await assert.rejects(recordReviewedMatchLineup(db,{...lineupArgs,actorTmidNumber:900002},{now:now+1}),/league_admin_required/);
+ await assert.rejects(recordReviewedMatchLineup(db,{...lineupArgs,input:{...lineupArgs.input,reviewedSubstitutes:[]}},{now:now+1}),/lineup_substitute_eligibility_review_required/);
+ const planned=await recordReviewedMatchLineup(db,lineupArgs,{now:now+1});
+ assert.equal(planned.revision,1);
+ assert.equal(planned.lineup.maps[1].players.find(p=>p.tmidNumber===900005).rosterSlotKey,"S1");
+ assert.equal((await readLatestMatchLineup(db,leagueId,matchId)).revision,1);
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'managed-map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'managed-map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ const managedPreview=await previewVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001});
+ assert.equal(managedPreview.ready,true,JSON.stringify(managedPreview.blockers));
+ assert.deepEqual(managedPreview.candidate.resolution.matchLineup,{revision:planned.revision,lineup:planned.lineup});
+ assert.equal(managedPreview.candidate.players.length,5);
+ const reserve=managedPreview.candidate.players.find(p=>p.tmidNumber===900005);
+ assert.equal(reserve.slotKey,"B");assert.equal(reserve.rosterSlotKey,"S1");assert.equal(reserve.eligible,true);
+ assert.equal(managedPreview.candidate.rules.enforceMatchLineup,true);
+ const locked=await confirmVerificationSnapshot(db,{leagueId,matchId,actorTmidNumber:900001,input:{confirm:true,attestHistorical:true,reason:"Managed lineup snapshot",previewHash:managedPreview.previewHash,expectedVersion:managedPreview.expectedVersion}});
+ assert.equal(locked.status,"locked");
+
+ const actual=plan.map(m=>({mapIndex:m.mapIndex,tmidNumbers:m.players.map(p=>p.tmidNumber)}));
+ const raw={gameMode:"Teams",maps:planned.lineup.maps.map(m=>{
+  const players=m.players.map((p,i)=>({name:p.tmidNumber===900005?"Reserve 900005":"Sandbox "+p.tmidNumber,login:p.accountId,team:p.franchiseKey==="sandbox-home"?1:2,finished:true,dnf:false,bestTime:20000+i,cpTimes:[0,20000+i],roundPoints:4-i,points:4-i,nbRespawns:0,respawnTimes:[]}));
+  return {uid:"school",rounds:[{players},{isOnPodium:true,players,teamScores:[0,7,3]}]};
+ })};
+ return {...f,now,actual,raw,planned,publicationArgs:{leagueId,matchId,actorTmidNumber:900001,bucket}};
+}
+test("managed official publication preserves substitute appearances and covered-slot usage",async()=>{
+ const f=await managedPublicationFixture(),{sql,db,bucket,leagueId,seed,submit,raw,actual,publicationArgs:args}=f;
+ await submit(0,raw);await submit(2,raw);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.equal(pass.status,"pass",JSON.stringify(pass.verification.findings));
+ // Simulate a concurrent league-data mutation while the derived object is written.
+ const put=bucket.put.bind(bucket);let bumped=false;
+ bucket.put=async(k,...rest)=>{const result=await put(k,...rest);if(!bumped&&k.includes("/published/")){bumped=true;sql.prepare("UPDATE verification_config_generations SET generation=generation+1 WHERE league_id=?").run(leagueId);}return result;};
+ await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision}),/already_published_or_conditions_changed/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
+ bucket.put=put;
+ const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ const event=(await listCompetitionEvents(db,{leagueId})).events[0];assert.equal(event.sourceId,publication.publicationId);
+ const reviewed=await recordReviewedUsageAllocation(db,bucket,{leagueId,eventId:event.eventId,actorTmidNumber:900001,input:{confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:2,expectedLineupRevision:1,expectedSourceId:event.sourceId,actualMaps:actual,reason:"Reviewed match",sourceReference:"Synthetic match evidence"}});
+ assert.equal(reviewed.allocation.charges.length,4);assert.equal(reviewed.allocation.players.length,5);
+ assert.deepEqual(reviewed.allocation.players.find(p=>p.tmidNumber===900005).mapIndices,[1]);
+ const ledger=await readUsageLedger(db,{leagueId,seasonId:seed.seasonId,division:"ML",stage:"regular"});
+ assert.equal(ledger.complete,true,JSON.stringify(ledger.issues));
+ assert.equal(ledger.slots.find(x=>x.franchiseKey==="sandbox-home"&&x.slotKey==="B").remaining,2);
+ assert.ok(!ledger.slots.some(x=>x.slotKey==="S1"));
+ const stats=(await readCompetitionStatisticsPage(db,bucket,{leagueId})).statistics[0];
+ assert.equal(stats.status,"reported",JSON.stringify(stats.issues));
+ assert.equal(stats.rows.find(x=>x.tmidNumber===900005).slotKey,"B");
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+test("managed lineup becomes stale on personal suspension; Admin Push cannot bypass",async()=>{
+ const f=await managedPublicationFixture(),{sql,db,leagueId,now,submit,raw,publicationArgs:args}=f;
+ const sourceSubmissionId=await submit(0,raw);await submit(2,raw);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(pass.status,"pass",JSON.stringify(pass.verification.findings));
+ await issueModerationSuspension(db,{leagueId,actorTmidNumber:900001,input:{confirm:true,tmidNumber:900005,scope:"official",startsAt:now+10,endsAt:null,reason:"Synthetic restriction"}},{now:now+10});
+ await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision}),/verification_changed_before_publication/);
+ const blocked=await evaluateStoredMatchSubmissions(db,{...args,persist:true});
+ assert.equal(blocked.status,"blocked");assert.ok(blocked.verification.findings.some(x=>x.code==="managed_lineup_snapshot_stale"));
+ const push=await previewAdministrativePush(db,{...args,sourceSubmissionId});
+ assert.equal(push.ready,false);assert.ok(push.blockers.includes("managed_lineup_snapshot_stale"));
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);sql.close();
+});

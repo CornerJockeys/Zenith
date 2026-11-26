@@ -48,7 +48,7 @@ const fail=code=>{throw Error(code)};
 async function requireAdmin(db,leagueId,actor){
  if(!Number.isSafeInteger(actor)||actor<1||!await db.prepare("SELECT 1 AS allowed FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(leagueId,actor).first())fail("league_admin_required");
 }
-const hardCodes=new Set(["managed_lineup_unconfirmed","managed_lineup_field_mismatch","moderation_snapshot_stale","moderation_suspended_player","moderation_clearance_unknown","calculated_permissions_snapshot_stale","season_competition_snapshot_stale","expected_room_snapshot_stale","permission_inputs_snapshot_stale","locked_verification_snapshot_missing","match_teams_missing","selected_evidence_unavailable","snapshot_match_identity_changed","match_cancelled","match_outcome_already_recorded","match_ncp_pending","verification_receipt_limit_exceeded","missing_match_config","invalid_match_teams","unversioned_configuration","missing_player_roster","missing_map_configuration","eligibility_not_configured","usage_not_configured","format_not_configured","expected_participants_unknown","cup_rules_invalid"]);
+const hardCodes=new Set(["managed_lineup_snapshot_stale","managed_lineup_unconfirmed","managed_lineup_field_mismatch","moderation_snapshot_stale","moderation_suspended_player","moderation_clearance_unknown","calculated_permissions_snapshot_stale","season_competition_snapshot_stale","expected_room_snapshot_stale","permission_inputs_snapshot_stale","locked_verification_snapshot_missing","match_teams_missing","selected_evidence_unavailable","snapshot_match_identity_changed","match_cancelled","match_outcome_already_recorded","match_ncp_pending","verification_receipt_limit_exceeded","missing_match_config","invalid_match_teams","unversioned_configuration","missing_player_roster","missing_map_configuration","eligibility_not_configured","usage_not_configured","format_not_configured","expected_participants_unknown","cup_rules_invalid"]);
 async function preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmissionId,bucket}){
  await requireAdmin(db,leagueId,actorTmidNumber);
  if(typeof sourceSubmissionId!=="string"||! /^[A-Za-z0-9._:-]{1,120}$/.test(sourceSubmissionId))fail("invalid_source_receipt");
@@ -90,7 +90,7 @@ async function preparePush(db,{leagueId,matchId,actorTmidNumber,sourceSubmission
  }
  const latest=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(Number(latest?.verification_input_revision)!==fresh.inputRevision)fail("verification_inputs_changed");
- const preview={matchId,sourceSubmissionId,sourceHash,derivedHash,configVersion:snapshot?.version??null,expectedRevision:Number(current?.revision??0),inputRevision:fresh.inputRevision,verifierStatus:fresh.status,findings,blockers:[...new Set(blockers)]};
+ const preview={matchId,sourceSubmissionId,sourceHash,derivedHash,configVersion:snapshot?.version??null,expectedRevision:Number(current?.revision??0),inputRevision:fresh.inputRevision,sourceGeneration:fresh.sourceGeneration,verifierStatus:fresh.status,findings,blockers:[...new Set(blockers)]};
  return {preview:{...preview,ready:preview.blockers.length===0,previewHash:await hash(preview)},fresh,current,snapshot,parsed};
 }
 export async function previewAdministrativePush(db,args){return (await preparePush(db,args)).preview;}
@@ -121,9 +121,11 @@ async function commitPublication(db,{leagueId,matchId,actorTmidNumber,expectedRe
  FROM match_verification_cases c JOIN matches m ON m.league_id=c.league_id AND m.match_id=c.match_id
  WHERE c.league_id=? AND c.match_id=? AND c.revision=? AND c.config_version=? AND c.input_revision=? AND m.verification_input_revision=c.input_revision
  AND m.status IN('scheduled','played') AND m.scheduled_start_at<=?
+ AND COALESCE((SELECT generation FROM verification_config_generations g WHERE g.league_id=m.league_id),0)=?
+ AND CAST((SELECT MAX(version) FROM match_verification_snapshots s WHERE s.league_id=m.league_id AND s.match_id=m.match_id) AS TEXT)=c.config_version
  AND (?='automatic' OR EXISTS(SELECT 1 FROM league_admins a WHERE a.league_id=c.league_id AND a.tmid_number=? AND a.status='active'))
  ${normal?"AND c.status='pass' AND (c.staff_inbox_item_id IS NULL OR EXISTS(SELECT 1 FROM staff_inbox_items i JOIN match_verification_staff_actions a ON a.action_id=(SELECT MAX(x.action_id) FROM match_verification_staff_actions x WHERE x.league_id=c.league_id AND x.match_id=c.match_id) WHERE i.item_id=c.staff_inbox_item_id AND i.status='resolved' AND a.action='resolve' AND a.case_revision=c.revision AND a.input_revision=c.input_revision))":""}
- ON CONFLICT(league_id,match_id) DO NOTHING`).bind(publicationId,leagueId,matchId,now,stored.key,stored.sha256,method,sourceSubmissionId,actorTmidNumber,fresh.inputRevision,fresh.status,reason,reviewJson,executionMode,automaticAttemptId,leagueId,matchId,expectedRevision,snapshot.version,fresh.inputRevision,now,executionMode,actorTmidNumber),
+ ON CONFLICT(league_id,match_id) DO NOTHING`).bind(publicationId,leagueId,matchId,now,stored.key,stored.sha256,method,sourceSubmissionId,actorTmidNumber,fresh.inputRevision,fresh.status,reason,reviewJson,executionMode,automaticAttemptId,leagueId,matchId,expectedRevision,snapshot.version,fresh.inputRevision,now,fresh.sourceGeneration,executionMode,actorTmidNumber),
  db.prepare("UPDATE matches SET status='played',updated_at=? WHERE league_id=? AND match_id=? AND status='scheduled' AND EXISTS(SELECT 1 FROM match_publications WHERE publication_id=?)").bind(now,leagueId,matchId,publicationId)
  ]);
  if(Number(writes[0]?.meta?.changes??0)!==1)fail("already_published_or_conditions_changed");

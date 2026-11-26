@@ -1,3 +1,5 @@
+import {usesManagedMatchRoster} from "./managed-match-verification.js";
+import {resolveMatchVerificationSnapshot} from "./match-verification-config.js";
 import {readMatchModerationState} from "./competition-suspensions.js";
 import {getMatchPermissionRoster} from "./match-permission-inputs.js";
 import {resolveCalculatedMatchPermissions} from "./competition-permissions.js";
@@ -94,6 +96,8 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  const match=await db.prepare("SELECT match_id,stage,season_id,status,schedule_version,scheduled_start_at,home_team_key,away_team_key,round_key,division,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(!match)throw Error("match_not_found");
  const inputRevision=Number(match.verification_input_revision);
+ const readGeneration=async()=>Number((await db.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").bind(leagueId).first())?.n??0);
+ const sourceGeneration=await readGeneration();
  const rows=await db.prepare(`SELECT s.submission_id,s.submitting_franchise_key,s.credited_franchise_key,s.provenance_version,s.submitting_tmid_number,s.submitting_discord_id,s.timing_status,s.status,
  s.content_sha256,s.raw_object_key,s.raw_byte_length,s.receipt_schedule_version,p.parsed_json,p.parsed_object_key,p.parsed_sha256
  FROM match_replay_submissions s LEFT JOIN match_replay_parsed p ON p.submission_id=s.submission_id
@@ -109,6 +113,22 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
  if(snapshot){
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
+  if(usesManagedMatchRoster(competition)||snapshot.rules?.enforceMatchLineup===true){
+   const effective=await resolveMatchVerificationSnapshot(db,leagueId,matchId);
+   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+   // Reuse the exact snapshot producer, not the legacy active-only roster path.
+   // No historical attestation or reviewed plan can override a new restriction.
+   if(!effective||!usesManagedMatchRoster(competition)||snapshot.rules?.enforceMatchLineup!==true||effective.rules?.enforceMatchLineup!==true||
+      effective.resolution.unresolved.length||!effective.resolution.matchLineup||
+      !same(effective.resolution.matchLineup,snapshot.resolution?.matchLineup)||
+      !same(effective.resolution.moderation,snapshot.resolution?.moderation)||
+      !same(effective.resolution.managedPlayoff,snapshot.resolution?.managedPlayoff)||
+      !same(effective.resolution.competitionContext,snapshot.resolution?.competitionContext)||
+      !same(effective.competitionPolicy,snapshot.competitionPolicy)||!same(effective.players,snapshot.players)||
+      !same(effective.rules,snapshot.rules)||!same(effective.maps,snapshot.maps)||!same(effective.match,snapshot.match)){
+    additionalFindings.push({code:"managed_lineup_snapshot_stale",severity:"block",issues:effective?.resolution?.unresolved??[]});
+   }
+  }else{
   // Old snapshots are retained, but cannot bypass a relevant personal restriction.
   const moderation=await readMatchModerationState(db,{leagueId,asOf:match.scheduled_start_at,rosterRows:await getMatchPermissionRoster(db,leagueId,match,competition)});
   if(snapshot.rules?.enforceModeration===true){
@@ -121,6 +141,7 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
    if(JSON.stringify(calculated)!==JSON.stringify(snapshot.resolution?.calculatedPermissions??null))additionalFindings.push({code:"calculated_permissions_snapshot_stale",severity:"block"});
   }
   if(JSON.stringify(snapshot.resolution?.competitionContext??null)!==JSON.stringify(competitionContextReference(competition))||competition.scoped&&competition.issues.length)additionalFindings.push({code:"season_competition_snapshot_stale",severity:"block",issues:competition.issues});
+ }
  }
  if(snapshot&&Object.hasOwn(snapshot,"expectedRoom")&&roomIdentity(snapshot.expectedRoom)!==roomIdentity(await readExpectedMatchRoom(db,leagueId,matchId)))additionalFindings.push({code:"expected_room_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.resolution?.permissionInputs?.revision??null)!==(permissionInputs?.revision??null))additionalFindings.push({code:"permission_inputs_snapshot_stale",severity:"block"});
@@ -164,8 +185,9 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
    actorId:authenticated?String(actor):null,provenanceVersion:row.provenance_version,timingStatus:row.timing_status,status:row.status,
    archived:integrity==="verified",integrity,contentSha256:row.content_sha256,parsed});
  }
+ if(await readGeneration()!==sourceGeneration)throw Error("verification_inputs_changed");
  const result=await evaluateMatchSubmissions(db,{leagueId,matchId,submissions,persist,inputRevision,additionalFindings,selectedSubmissionId});
  const current=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
- if(Number(current?.verification_input_revision)!==inputRevision)throw Error("verification_inputs_changed");
- return result;
+ if(Number(current?.verification_input_revision)!==inputRevision||await readGeneration()!==sourceGeneration)throw Error("verification_inputs_changed");
+ return {...result,sourceGeneration};
 }
