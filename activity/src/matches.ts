@@ -42,6 +42,7 @@ type MatchRecord = {
   scheduledStartAt: number | null;
   scheduledByTmidNumber: number | null;
   scheduleVersion: number;
+  schedulingWindow?: {originalCompetitiveWeek:string;original:{startsAt:number;endsAt:number;deadlineAt:number}|null;effective:{startsAt:number;endsAt:number;deadlineAt:number}|null;postponed:boolean;state:string};
   proposals: ScheduleProposal[];
   access: {
     canPropose: boolean;
@@ -138,6 +139,7 @@ function matchMarkup(match: MatchRecord): string {
         <strong>${escapeHtml(formatDateTime(match.scheduledStartAt))}</strong>
       </div>
 
+      ${match.schedulingWindow?.effective ? `<p class="hint">Competitive week: ${escapeHtml(match.roundKey)} · ${escapeHtml(match.schedulingWindow.state.replaceAll("_"," "))}${match.schedulingWindow.postponed?" · Postponed":""} · Scheduling deadline: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.deadlineAt))} · Play window: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.startsAt))} – ${escapeHtml(formatDateTime(match.schedulingWindow.effective.endsAt))} (exclusive end)</p>` : ""}
       ${match.access.canPropose ? `
         <form class="schedule-form" data-propose-time>
           <label>
@@ -173,6 +175,19 @@ function matchMarkup(match: MatchRecord): string {
         </form>
       ` : ''}
 
+      ${match.access.canForce && match.stage==="regular" && match.schedulingWindow?.effective ? `
+        <details>
+         <summary>Postpone match</summary>
+         <form class="schedule-form" data-postpone-match>
+          <p class="hint">New window dates use Eastern Time. The original competitive week is retained; the old official time and open proposals are superseded.</p>
+          <label>New start date <input type="date" name="startDate" required /></label>
+          <label>New exclusive end date <input type="date" name="endDate" required /></label>
+          <label>Scheduling deadline (optional) <input type="date" name="deadlineDate" /></label>
+          <label>Reason <input name="reason" required maxlength="500" /></label>
+          <label><input type="checkbox" name="confirm" required /> Confirm postponement</label>
+          <button type="submit" class="action secondary">Postpone</button>
+         </form>
+        </details>` : ""}
       <div class="proposal-list">
         ${proposals.length > 0
           ? proposals.map((proposal) => proposalMarkup(match, proposal)).join('')
@@ -290,6 +305,21 @@ export function mountMatchesPanel(
         });
       });
 
+      panel.querySelectorAll<HTMLFormElement>('[data-postpone-match]').forEach(form=>{
+        form.addEventListener('submit',async event=>{
+          event.preventDefault();
+          const card=form.closest<HTMLElement>('[data-match-id]'),button=event.submitter as HTMLButtonElement|null;
+          if(!card?.dataset.matchId||!button)return;
+          const values=new FormData(form);
+          await runButtonAction(button,'Postponing…',async()=>{
+            await api('/api/activity/matches/'+encodeURIComponent(card.dataset.matchId??'')+'/postpone',{method:'POST',body:JSON.stringify({
+             startDate:String(values.get('startDate')??''),endDate:String(values.get('endDate')??''),deadlineDate:String(values.get('deadlineDate')??'')||undefined,
+             reason:String(values.get('reason')??''),confirm:values.get('confirm')==='on',expectedScheduleVersion:Number(card.dataset.scheduleVersion)
+            })});
+            await onChanged();await load();
+          },{scope:form});
+        });
+      });
       panel.querySelectorAll<HTMLFormElement>('[data-force-schedule]').forEach((form) => {
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
