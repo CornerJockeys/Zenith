@@ -1,3 +1,4 @@
+import {processAutomaticMatchPublications} from "./match-publication.js";
 import {processSubmissionNotices} from "./match-submission-notices.js";
 import {handleRecorderContext} from "./recorder-context-http.js";
 import {queueOverdueSchedules,deliverScheduleNotices} from "./scheduling/notification-outbox.js";
@@ -95,6 +96,7 @@ export default {
         ),
         processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
         processSubmissionNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
+        processAutomaticMatchPublications(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),

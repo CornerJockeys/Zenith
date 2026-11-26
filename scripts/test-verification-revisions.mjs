@@ -1,3 +1,5 @@
+import {attemptAutomaticMatchPublication,processAutomaticMatchPublications} from "../backend/api/src/match-publication.js";
+import {automaticPublicationBlockers,AUTO_ACCEPTED_PARSERS} from "../backend/api/src/automatic-publication-policy.js";
 import {actOnVerificationCase,readVerificationStaffCase} from "../backend/api/src/match-verification-staff.js";
 import {processSubmissionNotices} from "../backend/api/src/match-submission-notices.js";
 import {readMatchSubmissionStatus} from "../backend/api/src/match-submission-status.js";
@@ -381,5 +383,49 @@ test("staff case actions are revision-bound, preserve verdict, and reopen after 
  const findings=JSON.parse(sql.prepare("SELECT findings_json FROM match_verification_cases WHERE match_id=?").get(matchId).findings_json);
  assert.ok(findings.some(f=>f.code==="post_publication_review_required"));
  assert.deepEqual(sql.prepare("SELECT * FROM match_publications WHERE match_id=?").get(matchId),original);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("automatic policy requires explicit enablement, reviewed parser, current completion and clean independent evidence",()=>{
+ const match={status:"scheduled",season_status:"active",schedule_version:1,scheduled_start_at:100,home_team_key:"h",away_team_key:"a",verification_input_revision:5};
+ const snapshot={version:"1",resolution:{locked:true,unresolved:[]},match:{scheduleVersion:1,scheduledStartAt:100,skillDivision:"ML"},expectedRoom:{serverLogin:"room",status:"ready"},rules:{strictParticipantIdentity:true,formatKnown:true,enforceEligibility:true,enforceUsage:true,enforceSkillDivisions:true,playerEligibilityKnown:true,usageKnown:true}};
+ const current={status:"pass",config_version:"1",input_revision:5,staff_inbox_item_id:null};
+ const fresh={status:"pass",inputRevision:5,primarySubmissionId:"home",reconciliation:{creditedSubmissionIds:["home","away"]}};
+ const completion={schedule_version:1,completed_at:200,window_seconds:300};
+ const confirmations=[{team_key:"h",response:"played",actor_tmid_number:1},{team_key:"a",response:"played",actor_tmid_number:2}];
+ const receipts=[{submission_id:"home",credited_franchise_key:"h",submitting_tmid_number:1},{submission_id:"away",credited_franchise_key:"a",submitting_tmid_number:2}].map(r=>({...r,receipt_schedule_version:1,status:"parsed",raw_archived_at:250,raw_object_key:"raw",parser_version:"synthetic.accepted.v1"}));
+ const context={match,snapshot,current,fresh,completion,confirmations,receipts,now:501,leagueEnabled:true};
+ assert.equal(AUTO_ACCEPTED_PARSERS.length,0);
+ assert.ok(automaticPublicationBlockers(context).includes("automatic_no_accepted_parser"));
+ const approved={...context,acceptedParsers:["synthetic.accepted.v1"]};
+ assert.deepEqual(automaticPublicationBlockers(approved),[]);
+ assert.ok(automaticPublicationBlockers({...approved,now:500}).includes("automatic_completion_window_open_or_unknown"));
+ assert.ok(automaticPublicationBlockers({...approved,leagueEnabled:false}).includes("automatic_league_disabled"));
+ assert.ok(automaticPublicationBlockers({...approved,completion:null}).includes("automatic_completion_window_open_or_unknown"));
+ assert.ok(automaticPublicationBlockers({...approved,confirmations:[confirmations[0],{...confirmations[1],actor_tmid_number:1}]}).includes("automatic_bilateral_confirmation_missing"));
+ assert.ok(automaticPublicationBlockers({...approved,current:{...current,staff_inbox_item_id:"staff"}}).includes("automatic_clean_case_required"));
+ assert.ok(automaticPublicationBlockers({...approved,fresh:{...fresh,inputRevision:4}}).includes("automatic_clean_case_required"));
+ assert.ok(automaticPublicationBlockers({...approved,receipts:[receipts[0],{...receipts[1],receipt_schedule_version:0}]}).includes("automatic_receipt_scope_or_archive_unconfirmed"));
+ const observed=receipts.map(r=>({...r,parser_version:"zenith.recorder-observations.v3"}));
+ assert.ok(automaticPublicationBlockers({...approved,receipts:observed}).includes("automatic_parser_not_accepted"));
+});
+test("automatic publication remains dormant even with switches enabled, and original publication is immutable",async()=>{
+ const f=await fixture(),{sql,db,bucket,submit,leagueId,matchId}=f,args=await prepareScheduled(f);
+ await submit(0);await submit(2);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(pass.status,"pass");
+ const env={ZENITH_AUTO_PUBLICATION_ENABLED:"true"};
+ sql.prepare("INSERT INTO league_settings(league_id,setting_key,setting_json,updated_at) VALUES(?,'verification.auto_publish','true',1) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json='true'").run(leagueId);
+ assert.equal((await attemptAutomaticMatchPublication({},db,args)).reason,"automatic_deployment_disabled");
+ assert.equal((await attemptAutomaticMatchPublication({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,args)).reason,"automatic_deployment_disabled");
+ assert.equal((await attemptAutomaticMatchPublication(env,db,args)).reason,"automatic_no_accepted_parser");
+ assert.deepEqual(await processAutomaticMatchPublications(env,db,bucket,leagueId),{checked:0,published:0,blocked:0,failed:0});
+ const c=sql.prepare("SELECT * FROM match_verification_cases WHERE match_id=?").get(matchId);
+ assert.throws(()=>sql.prepare("INSERT INTO match_publications(publication_id,league_id,match_id,verification_case_id,verification_revision,config_version,result_json,published_at,publication_method,input_revision,verifier_status,execution_mode) VALUES('automatic-test',?,?,?,?,?,'{}',?,'normal',?,'pass','automatic')").run(leagueId,matchId,c.case_id,c.revision,c.config_version,Math.floor(Date.now()/1000),c.input_revision),/automatic_publication_conditions_changed/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
+ const manual=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ assert.equal(manual.executionMode,"staff");
+ assert.equal(sql.prepare("SELECT execution_mode FROM match_publications").get().execution_mode,"staff");
+ assert.throws(()=>sql.prepare("UPDATE match_publications SET result_json='rewrite'").run(),/publication_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM match_publications").run(),/publication_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

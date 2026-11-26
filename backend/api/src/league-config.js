@@ -5,6 +5,7 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
   "match.cup.finish_timeout": { serverScope:"league", label:"Cup finish timeout (seconds)", type:"nonnegative_integer", defaultValue:20 },
   "match.cup.winners_required": { serverScope:"league", label:"Cup finalists required to win", type:"positive_integer", defaultValue:1 },
   "match.format.map_count": { serverScope: "league", label: "Maps per match", type: "map_count", defaultValue: 5 },
+  "verification.auto_publish": { serverScope: "league", label: "Allow automatic publication (requires commissioned parser and deployment switch)", type: "boolean", defaultValue: false },
   "verification.enforce_eligibility": { serverScope: "league", label: "Enforce player eligibility", type: "boolean", defaultValue: false },
   "verification.enforce_usage": { serverScope: "league", label: "Enforce player usage limits", type: "boolean", defaultValue: false },
   "verification.enforce_skill_divisions": {
