@@ -1,3 +1,4 @@
+import {compareCrossFormatEvidence} from "./cross-format-comparison.js";
 // Authenticated adapters supply receipt provenance. New derived evidence lives in R2.
 import {getLatestMatchVerificationSnapshot} from "./match-verification-snapshots.js";
 import { rawReplayKey, MAX_REPLAY_BYTES } from "./replay-r2-archive.js";
@@ -35,17 +36,49 @@ export async function processStructuredReplaySubmission(db,{leagueId,matchId,sub
 }
 
 // Read-only integrity check: a successful HEAD is not proof that the body is unchanged.
-export async function verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId}){
- if(!row.raw_object_key||!row.content_sha256||!Number.isSafeInteger(Number(row.raw_byte_length))||!bucket)return "missing";
+async function readVerifiedMatchReceiptBytes(bucket,row,{leagueId,matchId,seasonId}){
+ if(!row.raw_object_key||!row.content_sha256||!Number.isSafeInteger(Number(row.raw_byte_length))||!bucket)return {integrity:"missing",bytes:null};
  const key=rawReplayKey({leagueId,seasonId,sessionType:"MATCH",sessionId:matchId,receiptId:row.submission_id});
- if(row.raw_object_key!==key)return "corrupt";
+ if(row.raw_object_key!==key)return {integrity:"corrupt",bytes:null};
  const object=await bucket.get(key);
- if(!object)return "missing";
- if(!Number.isSafeInteger(object.size)||object.size<1||object.size>MAX_REPLAY_BYTES||object.size!==Number(row.raw_byte_length)||object.customMetadata?.receiptId!==row.submission_id||object.customMetadata?.sha256!==row.content_sha256)return "corrupt";
+ if(!object)return {integrity:"missing",bytes:null};
+ if(!Number.isSafeInteger(object.size)||object.size<1||object.size>MAX_REPLAY_BYTES||object.size!==Number(row.raw_byte_length)||object.customMetadata?.receiptId!==row.submission_id||object.customMetadata?.sha256!==row.content_sha256)return {integrity:"corrupt",bytes:null};
  const bytes=await object.arrayBuffer();
- if(bytes.byteLength!==object.size)return "corrupt";
+ if(bytes.byteLength!==object.size)return {integrity:"corrupt",bytes:null};
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
- return hash===row.content_sha256?"verified":"corrupt";
+ return hash===row.content_sha256?{integrity:"verified",bytes}:{integrity:"corrupt",bytes:null};
+}
+
+export async function verifyMatchReceiptBytes(bucket,row,scope){
+ return (await readVerifiedMatchReceiptBytes(bucket,row,scope)).integrity;
+}
+
+// Internal, read-only, explicitly selected pair diagnostic. No public route or automatic
+// pairwise scans; callers must enforce staff authorization before exposing this report.
+export async function compareStoredMatchEvidence(db,{leagueId,matchId,legacySubmissionId,recorderSubmissionId,bucket}){
+ if(!db||!bucket||!leagueId||!matchId||!legacySubmissionId||!recorderSubmissionId||
+ legacySubmissionId===recorderSubmissionId)throw new TypeError("invalid_comparison_request");
+ const match=await db.prepare("SELECT season_id,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ if(!match)throw Error("match_not_found");
+ const scope={leagueId,matchId,seasonId:match.season_id};
+ const read=async submissionId=>{
+  const row=await db.prepare("SELECT submission_id,raw_object_key,raw_byte_length,content_sha256 FROM match_replay_submissions WHERE league_id=? AND match_id=? AND submission_id=?").bind(leagueId,matchId,submissionId).first();
+  if(!row)throw Error("submission_receipt_not_found");
+  const evidence=await readVerifiedMatchReceiptBytes(bucket,row,scope);
+  if(evidence.integrity!=="verified")throw Error("comparison_evidence_"+evidence.integrity);
+  let raw;
+  try{raw=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(evidence.bytes));}catch{throw Error("invalid_replay_json");}
+  if((raw?.matchId!=null&&raw.matchId!==matchId)||(raw?.sessionId!=null&&raw.sessionId!==matchId))throw Error("comparison_match_identity_mismatch");
+  return {raw,sha256:row.content_sha256};
+ };
+ const legacy=await read(legacySubmissionId),recorder=await read(recorderSubmissionId);
+ if(legacy.raw?.source==="zenith-recorder"||!Array.isArray(legacy.raw?.maps)||recorder.raw?.source!=="zenith-recorder")
+  throw Error("comparison_format_mismatch");
+ const report=compareCrossFormatEvidence(legacy.raw,recorder.raw);
+ const current=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ if(!current||Number(current.verification_input_revision)!==Number(match.verification_input_revision))throw Error("verification_inputs_changed");
+ return {...report,matchId,inputRevision:Number(match.verification_input_revision),
+  sources:{legacy:{submissionId:legacySubmissionId,sha256:legacy.sha256},recorder:{submissionId:recorderSubmissionId,sha256:recorder.sha256}}};
 }
 
 export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket,selectedSubmissionId=null}){

@@ -6,7 +6,7 @@ import {seedSandboxFixtures} from "../backend/api/src/testing/fixtures.js";
 import {lockMatchVerificationSnapshot} from "../backend/api/src/match-verification-snapshots.js";
 import {createAuthorizedReplayReceipt} from "../backend/api/src/match-submission-access.js";
 import {archiveRawMatchReceipt} from "../backend/api/src/replay-r2-archive.js";
-import {processStructuredReplaySubmission,evaluateStoredMatchSubmissions} from "../backend/api/src/match-submission-processing.js";
+import {processStructuredReplaySubmission,evaluateStoredMatchSubmissions,compareStoredMatchEvidence} from "../backend/api/src/match-submission-processing.js";
 import {previewVerificationSnapshot,confirmVerificationSnapshot} from "../backend/api/src/match-verification-admin.js";
 import {previewAdministrativePush,publishAdministrativePush,publishVerifiedMatch} from "../backend/api/src/match-publication.js";
 import {recordMatchVerificationCase} from "../backend/api/src/match-verification-cases.js";
@@ -142,5 +142,35 @@ test("actual schema: archived recorder journal is parsed for review, never quoru
  assert.equal(preview.ready,false);assert.ok(preview.blockers.includes("recorder_observation_only"));
  await assert.rejects(publishAdministrativePush(db,{...args,input:{confirm:true,reason:"test",sourceSubmissionId,expectedRevision:preview.expectedRevision,previewHash:preview.previewHash}}),/administrative_push_blocked/);
  assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
+ sql.close();
+});
+
+test("cross-format diagnostic uses scoped immutable raw evidence without changing case or publication",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,matchId,submit}=f;
+ const a={name:"Sandbox",finished:true,dnf:false,team:1,points:0,roundPoints:3,nbRespawns:0,respawnTimes:[],cpTimes:[0,220],bestTime:190};
+ const legacy={maps:[{uid:"school",rounds:[{players:[a]},{isOnPodium:true,teamScores:[0,1,0],players:[{...a,points:3,roundPoints:0,wsid:"account",login:"login"}]}]}]};
+ const ctx={mapUid:"school",roundIndex:0,roundActive:true};
+ const p={identityKey:"login:login",accountId:"account",login:"login",displayName:"Sandbox",raceStartTime:1000,spawnIndex:1,teamNumber:1};
+ const entries=[
+ ["session_open",{}],["map_observed",{mapUid:"school"}],["round_begin",{...ctx,partialStart:false}],
+ ["race_context_observation",{...ctx,source:"mlfeed_race_and_teams_counters",startNewRace:7,roundNumber:0,rulesStartTimeMs:1000,warmupSignal:false}],
+ ["team_context_observation",{...ctx,source:"mlfeed_teams_mm_v1",startNewRace:7,roundNumber:0,warmupSignal:false}],
+ ["player_observation",{...ctx,...p,playerIsRacing:true,reportedFinished:false,reportedEliminated:false,participantEvidence:"race_activity_observed_in_segment",totalPoints:0}],
+ ["finish_observation",{...ctx,...p,finishEvidenceId:"6",finishTimeMs:220,explicitFinish:true,source:"mlfeed_explicit_finish",roundAssociation:"observed_attempt",attemptObservedInRound:true,checkpointTimes:[0,220],roundPoints:3,totalPoints:3,respawnRequests:0}],
+ ["round_end",{...ctx,boundary:"ui_end_round",interrupted:false}],["podium",{...ctx,reportedClanScores:[0,1,0]}],["capture_stopped",{}]];
+ const events=entries.map(([kind,data],sequence)=>({kind,data,sequence,capturedAtMs:String(sequence*25)}));
+ const journal={source:"zenith-recorder",schemaVersion:1,sessionId:matchId,recordingId:"journal-comparison",complete:true,eventCount:events.length,events};
+ const legacySubmissionId=await submit(0,legacy),recorderSubmissionId=await submit(2,journal);
+ const args={leagueId,matchId,legacySubmissionId,recorderSubmissionId,bucket};
+ const before=sql.prepare("SELECT verification_input_revision FROM matches WHERE match_id=?").get(matchId);
+ const diagnostic=await compareStoredMatchEvidence(db,args);
+ assert.equal(diagnostic.status,"insufficient_evidence");assert.equal(diagnostic.coverage.playersMatched,1);
+ assert.equal(diagnostic.coverage.fieldsDisagreed,0);assert.equal(diagnostic.official,false);
+ assert.deepEqual(sql.prepare("SELECT verification_input_revision FROM matches WHERE match_id=?").get(matchId),before);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,0);
+ await assert.rejects(compareStoredMatchEvidence(db,{...args,legacySubmissionId:"not-in-match"}),/submission_receipt_not_found/);
+ const key=sql.prepare("SELECT raw_object_key FROM match_replay_submissions WHERE submission_id=?").get(legacySubmissionId).raw_object_key;
+ new Uint8Array((await bucket.get(key)).body)[0]^=1;
+ await assert.rejects(compareStoredMatchEvidence(db,args),/comparison_evidence_corrupt/);
  sql.close();
 });
