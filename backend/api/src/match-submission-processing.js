@@ -48,8 +48,9 @@ export async function verifyMatchReceiptBytes(bucket,row,{leagueId,matchId,seaso
  return hash===row.content_sha256?"verified":"corrupt";
 }
 
-export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket}){
+export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket,selectedSubmissionId=null}){
  if(!db)throw new TypeError("database_required");
+ if(persist&&selectedSubmissionId!=null)throw Error("selected_preview_only");
  if(persist)await refreshSubmissionTiming(db,{leagueId,matchId});
  const match=await db.prepare("SELECT season_id,status,schedule_version,home_team_key,away_team_key,round_key,division,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(!match)throw Error("match_not_found");
@@ -95,7 +96,7 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
    actorId:authenticated?String(actor):null,provenanceVersion:row.provenance_version,timingStatus:row.timing_status,status:row.status,
    archived:integrity==="verified",integrity,contentSha256:row.content_sha256,parsed});
  }
- const result=await evaluateMatchSubmissions(db,{leagueId,matchId,submissions,persist,inputRevision,additionalFindings});
+ const result=await evaluateMatchSubmissions(db,{leagueId,matchId,submissions,persist,inputRevision,additionalFindings,selectedSubmissionId});
  const current=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(Number(current?.verification_input_revision)!==inputRevision)throw Error("verification_inputs_changed");
  return result;
