@@ -89,6 +89,34 @@ export function generateFixtures(config,divisionKey,seed,{nodeLimit=20000}={}){
  if(!search(0,[...qs[0]],new Set()))return {status:limited?"search_limit":"infeasible",reason:limited?"bounded_search_exhausted":"no_schedule_satisfies_constraints",nodes};
  const direction=orient(edges,n);
  const fixtures=edges.map((e,i)=>({roundKey:weeks[e.w].key,division:divisionKey,homeTeamKey:teams[direction[i][0]].key,awayTeamKey:teams[direction[i][1]].key}));
- const diagnostics=teams.map((t,i)=>({teamKey:t.key,games:future[0][i],uniqueOpponents:unique[i],crossConferenceGames:cross[i],home:fixtures.filter(f=>f.homeTeamKey===t.key).length,away:fixtures.filter(f=>f.awayTeamKey===t.key).length,byes:qs.filter(q=>q[i]===0).length}));
+ const diagnostics=teams.map((t,i)=>({teamKey:t.key,games:future[0][i],uniqueOpponents:unique[i],crossConferenceGames:cross[i],home:fixtures.filter(f=>f.homeTeamKey===t.key).length,away:fixtures.filter(f=>f.awayTeamKey===t.key).length,byes:qs.filter(q=>q[i]===0).length+calendar.weeks.filter(w=>w.kind==="bye").length}));
+ if(!validateFixturePlan(calendar,divisionKey,fixtures))throw Error("fixture_plan_integrity_failure");
  return {status:"ready",fixtures,diagnostics,nodes};
+}
+
+// Independent verification of the emitted plan (not the search's mutable state).
+export function validateFixturePlan(config,divisionKey,fixtures){
+ const calendar=normalizeCalendar(config),d=calendar.divisions.find(x=>x.key===divisionKey);
+ if(!d||!Array.isArray(fixtures)||fixtures.length>240)return false;
+ const teams=new Map(d.teams.map(t=>[t.key,t.conference]));
+ const weeks=calendar.weeks.filter(w=>w.kind==="regular");
+ const weekly=new Map(weeks.map(w=>[w.key,new Map(d.teams.map(t=>[t.key,0]))]));
+ const seen=new Set(),pairs=new Map(),home=new Map(),away=new Map(),cross=new Map(),opponents=new Map(d.teams.map(t=>[t.key,new Set()]));
+ const add=(m,k)=>m.set(k,(m.get(k)??0)+1);
+ for(const f of fixtures){
+  if(!f||f.division!==divisionKey||!weekly.has(f.roundKey)||!teams.has(f.homeTeamKey)||!teams.has(f.awayTeamKey)||f.homeTeamKey===f.awayTeamKey)return false;
+  const [a,b]=[f.homeTeamKey,f.awayTeamKey].sort(),p=JSON.stringify([a,b]),w=JSON.stringify([f.roundKey,a,b]);
+  if(seen.has(w))return false;seen.add(w);add(pairs,p);
+  add(weekly.get(f.roundKey),a);add(weekly.get(f.roundKey),b);add(home,f.homeTeamKey);add(away,f.awayTeamKey);
+  opponents.get(a).add(b);opponents.get(b).add(a);
+  if(teams.get(a)!==teams.get(b)){add(cross,a);add(cross,b);}
+ }
+ const c=d.constraints;
+ const fits=(n,b)=>n>=b.min&&n<=b.max;
+ for(const t of d.teams){
+  for(const w of weeks)if(weekly.get(w.key).get(t.key)!==quota(d,w.key,t.key))return false;
+  if(opponents.get(t.key).size<c.minUniqueOpponents||!fits(cross.get(t.key)??0,c.crossConferenceGames)||Math.abs((home.get(t.key)??0)-(away.get(t.key)??0))>1)return false;
+  for(const u of d.teams)if(t.key<u.key&&!fits(pairs.get(JSON.stringify([t.key,u.key]))??0,t.conference===u.conference?c.sameConference:c.crossConference))return false;
+ }
+ return c.rivalries.every(r=>fits(pairs.get(JSON.stringify(r.teams))??0,r));
 }
