@@ -1,0 +1,248 @@
+// Experimental, read-only adapter. Uses documented MLFeed V4 data, not MLE implementation.
+// All observations are client-side evidence; never decide official results here.
+namespace GameplayCapture {
+    bool windowOpen = false;
+    bool armed = false;
+    string sessionLabel = "";
+    string expectedServerLogin = "";
+    string status = "Idle";
+    string currentMap = "";
+    string currentServer = "";
+    uint64 nextPoll = 0;
+    uint64 missingSince = 0;
+    bool feedMissing = false;
+    int lastSequence = -1;
+    dictionary lastPlayerSnapshots;
+    dictionary presentPlayers;
+    uint maxObservedPlayers = 128;
+
+    void ResetPlayers() {
+        lastPlayerSnapshots.DeleteAll();
+        presentPlayers.DeleteAll();
+    }
+
+    string ObservedServerLogin() {
+        auto app = cast<CTrackMania>(GetApp());
+        if (app is null) return "";
+        auto net = cast<CTrackManiaNetwork>(app.Network);
+        if (net is null) return "";
+        auto info = cast<CTrackManiaNetworkServerInfo>(net.ServerInfo);
+        return info is null ? "" : info.ServerLogin;
+    }
+
+    void LogState(const string &in kind, const string &in reason) {
+        auto d = RaceEvents::Context();
+        d["reason"] = reason;
+        d["observedServerLogin"] = currentServer;
+        CaptureJournal::Append(kind, d);
+    }
+
+    void Stop(const string &in reason) {
+        armed = false;
+        if (CaptureJournal::sessionId.Length > 0 && !CaptureJournal::closingRequested)
+            RaceEvents::Stop(reason);
+        ResetPlayers();
+        status = CaptureJournal::closingRequested ? "Finalizing - disk retry pending" : "Capture stopped; inspect recordings";
+    }
+
+    bool Arm() {
+        if (!ZR_Enabled || armed || CaptureJournal::sessionId.Length > 0) return false;
+        string login = ObservedServerLogin();
+        auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
+        if (login.Length == 0 || pg is null || pg.Map is null || pg.GameTerminals.Length == 0) {
+            status = "Join an online room before arming";
+            return false;
+        }
+        if (sessionLabel.Length == 0 || sessionLabel.Length > 120 || expectedServerLogin.Length > 120) {
+            status = "Enter a session label (1-120 characters)";
+            return false;
+        }
+        if (!RaceEvents::OpenSession(sessionLabel, login, expectedServerLogin)) return false;
+        currentServer = login;
+        currentMap = "";
+        lastSequence = -1;
+        missingSince = 0;
+        feedMissing = false;
+        ResetPlayers();
+        nextPoll = 0;
+        armed = true;
+        status = "Armed; awaiting gameplay observations";
+        return true;
+    }
+
+    void ObservePlayers(const string &in mapUid, int phase, bool boundary) {
+        auto feed = MLFeed::GetRaceData_V4();
+        if (feed is null || feed.Map != mapUid || feed.SortedPlayers_Race is null) {
+            if (!feedMissing) LogState("feed_unavailable", "missing_or_different_map");
+            feedMissing = true;
+            return;
+        }
+        if (feedMissing) LogState("feed_resumed", "matching_map");
+        feedMissing = false;
+        dictionary seen;
+        auto list = feed.SortedPlayers_Race;
+        uint count = Math::Min(list.Length, maxObservedPlayers);
+        if (list.Length > count) LogState("feed_truncated", "player_limit");
+        for (uint i = 0; i < count; i++) {
+            auto p = cast<MLFeed::PlayerCpInfo_V4>(list[i]);
+            if (p is null) continue;
+            string account = p.WebServicesUserId;
+            // Never merge unidentified players by display name.
+            string key = account.Length > 0 ? "account:" + account : p.Login.Length > 0 ? "login:" + p.Login : "";
+            if (key.Length == 0) {
+                if (boundary) LogState("identity_unavailable", "feed_player_missing_account_and_login");
+                continue;
+            }
+            if (seen.Exists(key)) {
+                if (boundary) LogState("identity_ambiguous", "duplicate_feed_identity");
+                continue;
+            }
+            seen.Set(key, true);
+            auto d = RaceEvents::Context();
+            d["accountId"] = account.Length > 0 ? Json::Value(account) : Json::Value();
+            d["login"] = p.Login;
+            d["displayName"] = p.Name;
+            d["identityKey"] = key;
+            d["localPlayer"] = p.IsLocalPlayer;
+            d["teamNumber"] = p.TeamNum;
+            d["spawned"] = p.IsSpawned;
+            d["spawnIndex"] = p.SpawnIndex;
+            d["raceStartTime"] = p.StartTime;
+            d["checkpointCount"] = p.CpCount;
+            d["lastCheckpointTimeMs"] = p.LastCpTime;
+            d["waypointsToFinish"] = feed.CPsToFinish;
+            d["respawnRequests"] = p.NbRespawnsRequested;
+            d["lastRespawnCheckpoint"] = p.LastRespawnCheckpoint;
+            d["lastRespawnRaceTimeMs"] = p.LastRespawnRaceTime;
+            d["roundPoints"] = p.RoundPoints;
+            d["totalPoints"] = p.Points;
+            d["bestTimeMs"] = p.BestTime;
+            auto times = Json::Array();
+            if (p.CpTimes !is null) {
+                uint timeCount = Math::Min(p.CpTimes.Length, uint(512));
+                for (uint j = 0; j < timeCount; j++) times.Add(p.CpTimes[j]);
+                d["checkpointTimesTruncated"] = p.CpTimes.Length > timeCount;
+            }
+            d["checkpointTimes"] = times;
+            d["checkpointSpeedKph"] = Json::Value();
+            d["speedProvenance"] = "unavailable";
+            // A complete waypoint history is a candidate finish, not authoritative placement.
+            d["finishCandidate"] = feed.CPsToFinish > 0 && p.CpCount >= int(feed.CPsToFinish) && times.Length > 0;
+            d["finishPosition"] = Json::Value();
+            d["phase"] = phase;
+            string serialized = Json::Write(d);
+            string previous;
+            bool known = lastPlayerSnapshots.Get(key, previous);
+            if (!known || previous != serialized || boundary || !presentPlayers.Exists(key)) {
+                CaptureJournal::Append("player_observation", d);
+                lastPlayerSnapshots.Set(key, serialized);
+            }
+            presentPlayers.Set(key, true);
+        }
+        // Absence in this feed is an observation, not a confirmed disconnect or DNF.
+        if (list.Length <= count) {
+            auto keys = presentPlayers.GetKeys();
+            for (uint i = 0; i < keys.Length; i++) {
+                if (seen.Exists(keys[i])) continue;
+                auto d = RaceEvents::Context();
+                d["identityKey"] = keys[i];
+                d["reason"] = "not_in_current_feed";
+                CaptureJournal::Append("player_not_observed", d);
+                presentPlayers.Delete(keys[i]);
+            }
+        }
+    }
+
+    void Poll() {
+        if (!armed) return;
+        if (!ZR_Enabled) { Stop("capture_disabled"); return; }
+        if (Time::Now < nextPoll) return;
+        nextPoll = Time::Now + 100;
+        auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
+        string login = ObservedServerLogin();
+        if (login.Length > 0 && login != currentServer) { Stop("observed_server_changed"); return; }
+        if (pg is null || pg.Map is null || pg.GameTerminals.Length == 0 || login.Length == 0) {
+            if (missingSince == 0) {
+                missingSince = Time::Now;
+                LogState("observation_gap", "playground_or_room_unavailable");
+                RaceEvents::EndRound("observation_gap", true);
+                ResetPlayers();
+                lastSequence = -1;
+            }
+            if (Time::Now - missingSince >= 5000) Stop("playground_unavailable");
+            return;
+        }
+        if (missingSince != 0) { LogState("observation_resumed", "playground_available"); missingSince = 0; }
+        string uid = pg.Map.IdName;
+        if (uid.Length == 0) return;
+        auto seq = pg.GameTerminals[0].UISequence_Current;
+        int phase = int(seq);
+        if (uid != currentMap) {
+            RaceEvents::EndRound("map_changed", true);
+            currentMap = uid;
+            RaceEvents::mapUid = uid;
+            ResetPlayers();
+            lastSequence = -1;
+            LogState("map_observed", "map_identity_changed");
+        }
+        bool transition = phase != lastSequence;
+        bool playing = seq == CGamePlaygroundUIConfig::EUISequence::Playing;
+        bool endRound = seq == CGamePlaygroundUIConfig::EUISequence::EndRound;
+        bool podium = seq == CGamePlaygroundUIConfig::EUISequence::Podium;
+        if (playing && !RaceEvents::active) {
+            RaceEvents::BeginRound(uid, lastSequence < 0);
+            ResetPlayers();
+            transition = true;
+        }
+        if (transition) {
+            auto d = RaceEvents::Context();
+            d["phase"] = phase;
+            d["playing"] = playing;
+            d["endRound"] = endRound;
+            d["podium"] = podium;
+            CaptureJournal::Append("ui_phase_observed", d);
+        }
+        ObservePlayers(uid, phase, transition);
+        if (endRound || podium) RaceEvents::EndRound(podium ? "ui_podium" : "ui_end_round", false);
+        if (podium && transition) {
+            auto d = RaceEvents::Context();
+            d["source"] = "client_ui_and_player_feed";
+            d["officialPodium"] = Json::Value();
+            CaptureJournal::Append("podium", d);
+        }
+        lastSequence = phase;
+        status = feedMissing ? "Capturing - multiplayer feed unavailable" : "Capturing read-only observations";
+    }
+
+    void Tick() {
+        if (!armed) return;
+        try { Poll(); }
+        catch {
+            // An API exception is not a round end or proof that a player disconnected.
+            LogState("adapter_error", "capture_poll_failed");
+            Stop("adapter_error");
+        }
+    }
+
+    void Draw() {
+        if (!windowOpen) return;
+        if (UI::Begin("Zenith Recorder - Capture", windowOpen)) {
+            UI::Text("Development capture - sandbox only");
+            UI::Text(status);
+            UI::Text("Server login: " + ObservedServerLogin());
+            UI::Text("Storage: " + CaptureJournal::status);
+            if (!armed && CaptureJournal::sessionId.Length == 0) {
+                sessionLabel = UI::InputText("Session label", sessionLabel);
+                expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
+                UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
+                if (ZR_Enabled && UI::Button("Arm recording")) Arm();
+            }
+            if (armed && UI::Button("Stop and save")) Stop("operator_stop");
+            if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
+            UI::Text("Events: " + tostring(CaptureJournal::records.Length));
+            UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));
+            UI::Text("Upload requires separate consent in Recordings.");
+        }
+        UI::End();
+    }
+}
