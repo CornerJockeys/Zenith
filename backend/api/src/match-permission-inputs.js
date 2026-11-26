@@ -1,3 +1,4 @@
+import {resolveSeasonCompetitionContext,competitionContextReference} from "./season-competition-policy.js";
 // One match-effective input contract for the verifier and future league data engine.
 // The staff-reviewed source is a human attestation, never an automated calculation.
 const fail=code=>{throw Error(code)};
@@ -17,7 +18,9 @@ export async function getLatestMatchPermissionInputs(db,leagueId,matchId){
   source:row.source,sourceReference:row.source_reference,policyVersion:row.policy_version,actorTmidNumber:Number(row.actor_tmid_number),
   recordedAt:Number(row.recorded_at),reason:row.reason,...JSON.parse(row.inputs_json)};
 }
-export async function getMatchPermissionRoster(db,leagueId,match){
+export async function getMatchPermissionRoster(db,leagueId,match,context=null){
+ const competition=context??await resolveSeasonCompetitionContext(db,leagueId,match);
+ if(competition.scoped)return competition.players;
  const asOf=match.scheduled_start_at??null;
  const rows=await db.prepare("SELECT rm.tmid_number,rm.franchise_key,rm.role_key,rm.status,rm.joined_at,rm.left_at,pr.tm_name,pr.tm_account_id,pr.membership_status FROM season_roster_memberships rm JOIN player_records pr ON pr.league_id=rm.league_id AND pr.tmid_number=rm.tmid_number WHERE rm.league_id=? AND rm.season_id=? AND rm.franchise_key IN (?,?) AND (? IS NULL OR (rm.joined_at<=? AND (rm.left_at IS NULL OR rm.left_at>?))) AND (? IS NOT NULL OR rm.status='active') ORDER BY rm.franchise_key,rm.tmid_number").bind(leagueId,match.season_id,match.home_team_key,match.away_team_key,asOf,asOf,asOf,asOf).all();
  return rows.results??[];
@@ -61,17 +64,19 @@ export async function recordReviewedMatchPermissionInputs(db,{leagueId,matchId,a
  if(input.expectedInputRevision!==Number(match.verification_input_revision)||input.expectedSourceGeneration!==Number(match.source_generation))fail("verification_inputs_changed");
  const latest=await getLatestMatchPermissionInputs(db,leagueId,matchId);
  if(input.expectedRevision!==(latest?.revision??0))fail("verification_inputs_changed");
- const roster=normalizeRoster(await getMatchPermissionRoster(db,leagueId,match));
- const value=normalizeInputs(input,match,roster),revision=input.expectedRevision+1;
+ const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
+ if(competition.scoped&&(competition.issues.length||input.format!==competition.policy?.policy.format||input.skillDivision!==match.division||input.players?.some?.(p=>p?.division!==match.division)))fail("competition_roster_unresolved");
+ const roster=normalizeRoster(await getMatchPermissionRoster(db,leagueId,match,competition));
+ const value={...normalizeInputs(input,match,roster),competitionContext:competitionContextReference(competition)},revision=input.expectedRevision+1;
  const write=await db.prepare("INSERT INTO match_permission_inputs(league_id,match_id,revision,schedule_version,effective_at,source,source_reference,policy_version,actor_tmid_number,reason,inputs_json,recorded_at) SELECT ?,?,?,?,?, 'staff_reviewed',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM matches m WHERE m.league_id=? AND m.match_id=? AND m.verification_input_revision=? AND m.schedule_version=? AND m.scheduled_start_at=? AND m.status IN('scheduled','played') AND NOT EXISTS(SELECT 1 FROM match_publications p WHERE p.league_id=m.league_id AND p.match_id=m.match_id) AND NOT EXISTS(SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id)) AND COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0)=? AND COALESCE((SELECT MAX(revision) FROM match_permission_inputs WHERE league_id=? AND match_id=?),0)=? AND EXISTS(SELECT 1 FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active')")
  .bind(leagueId,matchId,revision,input.scheduleVersion,input.effectiveAt,input.sourceReference.trim(),input.policyVersion.trim(),actorTmidNumber,input.reason.trim(),JSON.stringify(value),now,
  leagueId,matchId,input.expectedInputRevision,input.scheduleVersion,input.effectiveAt,leagueId,input.expectedSourceGeneration,leagueId,matchId,input.expectedRevision,leagueId,actorTmidNumber).run();
  if(Number(write?.meta?.changes??0)!==1)fail("verification_inputs_changed");
  return {matchId,revision,source:"staff_reviewed",effectiveAt:input.effectiveAt};
 }
-export function resolveMatchPermissions(latest,match,rosterRows){
+export function resolveMatchPermissions(latest,match,rosterRows,competition=null){
  const unknown={revision:latest?.revision??null,applicable:false,format:formatOf(match.division),skillDivision:null,players:[]};
- if(!latest||!same(latest.scope,scopeOf(match)))return unknown;
+ if(!latest||!same(latest.scope,scopeOf(match))||competition?.scoped&&!same(latest.competitionContext,competitionContextReference(competition)))return unknown;
  let roster;
  try{roster=normalizeRoster(rosterRows);}catch{return unknown;}
  if(!same(roster,sorted(latest.players.map(({tmidNumber,franchiseKey,accountId})=>({tmidNumber,franchiseKey,accountId})))))return unknown;

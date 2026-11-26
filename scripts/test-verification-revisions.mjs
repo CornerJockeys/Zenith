@@ -1,3 +1,4 @@
+import {normalizeCompetitionPolicy,recordSeasonCompetitionPolicy,recordSeasonDivisionRoster,resolveSeasonCompetitionContext} from "../backend/api/src/season-competition-policy.js";
 import {listCompetitionEvents,readCompetitionEvent} from "../backend/api/src/league-competition-events.js";
 import {claimAutomaticPublicationAttempts,finishAutomaticPublicationAttempt} from "../backend/api/src/automatic-publication-queue.js";
 import {attemptAutomaticMatchPublication,processAutomaticMatchPublications} from "../backend/api/src/match-publication.js";
@@ -522,5 +523,72 @@ test("event-feed migration indexes earlier official sources without inventing hi
  const input=await readCompetitionEvent(db,bucket,{leagueId,eventId:page.events[0].eventId});
  assert.ok(input.issues.includes("historical_fixture_scope_unknown"));
  assert.equal(input.result.matchId,matchId);assert.equal(input.snapshot.version,"1");
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("season policy rejects non-Zenith formats and undefined downstream rules",()=>{
+ const basic={format:"2v2",rosterSize:3,divisions:["ML","CL"]};
+ const p=normalizeCompetitionPolicy(basic);
+ assert.equal(p.teamSize,2);assert.deepEqual(p.divisions,["CL","ML"]);assert.equal(p.scoring,null);assert.equal(p.usage,null);
+ assert.throws(()=>normalizeCompetitionPolicy({...basic,format:"3v3"}),/invalid_competition_structure/);
+ assert.throws(()=>normalizeCompetitionPolicy({...basic,rosterSize:4}),/invalid_competition_structure/);
+ assert.throws(()=>normalizeCompetitionPolicy({...basic,divisions:["2v2"]}),/invalid_competition_structure/);
+ assert.throws(()=>normalizeCompetitionPolicy({...basic,usage:{cap:10}}),/competition_rule_contract_not_defined/);
+});
+test("division rosters and policies resolve by scheduled time and invalidate stale verification without importing other divisions",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ const now=Math.floor(Date.now()/1000),start=now-60,effective=now-120;
+ sql.prepare("UPDATE matches SET division='ML' WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ const extra=[];
+ for(let i=0;i<4;i++){
+  const tmid=900005+i,team=i%2?"sandbox-away":"sandbox-home",id="division-extra-"+tmid;
+  sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run(leagueId,tmid,"9900000000000000"+tmid,"Extra "+tmid,"Extra "+tmid,"https://trackmania.io/#/player/"+id,id,seed.players[0].discordId,now,now);
+  sql.prepare("INSERT INTO season_roster_memberships(membership_id,league_id,season_id,franchise_key,tmid_number,role_key,status,joined_at,assigned_by_tmid_number,created_at,updated_at) VALUES(?,?,?,?,?,'player','active',?,?,?,?)").run(id,leagueId,seed.seasonId,team,tmid,now-1000,900001,now,now);
+  extra.push(id);
+ }
+ const generation=()=>sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n;
+ const writeArgs={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001};
+ const policy={format:"2v2",rosterSize:3,divisions:["ML","CL"],scoring:{mode:"Cup",mapCount:1,cup:{finalistThreshold:120,pointsDistribution:[10,6,4,3],finishTimeout:20,winnersRequired:1}},verification:{enforceEligibility:false,enforceUsage:false}};
+ const policyWrite=(value,at=effective,rev=0,overrides={})=>recordSeasonCompetitionPolicy(db,{...writeArgs,input:{confirm:true,attestHistorical:true,expectedRevision:rev,expectedGeneration:generation(),effectiveAt:at,reason:"Synthetic reviewed policy",policy:value,...overrides}},{now});
+ const groups=[{division:"ML",franchiseKey:"sandbox-home",membershipIds:["sandbox-roster-900001","sandbox-roster-900002",extra[0]]},{division:"ML",franchiseKey:"sandbox-away",membershipIds:["sandbox-roster-900003","sandbox-roster-900004",extra[1]]},{division:"CL",franchiseKey:"sandbox-home",membershipIds:[extra[2]]},{division:"CL",franchiseKey:"sandbox-away",membershipIds:[extra[3]]}];
+ const rosterWrite=(value,at=effective,rev=0,policyRevision=1,overrides={})=>recordSeasonDivisionRoster(db,{...writeArgs,input:{confirm:true,attestHistorical:true,expectedRevision:rev,expectedGeneration:generation(),effectiveAt:at,expectedPolicyRevision:policyRevision,reason:"Synthetic reviewed roster",groups:value,...overrides}},{now});
+ const match=()=>sql.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId);
+ const context=()=>resolveSeasonCompetitionContext(db,leagueId,match());
+ assert.ok((await context()).issues.includes("season_competition_policy_missing"));
+ await assert.rejects(policyWrite(policy,effective,0,{attestHistorical:false}),/competition_historical_attestation_required/);
+ await policyWrite(policy);
+ assert.ok((await context()).issues.includes("season_division_roster_missing"));
+ await assert.rejects(rosterWrite([{...groups[0],membershipIds:[...groups[0].membershipIds,extra[2]]}]),/invalid_division_roster_group/);
+ await assert.rejects(rosterWrite([{...groups[0],membershipIds:[...groups[0].membershipIds.slice(0,2),extra[1]]}]),/division_roster_membership_mismatch/);
+ await assert.rejects(rosterWrite([groups[0],{...groups[0],division:"CL"}]),/duplicate_division_roster_player/);
+ await rosterWrite(groups);
+ const c=await context();assert.deepEqual(c.issues,[]);assert.equal(c.players.length,6);
+ assert.equal(c.players.filter(p=>p.franchise_key==="sandbox-home").length,3);
+ assert.ok(c.players.every(p=>p.division==="ML"));
+ assert.ok(!c.players.some(p=>p.tmid_number===900007||p.tmid_number===900008));
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ const preview=()=>previewVerificationSnapshot(db,args);
+ const p=await preview();assert.equal(p.ready,true,JSON.stringify(p.blockers));
+ assert.equal(p.candidate.players.length,6);assert.equal(p.candidate.match.format,"2v2");assert.equal(p.candidate.match.skillDivision,"ML");assert.equal(p.candidate.rules.expectedParticipants,4);
+ assert.ok(p.candidate.players.every(p=>p.eligible===null&&p.usageAllowed===null));
+ assert.deepEqual(p.candidate.resolution.competitionContext,{policyRevision:1,rosterRevision:1});
+ await confirmVerificationSnapshot(db,{...args,input:{confirm:true,attestHistorical:true,reason:"Reviewed",expectedVersion:p.expectedVersion,previewHash:p.previewHash}});
+ const at=now+100;
+ await assert.rejects(policyWrite(policy,now-1,1),/competition_history_requires_correction/);
+ await policyWrite({...policy,scoring:{...policy.scoring,mapCount:3}},at,1);
+ assert.equal((await context()).policy.revision,1);
+ const future=()=>resolveSeasonCompetitionContext(db,leagueId,{...match(),scheduled_start_at:at});
+ assert.ok((await future()).issues.includes("division_roster_policy_stale"));
+ const changed=groups.map(g=>g.franchiseKey==="sandbox-home"&&g.division==="ML"?{...g,membershipIds:["sandbox-roster-900001","sandbox-roster-900002",extra[2]]}:g.franchiseKey==="sandbox-home"&&g.division==="CL"?{...g,membershipIds:[extra[0]]}:g);
+ await rosterWrite(changed,at,1,2);
+ assert.deepEqual((await future()).issues,[]);assert.ok((await future()).players.some(p=>p.tmid_number===900007));
+ assert.ok((await context()).players.some(p=>p.tmid_number===900005));
+ assert.equal((await context()).roster.revision,1);
+ assert.ok(!(await evaluateStoredMatchSubmissions(db,{...args,persist:false})).verification.findings.some(f=>f.code==="season_competition_snapshot_stale"));
+ sql.prepare("UPDATE matches SET schedule_version=2,scheduled_start_at=? WHERE league_id=? AND match_id=?").run(at,leagueId,matchId);
+ assert.ok((await evaluateStoredMatchSubmissions(db,{...args,persist:false})).verification.findings.some(f=>f.code==="season_competition_snapshot_stale"));
+ assert.throws(()=>sql.prepare("UPDATE season_competition_policies SET reason='rewrite'").run(),/competition_policy_immutable/);
+ assert.throws(()=>sql.prepare("DELETE FROM season_division_rosters").run(),/division_roster_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

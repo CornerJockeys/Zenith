@@ -1,3 +1,4 @@
+import {resolveSeasonCompetitionContext,competitionContextReference} from "./season-competition-policy.js";
 import {inspectRecordingRoom,readExpectedMatchRoom,roomIdentity} from "./match-evidence-identity.js";
 import {getLatestMatchPermissionInputs} from "./match-permission-inputs.js";
 import {compareCrossFormatEvidence} from "./cross-format-comparison.js";
@@ -87,7 +88,7 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  if(!db)throw new TypeError("database_required");
  if(persist&&selectedSubmissionId!=null)throw Error("selected_preview_only");
  if(persist)await refreshSubmissionTiming(db,{leagueId,matchId});
- const match=await db.prepare("SELECT season_id,status,schedule_version,home_team_key,away_team_key,round_key,division,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+ const match=await db.prepare("SELECT season_id,status,schedule_version,scheduled_start_at,home_team_key,away_team_key,round_key,division,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(!match)throw Error("match_not_found");
  const inputRevision=Number(match.verification_input_revision);
  const rows=await db.prepare(`SELECT s.submission_id,s.submitting_franchise_key,s.credited_franchise_key,s.provenance_version,s.submitting_tmid_number,s.submitting_discord_id,s.timing_status,s.status,
@@ -103,6 +104,10 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  if(ncp)additionalFindings.push({code:"match_ncp_pending",severity:"block"});
  const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
  const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
+ if(snapshot){
+  const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
+  if(JSON.stringify(snapshot.resolution?.competitionContext??null)!==JSON.stringify(competitionContextReference(competition))||competition.scoped&&competition.issues.length)additionalFindings.push({code:"season_competition_snapshot_stale",severity:"block",issues:competition.issues});
+ }
  if(snapshot&&Object.hasOwn(snapshot,"expectedRoom")&&roomIdentity(snapshot.expectedRoom)!==roomIdentity(await readExpectedMatchRoom(db,leagueId,matchId)))additionalFindings.push({code:"expected_room_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.resolution?.permissionInputs?.revision??null)!==(permissionInputs?.revision??null))additionalFindings.push({code:"permission_inputs_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.match?.seasonId!==match.season_id||snapshot.match?.homeTeamKey!==match.home_team_key||snapshot.match?.awayTeamKey!==match.away_team_key||
