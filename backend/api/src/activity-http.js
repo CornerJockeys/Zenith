@@ -1,3 +1,4 @@
+import {handleCalendarAdmin,readCompetitionCalendar} from "./scheduling/calendar-http.js";
 import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
 import { recordStaffMatchCompletion } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
@@ -1501,6 +1502,20 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "GET") return methodNotAllowed();
     return listActiveSeasonRegistrations(requireDb(env), leagueId);
+  }
+
+  const calendarAdmin=url.pathname.match(/^\/api\/activity\/admin\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/(calendar|fixtures\/preview|fixtures\/publish)$/);
+  if(calendarAdmin){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    return handleCalendarAdmin(request,requireDb(env),leagueId,calendarAdmin[1],auth.tmidNumber,calendarAdmin[2].split("/").pop());
+  }
+  const calendarRead=url.pathname.match(/^\/api\/activity\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/calendar$/);
+  if(calendarRead){
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    return readCompetitionCalendar(requireDb(env),leagueId,calendarRead[1]);
   }
 
   if (url.pathname === "/api/activity/admin/seasons") {
