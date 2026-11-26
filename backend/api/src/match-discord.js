@@ -88,7 +88,7 @@ async function postSchedulingMessage(
 
   const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
   if (!token) {
-    await createNotificationFailure(
+    if(!env?.SCHEDULE_OUTBOX_DELIVERY)await createNotificationFailure(
       db,
       leagueId,
       matchId,
@@ -106,6 +106,7 @@ async function postSchedulingMessage(
           Authorization: `Bot ${token}`,
           "Content-Type": "application/json",
         },
+        signal: AbortSignal.timeout(10000),
         body: JSON.stringify({
           content,
           allowed_mentions: { parse: [] },
@@ -317,4 +318,15 @@ export async function notifyNcpDecision(env, db, leagueId, { matchId, caseId, st
       ? "Both teams agreed. The NCP outcome is recorded for future standings/usage processing."
       : "The NCP was not accepted. No penalty was applied.",
   ].join("\n"));
+}
+
+export async function notifySchedulePostponed(env,db,leagueId,{matchId,startsAt,endsAt,deadlineAt}){
+ const match=await getMatchDisplay(db,leagueId,matchId);
+ if(!match)return {posted:false,skipped:true};
+ return postSchedulingMessage(env,db,leagueId,matchId,["### Match postponed",matchHeading(match),"Original competitive week remains unchanged.","New play window: <t:"+Number(startsAt)+":F> to <t:"+Number(endsAt)+":F> (exclusive).","Scheduling deadline: <t:"+Number(deadlineAt)+":F>.","Open Zenith Activity → Matches to agree a new time."].join("\n"));
+}
+export async function notifyScheduleOverdue(env,db,leagueId,{matchId,deadlineAt}){
+ const match=await getMatchDisplay(db,leagueId,matchId);
+ if(!match)return {posted:false,skipped:true};
+ return postSchedulingMessage(env,db,leagueId,matchId,["### Scheduling deadline passed",matchHeading(match),"Deadline: <t:"+Number(deadlineAt)+":F>.","No official time has been agreed. Contact the teams or Operations to resolve the schedule. No automatic penalty has been applied."].join("\n"));
 }
