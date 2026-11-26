@@ -98,11 +98,14 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
   ["session_open",{observedRoomId:"test-server",expectedRoomId:null,roomComparison:"unknown",captureAdapter:"mlfeed_v4_poll"}],
   ["round_begin",{mapUid:"school-test",roundIndex:0,partialStart:true,warmupSignal:null}],
   ["player_observation",{mapUid:"school-test",roundIndex:0,accountId:"account-a",displayName:"évidence",checkpointTimes:[0,1234],teamNumber:1,respawnRequests:0,roundPoints:0,finishPosition:null,checkpointSpeedKph:null}],
-  ["checkpoint_observation",{identityKey:"account:account-a",checkpointCount:1,checkpointTimeMs:1234,rawSpeed:80,rawSpeedUnit:"unverified",speedKph:null,sampleAgeMs:null,source:"local_script_api_polled_after_waypoint"}],
+  ["checkpoint_observation",{identityKey:"account:account-a",checkpointCount:1,checkpointTimeMs:1234,speedKph:288,sampleRaceTimeMs:1220,sampleRaceTimeOffsetMs:-14,sampleAgeMs:14,source:"remote_script_api_nearest_race_clock",speedEstimated:true,serverAuthoritative:false}],
   ["finish_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-a",accountId:"account-a",finishTimeMs:28457,finishPosition:null,checkpointTimes:[0,1234,28457],source:"mlfeed_current_run_terminal_waypoint",attemptObservedInRound:true,finishEvidenceId:"4"}],
   ["finish_score_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-a",finishEvidenceId:"4",roundPoints:3,totalPoints:3}],
   ["player_not_observed",{identityKey:"account:account-a",reason:"not_in_current_feed",lastFinishEvidenceId:"4"}],
-  ["finish_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-b",accountId:"account-b",finishTimeMs:30122,finishPosition:null,checkpointTimes:[0,1400,30122],source:"mlfeed_current_run_terminal_waypoint",attemptObservedInRound:true,finishEvidenceId:"7"}],
+  ["finish_observation",{mapUid:"school-test",roundIndex:0,identityKey:"account:account-b",accountId:"account-b",finishTimeMs:30122,finishPosition:null,checkpointTimes:[0,1400,30122],source:"mlfeed_explicit_finish",explicitFinish:true,attemptObservedInRound:true,finishEvidenceId:"7"}],
+  ["checkpoint_observation",{identityKey:"account:account-b",checkpointCount:1,checkpointTimeMs:1400,speedKph:null,sampleAgeMs:null,source:"unavailable"}],
+  ["respawn_observation",{identityKey:"account:account-b",respawnRequests:1,respawnTimesMs:[900],respawnLossByCheckpointMs:[250]}],
+  ["finish_order_observation",{reportedFinishOrder:["login-a","login-b"],competitionModeValidated:false}],
   ["round_interrupted",{mapUid:"school-test",roundIndex:0,boundary:"observation_gap",interrupted:true,officialScoring:null}],
   ["session_observation_end",{reason:"playground_unavailable"}],
   ["capture_stopped",{}]
@@ -125,6 +128,9 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
  assert.deepEqual(finishes.map(e=>[e.data.accountId,e.data.finishTimeMs]),[["account-a",28457],["account-b",30122]]);
  assert.ok(finishes[0].sequence<archivedEvents.find(e=>e.kind==="player_not_observed").sequence);
  assert.ok(archivedEvents.find(e=>e.kind==="round_interrupted").sequence>finishes[1].sequence);
+ assert.deepEqual(archivedEvents.filter(e=>e.kind==="checkpoint_observation").map(e=>e.data.speedKph),[288,null]);
+ assert.equal(finishes[1].data.source,"mlfeed_explicit_finish");
+ assert.equal(archivedEvents.find(e=>e.kind==="finish_order_observation").data.competitionModeValidated,false);
  assert.equal((await send("changed")).status,409);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_recording_receipts").get().n,1);
  await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
