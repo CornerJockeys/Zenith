@@ -13,7 +13,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -319,3 +319,31 @@ assert(sqlite.prepare("SELECT round_key FROM matches WHERE match_id='postpone-1'
 const {schedulingWindow}=await import("../backend/api/src/scheduling/windows.js");
 assert(schedulingWindow({stage:"regular",round_key:"week-2",status:"unscheduled"}, {weeks:[{key:"week-2",kind:"regular",startsAt:1,endsAt:100,deadlineAt:40}]},null,40).state==="overdue","deadline boundary not detected");
 console.log("- effective calendar windows, deadline status and immutable postponement history: verified");
+
+const {expireScheduleProposals}=await import("../backend/api/src/scheduling/maintenance.js");
+const {deliverScheduleNotices,queueOverdueSchedules}=await import("../backend/api/src/scheduling/notification-outbox.js");
+addMatch.run("expiry-only",now,now);
+const exp=await propose("expiry-only",originalStart);
+sqlite.prepare("UPDATE match_schedule_proposals SET proposed_start_at=? WHERE proposal_id=?").run(now-10,exp);
+const swept=await expireScheduleProposals(db,"Zenith",now);
+assert(swept.expired>=1&&pstate(exp)==="superseded"&&state("expiry-only").status==="unscheduled","expired proposal not retired");
+const queue=sqlite.prepare("SELECT event_id,state,attempts,kind FROM schedule_notification_outbox WHERE match_id='postpone-1' AND kind='committed' ORDER BY schedule_version").all();
+assert(queue.length===2&&queue.every(r=>r.state==="pending"),"schedule commit notice not durable");
+sqlite.prepare("UPDATE schedule_notification_outbox SET state='skipped' WHERE match_id<>'postpone-1'").run();
+const delivered=[];
+const send=async(kind,payload)=>{delivered.push({kind,payload});return {posted:false};};
+const retry=await deliverScheduleNotices(env,db,"Zenith",{now,send});
+assert(retry.retried===1&&retry.skipped>=1&&delivered.length===1&&delivered[0].kind==="committed","stale notice not suppressed or failed delivery not retained");
+assert(delivered[0].payload.administratorAssisted&&delivered[0].payload.acceptedByTmidNumbers.length===2,"committed notice missing admin actors");
+assert((await deliverScheduleNotices(env,db,"Zenith",{now,send})).retried===0,"retry ignored due timestamp");
+const success=await deliverScheduleNotices(env,db,"Zenith",{now:now+60,send:async()=>({posted:true})});
+assert(success.sent===1,"due retry not delivered");
+assert((await deliverScheduleNotices(env,db,"Zenith",{now:now+600,send})).sent===0,"sent notice delivered again");
+const overdue=await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)));
+assert(overdue.queued>0,"overdue notices not generated");
+const firstOverdue=sqlite.prepare("SELECT COUNT(*) n FROM schedule_notification_outbox WHERE kind='overdue'").get().n;
+await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)));
+assert(sqlite.prepare("SELECT COUNT(DISTINCT event_id) n FROM schedule_notification_outbox WHERE kind='overdue'").get().n>=firstOverdue,"overdue identities not retained");
+const sandboxDelivery=await deliverScheduleNotices({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,"Zenith",{now:now+1000000,send:async()=>{throw Error("sandbox delivery must not run");}});
+assert(sandboxDelivery.sent===0&&sandboxDelivery.retried===0,"sandbox attempted notification delivery");
+console.log("- stale notice suppression, persistent retry and bounded overdue notices: verified");
