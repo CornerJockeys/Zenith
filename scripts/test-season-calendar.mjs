@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync,readdirSync} from "node:fs";
 import {easternMidnight,normalizeCalendar} from "../backend/api/src/scheduling/season-structure.js";
-import {generateFixtures} from "../backend/api/src/scheduling/generator.js";
-import {getSeasonCalendar,saveSeasonCalendar,previewFixturePlan,publishFixturePlan} from "../backend/api/src/scheduling/calendar-service.js";
+import {generateFixtures,validateFixturePlan} from "../backend/api/src/scheduling/generator.js";
+import {getSeasonCalendar,saveSeasonCalendar,previewFixturePlan,publishFixturePlan,validateManualRegularFixture} from "../backend/api/src/scheduling/calendar-service.js";
 import {handleSandboxRecorder} from "../backend/api/src/testing/recorder-auth.js";
 import {seedSandboxFixtures} from "../backend/api/src/testing/fixtures.js";
 const week=(key,startDate,endDate,kind="regular")=>({key,startDate,endDate,kind});
@@ -29,6 +29,9 @@ test("generator satisfies all quotas, rivalry, conference bounds and balance det
  const c=config(),plan=generateFixtures(c,"3v3",42);
  assert.equal(plan.status,"ready");assert.deepEqual(plan,generateFixtures(c,"3v3",42));
  assert.equal(plan.fixtures.length,6);
+ assert.equal(validateFixturePlan(c,"3v3",plan.fixtures),true);
+ assert.equal(validateFixturePlan(c,"3v3",plan.fixtures.slice(1)),false);
+ assert.equal(validateFixturePlan(c,"3v3",[...plan.fixtures,plan.fixtures[0]]),false);
  assert.equal(new Set(plan.fixtures.map(f=>[f.homeTeamKey,f.awayTeamKey].sort().join("|"))).size,6);
  for(const t of plan.diagnostics){assert.equal(t.games,3);assert.equal(t.uniqueOpponents,3);assert.equal(t.crossConferenceGames,2);assert.ok(Math.abs(t.home-t.away)<=1);}
  for(const w of ["week-1","week-2","week-3"])for(const t of c.divisions[0].teams)assert.equal(plan.fixtures.filter(f=>f.roundKey===w&&(f.homeTeamKey===t.key||f.awayTeamKey===t.key)).length,1);
@@ -93,4 +96,35 @@ test("existing manual fixtures block generation in their division and sandbox ro
  assert.equal(preview.publishable,false);assert.equal(preview.blockedBy,"existing_regular_fixtures");
  assert.equal((await call("fixtures/publish",{...request,confirm:true,planHash:preview.planHash})).status,409);
  assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,1);sql.close();
+});
+
+test("manual fixture validation rejects break, bye, wrong division and generated scope",async()=>{
+ const {db,sql}=await fixture(),league="Zenith",seasonId="sandbox-weekend",c=config();
+ const d=c.divisions[0];
+ d.weeklyQuotas["week-3"].overrides={"sandbox-home":0,"sandbox-away":0};
+ d.constraints={sameConference:{min:0,max:1},crossConference:{min:0,max:1},crossConferenceGames:{min:0,max:3},maxByeWeeks:1,minUniqueOpponents:1,rivalries:[]};
+ const f={seasonId,roundKey:"week-1",division:"3v3",homeTeamKey:"sandbox-home",awayTeamKey:"sandbox-away"};
+ await validateManualRegularFixture(db,league,{...f,roundKey:"legacy-week"});
+ await saveSeasonCalendar(db,league,seasonId,900001,{expectedRevision:0,confirm:true,config:c});
+ await validateManualRegularFixture(db,league,f);
+ await assert.rejects(validateManualRegularFixture(db,league,{...f,roundKey:"break-1"}),/manual_fixture_outside_calendar/);
+ await assert.rejects(validateManualRegularFixture(db,league,{...f,roundKey:"week-3"}),/manual_fixture_team_not_competing/);
+ await assert.rejects(validateManualRegularFixture(db,league,{...f,division:"unknown"}),/manual_fixture_outside_calendar/);
+ const req={division:"3v3",seed:7,expectedRevision:1};
+ const plan=await previewFixturePlan(db,league,seasonId,req);
+ await publishFixturePlan(db,league,seasonId,900001,{...req,confirm:true,planHash:plan.planHash});
+ await assert.rejects(validateManualRegularFixture(db,league,f),/published_fixture_scope/);
+ sql.close();
+});
+test("publication rollback leaves no partial fixtures if a team becomes inactive during batch",async()=>{
+ const {db,sql}=await fixture(),league="Zenith",season="sandbox-weekend";
+ await saveSeasonCalendar(db,league,season,900001,{expectedRevision:0,confirm:true,config:config()});
+ const req={division:"3v3",seed:4,expectedRevision:1};
+ const plan=await previewFixturePlan(db,league,season,req);
+ const batch=db.batch.bind(db);
+ db.batch=async stmts=>{sql.prepare("UPDATE franchises SET status='inactive' WHERE franchise_key='sandbox-fourth'").run();return batch(stmts);};
+ await assert.rejects(publishFixturePlan(db,league,season,900001,{...req,confirm:true,planHash:plan.planHash}),/inactive_fixture_team/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM season_fixture_publications").get().n,0);
+ assert.equal(sql.prepare("SELECT count(*) n FROM matches").get().n,1);
+ sql.close();
 });
