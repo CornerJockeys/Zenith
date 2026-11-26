@@ -18,7 +18,7 @@ export async function lockMatchVerificationSnapshot(db,{leagueId,matchId,snapsho
   if(snapshot.rules?.formatKnown!==true||(snapshot.rules?.enforceUsage===true&&snapshot.rules?.usageKnown!==true)||(snapshot.rules?.enforceEligibility===true&&snapshot.rules?.playerEligibilityKnown!==true))throw new TypeError("incomplete_snapshot_rules");
   if(!Array.isArray(snapshot.maps?.allowedUids)&&!Array.isArray(snapshot.maps?.orderedUids))throw new TypeError("missing_snapshot_maps");
   if(!Number.isSafeInteger(snapshot.rules?.expectedParticipants)||snapshot.rules.expectedParticipants<1)throw new TypeError("missing_expected_participants");
-  if(snapshot.rules?.enforceSkillDivisions===true&&!snapshot.match?.division)throw new TypeError("missing_skill_division");
+  if(snapshot.rules?.enforceSkillDivisions===true&&!(snapshot.match?.skillDivision??snapshot.match?.division))throw new TypeError("missing_skill_division");
   for(const player of snapshot.players){
     if(!player||!player.franchiseKey||!(player.login||player.name))throw new TypeError("incomplete_roster_identity");
     if((snapshot.rules.enforceEligibility===true&&typeof player.eligible!=="boolean")||(snapshot.rules.enforceUsage===true&&typeof player.usageAllowed!=="boolean"))throw new TypeError("unresolved_player_permissions");

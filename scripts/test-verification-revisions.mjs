@@ -1,3 +1,4 @@
+import {recordReviewedMatchPermissionInputs,getLatestMatchPermissionInputs} from "../backend/api/src/match-permission-inputs.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -173,4 +174,51 @@ test("cross-format diagnostic uses scoped immutable raw evidence without changin
  new Uint8Array((await bucket.get(key)).body)[0]^=1;
  await assert.rejects(compareStoredMatchEvidence(db,args),/comparison_evidence_corrupt/);
  sql.close();
+});
+
+test("match-effective permission inputs preserve historical roster, unknowns, and invalidate locked snapshots on revision",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ const set=(k,v)=>sql.prepare("INSERT INTO league_settings(league_id,setting_key,setting_json,updated_at) VALUES(?,?,?,1) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json=excluded.setting_json").run(leagueId,k,JSON.stringify(v));
+ sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,'map','school','School',900001,1,1)").run(leagueId);
+ sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,'map','week-1',900001,1,1)").run(leagueId,seed.seasonId);
+ set("match.format.map_count",1);set("verification.enforce_eligibility",true);set("verification.enforce_usage",true);set("verification.enforce_skill_divisions",true);
+ const preview=()=>previewVerificationSnapshot(db,args);
+ const record=input=>recordReviewedMatchPermissionInputs(db,{...args,input});
+ const draft=async(revision=0)=>{
+  const p=await preview();
+  return {confirm:true,attestHistorical:true,expectedRevision:revision,expectedInputRevision:p.inputRevision,expectedSourceGeneration:p.sourceGeneration,
+   effectiveAt:p.candidate.match.scheduledStartAt,scheduleVersion:p.candidate.match.scheduleVersion,
+   reason:"Reviewed historical permissions",sourceReference:"synthetic historical record",policyVersion:"test-policy-v1",
+   format:"2v2",skillDivision:"ML",players:seed.players.map((x,i)=>({tmidNumber:x.tmid,franchiseKey:x.team,accountId:x.accountId,division:"ML",eligible:i===0?null:true,usageAllowed:true}))};
+ };
+ const p0=await preview();assert.ok(p0.blockers.includes("player_eligibility"));assert.ok(p0.blockers.includes("player_usage"));
+ let input=await draft();
+ await assert.rejects(record({...input,format:"3v3"}),/permission_fixture_scope_mismatch/);
+ await assert.rejects(record({...input,players:input.players.slice(1)}),/permission_roster_coverage_required/);
+ await assert.rejects(recordReviewedMatchPermissionInputs(db,{...args,actorTmidNumber:900002,input}),/league_admin_required/);
+ const first=await record(input);assert.equal(first.revision,1);
+ assert.ok((await preview()).blockers.includes("player_eligibility"));
+ assert.ok(!(await preview()).blockers.includes("player_usage"));
+ assert.throws(()=>sql.prepare("UPDATE match_permission_inputs SET reason='rewrite'").run(),/permission_inputs_immutable/);
+ await assert.rejects(record(input),/verification_inputs_changed/);
+ const now=Math.floor(Date.now()/1000);
+ sql.prepare("UPDATE season_roster_memberships SET status='ended',left_at=?,updated_at=? WHERE league_id=? AND tmid_number=?").run(now,now,leagueId,seed.players[0].tmid);
+ input=await draft(1);input.players[0].eligible=false;
+ const second=await record(input);assert.equal(second.revision,2);
+ const p=await preview();assert.equal(p.ready,true,JSON.stringify(p.blockers));
+ assert.equal(p.candidate.match.format,"2v2");assert.equal(p.candidate.match.skillDivision,"ML");
+ assert.equal(p.candidate.players.find(x=>x.tmidNumber===seed.players[0].tmid).eligible,false);
+ assert.equal(p.candidate.resolution.permissionInputs.source,"staff_reviewed");
+ const lock=await confirmVerificationSnapshot(db,{...args,input:{confirm:true,reason:"Review",attestHistorical:true,expectedVersion:p.expectedVersion,previewHash:p.previewHash}});
+ assert.equal(lock.version,"2");
+ input=await draft(2);input.players[0].eligible=true;
+ await record(input);
+ const evaluation=await evaluateStoredMatchSubmissions(db,{...args,persist:false});
+ assert.ok(evaluation.verification.findings.some(x=>x.code==="permission_inputs_snapshot_stale"));
+ assert.equal((await getLatestMatchPermissionInputs(db,leagueId,matchId)).revision,3);
+ sql.prepare("UPDATE matches SET schedule_version=schedule_version+1,scheduled_start_at=scheduled_start_at+1 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ const changed=await preview();assert.equal(changed.candidate.resolution.permissionInputs.applicable,false);
+ assert.ok(changed.blockers.includes("player_eligibility"));assert.ok(changed.blockers.includes("player_usage"));
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_permission_inputs").get().n,3);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

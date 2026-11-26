@@ -16,7 +16,7 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   const teams=snapshot.teams??{};
   const mapRules=snapshot.maps??{};
   const divisionEnabled=config.enforceSkillDivisions===true;
-  const required=["matchId","seasonId","homeTeamKey","awayTeamKey",...(divisionEnabled?["division"]:[])];
+  const required=["matchId","seasonId","homeTeamKey","awayTeamKey",...(divisionEnabled&&!match.skillDivision?["division"]:[])];
   for(const field of required)if(!normalized(match[field]))add("missing_match_config","block",{field});
   const home=normalized(match.homeTeamKey),away=normalized(match.awayTeamKey);
   if(home&&away&&home===away)add("invalid_match_teams","block");
@@ -65,7 +65,7 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
       if(!entry){add("unknown_participant","review",{mapIndex,roundIndex:round.roundIndex,player:identifier});continue;}
       rosterSeen.add(identifier);
       if(entry.franchiseKey!==home&&entry.franchiseKey!==away)add("unexpected_franchise","block",{player:identifier,franchiseKey:entry.franchiseKey});
-      if(divisionEnabled&&entry.division!==match.division)add("division_mismatch","block",{player:identifier,division:entry.division});
+      if(divisionEnabled&&entry.division!==(match.skillDivision??match.division))add("division_mismatch","block",{player:identifier,division:entry.division});
       if(config.enforceEligibility===true&&entry.eligible!==true)add("ineligible_player","block",{player:identifier});
       if(config.enforceUsage===true&&entry.usageAllowed!==true)add("usage_not_allowed","block",{player:identifier});
     }

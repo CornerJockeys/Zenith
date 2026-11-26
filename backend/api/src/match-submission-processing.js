@@ -1,3 +1,4 @@
+import {getLatestMatchPermissionInputs} from "./match-permission-inputs.js";
 import {compareCrossFormatEvidence} from "./cross-format-comparison.js";
 // Authenticated adapters supply receipt provenance. New derived evidence lives in R2.
 import {getLatestMatchVerificationSnapshot} from "./match-verification-snapshots.js";
@@ -100,6 +101,8 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  if(outcome)additionalFindings.push({code:"match_outcome_already_recorded",severity:"block"});
  if(ncp)additionalFindings.push({code:"match_ncp_pending",severity:"block"});
  const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
+ const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
+ if(snapshot&&(snapshot.resolution?.permissionInputs?.revision??null)!==(permissionInputs?.revision??null))additionalFindings.push({code:"permission_inputs_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.match?.seasonId!==match.season_id||snapshot.match?.homeTeamKey!==match.home_team_key||snapshot.match?.awayTeamKey!==match.away_team_key||
  (snapshot.match?.scheduleVersion!=null&&snapshot.match.scheduleVersion!==Number(match.schedule_version))||
  (snapshot.match?.roundKey!=null&&snapshot.match.roundKey!==match.round_key)||

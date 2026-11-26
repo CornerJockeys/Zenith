@@ -1,3 +1,4 @@
+import {getLatestMatchPermissionInputs,getMatchPermissionRoster,resolveMatchPermissions} from "./match-permission-inputs.js";
 // Read-only resolver: produce a match-effective verification snapshot from current D1.
 // Historical snapshots must eventually be persisted when match rules are locked.
 import { getLeagueSettings } from "./league-config.js";
@@ -13,28 +14,15 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   // Include ended members who were rostered at scheduled start to avoid treating
   // post-match roster departures as if the player never belonged to the team.
   const asOf=match.scheduled_start_at??null;
-  const rosterRows=await db.prepare(`SELECT rm.tmid_number,rm.franchise_key,rm.role_key,
-     rm.status,rm.joined_at,rm.left_at,pr.tm_name,pr.tm_account_id,pr.membership_status
-    FROM season_roster_memberships rm
-    JOIN player_records pr ON pr.league_id=rm.league_id AND pr.tmid_number=rm.tmid_number
-    WHERE rm.league_id=? AND rm.season_id=?
-      AND rm.franchise_key IN (?,?)
-      AND (? IS NULL OR (rm.joined_at<=? AND (rm.left_at IS NULL OR rm.left_at>?)))
-      AND (? IS NOT NULL OR rm.status='active')
-    ORDER BY rm.franchise_key,rm.tmid_number`)
-    .bind(leagueId,match.season_id,match.home_team_key,match.away_team_key,
-      asOf,asOf,asOf,asOf).all();
-  const players=(rosterRows.results??[]).map(row=>({
-    tmidNumber:Number(row.tmid_number),
-    name:String(row.tm_name),
-    login:String(row.tm_account_id),
-    franchiseKey:String(row.franchise_key),
-    division:null,
-    eligible:null,
-    usageAllowed:null,
-    rosterStatus:String(row.status),
-    membershipStatus:String(row.membership_status),
-  }));
+  const rosterRows=await getMatchPermissionRoster(db,leagueId,match);
+  const permissions=resolveMatchPermissions(await getLatestMatchPermissionInputs(db,leagueId,matchId),match,rosterRows);
+  const byTmid=new Map(permissions.players.map(p=>[p.tmidNumber,p]));
+  const players=rosterRows.map(row=>{
+    const p=byTmid.get(Number(row.tmid_number));
+    return {tmidNumber:Number(row.tmid_number),name:String(row.tm_name),login:String(row.tm_account_id),
+      franchiseKey:String(row.franchise_key),division:p?.division??null,eligible:p?.eligible??null,
+      usageAllowed:p?.usageAllowed??null,rosterStatus:String(row.status),membershipStatus:String(row.membership_status)};
+  });
   const settings=await getLeagueSettings(db,leagueId);
   const divisionEnabled=settings["verification.enforce_skill_divisions"]===true;
   const enforceEligibility=settings["verification.enforce_eligibility"]===true;
@@ -42,20 +30,23 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const mode=settings["match.format.mode"], mapCount=settings["match.format.map_count"];
   const finalistThreshold=settings["match.cup.finalist_threshold"],pointsDistribution=settings["match.cup.points_distribution"],finishTimeout=settings["match.cup.finish_timeout"],winnersRequired=settings["match.cup.winners_required"];
   // Only explicit format keys establish the field size. Skill division alone does not.
-  const expectedParticipants={"2v2":4,"3v3":6}[String(match.division).toLowerCase()]??null;
+  const expectedParticipants={"2v2":4,"3v3":6}[permissions.format]??null;
+  const eligibilityKnown=permissions.applicable&&players.length>0&&players.every(p=>typeof p.eligible==="boolean");
+  const usageKnown=permissions.applicable&&players.length>0&&players.every(p=>typeof p.usageAllowed==="boolean");
+  const skillKnown=permissions.applicable&&!!permissions.skillDivision&&players.length>0&&players.every(p=>!!p.division);
   const formatKnown=typeof mode==="string"&&mode.length>0&&Number.isSafeInteger(mapCount)&&mapCount>=1&&mapCount<=100&&
     ["verification.enforce_skill_divisions","verification.enforce_eligibility","verification.enforce_usage"].every(k=>typeof settings[k]==="boolean")&&
     (mode.toLowerCase()!=="cup"||(Number.isSafeInteger(finalistThreshold)&&finalistThreshold>0&&typeof pointsDistribution==="string"&&/^\d+(,\d+)+$/.test(pointsDistribution)&&Number.isSafeInteger(finishTimeout)&&finishTimeout>=0&&Number.isSafeInteger(winnersRequired)&&winnersRequired>0));
-  const unresolved=[...(enforceEligibility?["player_eligibility"]:[]),...(enforceUsage?["player_usage"]:[]),...(divisionEnabled?["player_skill_division"]:[]),...(expectedParticipants==null?["participant_count"]:[]),...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[]),...(!ordered.length?["map_pool"]:[]),...(!formatKnown?["format_settings"]:[])];
+  const unresolved=[...(enforceEligibility&&!eligibilityKnown?["player_eligibility"]:[]),...(enforceUsage&&!usageKnown?["player_usage"]:[]),...(divisionEnabled&&!skillKnown?["player_skill_division"]:[]),...(expectedParticipants==null?["participant_count"]:[]),...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[]),...(!ordered.length?["map_pool"]:[]),...(!formatKnown?["format_settings"]:[])];
   if(expectedParticipants!=null&&[match.home_team_key,match.away_team_key].some(team=>players.filter(p=>p.franchiseKey===team).length<expectedParticipants/2))unresolved.push("insufficient_roster");
   if(new Set(players.map(p=>p.tmidNumber)).size!==players.length||new Set(players.map(p=>p.login)).size!==players.length||players.some(p=>!p.login||p.login==="null"||p.login==="undefined"))unresolved.push("ambiguous_roster_identity");
   const snapshot={
     version:null, // Never manufacture a historical configuration version.
-    match:{matchId:match.match_id,seasonId:match.season_id,division:match.division,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key,stage:match.stage,roundKey:match.round_key,scheduleVersion:Number(match.schedule_version),scheduledStartAt:asOf},
-    rules:{enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown,expectedRoomMode:mode,cup:{finalistThreshold,pointsDistribution,finishTimeout,winnersRequired},playerEligibilityKnown:false,usageKnown:false,expectedParticipants,mapCount},
+    match:{matchId:match.match_id,seasonId:match.season_id,division:match.division,format:permissions.format,skillDivision:permissions.skillDivision,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key,stage:match.stage,roundKey:match.round_key,scheduleVersion:Number(match.schedule_version),scheduledStartAt:asOf},
+    rules:{enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown,expectedRoomMode:mode,cup:{finalistThreshold,pointsDistribution,finishTimeout,winnersRequired},playerEligibilityKnown:eligibilityKnown,usageKnown:usageKnown,expectedParticipants,mapCount},
     maps:ordered.length?{allowedUids:[...new Set(ordered)]}:{},
     players,
-    resolution:{source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,unresolved},
+    resolution:{source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
   };
   return snapshot;
 }
