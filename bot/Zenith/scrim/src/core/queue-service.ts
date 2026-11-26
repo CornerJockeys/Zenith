@@ -213,23 +213,24 @@ export class QueueService {
       // Recheck the entire field immediately before activation, including
       // participants who checked in earlier. Do not disclose another player's reason.
       await this.deps.admissionCheck?.(updated.leagueId,updated.queueKey,updated.participants);
+      const activatedAt=this.now();
       const activated = await this.matchPlanRepository.activateWithPlan(
         scrimId,
         assignments,
         plannedMaps,
         policyVersion,
-        checkedInAt,
+        activatedAt,
       );
 
       if (activated) {
-        const activeSession: ScrimSession = { ...updated, status: 'active', startedAt: checkedInAt };
+        const activeSession: ScrimSession = { ...updated, status: 'active', startedAt: activatedAt };
         const roomPlan = this.deps.roomPlanFactory?.(activeSession, plannedMaps);
 
         if (roomPlan) {
           const persisted = await this.deps.roomPlanRepository!.savePlanned(
             roomPlan,
             scrimId,
-            checkedInAt,
+            activatedAt,
           );
           if (!persisted) {
             throw new Error(`Room plan ${roomPlan.planId} already exists`);
@@ -241,7 +242,7 @@ export class QueueService {
             topic: 'scrim.room_planned',
             aggregateId: scrimId,
             payload: roomPlan,
-            occurredAt: checkedInAt,
+            occurredAt: activatedAt,
           });
 
           if (this.deps.roomPlanExecutor) {
@@ -291,7 +292,7 @@ export class QueueService {
             maps: plannedMaps,
             roomPlanId: roomPlan?.planId ?? null,
           },
-          occurredAt: checkedInAt,
+          occurredAt: activatedAt,
         });
         return activeSession;
       }

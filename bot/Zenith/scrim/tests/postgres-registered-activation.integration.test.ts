@@ -1,4 +1,5 @@
-import {afterAll,beforeEach,describe,expect,it,vi} from 'vitest';
+import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {RecordingIntakeSync} from '../src/integrations/recording-intake-sync.js';
 import {PostgresScrimActivation} from '../src/integrations/postgres-scrim-activation.js';
 import {PostgresScrimRepository} from '../src/persistence/postgres-repositories.js';
 import {PostgresMatchPlanRepository} from '../src/persistence/postgres-match-plan-repository.js';
@@ -13,6 +14,7 @@ describeDb('registered scrim activation',()=>{
  const maps=[{order:1,key:'school',uid:'school',name:'School'}];
  beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');});
  afterAll(async()=>{await pool.end();});
+ afterEach(()=>vi.unstubAllGlobals());
  async function ready(){const s=make();await sessions.create(s);for(const p of s.participants)await sessions.checkIn(s.id,p.playerId,new Date());return (await sessions.get(s.id))!;}
  it('persists exact selection across lost acknowledgment and requires matching registration for activation',async()=>{
   const s=await ready(),select=vi.fn(async()=>maps);
@@ -26,6 +28,23 @@ describeDb('registered scrim activation',()=>{
   expect(await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date())).toBe(true);
   expect(await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date())).toBe(false);
   const sync=await pool.query('SELECT registered_at,season_id,policy FROM scrim_recording_sync WHERE scrim_id=$1',[s.id]);expect(sync.rows[0]).toMatchObject({season_id:'season',policy:'development'});expect(sync.rows[0].registered_at).toBeTruthy();
+  const record=await pool.query('SELECT * FROM scrim_activation_delivery WHERE scrim_id=$1',[s.id]);
+  expect(record.rows[0]).toMatchObject({plan_sha256:'a'.repeat(64),confirmed_at:null});
+  const send=vi.fn(async (url:URL,init:RequestInit)=>{
+    const input=JSON.parse(String(init.body));
+    if(url.pathname.endsWith('/activate'))return new Response(JSON.stringify({scrimId:s.id,status:'activated',...input}));
+    if(url.pathname.endsWith('/close'))return new Response(JSON.stringify({scrimId:s.id,status:'closed'}));
+    return new Response(null,{status:500});
+  });
+  vi.stubGlobal('fetch',send);
+  const worker=new RecordingIntakeSync(pool,{apiBaseUrl:'https://example.test',token:'x'.repeat(32),seasonId:'season',leagueId:'test'});
+  await worker.sweep();await worker.sweep();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[0].pathname).toBe('/v1/internal/scrim-intake/'+s.id+'/activate');
+  expect((await pool.query('SELECT confirmed_at FROM scrim_activation_delivery WHERE scrim_id=$1',[s.id])).rows[0].confirmed_at).toBeTruthy();
+  await sessions.setStatus(s.id,'submitted',new Date());
+  await worker.sweep();
+  expect(send).toHaveBeenCalledTimes(2);expect(send.mock.calls[1]?.[0].pathname).toBe('/v1/internal/scrim-intake/'+s.id+'/close');
  });
  it('cancellation wins over ambiguous registration and is reconciled once',async()=>{
   const s=await ready(),registerPlan=vi.fn(async()=>{throw Error('lost acknowledgment');}),cancelPlan=vi.fn(async()=>{});

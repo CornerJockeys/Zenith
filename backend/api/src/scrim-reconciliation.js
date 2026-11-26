@@ -1,3 +1,4 @@
+import {readScrimActivation} from "./scrim-plan-activation.js";
 import {readFrozenScrimPlan,inspectScrimPlanEvidence} from "./scrim-frozen-plan.js";
 import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import {parseMatchEvidence} from "./match-export-parser.js";
@@ -45,6 +46,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
  const participants=await getParticipants(),rows=await getReceipts();
  const frozen=await readFrozenScrimPlan(db,{leagueId,scrimId});
  const plan=frozen?.plan??null;
+ const activation=await readScrimActivation(db,{leagueId,scrimId});
  const findings=[],receipts=[],groups=new Map(),actors=new Map();
  const add=(code,severity,details={})=>findings.push({code,severity,...details});
  if(session.status!=="closed")add("scrim_session_not_closed","block");
@@ -89,6 +91,8 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId}){
  // A same-hash upload remains its own receipt; neither identical nor different
  // hashes prove independent recording. A future frozen plan sets actual quorum.
  if(JSON.stringify(session)!==JSON.stringify(await getSession())||JSON.stringify(participants)!==JSON.stringify(await getParticipants())||JSON.stringify(rows)!==JSON.stringify(await getReceipts())||frozen?.sha256!==(await readFrozenScrimPlan(db,{leagueId,scrimId}))?.sha256)add("scrim_reconciliation_inputs_changed","block");
+ if(JSON.stringify(activation)!==JSON.stringify(await readScrimActivation(db,{leagueId,scrimId})))add("scrim_reconciliation_inputs_changed","block");
+ const activationConfirmed=!!plan&&activation?.planSha256===frozen.sha256&&activation.startedAt>=plan.frozenAt&&activation.confirmedAt>=activation.startedAt;
  const status=findings.some(f=>f.severity==="block")?"blocked":findings.some(f=>f.severity==="review")?"review":"candidate_agreement";
- return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,status,acceptanceReady:false,acceptanceBlockers:[...(!plan?["scrim_frozen_plan_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
+ return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,status,acceptanceReady:false,acceptanceBlockers:[...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
 }

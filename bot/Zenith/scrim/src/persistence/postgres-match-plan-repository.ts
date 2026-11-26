@@ -67,6 +67,13 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
         );
       }
 
+      if(this.requireRegisteredPlan){
+        const confirmation=await client.query(`INSERT INTO scrim_activation_delivery(scrim_id,plan_sha256,started_at)
+          SELECT p.scrim_id,p.plan_sha256,s.started_at FROM scrim_plan_reservations p JOIN scrim_sessions s ON s.id=p.scrim_id
+          WHERE p.scrim_id=$1 AND p.plan_sha256 IS NOT NULL AND p.cancelled_at IS NULL AND s.status='active' AND s.started_at IS NOT NULL
+          RETURNING scrim_id`,[scrimId]);
+        if(confirmation.rowCount!==1)throw Error('Scrim activation record unavailable.');
+      }
       await client.query('COMMIT');
       return true;
     } catch (error) {

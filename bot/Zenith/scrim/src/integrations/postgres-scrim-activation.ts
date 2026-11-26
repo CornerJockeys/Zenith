@@ -23,7 +23,7 @@ export class PostgresScrimActivation{
    const participants=field.rows.map(p=>({playerId:p.player_id,discordUserId:p.discord_user_id,slot:p.slot,checkedInAt:p.checked_in_at}));
    const assignments=createSlotOrderAssignments({...session,participants});
    const ids=participants.map(p=>{
-    if(!/^TM[1-9]\\d*$/.test(p.playerId)||!Number.isSafeInteger(Number(p.playerId.slice(2))))throw Error('Scrim player identity is not confirmed.');
+    if(!/^TM[1-9]\d*$/.test(p.playerId)||!Number.isSafeInteger(Number(p.playerId.slice(2))))throw Error('Scrim player identity is not confirmed.');
     return {tmidNumber:Number(p.playerId.slice(2)),discordUserId:p.discordUserId,side:assignments.find(a=>a.playerId===p.playerId)!.side};
    });
    const existing=await client.query<Row>('SELECT * FROM scrim_plan_reservations WHERE scrim_id=$1',[session.id]);

@@ -1,3 +1,4 @@
+import {confirmScrimActivation} from "../backend/api/src/scrim-plan-activation.js";
 import {cancelFrozenScrimPlan} from "../backend/api/src/scrim-plan-cancellation.js";
 import {readFrozenScrimPlan} from "../backend/api/src/scrim-frozen-plan.js";
 import {archiveScrimRecording,parsePendingScrimRecordings} from "../backend/api/src/scrim-recording-intake.js";
@@ -1496,4 +1497,31 @@ test("cancelled scrim reservation tombstones an ambiguous registration and prese
  await assert.rejects(closeScrimSession(db,existing),/scrim_not_closable/);
  assert.equal((await parsePendingScrimRecordings(db,bucket,leagueId)).parsed,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("scrim activation confirmation is separate from registration, exact, immutable and retryable",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const now=Math.floor(Date.now()/1000)-10;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const scope={leagueId,scrimId:"activation-confirm",seasonId:seed.seasonId,queueKey:"test",policy:"development"};
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const register=s=>registerScrimSession(db,{...s,participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ const registration=await register(scope);
+ const review=()=>readScrimReconciliation(db,bucket,scope);
+ assert.ok((await review()).acceptanceBlockers.includes("scrim_activation_confirmation_required"));
+ const args={...scope,planSha256:registration.planSha256,startedAt:now+1};
+ const confirm=a=>confirmScrimActivation(db,a,{now:now+2});
+ await assert.rejects(confirm({...args,planSha256:"0".repeat(64)}),/scrim_activation_context_changed/);
+ await assert.rejects(confirm({...args,startedAt:now-1}),/scrim_activation_context_changed/);
+ const first=await confirm(args);assert.equal(first.status,"activated");
+ assert.deepEqual(await confirmScrimActivation(db,args,{now:now+3}),first);
+ await assert.rejects(confirm({...args,startedAt:now+2}),/scrim_activation_conflict/);
+ assert.throws(()=>sql.prepare("UPDATE scrim_plan_activations SET started_at=started_at+1 WHERE scrim_id=?").run(scope.scrimId),/scrim_activation_immutable/);
+ await assert.rejects(cancelFrozenScrimPlan(db,scope,{now:now+3}),/scrim_plan_cancellation_conflict/);
+ const result=await review();assert.equal(result.activation.startedAt,now+1);assert.ok(!result.acceptanceBlockers.includes("scrim_activation_confirmation_required"));assert.equal(result.acceptanceReady,false);
+ await closeScrimSession(db,scope);assert.deepEqual(await confirmScrimActivation(db,args,{now:now+4}),first);
+ const cancelled={...scope,scrimId:"cancel-before-activation"},r=await register(cancelled);
+ await cancelFrozenScrimPlan(db,cancelled,{now:now+1});
+ await assert.rejects(confirm({...cancelled,planSha256:r.planSha256,startedAt:now+1}),/scrim_activation_context_changed/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);sql.close();
 });
