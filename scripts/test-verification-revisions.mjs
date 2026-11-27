@@ -1,3 +1,5 @@
+import {normalizeScrimEligibilityPreview} from "../backend/api/src/scrim-eligibility-policy.js";
+import {calculateScrimEligibilityPreview,readScrimEligibilityPreview} from "../backend/api/src/scrim-eligibility-preview.js";
 import {prepareScrimPointApplication,applyScrimPoints,readScrimPointHistory} from "../backend/api/src/scrim-point-ledger.js";
 import {resolveMatchSalaryVerification} from "../backend/api/src/match-salary-verification.js";
 import {resolveMatchVerificationSnapshot} from "../backend/api/src/match-verification-config.js";
@@ -2111,12 +2113,46 @@ test("scrim point ledger is independently gated, atomic and historical",async()=
  assert.throws(()=>insert(a),/UNIQUE constraint failed/);
  const history=(over={})=>readScrimPointHistory(db,{...scope,tmidNumber:ids[0],asOf:now+21,...over});
  assert.deepEqual((await history()).entries.map(x=>x.points),[1,3]);
+ const previewRule={method:"personal_rolling_calendar_days",requiredPoints:4,validDays:7,queues:[{queueKey,kind:"competitive"},{queueKey,kind:"casual"}]};
+ const g=Number(sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n);
+ await recordSeasonCompetitionPolicy(db,{...scope,input:{confirm:true,expectedRevision:0,expectedGeneration:g,effectiveAt:now+20,reason:"Synthetic preview",policy:{format:"2v2",rosterSize:3,divisions:["ML"],scrimEligibilityPreview:{divisions:{ML:previewRule}}}}},{now:now+20});
+ const preview=()=>readScrimEligibilityPreview(db,{...scope,tmidNumber:ids[0],division:"ML",asOf:now+21},{now:now+21});
+ assert.equal((await preview()).activePoints,4);assert.equal((await preview()).candidateEligible,true);assert.equal((await preview()).officialEligible,null);
+
  assert.equal((await history({asOf:now+19})).entries.length,0);
  const page=await history({limit:1});assert.equal(page.entries.length,1);assert.equal((await history(page.next)).entries[0].scrimId,first.scrimId);
  sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id=?").run(leagueId,first.scrimId);
- assert.deepEqual((await history()).entries.map(x=>x.sourceStatus),["current","stale"]);
+ assert.deepEqual((await history()).entries.map(x=>x.sourceStatus),["current","stale"]);assert.equal((await preview()).status,"unknown");
  assert.throws(()=>sql.prepare("DELETE FROM scrim_point_ledger").run(),/scrim_point_ledger_immutable/);
  assert.throws(()=>sql.prepare("UPDATE scrim_point_applications SET points=0").run(),/scrim_point_application_immutable/);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("candidate scrim eligibility policy is explicit, separate and division scoped",()=>{
+ const base={format:"2v2",rosterSize:3,divisions:["ML","CL"],eligibility:{method:"reviewed_window"}};
+ const rule={method:"personal_rolling_calendar_days",requiredPoints:5,validDays:7,queues:[{queueKey:"test",kind:"competitive"}]};
+ assert.equal(normalizeCompetitionPolicy(base).scrimEligibilityPreview,undefined);
+ const p=normalizeCompetitionPolicy({...base,scrimEligibilityPreview:{divisions:{ML:rule}}});
+ assert.deepEqual(p.scrimEligibilityPreview.divisions.ML,rule);assert.equal(p.scrimEligibilityPreview.divisions.CL,null);
+ assert.equal(p.eligibility.method,"reviewed_window");
+ for(const over of [{requiredPoints:0},{validDays:0},{validDays:7.5},{queues:[]},{queues:[{queueKey:"test",kind:"development"}]},{queues:[...rule.queues,...rule.queues]},{method:"slot"}])assert.throws(()=>normalizeScrimEligibilityPreview({divisions:{ML:{...rule,...over}}},base.divisions),/invalid_scrim_eligibility_policy/);
+});
+test("rolling candidate points expire at Eastern midnight, warn, and never grant official eligibility",()=>{
+ const rule={method:"personal_rolling_calendar_days",requiredPoints:5,validDays:3,queues:[{queueKey:"test",kind:"competitive"},{queueKey:"test",kind:"casual"}]};
+ const ts=s=>Date.parse(s)/1000;
+ const award=(scrimId,closedAt,points,policy="competitive",over={})=>({scrimId,queueKey:"test",policy,points,closedAt:ts(closedAt),appliedAt:ts(closedAt),sourceStatus:"current",...over});
+ const entries=[award("a","2026-03-07T23:00:00Z",3),award("b","2026-03-08T23:00:00Z",3,"casual"),award("x","2026-03-08T23:00:00Z",99,"competitive",{queueKey:"other"}),award("late","2026-03-08T23:00:00Z",2,"competitive",{appliedAt:ts("2026-03-11T00:00:00Z")})];
+ const calc=(s,e=entries,coverageComplete=true)=>calculateScrimEligibilityPreview({rule,entries:e,asOf:ts(s),coverageComplete});
+ const a=calc("2026-03-09T12:00:00Z");assert.equal(a.activePoints,6);assert.equal(a.candidateEligible,true);assert.equal(a.officialEligible,null);assert.equal(a.enforcementAllowed,false);assert.equal(a.eligibleThrough,"2026-03-09");assert.equal(a.daysRemaining,0);assert.equal(a.warning,true);assert.equal(a.nextExpiration.expiresAt,ts("2026-03-10T04:00:00Z"));assert.equal(a.rolloffs[0].remainingPoints,3);
+ assert.equal(calc("2026-03-10T03:59:59Z").activePoints,6);assert.equal(calc("2026-03-10T04:00:00Z").activePoints,3);
+ assert.equal(calc("2026-03-10T04:00:00Z").pointsNeeded,2);
+ assert.equal(calc("2026-03-11T00:00:00Z").activePoints,5);
+ assert.equal(calc("2026-03-11T04:00:00Z").activePoints,0);
+ const stale=entries.map(x=>x.scrimId==="a"?{...x,sourceStatus:"stale"}:x);
+ assert.equal(calc("2026-03-09T12:00:00Z",stale).status,"unknown");assert.equal(calc("2026-03-10T04:00:00Z",stale).activePoints,3);
+ assert.equal(calc("2026-03-09T12:00:00Z",entries,false).status,"unknown");
+ assert.throws(()=>calc("2026-03-09T12:00:00Z",[...entries,entries[0]]),/invalid_scrim_point_evidence/);
+ const fall=award("fall","2026-11-01T03:30:00Z",5);
+ assert.equal(calc("2026-11-02T12:00:00Z",[fall]).nextExpiration.expiresAt,ts("2026-11-03T05:00:00Z"));
 });

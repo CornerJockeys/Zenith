@@ -1,3 +1,4 @@
+import {readScrimEligibilityPreview} from "./scrim-eligibility-preview.js";
 import {readRosterSalaryCap} from "./roster-salary-cap.js";
 import {readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "./weekly-salary-snapshot.js";
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
@@ -940,6 +941,21 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const pointsPreviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrim-eligibility\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})$/);
+  if(pointsPreviewRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    try{
+      return jsonNoStore(await readScrimEligibilityPreview(requireDb(env),{leagueId,seasonId:pointsPreviewRoute[1],division:pointsPreviewRoute[2],tmidNumber:Number(pointsPreviewRoute[3]),asOf:url.searchParams.has("asOf")?Number(url.searchParams.get("asOf")):Math.floor(Date.now()/1000)}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="invalid_scrim_eligibility_scope")return jsonError(code,400);
+      if(code==="scrim_eligibility_player_not_found")return jsonError(code,404);
+      if(code==="scrim_eligibility_context_changed")return jsonError(code,409);
+      return jsonError("scrim_eligibility_unavailable",503);
     }
   }
 
