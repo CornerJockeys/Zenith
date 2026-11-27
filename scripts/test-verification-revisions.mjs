@@ -1,3 +1,4 @@
+import {previewMatchReplacement,publishMatchReplacement} from "../backend/api/src/match-result-replacement.js";
 import {readCorrectionReview,recordCorrectionReview} from "../backend/api/src/competition-corrections.js";
 import {previewEloSeasonReplay} from "../backend/api/src/elo-replay-preview.js";
 import {readEligibilityPanel,eligibilityDecisionBoundary,projectEligibilityPanelRows} from "../backend/api/src/eligibility-panel.js";
@@ -1135,6 +1136,26 @@ test("managed official publication preserves substitute appearances and covered-
  const stats=(await readCompetitionStatisticsPage(db,bucket,{leagueId})).statistics[0];
  assert.equal(stats.status,"reported",JSON.stringify(stats.issues));
  assert.equal(stats.rows.find(x=>x.tmidNumber===900005).slotKey,"B");
+ const correction={leagueId,targetKind:"match",targetId:args.matchId,actorTmidNumber:900001};
+ const old=await readCorrectionReview(db,correction);
+ await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,reason:"Review original",expectedRevision:old.revision,expectedGeneration:old.generation,sourceContext:old.sourceContext}});
+ const proposed=await previewMatchReplacement(db,bucket,correction);
+ assert.equal(proposed.ready,true);assert.equal(proposed.preview.previousSourceId,publication.publicationId);
+ await assert.rejects(()=>publishMatchReplacement(db,bucket,{...correction,input:{confirm:true,previewHash:"f".repeat(64),reason:"Wrong preview"}}),/replacement_context_changed/);
+ const replacementInput={confirm:true,previewHash:proposed.previewHash,reason:"Verified replacement"};
+ const successor=await publishMatchReplacement(db,bucket,{...correction,input:replacementInput});
+ assert.deepEqual(await publishMatchReplacement(db,bucket,{...correction,input:replacementInput}),successor);
+ assert.equal((await readCorrectionReview(db,correction)).status,"not_held");
+ const feed=await listCompetitionEvents(db,{leagueId});assert.equal(feed.events.length,1);assert.equal(feed.events[0].eventId,event.eventId);assert.equal(feed.events[0].sourceId,successor.replacement_id);
+ assert.equal((await readCompetitionEvent(db,bucket,{leagueId,eventId:event.eventId})).source.resultRevision,1);
+ assert.equal((await readUsageLedger(db,{leagueId,seasonId:seed.seasonId,division:"ML",stage:"regular"})).complete,false);
+ const revised={leagueId,eventId:event.eventId,actorTmidNumber:900001,input:{confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:2,expectedLineupRevision:1,expectedSourceId:successor.replacement_id,actualMaps:actual,reason:"Reviewed replacement",sourceReference:"Synthetic replacement evidence"}};
+ await assert.rejects(()=>recordReviewedUsageAllocation(db,bucket,{...revised,input:{...revised.input,expectedSourceId:event.sourceId}}),/usage_event_scope_changed/);
+ await recordReviewedUsageAllocation(db,bucket,revised);
+ const reconciled=await readUsageLedger(db,{leagueId,seasonId:seed.seasonId,division:"ML",stage:"regular"});assert.equal(reconciled.complete,true,JSON.stringify(reconciled.issues));assert.equal(reconciled.eventsCounted,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM competition_usage_reviews").get().n,1);assert.equal(sql.prepare("SELECT count(*) n FROM replacement_usage_reviews").get().n,1);assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,1);
+ assert.throws(()=>sql.exec("DELETE FROM match_result_replacements"),/replacement_immutable/);
+ assert.throws(()=>sql.exec("DELETE FROM replacement_usage_reviews"),/usage_review_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
 test("managed lineup becomes stale on personal suspension; Admin Push cannot bypass",async()=>{
