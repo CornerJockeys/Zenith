@@ -1139,6 +1139,9 @@ test("managed official publication preserves substitute appearances and covered-
  const correction={leagueId,targetKind:"match",targetId:args.matchId,actorTmidNumber:900001};
  const old=await readCorrectionReview(db,correction);
  await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,reason:"Review original",expectedRevision:old.revision,expectedGeneration:old.generation,sourceContext:old.sourceContext}});
+ // Publication transitions scheduled -> played, which intentionally invalidates the original case revision.
+ await assert.rejects(()=>previewMatchReplacement(db,bucket,correction),/replacement_case_refresh_required/);
+ const refreshed=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(refreshed.status,"pass",JSON.stringify(refreshed.verification.findings));assert.equal(refreshed.case.status,"pass");
  const proposed=await previewMatchReplacement(db,bucket,correction);
  assert.equal(proposed.ready,true);assert.equal(proposed.preview.previousSourceId,publication.publicationId);
  await assert.rejects(()=>publishMatchReplacement(db,bucket,{...correction,input:{confirm:true,previewHash:"f".repeat(64),reason:"Wrong preview"}}),/replacement_context_changed/);

@@ -60,3 +60,5 @@ P0-7 guarded panel/control batch 91c0a76 passed all seven CI workflows. P0-8 mig
 
 ### P0-8 supersession checkpoint
 Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict passing-verification match successor publication and per-successor reviewed usage, preserving original events and allocations; source disagreements, NCP reversal, scrim replay and remaining policy-dependent corrections still open. New CI pending. See [P0-8 corrections](p0-8-corrections.md). No remote migration or deployment.
+
+0079 initial CI found one replacement test required refresh of the post-publication case. Follow-up preserves the guard, refreshes the fixture and adds clearer verification status and suspension credit protection. Follow-up CI pending.

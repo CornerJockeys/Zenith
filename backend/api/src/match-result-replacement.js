@@ -17,7 +17,8 @@ async function prepare(db,bucket,a){
  if(!original||!snapshot||snapshot.version!==original.config_version||snapshot.match?.scheduleVersion!==original.schedule_version||snapshot.match?.scheduledStartAt!==original.scheduled_start_at||snapshot.match?.stage!==original.stage||snapshot.match?.roundKey!==original.round_key||snapshot.match?.division!==original.fixture_division||snapshot.match?.seasonId!==original.season_id||snapshot.match?.homeTeamKey!==original.home_team_key||snapshot.match?.awayTeamKey!==original.away_team_key)fail("replacement_historical_scope_unconfirmed");
  const fresh=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,bucket,persist:false});
  const c=await db.prepare("SELECT * FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
- if(fresh.status!=="pass"||fresh.sourceGeneration!==view.generation||!fresh.primarySubmissionId||!c||c.status!=="pass"||c.input_revision!==fresh.inputRevision||c.config_version!==snapshot.version)fail("replacement_passing_verification_required");
+ if(fresh.status!=="pass"||fresh.sourceGeneration!==view.generation||!fresh.primarySubmissionId)fail("replacement_passing_verification_required");
+ if(!c||c.status!=="pass"||c.input_revision!==fresh.inputRevision||c.config_version!==snapshot.version)fail("replacement_case_refresh_required");
  if(c.staff_inbox_item_id&&!await hasCurrentStaffResolution(db,leagueId,matchId,c.revision,c.input_revision))fail("replacement_passing_verification_required");
  const row=await db.prepare("SELECT s.*,p.parsed_sha256,p.parsed_object_key FROM match_replay_submissions s JOIN match_replay_parsed p ON p.submission_id=s.submission_id WHERE s.league_id=? AND s.match_id=? AND s.submission_id=? AND s.status='parsed' AND s.provenance_version=1").bind(leagueId,matchId,fresh.primarySubmissionId).first();
  if(!row||!sha(row.content_sha256)||!sha(row.parsed_sha256))fail("replacement_evidence_unconfirmed");

@@ -20,6 +20,7 @@ async function recordCredit(db,bucket,{leagueId,suspensionId,actorTmidNumber,inp
  const term=await db.prepare("SELECT s.*,t.required_matches,t.count_ncp,r.released_at,(SELECT count(*) FROM competition_suspension_match_credits c WHERE c.league_id=s.league_id AND c.suspension_id=s.suspension_id) AS served FROM competition_suspensions s JOIN competition_suspension_match_terms t ON t.league_id=s.league_id AND t.suspension_id=s.suspension_id LEFT JOIN competition_suspension_releases r ON r.league_id=s.league_id AND r.suspension_id=s.suspension_id WHERE s.league_id=? AND s.suspension_id=?").bind(leagueId,suspensionId).first();
  if(!term||term.tmid_number===actorTmidNumber||term.released_at!=null||term.served>=term.required_matches||term.starts_at>now)fail("suspension_service_not_active");
  const event=await readCompetitionEvent(db,bucket,{leagueId,eventId:input.eventId}),s=event.scope;
+ if(event.resultRevision)fail("suspension_service_correction_requires_review");
  if(event.sourceId!==input.expectedSourceId||event.issues.length||s.origin!=="at_source"||!pos(s.scheduledStartAt)||s.scheduledStartAt<term.starts_at||event.sourceRecordedAt<s.scheduledStartAt||event.sourceRecordedAt>now)fail("suspension_service_event_unconfirmed");
  if(event.sourceKind==="ncp"&&term.count_ncp!==1)fail("suspension_service_ncp_disabled");
  if(await db.prepare("SELECT 1 AS found FROM competition_suspension_match_credits WHERE league_id=? AND suspension_id=? AND match_id=?").bind(leagueId,suspensionId,event.matchId).first())fail("suspension_service_duplicate");

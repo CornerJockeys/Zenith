@@ -5,7 +5,7 @@ type SnapshotPreview={ready:boolean;previewHash:string;expectedVersion:number;re
 type Receipt={submissionId:string;team:string|null;timingStatus:string|null;integrity:string|null};
 type Evaluation={status:string;inputRevision:number;reconciliation:{receipts:Receipt[];findings:unknown[]};verification:{findings:unknown[]}};
 type Case={revision:number;status:string;input_revision:number|null;staff_inbox_item_id:string|null};
-type StaffCase={revision:number;input_revision:number;current_input_revision:number;verdict:string;staff_inbox_item_id:string|null;inbox_status:string|null;claimed_by_tmid_number:number|null;latestActionId:number;history:Array<{action:string;case_revision:number;input_revision:number}>;publication_id:string|null};
+type StaffCase={revision:number;input_revision:number;current_input_revision:number;verdict:string;staff_inbox_item_id:string|null;inbox_status:string|null;claimed_by_tmid_number:number|null;latestActionId:number;history:Array<{action:string;case_revision:number;input_revision:number}>;publication_id:string|null;active_replacement_id?:string|null;result_revision?:number|null;correction_held?:number};
 type PushPreview={ready:boolean;previewHash:string;expectedRevision:number;sourceSubmissionId:string;verifierStatus:string;findings:unknown[];blockers:string[]};
 type Completion={completed_at:number;revision:number;window_seconds:number;source:string};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string):HTMLElementTagNameMap[K]=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
@@ -56,7 +56,9 @@ export function mountVerificationAdmin(section:HTMLElement,api:ActivityApi,onCha
   const response=await api<{evaluation:Evaluation;storedCase:Case|null;staffCase:StaffCase|null}>(endpoint());
   evaluation=response.evaluation;stored=response.storedCase;staffCase=response.staffCase;
   staffDetails.textContent=staffCase?JSON.stringify(staffCase,null,2):"No staff case yet.";
-  if(staffCase?.publication_id)staffDetails.textContent+="\nPublished result is unchanged by case review.";
+  if(staffCase?.publication_id)staffDetails.textContent+="\nOriginal publication remains immutable; use Result correction review for supersession. Refresh this verification case before previewing a replacement.";
+  if(staffCase?.active_replacement_id)staffDetails.textContent+="\nActive replacement revision: "+staffCase.result_revision;
+  if(staffCase?.correction_held)staffDetails.textContent+="\nResult under correction hold.";
   details.textContent=JSON.stringify({status:evaluation.status,storedCase:stored,findings:[...evaluation.verification.findings,...evaluation.reconciliation.findings]},null,2);
   receipt.replaceChildren(el('option',''));
   for(const r of evaluation.reconciliation.receipts){const o=el('option',r.submissionId+' · '+(r.team??'uncredited')+' · '+(r.integrity??'unknown'));o.value=r.submissionId;receipt.append(o);}
