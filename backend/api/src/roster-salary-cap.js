@@ -64,5 +64,5 @@ export async function readRosterSalaryCap(db,args,{now=Math.floor(Date.now()/100
  // One scoped SQL read joins immutable references, never the current salary.
  const rows=(await db.prepare("SELECT e.tmid_number AS tmidNumber,h.revision AS salaryRevision,h.salary_half_units AS salaryHalfUnits FROM weekly_salary_snapshot_entries e JOIN player_salary_history h ON h.league_id=e.league_id AND h.season_id=e.season_id AND h.tmid_number=e.tmid_number AND h.revision=e.salary_revision WHERE e.league_id=? AND e.season_id=? AND e.calendar_revision=? AND e.week_key=? AND e.tmid_number IN(SELECT value FROM json_each(?))").bind(leagueId,seasonId,calendarRevision,weekKey,JSON.stringify(ids)).all()).results??[];
  if(gen!==await generation(db,leagueId))fail("salary_cap_context_changed");
- return {...base,rule,...assessSalaryCap({rule,group,salaries:rows})};
+ return {...base,rule,transactionEnforcementConfigured:rule.enforcement==="roster_transactions",...assessSalaryCap({rule,group,salaries:rows})};
 }

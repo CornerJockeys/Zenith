@@ -1985,3 +1985,45 @@ test("historical roster salary cap assessment pins roster and weekly salary revi
  assert.equal((await read({franchiseKey:"sandbox-away"})).status,"unknown");
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
+
+test("explicit salary enforcement mode is opt-in and invalid values fail closed",()=>{
+ const rule={cap:30.5,activeTreatment:"count_designated",substituteTreatment:"separate_allowance",substituteAllowance:8,displacedTreatment:"exempt"};
+ assert.equal(normalizeSalaryCapPolicy({divisions:{ML:rule}},["ML"]).divisions.ML.enforcement,undefined);
+ for(const enforcement of ["assessment_only","roster_transactions"])assert.equal(normalizeSalaryCapPolicy({divisions:{ML:{...rule,enforcement}}},["ML"]).divisions.ML.enforcement,enforcement);
+ assert.throws(()=>normalizeSalaryCapPolicy({divisions:{ML:{...rule,enforcement:true}}},["ML"]),/invalid_salary_cap_policy/);
+});
+test("opt-in roster salary guard rolls back complete writes and permits charge-reducing changes",async()=>{
+ const {sql,db,leagueId,seed}=await fixture(),seasonId=seed.seasonId,actorTmidNumber=900001;
+ const cutoffLocal="2026-03-08T00:00",cutoff=easternSalaryCutoff(cutoffLocal),end=easternSalaryCutoff("2026-03-15T00:00");
+ sql.prepare("UPDATE seasons SET status='active',starts_at=?,ends_at=? WHERE league_id=? AND season_id=?").run(cutoff,end,leagueId,seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,cutoff-100,cutoff-100);
+ sql.prepare("INSERT INTO season_calendar_revisions(league_id,season_id,revision,config_json,created_by_tmid_number,created_at) VALUES(?,?,1,?,900001,?)").run(leagueId,seasonId,JSON.stringify({timeZone:"America/New_York",weeks:[{key:"week-1",startsAt:cutoff,endsAt:end}]}),cutoff-100);
+ const common={leagueId,seasonId,actorTmidNumber},gen=()=>Number(sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n);
+ const rule={cap:30.5,activeTreatment:"count_designated",substituteTreatment:"separate_allowance",substituteAllowance:8,displacedTreatment:"exempt",enforcement:"roster_transactions"};
+ await recordSeasonCompetitionPolicy(db,{...common,input:{confirm:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:cutoff,reason:"Synthetic cap enforcement",policy:{format:"2v2",rosterSize:3,divisions:["ML"],salaryCap:{divisions:{ML:rule}}}}},{now:cutoff});
+ const assign=(tmidNumber,salary)=>recordPlayerSalary(db,{...common,tmidNumber,input:{confirm:true,expectedRevision:0,effectiveAt:cutoff,salary,reason:"Synthetic salary"}},{now:cutoff-1});
+ await assign(900001,15.5);await assign(900002,15);await assign(900003,8.5);
+ const player=tmidNumber=>({tmidNumber});
+ const group=(players,subs=[],displaced=[])=>({division:"ML",franchiseKey:"sandbox-home",players:players.map(player),substitutePlayers:subs.map(player),displacedPlayers:displaced.map(player)});
+ const insert=(revision,at,groups,recordedAt=at)=>db.prepare("INSERT INTO season_division_rosters(league_id,season_id,revision,effective_at,policy_revision,roster_json,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,1,?,900001,'Synthetic write',?)").bind(leagueId,seasonId,revision,at,JSON.stringify({groups}),recordedAt);
+ await assert.rejects(insert(1,cutoff+2,[group([900001,900002])]).run(),/salary_cap_snapshot_required/);
+ await recordWeeklySalarySnapshot(db,{...common,calendarRevision:1,weekKey:"week-1",input:{confirm:true,cutoffLocal,reason:"Synthetic cutoff"}},{now:cutoff+1});
+ await insert(1,cutoff+2,[group([900001,900002])]).run();
+ const audit=()=>sql.prepare("SELECT roster_revision,mode,calendar_revision,week_key,main_half_units,substitute_half_units FROM roster_salary_cap_checks ORDER BY roster_revision").all().map(x=>({...x}));
+ assert.deepEqual(audit(),[{roster_revision:1,mode:"checked",calendar_revision:1,week_key:"week-1",main_half_units:61,substitute_half_units:0}]);
+ const before=gen();
+ await assert.rejects(db.batch([db.prepare("UPDATE seasons SET name='must roll back' WHERE league_id=? AND season_id=?").bind(leagueId,seasonId),insert(2,cutoff+3,[group([900001,900002],[900003])])]),/salary_cap_exceeded/);
+ assert.notEqual(sql.prepare("SELECT name FROM seasons WHERE league_id=? AND season_id=?").get(leagueId,seasonId).name,"must roll back");assert.equal(gen(),before);assert.equal(audit().length,1);
+ await assert.rejects(insert(2,cutoff+3,[group([900001,900004])]).run(),/salary_cap_salary_missing/);
+ await assert.rejects(insert(2,cutoff+3,[group([900001,900001])]).run(),/salary_cap_invalid_roster/);
+ await insert(2,cutoff+3,[group([900001])]).run();
+ assert.equal(audit()[1].mode,"non_increasing");assert.equal(audit()[1].calendar_revision,null);
+ await insert(3,cutoff+4,[group([900001,900002],[],[900004])]).run();
+ assert.equal(audit()[2].main_half_units,61);
+ await assert.rejects(insert(4,cutoff+5,[group([900001,900002,900003])]).run(),/salary_cap_exceeded/);
+ // A missing new week's snapshot blocks a new charged player but not a release.
+ await insert(4,end,[group([900001])]).run();
+ await assert.rejects(insert(5,end+1,[group([900001,900002])]).run(),/salary_cap_snapshot_required/);
+ assert.throws(()=>sql.prepare("DELETE FROM roster_salary_cap_checks").run(),/salary_cap_check_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});

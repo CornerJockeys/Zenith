@@ -933,6 +933,8 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonNoStore(await dispatchCompetitionControl(db,env.RECORDINGS_BUCKET,{leagueId,actorTmidNumber:access.actorTmidNumber,action,body}));
     }catch(error){
       const code=String(error?.message??"");
+      const capCode=code.match(/\b(salary_cap_(?:invalid_roster|historical_write_blocked|snapshot_required|exceeded|salary_missing))\b/)?.[1];
+      if(capCode)return jsonError(capCode,409);
       if(["league_admin_required","suspension_staff_required","substitute_authority_required"].includes(code))return jsonError(code,403);
       if(/^invalid_[a-z_]+$/.test(code))return jsonError(code,400);
       if(code==="competition_control_match_not_found")return jsonError(code,404);

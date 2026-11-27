@@ -11,12 +11,13 @@ export function normalizeSalaryCapPolicy(input,divisions){
  for(const division of [...divisions].sort()){
   const rule=Object.hasOwn(input.divisions,division)?input.divisions[division]:null;
   if(rule===null){Object.defineProperty(result,division,{value:null,enumerable:true});continue;}
-  if(!exact(rule,["cap","activeTreatment","substituteTreatment","substituteAllowance","displacedTreatment"])||
+  if(!exact(rule,["cap","activeTreatment","substituteTreatment","substituteAllowance","displacedTreatment",...(Object.hasOwn(rule,"enforcement")?["enforcement"]:[])])||
+    (Object.hasOwn(rule,"enforcement")&&!["assessment_only","roster_transactions"].includes(rule.enforcement))||
     rule.activeTreatment!=="count_designated"||
     !["count_designated","separate_allowance","exempt"].includes(rule.substituteTreatment)||
     !["count_designated","exempt"].includes(rule.displacedTreatment)||
     (rule.substituteTreatment==="separate_allowance"?rule.substituteAllowance==null:rule.substituteAllowance!==null))fail();
-  Object.defineProperty(result,division,{enumerable:true,value:{cap:units(rule.cap)/2,activeTreatment:rule.activeTreatment,substituteTreatment:rule.substituteTreatment,substituteAllowance:rule.substituteAllowance===null?null:units(rule.substituteAllowance)/2,displacedTreatment:rule.displacedTreatment}});
+  Object.defineProperty(result,division,{enumerable:true,value:{cap:units(rule.cap)/2,activeTreatment:rule.activeTreatment,substituteTreatment:rule.substituteTreatment,substituteAllowance:rule.substituteAllowance===null?null:units(rule.substituteAllowance)/2,displacedTreatment:rule.displacedTreatment,...(Object.hasOwn(rule,"enforcement")?{enforcement:rule.enforcement}:{})}});
  }
  return {divisions:result};
 }

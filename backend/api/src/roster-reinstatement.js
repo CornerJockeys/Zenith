@@ -97,7 +97,8 @@ export async function processAutomaticReinstatements(env,db,leagueId,{now=Math.f
    }
   }catch(error){
    const message=String(error?.message??"");
-   const code=/^reinstatement_[a-z_]+$/.test(message)||message==="league_admin_required"?message:"reinstatement_retry_required";
+   const capCode=message.match(/\b(salary_cap_(?:invalid_roster|historical_write_blocked|snapshot_required|exceeded|salary_missing))\b/)?.[1];
+    const code=capCode??(/^reinstatement_[a-z_]+$/.test(message)||message==="league_admin_required"?message:"reinstatement_retry_required");
    const delay=Math.min(3600,300*2**Math.min(4,x.attempts));
    await db.prepare("INSERT INTO reinstatement_automatic_attempts(displacement_id,attempt_count,next_attempt_at,last_code) VALUES(?,1,?,?) ON CONFLICT(displacement_id) DO UPDATE SET attempt_count=attempt_count+1,next_attempt_at=MAX(next_attempt_at,excluded.next_attempt_at),last_code=excluded.last_code").bind(x.transaction_id,now+delay,code).run();deferred++;
   }
