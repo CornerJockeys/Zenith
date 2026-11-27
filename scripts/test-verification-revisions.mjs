@@ -1,3 +1,5 @@
+import {readCorrectionReview,recordCorrectionReview} from "../backend/api/src/competition-corrections.js";
+import {previewEloSeasonReplay} from "../backend/api/src/elo-replay-preview.js";
 import {readEligibilityPanel,eligibilityDecisionBoundary,projectEligibilityPanelRows} from "../backend/api/src/eligibility-panel.js";
 import {compareScrimEligibility,readRosterScrimEligibilityPreview} from "../backend/api/src/roster-scrim-eligibility-preview.js";
 import {normalizeScrimEligibilityPreview} from "../backend/api/src/scrim-eligibility-policy.js";
@@ -555,6 +557,21 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  const ncp=await readCompetitionEvent(db,bucket,{leagueId,eventId:page2.events[0].eventId});
  assert.equal(ncp.sourceKind,"ncp");assert.deepEqual(ncp.issues,[]);assert.equal(ncp.source.penalizedTeamKey,away.team);
  assert.equal(ncp.result,null);assert.equal(ncp.snapshot,null);assert.equal(ncp.source.votes.length,2);
+ const correction={leagueId,targetKind:"match",targetId:ncpMatch,actorTmidNumber:900001};
+ const initial=await readCorrectionReview(db,correction);assert.equal(initial.revision,0);
+ const holdInput={action:"hold",expectedRevision:initial.revision,expectedGeneration:initial.generation,sourceContext:initial.sourceContext,reason:"Disputed NCP",confirm:true};
+ await assert.rejects(()=>recordCorrectionReview(db,bucket,{...correction,actorTmidNumber:900002,input:holdInput}),/league_admin_required/);
+ const held=await recordCorrectionReview(db,bucket,{...correction,input:holdInput});assert.equal(held.revision,1);
+ assert.deepEqual(await recordCorrectionReview(db,bucket,{...correction,input:holdInput}),held);
+ const current=await readCorrectionReview(db,correction);assert.equal(current.status,"held");assert.ok(current.generation>initial.generation);
+ const heldEvent=await readCompetitionEvent(db,bucket,{leagueId,eventId:ncp.eventId});assert.ok(heldEvent.issues.includes("competition_correction_held"));
+ const heldPage=await readCompetitionOutcomePage(db,bucket,{leagueId,limit:10});assert.equal(heldPage.outcomes.find(x=>x.eventId===ncp.eventId).status,"unresolved");
+ assert.throws(()=>sql.exec("UPDATE competition_correction_reviews SET reason='rewrite'"),/correction_review_immutable/);
+ assert.throws(()=>sql.exec("DELETE FROM competition_correction_reviews"),/correction_review_immutable/);
+ const reaffirm={action:"reaffirm",expectedRevision:1,expectedGeneration:current.generation,sourceContext:current.sourceContext,reason:"Original evidence independently reviewed",confirm:true,attestOriginalStillValid:true};
+ await recordCorrectionReview(db,bucket,{...correction,input:reaffirm});assert.equal((await readCorrectionReview(db,correction)).status,"not_held");
+ assert.deepEqual((await readCompetitionEvent(db,bucket,{leagueId,eventId:ncp.eventId})).issues,[]);
+ assert.equal((await list()).events.length,2);
  assert.throws(()=>sql.prepare("UPDATE match_outcome_events SET penalized_team_key=? WHERE match_id=?").run(home.team,ncpMatch),/official_ncp_immutable/);
  assert.throws(()=>sql.prepare("UPDATE match_ncp_votes SET response='rejected' WHERE case_id=?").run(caseId),/official_ncp_immutable/);
  assert.throws(()=>sql.prepare("UPDATE match_ncp_cases SET reason='rewrite' WHERE case_id=?").run(caseId),/official_ncp_immutable/);
@@ -2143,6 +2160,16 @@ test("scrim point ledger is independently gated, atomic and historical",async()=
  await assert.rejects(()=>readEligibilityPanel(db,{...divisionScope,scope:"other",access:panelAccess,asOf:now+21}),/invalid_eligibility_panel_scope/);
 
 
+ const correction={leagueId,targetKind:"scrim",targetId:first.scrimId,actorTmidNumber:scope.actorTmidNumber};
+ const initial=await readCorrectionReview(db,correction);
+ const hold={action:"hold",expectedRevision:0,expectedGeneration:initial.generation,sourceContext:initial.sourceContext,reason:"Disputed credit",confirm:true};
+ await recordCorrectionReview(db,bucket,{...correction,input:hold},{now:now+22});
+ assert.equal((await preview()).status,"unknown");
+ assert.equal((await history()).entries.find(x=>x.scrimId===first.scrimId).sourceStatus,"stale");
+ const held=await readCorrectionReview(db,correction);assert.equal(held.affected.pointCredits,4);
+ assert.ok((await readScrimEconomyInput(db,{leagueId,scrimId:first.scrimId})).blockers.includes("competition_correction_held"));
+ await recordCorrectionReview(db,bucket,{...correction,input:{action:"reaffirm",expectedRevision:1,expectedGeneration:held.generation,sourceContext:held.sourceContext,reason:"Withdraw dispute",confirm:true,attestOriginalStillValid:true}},{now:now+23});
+ assert.equal((await preview()).activePoints,4);
  assert.equal((await history({asOf:now+19})).entries.length,0);
  const page=await history({limit:1});assert.equal(page.entries.length,1);assert.equal((await history(page.next)).entries[0].scrimId,first.scrimId);
  sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id=?").run(leagueId,first.scrimId);
@@ -2201,3 +2228,8 @@ test("scrim eligibility comparison never overrides reviewed clearance or moderat
  assert.deepEqual(projectEligibilityPanelRows(rows,{...access,isAdmin:false},"team").flatMap(g=>g.players).map(p=>p.tmidNumber),[1,2]);
  assert.deepEqual(projectEligibilityPanelRows(rows,{...access,isAdmin:false,franchiseAssignments:[]},"team").flatMap(g=>g.players).map(p=>p.tmidNumber),[1]);
  });
+
+test("Elo season replay rejects incomplete input and duplicate seeds",()=>{
+ assert.throws(()=>previewEloSeasonReplay({coverageComplete:false,seeds:[],sessions:[]}),/elo_replay_input_unconfirmed/);
+ const empty=previewEloSeasonReplay({coverageComplete:true,seeds:[],sessions:[]});assert.equal(empty.writeAllowed,false);assert.deepEqual(empty.final,[]);
+});

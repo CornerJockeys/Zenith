@@ -19,8 +19,8 @@ Active work: [draft PR #25](https://github.com/CornerJockeys/Zenith/pull/25), fe
 | P0-5 | Match processing and verification | Foundation closed; [verification](match-verification-pipeline.md), [acceptance handoff](p0-5-acceptance-handoff.md); publication remains guarded. |
 | P0-6 | Shared league data engine | Foundation closed; [data engine](p0-6-league-data-engine.md); correction/rebuild and live acceptance dependencies. |
 | P0-S | Suspensions and substitutions | Foundation implemented; [restrictions and substitutions](p0-s-suspensions-and-substitutes.md); independent personal restrictions and reviewed eligibility remain in effect. |
-| P0-7 | Scrims, ratings, salaries and eligibility | Through 7h1 validated at baseline; 7h2/7i/7j guarded panel/control batch added, CI pending; authoritative source, approved rule choices, and live acceptance remain open. [Economy](p0-7-scrim-economy.md), [scrim checklist](SCRIM-SYSTEM-V1-CHECKLIST.md). |
-| P0-8 | Corrections and reconciliation | Next major implementation milestone: audited supersession, dependent recomputation, stale result/credit handling, historical replay and correction. |
+| P0-7 | Scrims, ratings, salaries and eligibility | Through 7h1 validated at baseline; 7h2/7i/7j guarded panel/control batch passed all seven CI workflows at 91c0a767b6954809d24e0df167565210e50b5b5b; authoritative source, approved rule choices, and live acceptance remain open. [Economy](p0-7-scrim-economy.md), [scrim checklist](SCRIM-SYSTEM-V1-CHECKLIST.md). |
+| P0-8 | Corrections and reconciliation | In progress: immutable dispute/reaffirmation, consumer invalidation and offline Elo replay preview; [corrections](p0-8-corrections.md). Replacement supersession and persisted reconciliation remain open. |
 | P0-9 | Room management / pick-ban | Planned: authoritative room provisioning, provider sync, access, lifecycle, expected vs observed identity and recovery. |
 | P0-10 | Integration and live acceptance | Planned: isolated commissioning, full-stack integration, end-to-end regression and operational acceptance before release. |
 
@@ -54,3 +54,6 @@ The latest recoverable numbered prior plan is listed below. This is a roadmap re
 ## Current handoff — 2026-11-27
 
 7h2/7i/7j implementation batch: explicit read-only eligibility decision boundary; authenticated role-scoped player/team panels with reviewed state, candidate points/count/deficit/expiry, and assigned salary; advanced admin economy controls reuse existing domain routes and confirmation/revision requirements. No new authority or credit writes. See P0-7 doc for limits and regression coverage. CI for this batch pending at commit; record observed results separately. Next: complete remaining policy/source-dependent P0-7 work when prerequisites exist, while starting independent P0-8 corrections design/implementation. No production action authorized.
+
+### P0-8 checkpoint — 2026-11-27
+P0-7 guarded panel/control batch 91c0a76 passed all seven CI workflows. P0-8 migration 0078, correction review API/admin controls, disputed source invalidation and offline replay preview added. CI pending for new head. Original artifacts/ledgers preserved; replacement supersession, persisted replay, and already-served sanction/eligibility/cap correction remain open. See [P0-8 corrections](p0-8-corrections.md). No remote migration or deployment.

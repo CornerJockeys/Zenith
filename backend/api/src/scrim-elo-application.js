@@ -34,7 +34,7 @@ export async function prepareScrimEloApplication(db,input,{now=clock()}={}){
  if(mapCounts.some(n=>n<validity.rules.minScoringRoundsPerMap))fail("elo_authoritative_placement_required");
  const prior=await Promise.all(participants.map(async p=>{
   const state=await readEloPlayerState(db,{...ratingScope,tmidNumber:p.tmidNumber},{asOf:now});
-  if(!state.entry||state.entry.effectiveAt>=r.startedAt)fail("elo_application_prior_state_changed");
+  if(state.status!=="initialized"||!state.entry||state.entry.effectiveAt>=r.startedAt)fail("elo_application_prior_state_changed");
   return {tmidNumber:p.tmidNumber,sequence:state.entry.sequence,rating:state.entry.rating,roundsPlayed:state.entry.roundsPlayed};
  }));
  const calculation=simulateEloRounds(policy.policy,prior,r.rounds),byId=new Map(prior.map(p=>[p.tmidNumber,p]));

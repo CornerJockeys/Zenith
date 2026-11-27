@@ -63,7 +63,8 @@ export async function readEloPlayerState(db,args,{asOf=clock()}={}){
  scope(args,true);if(!int(asOf,1))fail("invalid_elo_scope");
  const {leagueId,seasonId,tmidNumber}=args;
  const entry=ledgerRow(await db.prepare("SELECT * FROM scrim_elo_ledger WHERE league_id=? AND season_id=? AND tmid_number=? AND effective_at<=? ORDER BY effective_at DESC,sequence DESC LIMIT 1").bind(leagueId,seasonId,tmidNumber,asOf).first());
- return {schema:"zenith.elo-player-state.v1",leagueId,seasonId,tmidNumber,asOf,status:entry?"initialized":"uninitialized",entry,liveRatingApplicationAvailable:false};
+ const stale=await db.prepare("SELECT 1 AS stale FROM scrim_elo_applications a LEFT JOIN scrim_intake_sessions s ON s.league_id=a.league_id AND s.scrim_id=a.scrim_id LEFT JOIN scrim_accepted_results r ON r.league_id=a.league_id AND r.scrim_id=a.scrim_id WHERE a.league_id=? AND a.season_id=? AND a.closed_at<=? AND (s.status IS NOT 'closed' OR s.evidence_revision IS NOT a.evidence_revision OR s.closed_at IS NOT a.closed_at OR r.result_sha256 IS NOT a.result_sha256 OR EXISTS(SELECT 1 FROM current_competition_correction_holds h WHERE h.league_id=a.league_id AND h.target_kind='scrim' AND h.target_id=a.scrim_id)) LIMIT 1").bind(leagueId,seasonId,asOf).first();
+ return {schema:"zenith.elo-player-state.v1",leagueId,seasonId,tmidNumber,asOf,status:stale?"stale_history":entry?"initialized":"uninitialized",entry:stale?null:entry,liveRatingApplicationAvailable:false};
 }
 export async function readEloPlayerHistory(db,args,{beforeSequence=null,limit=50}={}){
  scope(args,true);if(beforeSequence!==null&&!int(beforeSequence,1)||!int(limit,1,100))fail("invalid_elo_scope");

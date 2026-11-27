@@ -1,3 +1,4 @@
+import {readCorrectionReview,recordCorrectionReview} from "./competition-corrections.js";
 import {readEligibilityPanel} from "./eligibility-panel.js";
 import {readScrimEligibilityPreview} from "./scrim-eligibility-preview.js";
 import {readRosterSalaryCap} from "./roster-salary-cap.js";
@@ -943,6 +944,24 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="competition_control_match_not_found")return jsonError(code,404);
       if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
       return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const correctionRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/(match|scrim)\/([A-Za-z0-9._:-]{1,120})$/);
+  if(correctionRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,targetKind:correctionRoute[1],targetId:correctionRoute[2],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readCorrectionReview(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordCorrectionReview(db,env.RECORDINGS_BUCKET,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){
+      const code=e?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="correction_target_not_found")return jsonError(code,404);
+      if(["invalid_correction_scope","invalid_correction_confirmation"].includes(code))return jsonError(code,400);
+      if(["correction_context_changed","correction_original_source_unconfirmed"].includes(code))return jsonError(code,409);
+      return jsonError("correction_review_unavailable",503);
     }
   }
 

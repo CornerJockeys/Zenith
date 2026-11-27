@@ -22,6 +22,7 @@ export async function readCompetitionEvent(db,bucket,{leagueId,eventId}){
  const base={schema:"zenith.competition-input.v1",...descriptor(e)};
  const count=await db.prepare("SELECT COUNT(*) AS n FROM league_competition_events WHERE league_id=? AND match_id=?").bind(leagueId,e.match_id).first();
  const issues=[];
+ if(await db.prepare("SELECT 1 AS held FROM current_competition_correction_holds WHERE league_id=? AND target_kind='match' AND target_id=?").bind(leagueId,e.match_id).first())issues.push("competition_correction_held");
  if(Number(count?.n)!==1)issues.push("multiple_official_sources");
  if(e.scope_origin!=="at_source")issues.push("historical_fixture_scope_unknown");
  if(e.source_kind==="publication"){

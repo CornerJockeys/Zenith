@@ -86,5 +86,6 @@ export async function recordScrimScoringReview(db,bucket,{leagueId,scrimId,actor
 export async function readScrimEconomyInput(db,{leagueId,scrimId}){
  if(!key(leagueId)||!key(scrimId))fail("invalid_scrim_identity");
  const session=await state(db,{leagueId,scrimId});if(!session)fail("scrim_not_found");
- return {schema:"zenith.scrim-economy-input.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,status:"blocked",blockers:["scrim_authoritative_source_uncommissioned"],result:null,ratingAllowed:false,eligibilityPointsAllowed:false};
+ const held=await db.prepare("SELECT 1 AS held FROM current_competition_correction_holds WHERE league_id=? AND target_kind='scrim' AND target_id=?").bind(leagueId,scrimId).first();
+ return {schema:"zenith.scrim-economy-input.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,status:"blocked",blockers:["scrim_authoritative_source_uncommissioned",...(held?["competition_correction_held"]:[])],result:null,ratingAllowed:false,eligibilityPointsAllowed:false};
 }
