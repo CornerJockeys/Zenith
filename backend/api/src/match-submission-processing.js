@@ -1,3 +1,4 @@
+import {resolveMatchSalaryVerification} from "./match-salary-verification.js";
 import {usesManagedMatchRoster} from "./managed-match-verification.js";
 import {resolveMatchVerificationSnapshot} from "./match-verification-config.js";
 import {readMatchModerationState} from "./competition-suspensions.js";
@@ -113,6 +114,10 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
  if(snapshot){
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
+   const salary=await resolveMatchSalaryVerification(db,leagueId,match,competition);
+   if(salary||snapshot.resolution?.salaryVerification){
+    if(salary?.status!=="within_cap"||JSON.stringify(salary)!==JSON.stringify(snapshot.resolution?.salaryVerification??null))additionalFindings.push({code:"salary_match_snapshot_stale",severity:"block",issues:salary?.issues??[]});
+   }
   if(usesManagedMatchRoster(competition)||snapshot.rules?.enforceMatchLineup===true){
    const effective=await resolveMatchVerificationSnapshot(db,leagueId,matchId);
    const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);

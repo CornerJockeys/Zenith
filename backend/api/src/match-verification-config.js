@@ -1,3 +1,4 @@
+import {resolveMatchSalaryVerification} from "./match-salary-verification.js";
 import {resolveManagedMatchVerification} from "./managed-match-verification.js";
 import {readMatchModerationState} from "./competition-suspensions.js";
 import {resolveCalculatedMatchPermissions,combineCalculatedPermissions} from "./competition-permissions.js";
@@ -21,7 +22,8 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const asOf=match.scheduled_start_at??null;
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
   const managed=await resolveManagedMatchVerification(db,leagueId,match,competition);
-  const contextIssues=[...(managed?managed.issues:competition.issues)];
+  const salaryVerification=await resolveMatchSalaryVerification(db,leagueId,match,competition);
+  const contextIssues=[...(managed?managed.issues:competition.issues),...(salaryVerification?.issues??[])];
   const rosterRows=await getMatchPermissionRoster(db,leagueId,match,competition);
   const moderation=managed?managed.moderation:await readMatchModerationState(db,{leagueId,asOf,rosterRows});
   const moderationById=new Map((moderation?.rows??[]).map(r=>[r.tmidNumber,r.moderationActive]));
@@ -73,7 +75,7 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
     maps:ordered.length?{allowedUids:[...new Set(ordered)]}:{},
     players,
     competitionPolicy:competition.scoped?policy??null:null,
-    resolution:{moderation,...(managed?{matchLineup:managed.matchLineup,managedPlayoff:managed.playoff}:{}),calculatedPermissions:calculated,competitionContext:competitionContextReference(competition),source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
+    resolution:{moderation,...(salaryVerification?{salaryVerification}:{}),...(managed?{matchLineup:managed.matchLineup,managedPlayoff:managed.playoff}:{}),calculatedPermissions:calculated,competitionContext:competitionContextReference(competition),source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
   };
   return snapshot;
 }

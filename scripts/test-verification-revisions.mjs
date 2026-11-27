@@ -1,3 +1,5 @@
+import {resolveMatchSalaryVerification} from "../backend/api/src/match-salary-verification.js";
+import {resolveMatchVerificationSnapshot} from "../backend/api/src/match-verification-config.js";
 import {normalizeSalaryCapPolicy} from "../backend/api/src/salary-cap-policy.js";
 import {assessSalaryCap,readRosterSalaryCap} from "../backend/api/src/roster-salary-cap.js";
 import {easternSalaryCutoff,readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "../backend/api/src/weekly-salary-snapshot.js";
@@ -2025,5 +2027,50 @@ test("opt-in roster salary guard rolls back complete writes and permits charge-r
  await insert(4,end,[group([900001])]).run();
  await assert.rejects(insert(5,end+1,[group([900001,900002])]).run(),/salary_cap_snapshot_required/);
  assert.throws(()=>sql.prepare("DELETE FROM roster_salary_cap_checks").run(),/salary_cap_check_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("match salary week choice is explicit",()=>{
+ const rule={cap:30,activeTreatment:"count_designated",substituteTreatment:"exempt",substituteAllowance:null,displacedTreatment:"exempt"};
+ assert.equal(normalizeSalaryCapPolicy({divisions:{ML:rule}},["ML"]).divisions.ML.matchWeekBasis,undefined);
+ for(const matchWeekBasis of ["fixture_week","scheduled_week"])assert.equal(normalizeSalaryCapPolicy({divisions:{ML:{...rule,matchWeekBasis}}},["ML"]).divisions.ML.matchWeekBasis,matchWeekBasis);
+ assert.throws(()=>normalizeSalaryCapPolicy({divisions:{ML:{...rule,matchWeekBasis:"automatic"}}},["ML"]),/invalid_salary_cap_policy/);
+});
+test("match salary verification freezes both teams and rejects missing or stale references",async()=>{
+ const {sql,db,leagueId,seed,matchId,bucket}=await fixture(),seasonId=seed.seasonId,actorTmidNumber=900001;
+ const cutoffLocal="2026-03-08T00:00",cutoff=easternSalaryCutoff(cutoffLocal),week2=easternSalaryCutoff("2026-03-15T00:00"),end=easternSalaryCutoff("2026-03-22T00:00"),asOf=week2+100;
+ sql.prepare("UPDATE seasons SET status='active',starts_at=?,ends_at=? WHERE league_id=? AND season_id=?").run(cutoff,end,leagueId,seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,cutoff-100,cutoff-100);
+ sql.prepare("UPDATE season_roster_memberships SET joined_at=? WHERE league_id=? AND season_id=?").run(cutoff-100,leagueId,seasonId);
+ sql.prepare("INSERT INTO season_calendar_revisions(league_id,season_id,revision,config_json,created_by_tmid_number,created_at) VALUES(?,?,1,?,900001,?)").run(leagueId,seasonId,JSON.stringify({timeZone:"America/New_York",weeks:[{key:"week-1",startsAt:cutoff,endsAt:week2},{key:"week-2",startsAt:week2,endsAt:end}]}),cutoff-100);
+ const common={leagueId,seasonId,actorTmidNumber},gen=()=>Number(sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n);
+ const rule={cap:30,activeTreatment:"count_designated",substituteTreatment:"exempt",substituteAllowance:null,displacedTreatment:"exempt",matchWeekBasis:"scheduled_week"};
+ const input=()=>({confirm:true,expectedRevision:0,expectedGeneration:gen(),effectiveAt:cutoff,reason:"Synthetic match salary policy"});
+ await recordSeasonCompetitionPolicy(db,{...common,input:{...input(),policy:{format:"2v2",rosterSize:3,divisions:["ML"],salaryCap:{divisions:{ML:rule}}}}},{now:cutoff});
+ const groups=["sandbox-home","sandbox-away"].map(franchiseKey=>({division:"ML",franchiseKey,membershipIds:sql.prepare("SELECT membership_id FROM season_roster_memberships WHERE league_id=? AND season_id=? AND franchise_key=? ORDER BY tmid_number").all(leagueId,seasonId,franchiseKey).map(x=>x.membership_id)}));
+ await recordSeasonDivisionRoster(db,{...common,input:{...input(),expectedPolicyRevision:1,groups}},{now:cutoff});
+ sql.prepare("UPDATE matches SET division='ML',status='scheduled',scheduled_start_at=?,schedule_version=1 WHERE league_id=? AND match_id=?").run(asOf,leagueId,matchId);
+ const write=(tmidNumber,revision,effectiveAt,salary,now)=>recordPlayerSalary(db,{...common,tmidNumber,input:{confirm:true,expectedRevision:revision,effectiveAt,salary,reason:"Synthetic match salary"}},{now});
+ for(const id of [900001,900002,900003,900004])await write(id,0,cutoff,15,cutoff-1);
+ await write(900001,1,week2,16,cutoff+10);
+ const scope={...common,calendarRevision:1};
+ await recordWeeklySalarySnapshot(db,{...scope,weekKey:"week-1",input:{confirm:true,cutoffLocal,reason:"Synthetic week one"}},{now:cutoff+1});
+ const match=sql.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId);
+ const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
+ const resolve=(c=competition)=>resolveMatchSalaryVerification(db,leagueId,match,c);
+ assert.equal((await resolve()).status,"unknown");
+ const original={...competition,policy:{...competition.policy,policy:{...competition.policy.policy,salaryCap:{divisions:{ML:{...rule,matchWeekBasis:"fixture_week"}}}}}};
+ assert.ok((await resolve(original)).issues.includes("salary_match_fixture_calendar_required"));
+ const before=gen(),rev=match.verification_input_revision;
+ await recordWeeklySalarySnapshot(db,{...scope,weekKey:"week-2",input:{confirm:true,cutoffLocal:"2026-03-15T00:00",reason:"Synthetic week two"}},{now:week2+1});
+ assert.ok(gen()>before);assert.ok(sql.prepare("SELECT verification_input_revision AS n FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId).n>rev);
+ const result=await resolve();assert.equal(result.weekKey,"week-2");assert.equal(result.status,"over_cap");assert.equal(result.teams.length,2);assert.ok(result.teams.some(x=>x.main.total===31));
+ await write(900001,2,asOf+10,1,asOf+1);
+ assert.deepEqual(await resolve(),result);
+ const fresh=await resolveMatchVerificationSnapshot(db,leagueId,matchId);
+ assert.equal(fresh.resolution.salaryVerification.status,"over_cap");assert.ok(fresh.resolution.unresolved.includes("salary_match_cap_exceeded"));
+ const evaluation=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,bucket,persist:false});
+ assert.ok(evaluation.verification.findings.some(x=>x.code==="salary_match_snapshot_stale"));
+ assert.throws(()=>sql.prepare("UPDATE season_calendar_revisions SET config_json='{}' WHERE league_id=?").run(leagueId),/calendar_revision_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
