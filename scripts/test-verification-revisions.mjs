@@ -1,3 +1,4 @@
+import {prepareScrimPointApplication,applyScrimPoints,readScrimPointHistory} from "../backend/api/src/scrim-point-ledger.js";
 import {resolveMatchSalaryVerification} from "../backend/api/src/match-salary-verification.js";
 import {resolveMatchVerificationSnapshot} from "../backend/api/src/match-verification-config.js";
 import {normalizeSalaryCapPolicy} from "../backend/api/src/salary-cap-policy.js";
@@ -2072,5 +2073,50 @@ test("match salary verification freezes both teams and rejects missing or stale 
  const evaluation=await evaluateStoredMatchSubmissions(db,{leagueId,matchId,bucket,persist:false});
  assert.ok(evaluation.verification.findings.some(x=>x.code==="salary_match_snapshot_stale"));
  assert.throws(()=>sql.prepare("UPDATE season_calendar_revisions SET config_json='{}' WHERE league_id=?").run(leagueId),/calendar_revision_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("scrim point ledger is independently gated, atomic and historical",async()=>{
+ const {sql,db,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000)-100;
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,now,now);
+ const scope={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001},queueKey="points-test";
+ const scoring={method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:1};
+ for(const [kind,eligibilityPoints] of [["competitive",3],["casual",1],["development",0]])await recordScrimValidityPolicy(db,{...scope,queueKey,kind,input:{confirm:true,expectedRevision:0,effectiveAt:now+1,reason:"Synthetic points",rules:{enabled:true,teamSize:2,mapCount:1,minScoringRoundsPerMap:1,ratingAllowed:false,eligibilityPoints},scoring}},{now});
+ const ids=seed.players.map(p=>p.tmid);
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const make=async(scrimId,policy,t)=>{
+  const registration=await registerScrimSession(db,{...scope,scrimId,queueKey,policy,participantTmids:ids,plan},{now:t});
+  await confirmScrimActivation(db,{leagueId,scrimId,planSha256:registration.planSha256,startedAt:t+1},{now:t+2});
+  sql.prepare("UPDATE scrim_intake_sessions SET status='closed',closed_at=? WHERE league_id=? AND scrim_id=?").run(t+3,leagueId,scrimId);
+  const evidenceRevision=sql.prepare("SELECT evidence_revision FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").get(leagueId,scrimId).evidence_revision;
+  return {schema:"zenith.scrim-economy-input.v1",status:"accepted",eligibilityPointsAllowed:true,leagueId,scrimId,seasonId:seed.seasonId,queueKey,policy,resultSha256:(policy==="competitive"?"a":"b").repeat(64),result:{schema:"zenith.scrim-accepted-participation.v1",leagueId,scrimId,seasonId:seed.seasonId,queueKey,policy,evidenceRevision,validityRevision:1,planSha256:registration.planSha256,startedAt:t+1,closedAt:t+3,qualifyingParticipantTmids:ids}};
+ };
+ const first=await make("points-first","competitive",now+3),second=await make("points-second","casual",now+8);
+ const accepted=i=>sql.prepare("INSERT INTO scrim_accepted_results(league_id,scrim_id,result_object_key,result_sha256,verified_at) VALUES(?,?,?,?,?)").run(leagueId,i.scrimId,"synthetic-only",i.resultSha256,i.result.closedAt);
+ assert.equal((await applyScrimPoints(db,{leagueId,scrimId:first.scrimId})).status,"blocked");
+ assert.throws(()=>accepted(first),/scrim_authoritative_source_uncommissioned/);
+ sql.exec("DROP TRIGGER scrim_accepted_result_uncommissioned");accepted(first);accepted(second);
+ const prep=i=>prepareScrimPointApplication(db,i,{now:now+20});
+ const a=await prep(first),b=await prep(second);assert.equal(a.points,3);assert.equal(b.points,1);
+ await assert.rejects(prep({...first,result:{...first.result,qualifyingParticipantTmids:ids.slice(1)}}),/scrim_point_authoritative_participation_required/);
+ await assert.rejects(prep({...first,policy:"development"}),/scrim_point_authoritative_participation_required/);
+ const insert=p=>sql.prepare("INSERT INTO scrim_point_applications(league_id,scrim_id,season_id,queue_key,policy,result_sha256,plan_sha256,evidence_revision,validity_revision,started_at,closed_at,applied_at,points,participant_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(p.leagueId,p.scrimId,p.seasonId,p.queueKey,p.policy,p.resultSha256,p.planSha256,p.evidenceRevision,p.validityRevision,p.startedAt,p.closedAt,p.appliedAt,p.points,p.participantCount);
+ assert.throws(()=>insert(a),/scrim_point_application_uncommissioned/);
+ sql.exec("DROP TRIGGER scrim_point_application_gate");
+ assert.equal((await applyScrimPoints(db,{leagueId,scrimId:first.scrimId})).status,"blocked");
+ assert.throws(()=>insert({...a,points:4}),/scrim_point_context_changed/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_point_ledger").get().n,0);
+ insert(a);insert(b);assert.equal(sql.prepare("SELECT count(*) n FROM scrim_point_ledger").get().n,8);
+ assert.throws(()=>insert(a),/UNIQUE constraint failed/);
+ const history=(over={})=>readScrimPointHistory(db,{...scope,tmidNumber:ids[0],asOf:now+21,...over});
+ assert.deepEqual((await history()).entries.map(x=>x.points),[1,3]);
+ assert.equal((await history({asOf:now+19})).entries.length,0);
+ const page=await history({limit:1});assert.equal(page.entries.length,1);assert.equal((await history(page.next)).entries[0].scrimId,first.scrimId);
+ sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id=?").run(leagueId,first.scrimId);
+ assert.deepEqual((await history()).entries.map(x=>x.sourceStatus),["current","stale"]);
+ assert.throws(()=>sql.prepare("DELETE FROM scrim_point_ledger").run(),/scrim_point_ledger_immutable/);
+ assert.throws(()=>sql.prepare("UPDATE scrim_point_applications SET points=0").run(),/scrim_point_application_immutable/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
