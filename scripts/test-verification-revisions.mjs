@@ -1,3 +1,4 @@
+import {compareScrimEligibility,readRosterScrimEligibilityPreview} from "../backend/api/src/roster-scrim-eligibility-preview.js";
 import {normalizeScrimEligibilityPreview} from "../backend/api/src/scrim-eligibility-policy.js";
 import {calculateScrimEligibilityPreview,readScrimEligibilityPreview} from "../backend/api/src/scrim-eligibility-preview.js";
 import {prepareScrimPointApplication,applyScrimPoints,readScrimPointHistory} from "../backend/api/src/scrim-point-ledger.js";
@@ -2118,11 +2119,27 @@ test("scrim point ledger is independently gated, atomic and historical",async()=
  await recordSeasonCompetitionPolicy(db,{...scope,input:{confirm:true,expectedRevision:0,expectedGeneration:g,effectiveAt:now+20,reason:"Synthetic preview",policy:{format:"2v2",rosterSize:3,divisions:["ML"],scrimEligibilityPreview:{divisions:{ML:previewRule}}}}},{now:now+20});
  const preview=()=>readScrimEligibilityPreview(db,{...scope,tmidNumber:ids[0],division:"ML",asOf:now+21},{now:now+21});
  assert.equal((await preview()).activePoints,4);assert.equal((await preview()).candidateEligible,true);assert.equal((await preview()).officialEligible,null);
+ // Candidate roster projection uses classified membership but does not grant clearance.
+ sql.prepare("UPDATE season_roster_memberships SET joined_at=? WHERE league_id=? AND season_id=?").run(now-10,leagueId,seed.seasonId);
+ const groups=["sandbox-home","sandbox-away"].map(franchiseKey=>({division:"ML",franchiseKey,membershipIds:sql.prepare("SELECT membership_id FROM season_roster_memberships WHERE league_id=? AND season_id=? AND franchise_key=? ORDER BY tmid_number").all(leagueId,seed.seasonId,franchiseKey).map(x=>x.membership_id)}));
+ const generation=()=>Number(sql.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").get(leagueId).n);
+ await recordSeasonDivisionRoster(db,{...scope,input:{confirm:true,expectedRevision:0,expectedGeneration:generation(),expectedPolicyRevision:1,effectiveAt:now+20,reason:"Synthetic projection roster",groups}},{now:now+20});
+ const divisionScope={leagueId,seasonId:seed.seasonId,division:"ML"};
+ const rosterPreview=()=>readRosterScrimEligibilityPreview(db,{...divisionScope,asOf:now+21});
+ const rosterPoints=await rosterPreview();assert.equal(rosterPoints.status,"preview");assert.equal(rosterPoints.automaticDecisionAllowed,false);
+ assert.ok(rosterPoints.groups.flatMap(g=>g.players).every(x=>x.pointsPreview.activePoints===4&&x.reviewedCompetitiveClearance===null&&x.automaticDecisionAllowed===false));
+ const hour=Math.ceil((now+21)/3600)*3600;
+ assert.equal((await refreshHourlyEligibility(db,leagueId,{now:hour})).refreshed,1);
+ assert.equal((await refreshHourlyEligibility(db,leagueId,{now:hour})).refreshed,0);
+ const cache=await readHourlyEligibility(db,{...divisionScope,now:hour});assert.equal(cache.status,"ready");assert.equal(cache.data.scrimEligibilityPreview.status,"preview");
+ const player=await readCompetitionControlRoster(db,{...divisionScope,asOf:now+21,access:{actorTmidNumber:ids[0],isAdmin:false,franchiseAssignments:[]}});
+ const visible=player.groups.flatMap(g=>[...g.active,...g.suspended,...g.substitutes,...g.displaced]);assert.equal(visible.length,1);assert.equal(visible[0].scrimEligibilityPreview.pointsPreview.activePoints,4);
+
 
  assert.equal((await history({asOf:now+19})).entries.length,0);
  const page=await history({limit:1});assert.equal(page.entries.length,1);assert.equal((await history(page.next)).entries[0].scrimId,first.scrimId);
  sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id=?").run(leagueId,first.scrimId);
- assert.deepEqual((await history()).entries.map(x=>x.sourceStatus),["current","stale"]);assert.equal((await preview()).status,"unknown");
+ assert.deepEqual((await history()).entries.map(x=>x.sourceStatus),["current","stale"]);assert.equal((await preview()).status,"unknown");assert.equal((await readHourlyEligibility(db,{...divisionScope,now:hour})).status,"stale");assert.ok((await rosterPreview()).groups.flatMap(g=>g.players).every(x=>x.pointsPreview.status==="unknown"));
  assert.throws(()=>sql.prepare("DELETE FROM scrim_point_ledger").run(),/scrim_point_ledger_immutable/);
  assert.throws(()=>sql.prepare("UPDATE scrim_point_applications SET points=0").run(),/scrim_point_application_immutable/);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,0);
@@ -2155,4 +2172,13 @@ test("rolling candidate points expire at Eastern midnight, warn, and never grant
  assert.throws(()=>calc("2026-03-09T12:00:00Z",[...entries,entries[0]]),/invalid_scrim_point_evidence/);
  const fall=award("fall","2026-11-01T03:30:00Z",5);
  assert.equal(calc("2026-11-02T12:00:00Z",[fall]).nextExpiration.expiresAt,ts("2026-11-03T05:00:00Z"));
+});
+
+test("scrim eligibility comparison never overrides reviewed clearance or moderation",()=>{
+ const member={tmidNumber:900001,designation:"displaced",eligible:false,moderationSuspended:true,competitiveClearance:false};
+ const preview={status:"meets_threshold",candidateEligible:true,activePoints:8,pointsNeeded:0,eligibleThrough:"2026-12-01",daysRemaining:3,warning:true,nextExpiration:null,issues:[]};
+ const a=compareScrimEligibility({member,preview});assert.equal(a.reviewStatus,"moderation_blocked");assert.equal(a.reviewedCompetitiveClearance,false);assert.equal(a.automaticDecisionAllowed,false);assert.equal(a.pointsPreview.candidateEligible,true);
+ assert.equal(compareScrimEligibility({member:{...member,moderationSuspended:false},preview}).reviewStatus,"review_candidate_differ");
+ assert.equal(compareScrimEligibility({member:{...member,moderationSuspended:false},preview,pendingScrims:1}).reviewStatus,"credit_review_pending");
+ assert.equal(compareScrimEligibility({member:{...member,eligible:null,moderationSuspended:false,competitiveClearance:null},preview}).reviewStatus,"reviewed_clearance_unknown");
 });

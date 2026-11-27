@@ -1,3 +1,4 @@
+import {readRosterScrimEligibilityPreview} from "./roster-scrim-eligibility-preview.js";
 import {readCompetitionOutcomePage,calculateStandings} from "./competition-standings.js";
 import {readCompetitionStatisticsPage,calculateCompetitionStatistics} from "./competition-statistics.js";
 import {readUsageLedger} from "./competition-usage.js";
@@ -85,7 +86,9 @@ export async function refreshHourlyEligibility(db,leagueId,{now=clock()}={}){
  for(const division of p?.policy.divisions??[]){
   const old=await db.prepare("SELECT evaluated_hour,generation FROM competition_eligibility_cache WHERE league_id=? AND season_id=? AND division=?").bind(leagueId,season.season_id,division).first();
   if(old?.evaluated_hour===hour&&old.generation===v.generation)continue;
-  const value=await readEligibility(db,{leagueId,seasonId:season.season_id,division,asOf:hour});
+  const official=await readEligibility(db,{leagueId,seasonId:season.season_id,division,asOf:hour});
+  const candidate=p.policy.scrimEligibilityPreview?.divisions?.[division]?await readRosterScrimEligibilityPreview(db,{leagueId,seasonId:season.season_id,division,asOf:hour}):null;
+  const value={...official,...(candidate?{scrimEligibilityPreview:candidate}:{})};
   const write=await db.prepare("INSERT INTO competition_eligibility_cache(league_id,season_id,division,evaluated_hour,generation,result_json) SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0)=? ON CONFLICT(league_id,season_id,division) DO UPDATE SET evaluated_hour=excluded.evaluated_hour,generation=excluded.generation,result_json=excluded.result_json WHERE excluded.evaluated_hour>=competition_eligibility_cache.evaluated_hour AND excluded.generation>=competition_eligibility_cache.generation").bind(leagueId,season.season_id,division,hour,v.generation,json(value),leagueId,v.generation).run();
   refreshed+=Number(write.meta?.changes??0);
  }

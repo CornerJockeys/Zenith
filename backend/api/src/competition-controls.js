@@ -1,3 +1,4 @@
+import {readRosterScrimEligibilityPreview} from "./roster-scrim-eligibility-preview.js";
 import {readClassifiedDivisionRoster} from "./classified-division-roster.js";
 import {readEligibility,recordReviewedEligibility} from "./competition-eligibility.js";
 import {getSeasonCompetitionPolicy,getSeasonDivisionRoster,recordSeasonCompetitionPolicy,recordSeasonDivisionRoster} from "./season-competition-policy.js";
@@ -29,12 +30,15 @@ export async function readCompetitionControlRoster(db,{leagueId,seasonId,divisio
  const before=await gen(db,leagueId);
  const [view,eligibility,p,r]=await Promise.all([readClassifiedDivisionRoster(db,{leagueId,seasonId,division,asOf}),readEligibility(db,{leagueId,seasonId,division,asOf}),getSeasonCompetitionPolicy(db,leagueId,seasonId,asOf),getSeasonDivisionRoster(db,leagueId,seasonId,asOf)]);
  if(before!==await gen(db,leagueId)||view.policyRevision!==eligibility.policyRevision||view.rosterRevision!==eligibility.rosterRevision||view.policyRevision!==(p?.revision??null)||view.rosterRevision!==(r?.revision??null))fail("competition_control_context_changed");
+ const candidate=p?.policy?.scrimEligibilityPreview?.divisions?.[division]?await readRosterScrimEligibilityPreview(db,{leagueId,seasonId,division,asOf,view}):null;
+ if(before!==await gen(db,leagueId))fail("competition_control_context_changed");
  const teams=new Set((access.franchiseAssignments??[]).map(a=>a.franchiseKey)),privileged=access.isAdmin===true;
  const groups=view.groups.flatMap(g=>{
   const whole=privileged||teams.has(g.franchiseKey);
   const select=rows=>rows.filter(x=>whole||x.tmidNumber===access.actorTmidNumber).map(x=>{
    const e=x.designation==="active"?eligibility.rows.find(y=>y.tmidNumber===x.tmidNumber&&y.franchiseKey===g.franchiseKey&&y.slotKey===x.slotKey):null;
-   return {tmidNumber:x.tmidNumber,name:x.name,slotKey:x.slotKey??null,designation:x.designation,classification:x.classification,eligible:x.eligible,eligibilitySuspended:x.eligibilitySuspended,moderationSuspended:x.moderationSuspended,competitiveClearance:x.competitiveClearance,playable:x.playable,eligibleThrough:e?.eligibleThrough??x.eligibleThrough??null,daysRemaining:e?.daysRemaining??x.daysRemaining??null,warning:e?.warning??(x.eligible===true&&Number.isInteger(x.daysRemaining)&&x.daysRemaining<7),graceDeadline:x.graceDeadline??null,graceExpired:x.graceExpired??false,signingExpiresAt:x.signing?.expiresAt??null,...(whole?{membershipId:x.membershipId,displacementId:x.displacementId??null,signing:x.signing??null,eligibilityEpoch:e?.eligibilityEpoch??null}:{})};
+   const pointReview=candidate?.groups.find(y=>y.franchiseKey===g.franchiseKey)?.players.find(y=>y.tmidNumber===x.tmidNumber);
+   return {...(pointReview?{scrimEligibilityPreview:pointReview}:{}),tmidNumber:x.tmidNumber,name:x.name,slotKey:x.slotKey??null,designation:x.designation,classification:x.classification,eligible:x.eligible,eligibilitySuspended:x.eligibilitySuspended,moderationSuspended:x.moderationSuspended,competitiveClearance:x.competitiveClearance,playable:x.playable,eligibleThrough:e?.eligibleThrough??x.eligibleThrough??null,daysRemaining:e?.daysRemaining??x.daysRemaining??null,warning:e?.warning??(x.eligible===true&&Number.isInteger(x.daysRemaining)&&x.daysRemaining<7),graceDeadline:x.graceDeadline??null,graceExpired:x.graceExpired??false,signingExpiresAt:x.signing?.expiresAt??null,...(whole?{membershipId:x.membershipId,displacementId:x.displacementId??null,signing:x.signing??null,eligibilityEpoch:e?.eligibilityEpoch??null}:{})};
   });
   const result={franchiseKey:g.franchiseKey,active:select(g.active),substitutes:select(g.substitutes),suspended:select(g.suspended),displaced:select(g.displaced)};
   return whole||[result.active,result.substitutes,result.suspended,result.displaced].some(x=>x.length)?[{...result,...(whole?{capacity:g.capacity,slots:g.slots,substituteSlots:g.substituteSlots,issues:g.issues}:{})}]:[];
