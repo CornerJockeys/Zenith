@@ -2098,7 +2098,7 @@ test("match salary verification freezes both teams and rejects missing or stale 
 });
 
 test("scrim point ledger is independently gated, atomic and historical",async()=>{
- const {sql,db,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000)-100;
+ const {sql,db,bucket,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000)-100;
  sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
  sql.prepare("INSERT OR IGNORE INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,900001,'active',900001,?,?)").run(leagueId,now,now);
  const scope={leagueId,seasonId:seed.seasonId,actorTmidNumber:900001},queueKey="points-test";
@@ -2232,4 +2232,18 @@ test("scrim eligibility comparison never overrides reviewed clearance or moderat
 test("Elo season replay rejects incomplete input and duplicate seeds",()=>{
  assert.throws(()=>previewEloSeasonReplay({coverageComplete:false,seeds:[],sessions:[]}),/elo_replay_input_unconfirmed/);
  const empty=previewEloSeasonReplay({coverageComplete:true,seeds:[],sessions:[]});assert.equal(empty.writeAllowed,false);assert.deepEqual(empty.final,[]);
+});
+
+test("Elo season replay propagates changes across successive opponent fields without writes",()=>{
+ const policy={method:"equal_interval_v1",initialRating:1500,provisionalRounds:2,kBase:16,kBonus:32,kDecay:0.15,denominator:400,teammateWeight:0.5,normalizeByLobbySize:false};
+ const seeds=[1,2,3,4,5,6].map(tmidNumber=>({tmidNumber,policy,policyRevision:1,effectiveAt:1}));
+ const session=(scrimId,startedAt,ids)=>({scrimId,startedAt,closedAt:startedAt+1,policyRevision:1,policy,participantTmids:ids,rounds:[{mapIndex:0,roundIndex:0,finishOrder:ids.map((tmidNumber,i)=>({tmidNumber,side:i<2?"A":"B",position:i+1}))}]});
+ const first=session("first",10,[1,2,3,4]),second=session("second",20,[1,3,5,6]);
+ const calc=sessions=>previewEloSeasonReplay({coverageComplete:true,seeds,sessions});
+ const baseline=calc([first,second]);const corrected=calc([{...first,rounds:[{...first.rounds[0],finishOrder:first.rounds[0].finishOrder.map(p=>({...p,position:5-p.position}))}]},second]);
+ assert.notEqual(baseline.final.find(p=>p.tmidNumber===5).rating,corrected.final.find(p=>p.tmidNumber===5).rating);
+ assert.equal(baseline.final.find(p=>p.tmidNumber===1).roundsPlayed,2);assert.equal(baseline.writeAllowed,false);
+ assert.deepEqual(calc([first,second]),baseline);
+ assert.throws(()=>calc([second,first]),/elo_replay_input_unconfirmed/);
+ assert.throws(()=>calc([first,{...second,startedAt:11}]),/elo_replay_input_unconfirmed/);
 });
