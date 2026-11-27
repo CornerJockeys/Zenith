@@ -6,7 +6,7 @@ import {easternMidnight} from "./scheduling/season-structure.js";
 const pos=x=>Number.isSafeInteger(x)&&x>0;
 const fail=x=>{throw Error(x)};
 const gen=async(db,l)=>Number((await db.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").bind(l).first())?.n??0);
-const summary=(v)=>({status:v.status,candidateEligible:v.candidateEligible,activePoints:v.activePoints,pointsNeeded:v.pointsNeeded,eligibleThrough:v.eligibleThrough,daysRemaining:v.daysRemaining,warning:v.warning,nextExpiration:v.nextExpiration,issues:v.issues});
+const summary=(v)=>({status:v.status,candidateEligible:v.candidateEligible,activePoints:v.activePoints,qualifyingScrims:v.qualifyingScrims??null,requiredPoints:v.requiredPoints??null,pointsNeeded:v.pointsNeeded,eligibleThrough:v.eligibleThrough,daysRemaining:v.daysRemaining,warning:v.warning,nextExpiration:v.nextExpiration,issues:v.issues});
 // Explicitly separate personal point evidence from slot-derived reviewed
 // eligibility. No automatic state transition while source is uncommissioned.
 export function compareScrimEligibility({member,preview,pendingScrims=0}){

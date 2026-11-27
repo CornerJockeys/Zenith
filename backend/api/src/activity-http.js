@@ -1,3 +1,4 @@
+import {readEligibilityPanel} from "./eligibility-panel.js";
 import {readScrimEligibilityPreview} from "./scrim-eligibility-preview.js";
 import {readRosterSalaryCap} from "./roster-salary-cap.js";
 import {readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "./weekly-salary-snapshot.js";
@@ -924,6 +925,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const action=competitionControl[1]??"roster-view";
     try{
       if(request.method==="GET"){
+        if(action==="eligibility-panel")return jsonNoStore(await readEligibilityPanel(db,{leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),scope:url.searchParams.get("scope"),access}));
         if(action==="roster-view")return jsonNoStore(await readCompetitionControlRoster(db,{leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),access}));
         if(action==="suspension-history")return jsonNoStore(await readCompetitionControlHistory(db,{leagueId,actorTmidNumber:access.actorTmidNumber,tmidNumber:Number(url.searchParams.get("tmidNumber")),before:url.searchParams.has("beforeRecordedAt")?{recordedAt:Number(url.searchParams.get("beforeRecordedAt")),suspensionId:url.searchParams.get("beforeSuspensionId")}:null}));
         if(action==="lineup-view")return jsonNoStore(await readCompetitionControlLineup(db,{leagueId,actorTmidNumber:access.actorTmidNumber,matchId:url.searchParams.get("matchId")}));

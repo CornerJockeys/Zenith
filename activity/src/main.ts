@@ -5,6 +5,7 @@ import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
 import { mountTeamsPanel } from './teams';
+import { mountEligibilityPanel } from './eligibility-panel';
 import { mountStaffAdminPanel } from './staff-admin-panel';
 import {
   requireSecondClick,
@@ -656,6 +657,10 @@ function renderView(viewId: string): void {
     wireBootstrapAdmin();
     wireRecorderPairing();
     wireRecorderDevices();
+    if (context?.player?.tmid && context.activeSeason) {
+      const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);
+      mountEligibilityPanel(eligibility,api,context.activeSeason.seasonId,'player');
+    }
   }
   if (view.id === 'apply') {
     mountApplicationPanel(panel, api);

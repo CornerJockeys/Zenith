@@ -43,7 +43,7 @@ export async function readCompetitionControlRoster(db,{leagueId,seasonId,divisio
   const result={franchiseKey:g.franchiseKey,active:select(g.active),substitutes:select(g.substitutes),suspended:select(g.suspended),displaced:select(g.displaced)};
   return whole||[result.active,result.substitutes,result.suspended,result.displaced].some(x=>x.length)?[{...result,...(whole?{capacity:g.capacity,slots:g.slots,substituteSlots:g.substituteSlots,issues:g.issues}:{})}]:[];
  });
- return {seasonId,division,asOf,generation:before,policyRevision:view.policyRevision,rosterRevision:view.rosterRevision,groups,...(privileged?{policy:p,roster:r,issues:view.issues}:{})};
+ return {seasonId,division,asOf,generation:before,policyRevision:view.policyRevision,rosterRevision:view.rosterRevision,officialEligibilitySource:p?.policy?.eligibility?.method==="reviewed_window"?"reviewed_window":null,scrimPreviewStatus:candidate?.status??"unconfigured",groups,...(privileged?{policy:p,roster:r,issues:view.issues}:{})};
 }
 export async function readCompetitionControlHistory(db,args){return listModerationSuspensions(db,args);}
 export async function readCompetitionControlLineup(db,{leagueId,matchId,actorTmidNumber}){

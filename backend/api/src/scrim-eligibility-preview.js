@@ -14,12 +14,12 @@ const base={schema:"zenith.scrim-eligibility-preview.v1",officialEligible:null,e
 export function calculateScrimEligibilityPreview({rule,entries,asOf,coverageComplete=false}){
  if(!int(asOf,1))fail("invalid_scrim_eligibility_scope");
  const today=easternDate(asOf);
- const unknown=issues=>({...base,asOf,date:today,status:"unknown",issues,candidateEligible:null,activePoints:null,pointsNeeded:null,eligibleThrough:null,daysRemaining:null,warning:false,nextExpiration:null,rolloffs:[]});
+ const unknown=issues=>({...base,asOf,date:today,status:"unknown",issues,candidateEligible:null,activePoints:null,qualifyingScrims:null,pointsNeeded:null,eligibleThrough:null,daysRemaining:null,warning:false,nextExpiration:null,rolloffs:[]});
  if(!rule)return unknown(["scrim_eligibility_policy_unconfigured"]);
  const normalized=normalizeScrimEligibilityPreview({divisions:{candidate:rule}},["candidate"]).divisions.candidate;
  if(!Array.isArray(entries)||!coverageComplete)return unknown(["scrim_eligibility_coverage_incomplete"]);
  const allowed=new Set(normalized.queues.map(q=>JSON.stringify([q.queueKey,q.kind])));
- const seen=new Set(),losses=new Map();let total=0,stale=false;
+ const seen=new Set(),losses=new Map();let total=0,qualifyingScrims=0,stale=false;
  for(const e of entries){
   if(!key(e?.scrimId)||!key(e.queueKey)||!["competitive","casual"].includes(e.policy)||!int(e.points,1,1000000)||!int(e.closedAt,1)||!int(e.appliedAt,e.closedAt)||!["current","stale"].includes(e.sourceStatus)||seen.has(e.scrimId))fail("invalid_scrim_point_evidence");
   seen.add(e.scrimId);
@@ -27,7 +27,7 @@ export function calculateScrimEligibilityPreview({rule,entries,asOf,coverageComp
   const expiresDate=date(day(easternDate(e.closedAt))+normalized.validDays);
   if(expiresDate<=today)continue;
   if(e.sourceStatus!=="current"){stale=true;continue;}
-  total=safeAdd(total,e.points);
+  total=safeAdd(total,e.points);qualifyingScrims++;
   losses.set(expiresDate,safeAdd(losses.get(expiresDate)??0,e.points));
  }
  if(stale)return unknown(["scrim_eligibility_source_stale"]);
@@ -39,7 +39,7 @@ export function calculateScrimEligibilityPreview({rule,entries,asOf,coverageComp
   return {expiresDate,expiresAt:easternMidnight(expiresDate),points,remainingPoints:remaining};
  });
  const daysRemaining=through===null?null:day(through)-day(today);
- return {...base,asOf,date:today,status:eligible?"meets_threshold":"below_threshold",issues:[],candidateEligible:eligible,requiredPoints:normalized.requiredPoints,activePoints:total,pointsNeeded:Math.max(0,normalized.requiredPoints-total),eligibleThrough:through,daysRemaining,warning:eligible&&daysRemaining!==null&&daysRemaining<7,nextExpiration:rolloffs[0]??null,rolloffs};
+ return {...base,asOf,date:today,status:eligible?"meets_threshold":"below_threshold",issues:[],candidateEligible:eligible,requiredPoints:normalized.requiredPoints,activePoints:total,qualifyingScrims,pointsNeeded:Math.max(0,normalized.requiredPoints-total),eligibleThrough:through,daysRemaining,warning:eligible&&daysRemaining!==null&&daysRemaining<7,nextExpiration:rolloffs[0]??null,rolloffs};
 }
 const generation=async(db,l)=>Number((await db.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").bind(l).first())?.n??0);
 export async function readScrimEligibilityPreview(db,args,{now=Math.floor(Date.now()/1000)}={}){

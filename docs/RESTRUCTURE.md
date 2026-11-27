@@ -1,0 +1,56 @@
+# Zenith restructuring — living roadmap
+
+Start here for new development sessions. Preserve the original milestone IDs; subsystem documents are the technical source of truth. Do not infer absent rules from the MLE reference or synthetic test data.
+
+## Development workflow
+
+Work in complete numbered milestones where dependencies permit, with small coherent commits inside a milestone. Routine implementation, regression repairs and documentation do not need individual approval. Raise unresolved league policy, cross-domain architectural changes, infrastructure actions and genuinely blocking dependencies; continue safe independent work. Update this index, decision register and relevant subsystem documentation in the same PR. Separate planned, implemented (committed), validated (CI observed), commissioned (isolated end-to-end acceptance), released (production deployed). CI is not live acceptance.
+
+Active work: [draft PR #25](https://github.com/CornerJockeys/Zenith/pull/25), feature/p0-1-r2-recording-intake. Do not merge, deploy, migrate remote databases, enable queues/automation, or select production policies without authorization. The 2026-11-27 7h1 baseline 34b9823173327da5a74e6aed321f91b32a2e8e1f passed all seven CI workflows. Migrations through 0077 are committed; later remote application is not verified. Historical sandbox deployment reported in its runbook is not acceptance of current head.
+
+## P0 — Foundations
+
+| ID | Scope | Implementation checkpoint / remaining |
+|---|---|---|
+| P0-1 | Recording intake and storage | Foundation closed; [storage](recording-storage-architecture.md), durable delivery and recovery require actual integration acceptance. |
+| P0-2 | Isolated testing infrastructure | Foundation closed; [sandbox runbook](sandbox-testing-runbook.md), current integration not commissioned. |
+| P0-3 | Scheduling and fixtures | Foundation closed; [calendar and fixtures](season-calendar-and-fixtures.md), [scheduling](scheduling-and-testing-modules.md); live acceptance pending. |
+| P0-4 | Zenith Recorder | Foundation closed; [recorder requirements](../zenith-recorder/REQUIREMENTS.md); Openplanet compilation/runtime and multiplayer acceptance outstanding. |
+| P0-5 | Match processing and verification | Foundation closed; [verification](match-verification-pipeline.md), [acceptance handoff](p0-5-acceptance-handoff.md); publication remains guarded. |
+| P0-6 | Shared league data engine | Foundation closed; [data engine](p0-6-league-data-engine.md); correction/rebuild and live acceptance dependencies. |
+| P0-S | Suspensions and substitutions | Foundation implemented; [restrictions and substitutions](p0-s-suspensions-and-substitutes.md); independent personal restrictions and reviewed eligibility remain in effect. |
+| P0-7 | Scrims, ratings, salaries and eligibility | Through 7h1 validated at baseline; 7h2/7i/7j guarded panel/control batch added, CI pending; authoritative source, approved rule choices, and live acceptance remain open. [Economy](p0-7-scrim-economy.md), [scrim checklist](SCRIM-SYSTEM-V1-CHECKLIST.md). |
+| P0-8 | Corrections and reconciliation | Next major implementation milestone: audited supersession, dependent recomputation, stale result/credit handling, historical replay and correction. |
+| P0-9 | Room management / pick-ban | Planned: authoritative room provisioning, provider sync, access, lifecycle, expected vs observed identity and recovery. |
+| P0-10 | Integration and live acceptance | Planned: isolated commissioning, full-stack integration, end-to-end regression and operational acceptance before release. |
+
+## P1 — Advanced league features
+
+The latest recoverable numbered prior plan is listed below. This is a roadmap reference, not a claim of implementation or adoption of detailed rules. P1-7 is reserved; exact original scope has not been recovered and must not be invented.
+
+| ID | Scope |
+|---|---|
+| P1-1 | Advanced analytics ([backlog](p1-advanced-analytics-backlog.md)) |
+| P1-2 | Data Hub |
+| P1-3 | Player-facing experience (including scouting/report cards) |
+| P1-4 | Broadcast and production |
+| P1-5 | CIC and advanced integrity tooling |
+| P1-6 | Franchise operations |
+| P1-7 | Original scope unverified — preserve identifier |
+
+## Architecture and decision register
+
+- [Architecture index](architecture.md); [API architecture](API-ARCHITECTURE-V1.md); [beta bot/Activity scope](beta-bot-app-build.md).
+- Official competition scope is 2v2, three rostered players per franchise/skill division. Generic format parsing is not approval of other competitive formats.
+- Preserve raw evidence and receipt provenance, including duplicates and contradictory submissions; identical bytes are not proof of independence. Observations are not authoritative results. Exclude non-scoring rounds from official stats but preserve their evidence.
+- D1/R2 evidence, Postgres coordinator state, provider identifiers and policy/roster revisions have separate responsibilities. No guessed historical facts, no raw overwrites. Corrections append audited supersession.
+- Original competitive week and actual scheduled/played timestamps remain separate. Eastern civil calendar dates govern eligibility windows and snapshots.
+- Salary is independent of private Elo. No guessed values, thresholds, cap numbers, conversion divisor or carryover. Current assigned salary is not a weekly cap snapshot.
+- Reviewed eligibility remains the official source where configured. Scrim point previews are personal, not an adopted slot inheritance or automatic suspension/reinstatement rule. Unknown is not zero or cleared. Moderation remains independent.
+- P0-7 outstanding decisions: authoritative scrim source and independent evidence; scoring and DNF/tie/participation treatment; approved validity, Elo, salary and cap models; queue eligibility awards, required points, lifetimes and inheritance; exact automatic eligibility/reinstatement and correction policy. No fixed future scrim count inferred from mixed point awards.
+- P0-8 must handle stale accepted results, dependent ledger replay, correction/supersession and eligibility invalidation; P0-9/10 must establish and test the authoritative source before commissioning.
+- Deferred admin/review UX and sandbox acceptance must be checked against the detailed subsystem docs. This index does not override existing safety gates.
+
+## Current handoff — 2026-11-27
+
+7h2/7i/7j implementation batch: explicit read-only eligibility decision boundary; authenticated role-scoped player/team panels with reviewed state, candidate points/count/deficit/expiry, and assigned salary; advanced admin economy controls reuse existing domain routes and confirmation/revision requirements. No new authority or credit writes. See P0-7 doc for limits and regression coverage. CI for this batch pending at commit; record observed results separately. Next: complete remaining policy/source-dependent P0-7 work when prerequisites exist, while starting independent P0-8 corrections design/implementation. No production action authorized.

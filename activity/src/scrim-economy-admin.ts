@@ -1,0 +1,38 @@
+import type {ActivityApi} from './admin';
+const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string):HTMLElementTagNameMap[K]=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+// Fixed operation routes only. All mutation authority, confirmations and revision
+// checks remain in the existing backend services; no commissioning switch.
+const operations=['validity policy','Elo policy','Elo player initialization','player salary','weekly salary snapshot','salary cap assessment','eligibility cache','eligibility preview','scrim reconciliation','development review','scoring review'] as const;
+export function mountScrimEconomyAdmin(section:HTMLElement,api:ActivityApi){
+ const action=el('select'),season=el('input'),division=el('input'),player=el('input'),queue=el('input'),kind=el('select'),scrim=el('input'),calendar=el('input'),week=el('input'),franchise=el('input'),asOf=el('input'),body=el('textarea'),confirm=el('input'),read=el('button','Load current data'),write=el('button','Submit confirmed operation'),status=el('p'),output=el('pre');
+ for(const v of operations){const o=el('option',v);o.value=v;action.append(o);}
+ for(const v of ['competitive','casual','development']){const o=el('option',v);o.value=v;kind.append(o);}
+ const label=(s:string,n:HTMLElement)=>{const l=el('label',s+' ');l.append(n);return l;};
+ confirm.type='checkbox';body.rows=9;body.style.width='100%';body.value='{}';output.style.whiteSpace='pre-wrap';status.setAttribute('role','status');read.type=write.type='button';read.className=write.className='action secondary';
+ const segment=(s:string)=>{if(!/^[A-Za-z0-9._:-]{1,120}$/.test(s)||s==='.'||s==='..')throw Error('Enter a valid required scope identifier.');return encodeURIComponent(s);};
+ const route=(writing:boolean)=>{
+  const root='/api/activity/admin/',s=()=>segment(season.value.trim()),p=()=>segment(player.value.trim()),q=()=>segment(queue.value.trim()),d=()=>segment(division.value.trim()),r=()=>segment(scrim.value.trim()),w=()=>segment(week.value.trim()),c=()=>segment(calendar.value.trim());
+  switch(action.value){
+   case 'validity policy':return root+'scrim-validity/'+s()+'/'+q()+'/'+kind.value;
+   case 'Elo policy':return root+'elo/'+s()+'/policy';
+   case 'Elo player initialization':return root+'elo/'+s()+'/players/'+p()+(writing?'/initialize':'');
+   case 'player salary':return root+'salary/'+s()+'/players/'+p();
+   case 'weekly salary snapshot':return root+'salary/'+s()+'/weeks/'+c()+'/'+w();
+   case 'salary cap assessment':return root+'salary/'+s()+'/weeks/'+c()+'/'+w()+'/caps/'+d()+'/'+segment(franchise.value.trim())+'?'+new URLSearchParams({asOf:asOf.value.trim()});
+   case 'eligibility cache':return root+'competition/eligibility-cache?'+new URLSearchParams({seasonId:season.value.trim(),division:division.value.trim()});
+   case 'eligibility preview':return root+'scrim-eligibility/'+s()+'/'+d()+'/players/'+p();
+   case 'scrim reconciliation':return root+'scrims/'+r()+'/reconciliation';
+   case 'development review':return root+'scrims/'+r()+'/development-review';
+   case 'scoring review':return root+'scrims/'+r()+'/scoring-review';
+   default:throw Error('Unknown operation.');
+  }
+ };
+ const readOnly=new Set(['salary cap assessment','eligibility cache','eligibility preview','scrim reconciliation']);
+ let busy=false,loaded:string|null=null;
+ const reset=()=>{loaded=null;confirm.checked=false;write.disabled=true;output.textContent='';};
+ for(const n of [action,season,division,player,queue,kind,scrim,calendar,week,franchise,asOf])n.addEventListener('input',reset);
+ const run=async(fn:()=>Promise<void>)=>{if(busy)return;busy=true;read.disabled=write.disabled=true;status.textContent='Working…';try{await fn();status.textContent='Complete.';}catch(e){status.textContent=e instanceof Error?e.message:'Operation unavailable.';}finally{busy=false;read.disabled=false;write.disabled=readOnly.has(action.value)||!loaded;}};
+ read.onclick=()=>void run(async()=>{loaded=null;confirm.checked=false;const path=route(false);const result=await api(path);if(route(false)!==path)return;output.textContent=JSON.stringify(result,null,2);loaded=path;});
+ write.onclick=()=>void run(async()=>{if(readOnly.has(action.value)||loaded!==route(false)||!confirm.checked)throw Error('Load and review the same scope, then confirm.');const input=JSON.parse(body.value);if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Operation JSON must be an object.');input.confirm=true;confirm.checked=false;loaded=null;output.textContent=JSON.stringify(await api(route(true),{method:'POST',body:JSON.stringify(input)}),null,2);});
+ section.replaceChildren(el('h3','Scrim economy controls'),el('p','Advanced controls for explicitly reviewed policies and records. Read the current scope first, then supply the action-specific JSON with required revision, effective time and reason. No policy defaults or live credit activation. Elo is private to administrators.'),label('Operation',action),label('Season ID',season),label('Division',division),label('Player TMID number',player),label('Queue key',queue),label('Scrim kind',kind),label('Scrim ID',scrim),label('Calendar revision',calendar),label('Week key',week),label('Franchise key',franchise),label('As-of epoch seconds (cap assessment)',asOf),read,output,label('Operation JSON',body),label('Confirm reviewed operation',confirm),write,status);reset();
+}
