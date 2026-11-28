@@ -118,3 +118,5 @@ P0-9b closure fence validated at 683697c (8/8); opt-in reporting scheduler commi
 P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview committed at 792b68e; CI pending. P0-10 [acceptance gate register](p0-10-acceptance-gates.md) added to separate implementation blockers, rule decisions and isolated acceptance from release. No P0 closure claim.
 
 9c D1 0087: audited room access drafts and canonical frozen-scrim identity/map preview; no adopted policy or access authority. e8a6b1c 8/8 CI. Match binding, native evidence and operator controls remain open.
+
+9d pure explicit pick/ban draft engine started: ordered pool/turns, exact revision, deadline, optional explicit remaining-map decider, no auto timeout choice or official map authority. Zenith canonical map catalog empty. Persistent match draft and team authorization remain open.

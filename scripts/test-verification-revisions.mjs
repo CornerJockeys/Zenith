@@ -1,3 +1,4 @@
+import {normalizePickBanDraft,replayPickBanDraft,applyPickBanDraftAction} from "../backend/api/src/pick-ban-preview.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "../backend/api/src/room-access-policy-drafts.js";
 import {closeScrimSessionWithRoomFence} from "../backend/api/src/scrim-session-coordinator.js";
 import {deliverCoordinatorRoomAssignment} from "../backend/api/src/room-assignment-history.js";
@@ -2467,4 +2468,22 @@ test("room access draft revisions are admin-only and preview derives exact froze
  await assert.rejects(()=>previewFrozenScrimRoomAccess(db,{...args,scrimId,policyRevision:1}),/room_access_draft_conflict/);
  assert.throws(()=>sql.exec("DELETE FROM room_access_policy_drafts"),/room_access_draft_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("pick-ban draft replay freezes explicit ordered maps and never guesses timeout behavior",()=>{
+ const draft={poolRevision:"test-pool-1",pool:[{key:"a",uid:"uid-a"},{key:"b",uid:"uid-b"},{key:"c",uid:"uid-c"},{key:"d",uid:"uid-d"}],turns:[{side:"home",action:"ban",seconds:10},{side:"away",action:"pick",seconds:20},{side:"home",action:"pick",seconds:30}],mapCount:3,appendLastRemaining:true,opensAt:100,closesAt:160};
+ assert.equal(replayPickBanDraft(draft,[],{now:99}).status,"not_open");
+ const act=(history,input,now)=>applyPickBanDraftAction(draft,history,input,{now});
+ const first=act([],{expectedRevision:0,side:"home",action:"ban",mapKey:"a"},105);assert.equal(first.state.nextTurn.deadline,125);
+ assert.throws(()=>act([first.event],{expectedRevision:0,side:"away",action:"pick",mapKey:"b"},110),/pick_ban_draft_conflict/);
+ assert.throws(()=>act([first.event],{expectedRevision:1,side:"home",action:"pick",mapKey:"b"},110),/invalid_pick_ban_history/);
+ assert.throws(()=>act([first.event],{expectedRevision:1,side:"away",action:"pick",mapKey:"a"},110),/invalid_pick_ban_history/);
+ assert.equal(replayPickBanDraft(draft,[first.event],{now:125}).status,"expired");
+ assert.throws(()=>act([first.event],{expectedRevision:1,side:"away",action:"pick",mapKey:"b"},125),/pick_ban_draft_not_open/);
+ const second=act([first.event],{expectedRevision:1,side:"away",action:"pick",mapKey:"c"},110);
+ const third=act([first.event,second.event],{expectedRevision:2,side:"home",action:"pick",mapKey:"b"},130);
+ assert.deepEqual(third.state.orderedMapUids,["uid-c","uid-b","uid-d"]);assert.equal(third.state.providerWriteAllowed,false);
+ assert.equal(third.state.policyAdopted,false);assert.equal(third.state.teamAuthorityConfirmed,false);
+ assert.throws(()=>normalizePickBanDraft({...draft,pool:[...draft.pool,{key:"x",uid:"uid-a"}]}),/invalid_pick_ban_pool/);
+ assert.throws(()=>normalizePickBanDraft({...draft,mapCount:2}),/invalid_pick_ban_draft/);
 });
