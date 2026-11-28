@@ -1,3 +1,4 @@
+import {RoomTeardown} from "../src/integrations/room-teardown.js";
 import {RoomAssignmentSync} from "../src/integrations/room-assignment-sync.js";
 import {PostgresRoomPlanRepository} from "../src/persistence/postgres-room-plan-repository.js";
 import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
@@ -14,7 +15,7 @@ describeDb('registered scrim activation',()=>{
  const sessions=new PostgresScrimRepository(pool),plans=new PostgresMatchPlanRepository(pool,true);
  const make=():ScrimSession=>({id:'plan-test',leagueId:'test',queueKey:'test',status:'checkin',participants:[1,2,3,4].map(slot=>({playerId:'TM'+slot,discordUserId:'123450'+slot,slot,checkedInAt:null})),createdAt:new Date(),startedAt:null,completedAt:null});
  const maps=[{order:1,key:'school',uid:'school',name:'School'}];
- beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');await pool.query('TRUNCATE room_provisioning_plans,room_execution_journal,room_assignment_delivery,room_interruption_reviews');});
+ beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');await pool.query('TRUNCATE room_provisioning_plans,room_execution_journal,room_assignment_delivery,room_interruption_reviews, room_teardown_attempts, room_teardown_observations');});
  afterAll(async()=>{await pool.end();});
  afterEach(()=>vi.unstubAllGlobals());
  async function ready(){const s=make();await sessions.create(s);for(const p of s.participants)await sessions.checkIn(s.id,p.playerId,new Date());return (await sessions.get(s.id))!;}
@@ -85,6 +86,28 @@ describeDb('registered scrim activation',()=>{
   expect((await worker.sweep()).queued).toBe(0);
   const result=await pool.query('SELECT count(*)::int AS n FROM room_assignment_delivery WHERE acknowledged_at IS NOT NULL');expect(result.rows[0].n).toBe(4);
   await expect(pool.query("UPDATE room_assignment_delivery SET request_json='{}'::jsonb")).rejects.toThrow();
+ });
+
+ it('claims teardown once, never repeats uncertain provider write, reconciles inactive by readback',async()=>{
+  const s=await ready(),activation=new PostgresScrimActivation(pool,{registerPlan:vi.fn(async()=> 'a'.repeat(64)),cancelPlan:vi.fn(async()=>{})},'test','season');
+  const prepared=(await activation.prepare(s,async()=>maps))!;
+  await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date());
+  const repo=new PostgresRoomPlanRepository(pool),at=new Date();
+  const plan={planId:'teardown-test',leagueId:'test',purpose:'scrim' as const,clubId:144574,roomName:'TEST ROOM',maps:[{key:'school',uid:'school'}],settings:{},region:'ca-central',maxPlayers:16,script:'test',scalable:false,password:true};
+  const room={provider:'nadeo-club',clubId:144574,apiRoomId:'11',internalRoomId:'22',name:'TEST ROOM',source:'automatic' as const,joinLink:'private-join'};
+  await repo.savePlanned(plan,s.id,at);await repo.claimProvisioning(plan.planId,at);await repo.markCreated(plan.planId,room,at);await repo.markReady(plan.planId,room,at);
+  const journal=await pool.query('SELECT journal_id FROM room_execution_journal WHERE plan_id=$1 ORDER BY journal_id DESC LIMIT 1',[plan.planId]);
+  const deactivateConfirmed=vi.fn(async()=>{throw Error('lost response');}),readActivityState=vi.fn(async()=> 'inactive' as const);
+  const teardown=new RoomTeardown(pool,{provision:vi.fn(),deactivate:vi.fn(),deactivateConfirmed,readActivityState});
+  const input={leagueId:'test',planId:plan.planId,requestId:'teardown-1',expectedJournalId:journal.rows[0].journal_id,operatorId:'ops-test',reason:'Session ended',confirm:true as const,sessionEnded:true as const};
+  await expect(teardown.deactivate(input)).rejects.toThrow('room_teardown_context_changed');
+  await sessions.setStatus(s.id,'submitted',new Date());
+  expect(await teardown.deactivate(input)).toMatchObject({state:'uncertain',providerWriteAllowed:false});
+  expect(await teardown.deactivate(input)).toMatchObject({state:'already_claimed'});
+  expect(deactivateConfirmed).toHaveBeenCalledTimes(1);expect((await repo.get(plan.planId))?.joinLink).toBeUndefined();
+  expect(await teardown.reconcile({...input,workersQuiesced:true})).toMatchObject({state:'confirmed_inactive'});
+  expect((await repo.get(plan.planId))?.status).toBe('deactivated');
+  expect(readActivityState).toHaveBeenCalledTimes(1);expect(deactivateConfirmed).toHaveBeenCalledTimes(1);
  });
 
 });
