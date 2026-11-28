@@ -128,3 +128,27 @@ describe("provider recovery",()=>{
   expect(fake.joinClubRoom).not.toHaveBeenCalled();
  });
 });
+
+describe("confirmed teardown",()=>{
+ const identity={provider:"nadeo-club",clubId:144574,apiRoomId:"1163159",internalRoomId:"466491",name:"TMLS API TEST",source:"automatic" as const};
+ const activity=(active:boolean)=>({id:1163159,activityId:1163159,activityType:"room",clubId:144574,active});
+ const setup=()=>{const fake={...client(),listClubActivities:vi.fn()};return {fake,provider:new NadeoRoomProvisioner({client:fake as never})};};
+ it("requires explicit exact activity readback before and after write",async()=>{
+  const {fake,provider}=setup();fake.listClubActivities.mockResolvedValueOnce({activityList:[activity(true)]}).mockResolvedValueOnce({activityList:[activity(false)]});
+  await expect(provider.deactivateConfirmed(identity)).resolves.toBeUndefined();expect(fake.deactivateClubRoom).toHaveBeenCalledTimes(1);
+ });
+ it("does not equate an absent activity with a closed room",async()=>{
+  const {fake,provider}=setup();fake.listClubActivities.mockResolvedValue({activityList:[]});
+  await expect(provider.deactivateConfirmed(identity)).rejects.toThrow("state unconfirmed");expect(fake.deactivateClubRoom).not.toHaveBeenCalled();
+ });
+ it("does not repeat the write when already explicitly inactive",async()=>{
+  const {fake,provider}=setup();fake.listClubActivities.mockResolvedValue({activityList:[activity(false)]});
+  await provider.deactivateConfirmed(identity);expect(fake.deactivateClubRoom).not.toHaveBeenCalled();
+ });
+ it("fails closed on ambiguous activity identity or unsuccessful readback",async()=>{
+  const {fake,provider}=setup();fake.listClubActivities.mockResolvedValueOnce({activityList:[activity(true),activity(false)]});
+  await expect(provider.deactivateConfirmed(identity)).rejects.toThrow("state unconfirmed");expect(fake.deactivateClubRoom).not.toHaveBeenCalled();
+  fake.listClubActivities.mockResolvedValue({activityList:[activity(true)]});
+  await expect(provider.deactivateConfirmed(identity)).rejects.toThrow("readback unconfirmed");expect(fake.deactivateClubRoom).toHaveBeenCalledTimes(1);
+ });
+});

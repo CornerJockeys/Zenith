@@ -56,6 +56,28 @@ export class NadeoRoomProvisioner implements RoomProvisioner {
     await this.options.client.deactivateClubRoom(room.clubId, Number(room.apiRoomId));
   }
 
+  // A missing activity (including a truncated list) is not evidence of closure.
+  async readActivityState(room: ProvisionedRoom): Promise<"active" | "inactive" | "unknown"> {
+    const apiRoomId=Number(room.apiRoomId);
+    if(room.provider!=="nadeo-club"||room.source!=="automatic"||!Number.isSafeInteger(room.clubId)||room.clubId<=0||!Number.isSafeInteger(apiRoomId)||apiRoomId<=0||String(apiRoomId)!==room.apiRoomId)throw Error("Invalid persisted provider identity");
+    const response=await this.options.client.listClubActivities(room.clubId);
+    if(!Array.isArray(response?.activityList))return "unknown";
+    const matches=response.activityList.filter(a=>a?.id===apiRoomId||a?.activityId===apiRoomId);
+    if(matches.length!==1)return "unknown";
+    const a=matches[0]!;
+    // Require both exact identity and explicit boolean state; do not use names.
+    if(a.clubId!==room.clubId||a.id!==apiRoomId||a.activityType!=="room"||typeof a.active!=="boolean")return "unknown";
+    return a.active?"active":"inactive";
+  }
+
+  async deactivateConfirmed(room: ProvisionedRoom): Promise<void> {
+    const before=await this.readActivityState(room);
+    if(before==="inactive")return;
+    if(before!=="active")throw Error("Nadeo activity state unconfirmed");
+    await this.deactivate(room);
+    if(await this.readActivityState(room)!=="inactive")throw Error("Nadeo deactivation readback unconfirmed");
+  }
+
   private toCreatePayload(plan: RoomProvisioningPlan): NadeoRoomCreatePayload {
     return {
       name: plan.roomName,
