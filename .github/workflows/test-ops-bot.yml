@@ -31,7 +31,7 @@ jobs:
 
       - name: Build OPS bot
         working-directory: bot/Zenith/ops
-        run: npm run build
+        run: node ./node_modules/typescript/bin/tsc -p tsconfig.json
 
       - name: Run OPS bot tests
         working-directory: bot/Zenith/ops

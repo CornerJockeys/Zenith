@@ -43,4 +43,4 @@ jobs:
         run: npx vitest run tests/player-resolver.test.ts tests/queue-service.test.ts tests/postgres-registered-activation.integration.test.ts tests/room-provisioning-orchestrator.test.ts tests/postgres-room-plan.integration.test.ts
       - name: Test shared Nadeo provider recovery
         working-directory: shared/room-provisioning
-        run: npm install --no-audit --no-fund && npm test && npm run build
+        run: npm install --no-audit --no-fund && node ./node_modules/vitest/vitest.mjs run && node ./node_modules/typescript/bin/tsc -p tsconfig.json

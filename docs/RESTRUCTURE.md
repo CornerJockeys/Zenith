@@ -92,3 +92,5 @@ P0-8 final head a46a7b6 passed all seven workflows. Independent foundation close
 9b first slice: repair recorder DTO regression, checkpoint-capable Club provider and exact-ID resume, readiness fail closed. PostgreSQL execution journal integration follows; CI pending.
 
 9b PG0093: execution checkpoint/immutable journal, uncertainty and exact-ID recovery, regression workflow expanded. Unknown creation and crashed in-flight attempt remain blocked. D1 synchronization and teardown pending. CI pending.
+
+P0-9a recorder DTO regression resolved (3875588 original seven checks green). Newly triggered OPS workflow hit TypeScript executable permissions; follow-up invokes compiler through Node. Production provider execution remains disabled. Latest CI pending.
