@@ -1,4 +1,4 @@
-import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps} from "./match-pick-ban-team.js";
+import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanTeamAdmin} from "./match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "./match-pick-ban-drafts.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "./room-access-policy-drafts.js";
 import {readRoomAssignmentHistory,recordRoomAssignment} from "./room-assignment-history.js";
@@ -962,7 +962,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const auth=pickBanTeamAdmin?await requireLeagueAdmin(request,env,leagueId):await activityPrincipal(request,env);if(!auth.ok)return auth.response;
     const db=requireDb(env),args={leagueId,matchId:(pickBanTeamAdmin??pickBanTeamRoute)[1]};
     try{
-      if(pickBanTeamAdmin){if(request.method!=="POST")return methodNotAllowed();const input=await request.json().catch(()=>null);return jsonNoStore(input?.operation==="lock"?await lockMatchPickBanMaps(db,{...args,actorTmidNumber:auth.tmidNumber,input}):await authorizeMatchPickBanTeamSession(db,{...args,actorTmidNumber:auth.tmidNumber,input}));}
+      if(pickBanTeamAdmin){if(request.method==="GET")return jsonNoStore(await readMatchPickBanTeamAdmin(db,{...args,actorTmidNumber:auth.tmidNumber}));if(request.method!=="POST")return methodNotAllowed();const input=await request.json().catch(()=>null);return jsonNoStore(input?.operation==="lock"?await lockMatchPickBanMaps(db,{...args,actorTmidNumber:auth.tmidNumber,input}):await authorizeMatchPickBanTeamSession(db,{...args,actorTmidNumber:auth.tmidNumber,input}));}
       const a={...args,discordUserId:auth.principal.userId};
       if(request.method==="GET")return jsonNoStore(await readMatchPickBanForTeam(db,a));
       if(request.method!=="POST")return methodNotAllowed();

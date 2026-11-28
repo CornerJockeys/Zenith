@@ -121,6 +121,19 @@ function dayMarkup(info: MatchDayState): string {
   `;
 }
 
+type PickBanState={scheduleVersion:number;generation?:number;status?:string;stale?:boolean;canAct?:boolean;officialMapAssignment?:boolean;mapLock?:{status:string;orderedMapUids?:string[]};state?:{status:string;revision:number;nextTurn:null|{side:"home"|"away";action:"pick"|"ban";deadline:number};picked:Array<{key:string;uid:string}>;banned:Array<{key:string;uid:string}>;remaining:Array<{key:string;uid:string}>;orderedMapUids:string[]|null}};
+function pickBanMarkup(view:PickBanState,info:MatchDayState):string{
+ if(!view.state)return '';
+ const s=view.state,t=s.nextTurn;
+ const team=t?.side==='home'?info.homeTeamKey:info.awayTeamKey;
+ const maps=(xs:Array<{key:string;uid:string}>)=>xs.map(m=>escape(m.key)).join(' · ')||'None';
+ const status=view.stale?'Selection scope changed — staff review required':s.status.replaceAll('_',' ');
+ const lock=view.officialMapAssignment?'Official map order locked':s.status==='complete'?'Complete — waiting for administrator map lock':'Map order not locked';
+ return '<div class="proposal-list"><p><strong>Pick/ban:</strong> '+escape(status)+'</p><p>Picked: '+maps(s.picked)+'</p><p>Banned: '+maps(s.banned)+'</p><p>Remaining: '+maps(s.remaining)+'</p><p>'+escape(lock)+'</p>'+
+ (t?'<p>Next: '+escape(team)+' — '+escape(t.action)+' by '+escape(new Date(t.deadline*1000).toLocaleString())+'</p>':'')+'</div>'+
+ (t&&view.canAct&&!view.stale&&s.status==='awaiting_turn'?'<form class="schedule-form" data-day-pick-ban><strong>'+escape(t.action==='pick'?'Pick a map':'Ban a map')+'</strong><label>Map<select name="mapKey" required>'+s.remaining.map(m=>'<option value="'+escape(m.key)+'">'+escape(m.key)+'</option>').join('')+'</select></label><label><input type="checkbox" name="confirm" required> Confirm this irreversible team selection</label><button class="action secondary" type="submit">Submit '+escape(t.action)+'</button></form>':'');
+}
+
 export function installMatchDayControls(panel: HTMLElement, api: ActivityApi): void {
   panel.querySelectorAll<HTMLElement>('[data-match-day]').forEach((section) => {
     const trigger = section.querySelector<HTMLButtonElement>('[data-match-day-open]');
@@ -133,6 +146,23 @@ export function installMatchDayControls(panel: HTMLElement, api: ActivityApi): v
         '/api/activity/matches/' + encodeURIComponent(matchId) + '/match-day'
       );
       details.innerHTML = dayMarkup(info);
+      // Team authorization stays server-side. A spectator/admin without team
+      // authority may still load ordinary Match-Day information.
+      const pickPath='/api/activity/matches/'+encodeURIComponent(matchId)+'/pick-ban';
+      try{
+        const view=await api<PickBanState>(pickPath);
+        details.insertAdjacentHTML('beforeend',pickBanMarkup(view,info));
+        const form=details.querySelector<HTMLFormElement>('[data-day-pick-ban]'),turn=view.state?.nextTurn;
+        if(form&&turn){
+          let pending:{mapKey:string;requestId:string}|null=null;
+          form.addEventListener('submit',async(event)=>{
+            event.preventDefault();const button=form.querySelector<HTMLButtonElement>('button[type="submit"]');if(!button||!view.state)return;
+            const data=new FormData(form),mapKey=String(data.get('mapKey')??'');if(data.get('confirm')!=='on')return;
+            if(!pending||pending.mapKey!==mapKey)pending={mapKey,requestId:crypto.randomUUID()};
+            await runButtonAction(button,'Saving…',async()=>{await api(pickPath,{method:'POST',body:JSON.stringify({confirm:true,requestId:pending!.requestId,expectedGeneration:view.generation,expectedScheduleVersion:view.scheduleVersion,expectedRevision:view.state!.revision,side:turn.side,action:turn.action,mapKey})});await load();},{scope:form});
+          });
+        }
+      }catch{/* pick/ban access unavailable; ordinary match controls remain */}
       for (const action of ['checkin', 'ncp', 'vote','withdrawal']) {
         const form = details.querySelector<HTMLFormElement>('[data-day-' + action + ']');
         if (!form) continue;

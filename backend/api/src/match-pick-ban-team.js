@@ -47,7 +47,9 @@ export async function readMatchPickBanForTeam(db,a,{now=Math.floor(Date.now()/10
  if(!access.actorTmidNumber||!access.franchiseAssignments.some(x=>[c.m.home_team_key,c.m.away_team_key].includes(x.franchiseKey)))fail("franchise_authority_required");
  if(!c.s)return {scheduleVersion:c.m.schedule_version,status:"unconfigured",providerWriteAllowed:false};
  let canAct=false;if(!c.stale&&c.state.status==="awaiting_turn")try{teamAccess(access,c,c.state.nextTurn.side);canAct=true;}catch{}
- return {scheduleVersion:c.m.schedule_version,generation:c.generation,stale:c.stale,state:c.state,canAct,providerWriteAllowed:false,officialMapAssignment:false};
+ const locked=await readMatchPickBanMapLock(db,{leagueId:a.leagueId,matchId:a.matchId,scheduleVersion:c.m.schedule_version,seasonId:c.m.season_id,scheduledStartAt:c.m.scheduled_start_at,homeTeamKey:c.m.home_team_key,awayTeamKey:c.m.away_team_key});
+ if(c.generation!==await gen(db,a.leagueId))fail("pick_ban_team_context_changed");
+ return {scheduleVersion:c.m.schedule_version,generation:c.generation,stale:c.stale,state:c.state,canAct,mapLock:locked,providerWriteAllowed:false,officialMapAssignment:locked?.status==="locked"};
 }
 export async function actMatchPickBanForTeam(db,a,{now=Math.floor(Date.now()/1000)}={}){
  const i=a.input;if(i?.confirm!==true||!key(i.requestId)||!int(i.expectedGeneration,0)||!int(i.expectedScheduleVersion,1)||!int(i.expectedRevision,0)||!["home","away"].includes(i.side))fail("invalid_pick_ban_team_action");
@@ -94,4 +96,13 @@ export async function lockMatchPickBanMaps(db,a,{now=Math.floor(Date.now()/1000)
  try{await db.prepare("INSERT INTO match_pick_ban_map_locks(league_id,match_id,schedule_version,turn_count,map_uids_json,expected_generation,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(a.leagueId,a.matchId,c.m.schedule_version,c.rows.length,JSON.stringify(i.orderedMapUids),i.expectedGeneration,a.actorTmidNumber,i.reason.trim(),now).run();}
  catch(e){if(String(e.message).includes("pick_ban_map_lock_conflict")||String(e.message).includes("UNIQUE constraint"))fail("pick_ban_map_lock_conflict");throw e;}
  return readMatchPickBanMapLock(db,{...a,scheduleVersion:c.m.schedule_version,seasonId:c.m.season_id,scheduledStartAt:c.m.scheduled_start_at,homeTeamKey:c.m.home_team_key,awayTeamKey:c.m.away_team_key});
+}
+
+export async function readMatchPickBanTeamAdmin(db,a,{now=Math.floor(Date.now()/1000)}={}){
+ const draft=await readMatchPickBanDraft(db,a,{now}),c=await context(db,a,now);
+ if(draft.generation!==c.generation)fail("pick_ban_team_context_changed");
+ const mapLock=await readMatchPickBanMapLock(db,{leagueId:a.leagueId,matchId:a.matchId,scheduleVersion:c.m.schedule_version,seasonId:c.m.season_id,scheduledStartAt:c.m.scheduled_start_at,homeTeamKey:c.m.home_team_key,awayTeamKey:c.m.away_team_key});
+ if(c.generation!==await gen(db,a.leagueId))fail("pick_ban_team_context_changed");
+ return {scheduleVersion:c.m.schedule_version,generation:c.generation,draft:draft.entry?.draft??null,draftStale:draft.stale,policyRevision:c.s?.policy_revision??(await getSeasonCompetitionPolicy(db,a.leagueId,c.m.season_id,c.m.scheduled_start_at))?.revision??null,
+ teamSession:c.s?{positions:JSON.parse(c.s.positions_json),stale:c.stale,state:c.state,history:c.rows.map(r=>({...action(r),actorTmidNumber:r.actor_tmid_number,assignmentId:r.assignment_id,requestId:r.request_id}))}:null,mapLock,providerWriteAllowed:false};
 }
