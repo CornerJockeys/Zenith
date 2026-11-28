@@ -2303,3 +2303,34 @@ test("Elo season replay propagates changes across successive opponent fields wit
  assert.throws(()=>calc([second,first]),/elo_replay_input_unconfirmed/);
  assert.throws(()=>calc([first,{...second,startedAt:11}]),/elo_replay_input_unconfirmed/);
 });
+
+test("reviewed disagreement replacement preserves full verdict and requires independent agreeing receipts",async()=>{
+ const f=await managedPublicationFixture(),{sql,db,bucket,leagueId,seed,submit,raw,publicationArgs:args}=f;
+ const home=await submit(0,raw),away=await submit(2,raw);
+ const pass=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(pass.status,"pass");
+ const published=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
+ const other=structuredClone(raw);other.maps[0].rounds[0].players[0].bestTime+=5;other.maps[0].rounds[0].players[0].cpTimes[1]+=5;other.maps[0].rounds[1].players[0].bestTime+=5;other.maps[0].rounds[1].players[0].cpTimes[1]+=5;
+ const disputed=await submit(1,other);
+ const reviewer=900099,now=Math.floor(Date.now()/1000);
+ sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,membership_status,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'active',?,?,?)").run(leagueId,reviewer,"9900000000900099","Independent","Independent","https://trackmania.io/#/player/independent","independent",seed.players[0].discordId,now,now);
+ sql.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,granted_at,updated_at) VALUES(?,?,'active',900001,?,?)").run(leagueId,reviewer,now,now);
+ const correction={leagueId,targetKind:"match",targetId:args.matchId,actorTmidNumber:reviewer};
+ const state=await readCorrectionReview(db,correction);
+ await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,reason:"Conflicting receipts",expectedRevision:state.revision,expectedGeneration:state.generation,sourceContext:state.sourceContext}});
+ const full=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(full.status,"blocked",JSON.stringify(full.reconciliation.findings));assert.ok(full.reconciliation.findings.some(x=>x.code==="parsed_replay_disagreement"));
+ const selection=[{submissionId:home,include:true,reason:"Verified home receipt"},{submissionId:away,include:true,reason:"Verified away receipt"},{submissionId:disputed,include:false,reason:"Reviewed conflicting observation"}];
+ await assert.rejects(()=>previewMatchReplacement(db,bucket,correction),/replacement_passing_verification_required/);
+ await assert.rejects(()=>previewMatchReplacement(db,bucket,{...correction,adjudicationSelection:selection.slice(0,2)}),/invalid_adjudication_selection/);
+ await assert.rejects(()=>previewMatchReplacement(db,bucket,{...correction,actorTmidNumber:900001,adjudicationSelection:selection}),/replacement_independent_reviewer_required/);
+ await assert.rejects(()=>previewMatchReplacement(db,bucket,{...correction,adjudicationSelection:selection}),/replacement_passing_verification_required/);
+ const staff=await readVerificationStaffCase(db,leagueId,args.matchId);
+ const act=(action,caseState)=>actOnVerificationCase(db,{leagueId,matchId:args.matchId,actorTmidNumber:reviewer,input:{action,confirm:true,note:"Independent evidence review",expectedRevision:caseState.revision,expectedInputRevision:caseState.input_revision,expectedActionId:caseState.latestActionId}});
+ const claimed=await act("claim",staff);await act("resolve",claimed);
+ const proposal=await previewMatchReplacement(db,bucket,{...correction,adjudicationSelection:selection});assert.equal(proposal.preview.verifierStatus,"blocked");assert.equal(proposal.preview.adjudication.selected.status,"pass");
+ const successor=await publishMatchReplacement(db,bucket,{...correction,input:{confirm:true,previewHash:proposal.previewHash,reason:"Independent adjudication",adjudicationSelection:selection}});
+ assert.equal(successor.publication_method,"administrative_push");assert.equal(successor.verifier_status,"blocked");
+ const event=(await listCompetitionEvents(db,{leagueId})).events[0];const corrected=await readCompetitionEvent(db,bucket,{leagueId,eventId:event.eventId});
+ assert.equal(corrected.source.adjudicated,true);assert.equal(corrected.source.verifierStatus,"blocked");assert.equal(corrected.source.originalPublicationId,published.publicationId);
+ assert.equal(sql.prepare("SELECT count(*) n FROM match_replay_submissions").get().n,3);assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,1);
+ assert.equal((await listCompetitionEvents(db,{leagueId})).events.length,1);assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});

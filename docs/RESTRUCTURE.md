@@ -65,3 +65,6 @@ Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict pa
 
 ### P0-8 scrim correction checkpoint
 0079 follow-up 28cb39e: seven CI workflows passed. 0080/0081 add independent candidate-review successor lineage and persisted source-pinned non-authoritative season reconciliation plans. Accepted scrim result replacement and official economic replay promotion remain locked pending approved source; no speculative adjustment, salary or eligibility changes. CI pending. See [P0-8 corrections](p0-8-corrections.md).
+
+### P0-8 disagreement correction checkpoint
+0080/0081 follow-up b0ae778: all seven CI workflows passed. 0082 adds explicit independent adjudicated match replacement with complete receipt dispositions and preserved original verifier verdict. CI pending. NCP/historical reconciliation still open.

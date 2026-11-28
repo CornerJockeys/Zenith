@@ -971,19 +971,20 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonNoStore(await recordScrimEconomyReconciliation(db,{...args,input:await request.json().catch(()=>null)}));
     }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(["economy_reconciliation_season_not_found","economy_reconciliation_run_not_found"].includes(code))return jsonError(code,404);if(["invalid_economy_reconciliation_scope","invalid_economy_reconciliation_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^economy_reconciliation_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("economy_reconciliation_unavailable",503);}
   }
-  const replacementRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/replacement$/);
+  const replacementRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/replacement(?:\/(preview))?$/);
   if(replacementRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
     const db=requireDb(env),args={leagueId,targetId:replacementRoute[1],actorTmidNumber:auth.tmidNumber};
     try{
-      if(request.method==="GET")return jsonNoStore(await previewMatchReplacement(db,env.RECORDINGS_BUCKET,args));
+      if(request.method==="GET"&&!replacementRoute[2])return jsonNoStore(await previewMatchReplacement(db,env.RECORDINGS_BUCKET,args));
       if(request.method!=="POST")return methodNotAllowed();
-      return jsonNoStore(await publishMatchReplacement(db,env.RECORDINGS_BUCKET,{...args,input:await request.json().catch(()=>null)}));
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(replacementRoute[2]?await previewMatchReplacement(db,env.RECORDINGS_BUCKET,{...args,adjudicationSelection:input?.adjudicationSelection??null}):await publishMatchReplacement(db,env.RECORDINGS_BUCKET,{...args,input}));
     }catch(e){
       const code=e?.message;
       if(code==="league_admin_required")return jsonError(code,403);
       if(code==="correction_target_not_found")return jsonError(code,404);
-      if(code==="invalid_replacement_confirmation")return jsonError(code,400);
+      if(["invalid_replacement_confirmation","invalid_adjudication_selection"].includes(code))return jsonError(code,400);
       if(typeof code==="string"&&/^(replacement_|correction_context_changed|verification_inputs_changed)[a-z_]*$/.test(code))return jsonError(code,409);
       return jsonError("replacement_unavailable",503);
     }

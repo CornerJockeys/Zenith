@@ -90,9 +90,9 @@ export async function compareStoredMatchEvidence(db,{leagueId,matchId,legacySubm
   sources:{legacy:{submissionId:legacySubmissionId,sha256:legacy.sha256},recorder:{submissionId:recorderSubmissionId,sha256:recorder.sha256}}};
 }
 
-export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket,selectedSubmissionId=null}){
+export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persist=false,bucket,selectedSubmissionId=null,adjudicationSelection=null}){
  if(!db)throw new TypeError("database_required");
- if(persist&&selectedSubmissionId!=null)throw Error("selected_preview_only");
+ if(persist&&selectedSubmissionId!=null||adjudicationSelection!==null&&(persist||selectedSubmissionId!==null))throw Error("selected_preview_only");
  if(persist)await refreshSubmissionTiming(db,{leagueId,matchId});
  const match=await db.prepare("SELECT match_id,stage,season_id,status,schedule_version,scheduled_start_at,home_team_key,away_team_key,round_key,division,verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(!match)throw Error("match_not_found");
@@ -192,7 +192,17 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  }
  if(await readGeneration()!==sourceGeneration)throw Error("verification_inputs_changed");
  const result=await evaluateMatchSubmissions(db,{leagueId,matchId,submissions,persist,inputRevision,additionalFindings,selectedSubmissionId});
+ let adjudication=null;
+ if(adjudicationSelection!==null){
+  const dispositions=adjudicationSelection;
+  if(!Array.isArray(dispositions)||dispositions.length!==submissions.length||dispositions.length<3||dispositions.length>50||dispositions.some(d=>!d||typeof d.submissionId!=="string"||typeof d.include!=="boolean"||typeof d.reason!=="string"||!d.reason.trim()||d.reason.trim().length>500)||new Set(dispositions.map(d=>d.submissionId)).size!==submissions.length||submissions.some(s=>!dispositions.some(d=>d.submissionId===s.submissionId)))throw Error("invalid_adjudication_selection");
+  const decisions=dispositions.map(d=>({submissionId:d.submissionId,include:d.include,reason:d.reason.trim()})).sort((a,b)=>a.submissionId.localeCompare(b.submissionId));
+  const selected=submissions.filter(s=>decisions.some(d=>d.submissionId===s.submissionId&&d.include));
+  if(selected.length<2||selected.length===submissions.length||selected.some(s=>s.integrity!=="verified"||!s.archived||s.provenanceVersion!==1||!s.actorId||![match.home_team_key,match.away_team_key].includes(s.submittingFranchiseKey)||!s.parsed?.maps?.length))throw Error("invalid_adjudication_selection");
+  const selectedResult=await evaluateMatchSubmissions(db,{leagueId,matchId,submissions:selected,persist:false,inputRevision,additionalFindings});
+  adjudication={decisions,selected:selectedResult,excludedCount:submissions.length-selected.length,receiptFacts:submissions.map(s=>({submissionId:s.submissionId,team:s.submittingFranchiseKey,actorId:s.actorId,integrity:s.integrity,rawSha256:s.contentSha256,status:s.status}))};
+ }
  const current=await db.prepare("SELECT verification_input_revision FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  if(Number(current?.verification_input_revision)!==inputRevision||await readGeneration()!==sourceGeneration)throw Error("verification_inputs_changed");
- return {...result,sourceGeneration};
+ return {...result,sourceGeneration,...(adjudication?{adjudication}:{})};
 }
