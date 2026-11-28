@@ -44,7 +44,7 @@ describeWithDb('Postgres room plan repository', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('TRUNCATE TABLE room_provisioning_plans, room_execution_journal');
+    await pool.query('TRUNCATE TABLE room_provisioning_plans, room_execution_journal, room_assignment_delivery');
   });
 
   afterAll(async () => {
