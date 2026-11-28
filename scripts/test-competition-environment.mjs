@@ -86,7 +86,7 @@ test("sandbox fixtures and repeat runs use actual migrated schema and preserve p
  const manualOnly=await (await context("matches",a.matchId)).json();assert.equal(manualOnly.manualRoomNumber,"Room 04");assert.equal(manualOnly.expectedRoom,null);
  sql.prepare("INSERT INTO match_room_assignments(league_id,match_id,provider,activity_id,internal_room_id,expected_server_login,expected_room_name,join_link,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("Zenith",a.matchId,"test-provider","test-activity","test-internal","test-login","Private room","private-join-link","ready",123);
  const response=await (await context("matches",a.matchId)).json();
- assert.deepEqual(response.expectedRoom,{provider:"test-provider",activityId:"test-activity",internalRoomId:"test-internal",serverLogin:"test-login",roomName:"Private room",status:"ready",updatedAt:123});
+ assert.deepEqual(response.expectedRoom,{provider:"test-provider",clubId:null,activityId:"test-activity",internalRoomId:"test-internal",serverLogin:"test-login",roomName:"Private room",status:"ready",updatedAt:123});
  assert.equal(response.manualRoomNumber,"Room 04");assert.equal(response.sessionId,a.matchId);assert.equal(response.seasonId,"sandbox-weekend");assert.equal(JSON.stringify(response).includes("private-join-link"),false);
  const scrim=await context("scrims",a.scrimId);assert.equal(scrim.status,200);assert.equal((await scrim.json()).expectedRoom,null);
  assert.equal((await context("matches","not-present")).status,404);

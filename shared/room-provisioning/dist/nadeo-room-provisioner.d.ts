@@ -12,7 +12,8 @@ export declare class NadeoRoomProvisioner implements RoomProvisioner {
     private readonly attempts;
     private readonly sleep;
     constructor(options: NadeoRoomProvisionerOptions);
-    provision(plan: RoomProvisioningPlan): Promise<ProvisionedRoom>;
+    provision(plan: RoomProvisioningPlan, onCreated?: (room: ProvisionedRoom) => Promise<void>): Promise<ProvisionedRoom>;
+    resume(plan: RoomProvisioningPlan, room: ProvisionedRoom): Promise<ProvisionedRoom>;
     deactivate(room: ProvisionedRoom): Promise<void>;
     private toCreatePayload;
     private validatePlan;

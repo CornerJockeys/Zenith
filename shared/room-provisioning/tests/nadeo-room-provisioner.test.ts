@@ -104,3 +104,27 @@ describe("NadeoRoomProvisioner", () => {
     expect(fake.createClubRoom).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("provider recovery",()=>{
+ it("checkpoints create identity before readback and resumes without another create",async()=>{
+  const fake=client(),provider=new NadeoRoomProvisioner({client:fake as never,joinPollIntervalMs:0,sleep:async()=>undefined});
+  let identity: Awaited<ReturnType<typeof provider.provision>>|undefined;
+  fake.getClubRoom.mockRejectedValueOnce(new Error("readback timeout"));
+  await expect(provider.provision(plan,async room=>{identity=room;expect(fake.getClubRoom).not.toHaveBeenCalled();})).rejects.toThrow("readback timeout");
+  expect(identity).toMatchObject({apiRoomId:"1163159",internalRoomId:"466491"});
+  expect(identity).not.toHaveProperty("password");
+  await expect(provider.resume(plan,identity!)).resolves.toMatchObject({joinLink:"join://room"});
+  expect(fake.createClubRoom).toHaveBeenCalledTimes(1);
+ });
+ it("does not read back if durable checkpoint fails",async()=>{
+  const fake=client(),provider=new NadeoRoomProvisioner({client:fake as never});
+  await expect(provider.provision(plan,async()=>{throw Error("checkpoint unavailable");})).rejects.toThrow("checkpoint unavailable");
+  expect(fake.getClubRoom).not.toHaveBeenCalled();
+ });
+ it("rejects mismatched readback before join",async()=>{
+  const fake=client(),provider=new NadeoRoomProvisioner({client:fake as never});
+  fake.getClubRoom.mockResolvedValueOnce({id:999});
+  await expect(provider.provision(plan)).rejects.toThrow("readback identity mismatch");
+  expect(fake.joinClubRoom).not.toHaveBeenCalled();
+ });
+});
