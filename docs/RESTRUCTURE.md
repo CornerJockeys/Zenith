@@ -75,3 +75,6 @@ Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict pa
 0083 follow-up: Activity admin and team controls added; new CI pending. Withdrawal remains unresolved pending a separately reviewed fixture resolution.
 
 0083 match-day fixture now loads the complete migration sequence after CI caught missing correction tables in its partial schema. Latest CI pending.
+
+### P0-8 historical accounting checkpoint
+0083 follow-up f06ee8b passed all seven workflows. 0084 adds persistent historical match sanction/eligibility and salary-cutoff/cap comparison reviews, without retroactive promotion. Source/hold/generation CAS and immutable history. Remaining P0-8 closeout: user-facing canonical result audit, integration coverage, explicit decisions/acceptance handoff for real historical corrections. CI pending.

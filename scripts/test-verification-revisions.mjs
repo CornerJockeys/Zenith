@@ -1,3 +1,4 @@
+import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "../backend/api/src/historical-accounting-reconciliation.js";
 import {readMatchDayState} from "../backend/api/src/match-day.js";
 import {proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal,readNcpWithdrawalState} from "../backend/api/src/ncp-withdrawal.js";
 import {previewScrimReviewSuccessor,publishScrimReviewSuccessor,readScrimReviewSuccessors} from "../backend/api/src/scrim-review-successor.js";
@@ -1216,6 +1217,19 @@ test("match-count suspension is personal, served once by reviewed official absen
  await assert.rejects(releaseModerationSuspension(db,{leagueId,suspensionId:suspension.suspensionId,actorTmidNumber:900001,input:{confirm:true,reason:"Already served"}},{now:reviewAt}),/suspension_not_releasable/);
  assert.equal(sql.prepare("SELECT count(*) n FROM competition_usage_reviews").get().n,0);
  assert.throws(()=>sql.prepare("DELETE FROM competition_suspension_match_credits").run(),/suspension_immutable/);
+ const correction={leagueId,targetKind:"match",targetId:args.matchId,actorTmidNumber:900001};const before=await readCorrectionReview(db,correction);
+ await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,reason:"Review served credit",expectedRevision:before.revision,expectedGeneration:before.generation,sourceContext:before.sourceContext}});
+ const auditArgs={leagueId,targetKind:"match",matchId:args.matchId,actorTmidNumber:900001};
+ const audit=await previewHistoricalAccounting(db,bucket,auditArgs);assert.equal(audit.assessment.promotionAllowed,false);assert.equal(audit.assessment.suspensionCases.length,1);assert.equal(audit.assessment.suspensionCases[0].remainingRecorded,0);assert.equal(audit.assessment.suspensionCases[0].remainingIfAllDisputedExcluded,1);
+ assert.equal((await status(reviewAt))[0].moderationActive,false);
+ const input={confirm:true,attestNoPromotion:true,previewHash:audit.previewHash,reason:"Reviewed potential served credit impact"};
+ const saved=await recordHistoricalAccounting(db,bucket,{...auditArgs,input});assert.deepEqual(await recordHistoricalAccounting(db,bucket,{...auditArgs,input}),saved);
+ assert.equal((await readHistoricalAccounting(db,{...auditArgs,revision:1})).stale,false);
+ await assert.rejects(()=>previewHistoricalAccounting(db,bucket,{...auditArgs,actorTmidNumber:900003}),/league_admin_required/);
+ assert.throws(()=>sql.exec("DELETE FROM historical_accounting_reviews"),/historical_accounting_immutable/);
+ const held=await readCorrectionReview(db,correction);await recordCorrectionReview(db,bucket,{...correction,input:{action:"reaffirm",confirm:true,attestOriginalStillValid:true,reason:"Reviewed original",expectedRevision:held.revision,expectedGeneration:held.generation,sourceContext:held.sourceContext}});
+ assert.equal((await readHistoricalAccounting(db,{...auditArgs,revision:1})).stale,true);
+ assert.equal((await status(reviewAt))[0].moderationActive,false);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
 
@@ -2074,6 +2088,11 @@ test("historical roster salary cap assessment pins roster and weekly salary revi
  const first=await read();assert.equal(first.status,"within_cap");assert.equal(first.main.total,30.5);assert.equal(first.enforcementAllowed,false);assert.equal(first.policyRevision,1);assert.equal(first.rosterRevision,1);
  await write(memberships[0].tmid_number,1,cutoff+10,25,cutoff+2);
  assert.equal((await read({asOf:cutoff+11})).main.total,30.5);
+ const auditArgs={...scope,targetKind:"salary",selection:{cutoffLocal:"2026-03-07T23:59",division:"ML",franchiseKey:"sandbox-home",asOf:cutoff+5}};
+ const audit=await previewHistoricalAccounting(db,null,auditArgs);assert.equal(audit.assessment.originalEntryCount,2);assert.equal(audit.assessment.candidateEntryCount,0);assert.equal(audit.assessment.differences.length,2);assert.equal(audit.assessment.cap.original.status,"within_cap");assert.equal(audit.assessment.cap.candidate.status,"unknown");
+ const saved=await recordHistoricalAccounting(db,null,{...auditArgs,input:{confirm:true,attestNoPromotion:true,previewHash:audit.previewHash,selection:auditArgs.selection,reason:"Review alternate cutoff"}});assert.equal(saved.promotionAllowed,false);
+ assert.equal((await readHistoricalAccounting(db,{...auditArgs,revision:1})).assessment.cap.original.main.total,30.5);
+ assert.equal((await read()).main.total,30.5);
  assert.equal((await read({asOf:end})).status,"unknown");
  assert.equal((await read({franchiseKey:"sandbox-away"})).status,"unknown");
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();

@@ -1,3 +1,4 @@
+import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "./historical-accounting-reconciliation.js";
 import {readNcpWithdrawalState,proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal} from "./ncp-withdrawal.js";
 import {readScrimReviewSuccessors,previewScrimReviewSuccessor,publishScrimReviewSuccessor} from "./scrim-review-successor.js";
 import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation,readScrimEconomyReconciliationRun} from "./scrim-economy-reconciliation.js";
@@ -961,6 +962,18 @@ export async function handleActivityApi(request, url, env, leagueId) {
       const input=await request.json().catch(()=>null);
       return jsonNoStore(successorRoute[2]?await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input}));
     }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="correction_target_not_found")return jsonError(code,404);if(["invalid_scrim_round_selection","invalid_scrim_successor_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^(scrim_successor_|correction_context_changed)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("scrim_successor_unavailable",503);}
+  }
+  const historicalRoute=url.pathname.match(/^\/api\/activity\/admin\/historical-accounting\/(match|salary)\/([A-Za-z0-9._:-]{1,120})(?:\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120}))?(?:\/(preview))?$/);
+  if(historicalRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),kind=historicalRoute[1],args={leagueId,actorTmidNumber:auth.tmidNumber,targetKind:kind,...(kind==="match"?{matchId:historicalRoute[2]}:{seasonId:historicalRoute[2],calendarRevision:Number(historicalRoute[3]),weekKey:historicalRoute[4]})};
+    try{
+      if(kind==="match"&&historicalRoute[3]||kind==="salary"&&!historicalRoute[3])return jsonError("invalid_historical_accounting_scope",400);
+      if(request.method==="GET"&&!historicalRoute[5])return jsonNoStore(url.searchParams.has("revision")?await readHistoricalAccounting(db,{...args,revision:Number(url.searchParams.get("revision"))}):await previewHistoricalAccounting(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(historicalRoute[5]?await previewHistoricalAccounting(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await recordHistoricalAccounting(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(["historical_accounting_target_not_found","historical_accounting_review_not_found"].includes(code))return jsonError(code,404);if(typeof code==="string"&&/^invalid_(historical_accounting_|salary_cutoff)[a-z_]*$/.test(code))return jsonError(code,400);if(typeof code==="string"&&/^historical_accounting_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("historical_accounting_unavailable",503);}
   }
   const economyReconciliationRoute=url.pathname.match(/^\/api\/activity\/admin\/economy-reconciliation\/([A-Za-z0-9._:-]{1,120})$/);
   if(economyReconciliationRoute){
