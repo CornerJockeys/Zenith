@@ -136,3 +136,5 @@ P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview commi
 9b provider worker advisory lock and interruption review conflict guard; explicit deployment shutdown still required after connection loss. CI pending.
 
 9b 0091: authenticated short-lived interrupted-worker authorization and local offline mark-uncertain command; PG scope/journal CAS and execution lock, no provider calls. Actual worker shutdown and live recovery/deactivation controls still require commissioning.
+
+9d team/lock/Activity implementation validated at 3bbab22 (8/8). 9e participant status and nonsecret events, 9b scoped offline interruption authorization and execution lock, 9f provider-neutral observation comparison committed; no live authority. Remaining acceptance gates in P0-10 register; latest CI pending.

@@ -50,3 +50,6 @@ The P1 IDs and advanced-feature scope remain unchanged; P1 work must not erase P
 
 ### Latest independent implementation checkpoint
 0087 adds administrator-reviewed immutable room access drafts and frozen-scrim identity/map preview. 0088 adds persistent staff-only pick-ban dry runs over active round maps with explicit turn/deadline/decider inputs. Advanced Activity admin controls added. Both are nonauthoritative and require CI, real policy adoption and team/provider integration. No authorized PG recovery control plane, native Competition adapter, or live acceptance has been completed by these changes.
+
+### Further closeout work
+0089/0090 add explicit team pick-ban opt-in, immutable authenticated franchise actions and ordered map lock bound to room reports/verifier; Activity team/admin controls. 3bbab22 passed 8/8. No actual league rules adopted. 9e secret-free general room events and participant-scoped room-access status; no join credentials issued. 9b advisory execution lock plus 0091 authenticated short-lived offline interruption authorization. 9f normalized independent provider round observation and scrim comparison contract; no native source trust. Real provider adapter/evidence, join transport, live recovery/deactivation, actual policy adoption, official economy/correction promotion and integrated acceptance still open. Latest CI pending.

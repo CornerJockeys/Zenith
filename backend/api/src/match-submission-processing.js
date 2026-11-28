@@ -151,7 +151,9 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
   if(JSON.stringify(snapshot.resolution?.competitionContext??null)!==JSON.stringify(competitionContextReference(competition))||competition.scoped&&competition.issues.length)additionalFindings.push({code:"season_competition_snapshot_stale",severity:"block",issues:competition.issues});
  }
  }
- if(snapshot&&Object.hasOwn(snapshot,"expectedRoom")&&roomIdentity(snapshot.expectedRoom)!==roomIdentity(await readExpectedMatchRoom(db,leagueId,matchId)))additionalFindings.push({code:"expected_room_snapshot_stale",severity:"block"});
+ const currentRoom=await readExpectedMatchRoom(db,leagueId,matchId);
+ if(snapshot&&Object.hasOwn(snapshot,"expectedRoom")&&roomIdentity(snapshot.expectedRoom)!==roomIdentity(currentRoom))additionalFindings.push({code:"expected_room_snapshot_stale",severity:"block"});
+ if(currentRoom?.stale||currentRoom?.status==="failed"&&currentRoom?.authority==="reported_only")additionalFindings.push({code:"expected_room_current_state_unconfirmed",severity:"block"});
  if(snapshot&&(snapshot.resolution?.permissionInputs?.revision??null)!==(permissionInputs?.revision??null))additionalFindings.push({code:"permission_inputs_snapshot_stale",severity:"block"});
  if(snapshot&&(snapshot.match?.seasonId!==match.season_id||snapshot.match?.homeTeamKey!==match.home_team_key||snapshot.match?.awayTeamKey!==match.away_team_key||
  (snapshot.match?.scheduleVersion!=null&&snapshot.match.scheduleVersion!==Number(match.schedule_version))||

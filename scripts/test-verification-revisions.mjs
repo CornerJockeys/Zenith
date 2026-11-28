@@ -1,3 +1,4 @@
+import {normalizeProviderRoundEvidence,compareProviderScrimRounds} from "../backend/api/src/provider-round-evidence.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorization,readRoomInterruptionAuthorizationContext} from "../backend/api/src/room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "../backend/api/src/player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanMapLock} from "../backend/api/src/match-pick-ban-team.js";
@@ -2581,4 +2582,18 @@ test("interruption authorization is admin-only, exact scoped, expires and is rev
  sql.prepare("UPDATE league_admins SET status='revoked',revoked_at=?,updated_at=? WHERE league_id=? AND tmid_number=900001").run(now+2,now+2,leagueId);
  await assert.rejects(()=>readRoomInterruptionAuthorization(db,read,{now:now+3}),/room_interruption_authorization_conflict/);
  assert.throws(()=>sql.exec("DELETE FROM room_interruption_authorizations"),/room_interruption_authorization_immutable/);sql.close();
+});
+
+test("provider observation comparison preserves exact room and scoring-round scope without creating authority",()=>{
+ const scopeToken="a".repeat(64),expectedRoom={provider:"nadeo-competition",clubId:1,activityId:"10",internalRoomId:"20",planId:"plan",scopeToken,stale:false};
+ const plan={sha256:scopeToken,plan:{leagueId:"Zenith",scrimId:"s",maps:[{uid:"map"}],participants:[{tmidNumber:1,accountId:"p1",side:"A"},{tmidNumber:2,accountId:"p2",side:"B"}]}};
+ const observation={schema:"zenith.provider-round-observation.v1",leagueId:"Zenith",sessionKind:"scrim",sessionId:"s",scopeToken,planId:"plan",provider:"nadeo-competition",clubId:1,activityId:"10",internalRoomId:"20",providerSessionId:"native-session",retrievedAt:100,rawSha256:"b".repeat(64),maps:[{mapIndex:0,uid:"map",providerMapId:"native-map",rounds:[{roundIndex:0,providerRoundId:"warmup",classification:"non_scoring",players:[]},{roundIndex:1,providerRoundId:"scoring",classification:"scoring",players:[{accountId:"p1",side:"A",finishState:"finished",roundPoints:4,placement:1,finishTimeMs:20000},{accountId:"p2",side:"B",finishState:"dnf",roundPoints:0,placement:null,finishTimeMs:null}]}]}]};
+ const candidate={schema:"zenith.scrim-scoring-candidate.v1",status:"calculated",findings:[],maps:[{mapIndex:0,uid:"map",rounds:[{roundIndex:4,players:[{tmidNumber:1,side:"A",points:4,finished:true,dnf:false},{tmidNumber:2,side:"B",points:0,finished:false,dnf:true}]}]}]};
+ const compare=(o,c=candidate)=>compareProviderScrimRounds({observation:o,expectedRoom,plan,candidate:c});
+ const agreed=compare(observation);assert.equal(agreed.status,"facts_agree");assert.equal(agreed.independentSourceVerified,false);assert.equal(agreed.competitiveCreditAllowed,false);
+ assert.equal(compare({...observation,internalRoomId:"wrong"}).status,"blocked");
+ const missing=structuredClone(observation);missing.maps[0].rounds[1].players.pop();assert.equal(compare(missing).status,"blocked");
+ const unknown=structuredClone(observation);unknown.maps[0].rounds[1].players[0].placement=null;assert.equal(compare(unknown).status,"review");
+ const wrong=structuredClone(observation);wrong.maps[0].rounds[1].players[0].roundPoints=5;assert.equal(compare(wrong).status,"blocked");
+ const duplicate=structuredClone(observation);duplicate.maps[0].rounds[1].providerRoundId="warmup";assert.throws(()=>normalizeProviderRoundEvidence(duplicate),/invalid_provider_round_observation/);
 });
