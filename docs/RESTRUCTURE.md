@@ -21,7 +21,7 @@ Active work: [draft PR #25](https://github.com/CornerJockeys/Zenith/pull/25), fe
 | P0-S | Suspensions and substitutions | Foundation implemented; [restrictions and substitutions](p0-s-suspensions-and-substitutes.md); independent personal restrictions and reviewed eligibility remain in effect. |
 | P0-7 | Scrims, ratings, salaries and eligibility | Through 7h1 validated at baseline; 7h2/7i/7j guarded panel/control batch passed all seven CI workflows at 91c0a767b6954809d24e0df167565210e50b5b5b; authoritative source, approved rule choices, and live acceptance remain open. [Economy](p0-7-scrim-economy.md), [scrim checklist](SCRIM-SYSTEM-V1-CHECKLIST.md). |
 | P0-8 | Corrections and reconciliation | Independent foundation validated at a46a7b6 (7/7 CI); immutable holds, reviewed match/usage supersession, disputed receipts, scrim candidate successors, economic and historical assessment history, bilateral NCP withdrawal, correction-aware match-day status. Remaining source/policy-dependent implementations open; [corrections and handoff](p0-8-corrections.md). |
-| P0-9 | Room management / pick-ban | 9a in progress: append-only scope-pinned assignment reports. [Room management](p0-9-room-management.md). Recorder integration, provider execution, access, pick-ban and commissioning open. |
+| P0-9 | Room management / pick-ban | 9a validated; 9b execution and closure foundations validated at 8f4d26e (8/8); close fence and authorized controls in progress. [Room management](p0-9-room-management.md). Recorder integration, provider execution, access, pick-ban and commissioning open. |
 | P0-10 | Integration and live acceptance | Planned: isolated commissioning, full-stack integration, end-to-end regression and operational acceptance before release. |
 
 ## P1 — Advanced league features
@@ -106,3 +106,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 9b PG0096: durable one-shot teardown claim and immutable observations; terminal scrim and exact identity required, uncertainty resolved by readback only. D1 closure and authorized operator controls remain pending.
 
 9b PG0097: forward confirmed teardown as D1 closed assignment, revoke stored join link at claim; preclosure delivery ordering, operator authorization and live commissioning outstanding.
+
+9b PG0098: local immutable recording close fence and acknowledged preclosure room lineage; exact D1 validation follows. 8f4d26e 8/8 CI.

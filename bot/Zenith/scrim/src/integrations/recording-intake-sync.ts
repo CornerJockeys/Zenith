@@ -60,7 +60,9 @@ export class RecordingIntakeSync {
             await this.pool.query('UPDATE scrim_recording_sync SET attempts=0,last_error=NULL,next_attempt_at=now() WHERE scrim_id=$1',[row.scrim_id]);
           }
           if (row.status==='submitted'||row.status==='verified') {
-            await this.send(row.scrim_id,'close',{});
+            const fence=await this.pool.query<{room_plan_id:string|null;room_report_revision:number;room_request_id:string|null}>('SELECT * FROM freeze_scrim_recording_room_close($1,$2)',[this.options.leagueId,row.scrim_id]);
+            const room=fence.rows[0];if(!room)throw Error('room_assignment_delivery_pending');
+            await this.send(row.scrim_id,'close',{roomFence:{planId:room.room_plan_id,revision:room.room_report_revision,requestId:room.room_request_id}});
             await this.pool.query('UPDATE scrim_recording_sync SET closed_at=COALESCE(closed_at,now()),attempts=0,last_error=NULL WHERE scrim_id=$1',[row.scrim_id]);
           }
         } catch {

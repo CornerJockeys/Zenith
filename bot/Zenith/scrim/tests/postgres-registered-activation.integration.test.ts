@@ -114,4 +114,34 @@ describeDb('registered scrim activation',()=>{
   expect(reports.map(r=>r.state)).toEqual(['planned','provisioning','reported_ready','closed']);expect(reports[3]?.attestProviderClosed).toBe(true);expect((await worker.sweep()).queued).toBe(0);
  });
 
+ it('freezes recording close only after all preceding room reports are acknowledged',async()=>{
+  const s=await ready(),activation=new PostgresScrimActivation(pool,{registerPlan:vi.fn(async()=> 'a'.repeat(64)),cancelPlan:vi.fn(async()=>{})},'test','season');
+  const prepared=(await activation.prepare(s,async()=>maps))!;
+  await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date());
+  const repo=new PostgresRoomPlanRepository(pool),at=new Date();
+  const plan={planId:'fence-test',leagueId:'test',purpose:'scrim' as const,clubId:144574,roomName:'TEST ROOM',maps:[{key:'school',uid:'school'}],settings:{},region:'ca-central',maxPlayers:16,script:'test',scalable:false,password:true};
+  const room={provider:'nadeo-club',clubId:144574,apiRoomId:'11',internalRoomId:'22',name:'TEST ROOM',source:'automatic' as const,joinLink:'private-join'};
+  await repo.savePlanned(plan,s.id,at);await repo.claimProvisioning(plan.planId,at);await repo.markCreated(plan.planId,room,at);
+  await sessions.setStatus(s.id,'submitted',new Date());
+  const opts={apiBaseUrl:'https://example.test',token:'x'.repeat(32),seasonId:'season',leagueId:'test'};
+  const calls:{action:string;input:any}[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:URL,init:RequestInit)=>{
+   const action=url.pathname.split('/').pop()!,input=JSON.parse(String(init.body));calls.push({action,input});
+   if(action==='activate')return new Response(JSON.stringify({scrimId:s.id,status:'activated',...input}));
+   if(action==='close')return new Response(JSON.stringify({scrimId:s.id,status:'closed'}));
+   return new Response(JSON.stringify({...input,leagueId:'test',sessionId:s.id,seasonId:'season',revision:input.expectedRevision+1,source:'coordinator_reported',actorTmidNumber:null,authority:'reported_only',joinAuthorized:false}));
+  }));
+  const recording=new RecordingIntakeSync(pool,opts),rooms=new RoomAssignmentSync(pool,opts);
+  const reset=()=>pool.query("UPDATE scrim_recording_sync SET next_attempt_at=now() WHERE scrim_id=$1",[s.id]);
+  await recording.sweep();expect(calls.map(c=>c.action)).toEqual(['activate']);
+  await repo.markUncertain(plan.planId,at);
+  await rooms.sweep();await reset();await recording.sweep();expect(calls.some(c=>c.action==='close')).toBe(false);
+  await rooms.sweep();await rooms.sweep();await reset();await recording.sweep();
+  expect(calls.map(c=>c.action)).toEqual(['activate','room-sync','room-sync','room-sync','close']);
+  const close=calls[calls.length-1]!.input;expect(close.roomFence).toEqual({planId:plan.planId,revision:3,requestId:calls[3]!.input.requestId});
+  await expect(repo.claimRecovery(plan.planId,at)).rejects.toThrow('scrim_room_close_fenced');
+  await expect(repo.savePlanned({...plan,planId:'late-plan'},s.id,at)).rejects.toThrow('scrim_room_session_ended');
+  const frozen=await pool.query('SELECT * FROM freeze_scrim_recording_room_close($1,$2)',['test',s.id]);expect(frozen.rows[0].room_request_id).toBe(close.roomFence.requestId);
+ });
+
 });
