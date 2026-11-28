@@ -1,3 +1,5 @@
+import {readScrimReviewSuccessors,previewScrimReviewSuccessor,publishScrimReviewSuccessor} from "./scrim-review-successor.js";
+import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation} from "./scrim-economy-reconciliation.js";
 import {previewMatchReplacement,publishMatchReplacement} from "./match-result-replacement.js";
 import {readCorrectionReview,recordCorrectionReview} from "./competition-corrections.js";
 import {readEligibilityPanel} from "./eligibility-panel.js";
@@ -948,6 +950,27 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const successorRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/scrim\/([A-Za-z0-9._:-]{1,120})\/review-successor(?:\/(preview))?$/);
+  if(successorRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:successorRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!successorRoute[2])return jsonNoStore(await readScrimReviewSuccessors(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(successorRoute[2]?await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="correction_target_not_found")return jsonError(code,404);if(["invalid_scrim_round_selection","invalid_scrim_successor_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^(scrim_successor_|correction_context_changed)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("scrim_successor_unavailable",503);}
+  }
+  const economyReconciliationRoute=url.pathname.match(/^\/api\/activity\/admin\/economy-reconciliation\/([A-Za-z0-9._:-]{1,120})$/);
+  if(economyReconciliationRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:economyReconciliationRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await previewScrimEconomyReconciliation(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordScrimEconomyReconciliation(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="economy_reconciliation_season_not_found")return jsonError(code,404);if(["invalid_economy_reconciliation_scope","invalid_economy_reconciliation_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^economy_reconciliation_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("economy_reconciliation_unavailable",503);}
+  }
   const replacementRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/replacement$/);
   if(replacementRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;

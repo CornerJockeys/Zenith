@@ -1,3 +1,4 @@
+import {readActiveScrimReviewSuccessor} from "./scrim-review-successor-read.js";
 import {readScrimReconciliation} from "./scrim-reconciliation.js";
 import {readDerivedJson,storeDerivedSessionJson} from "./replay-derived-storage.js";
 const sha=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
@@ -17,6 +18,7 @@ export async function previewScrimDevelopmentReview(db,bucket,args){
  const report=await readScrimReconciliation(db,bucket,{leagueId,scrimId});
  const after=await session(db,args);
  const old=await stored(db,args);
+ const activeSuccessor=await readActiveScrimReviewSuccessor(db,bucket,args);
  const blockers=[];
  if(before.policy!=="development")blockers.push("scrim_development_policy_required");
  if(await db.prepare("SELECT 1 AS ok FROM scrim_intake_participants WHERE league_id=? AND scrim_id=? AND tmid_number=?").bind(leagueId,scrimId,actorTmidNumber).first())blockers.push("scrim_independent_reviewer_required");
@@ -28,7 +30,7 @@ export async function previewScrimDevelopmentReview(db,bucket,args){
  const sourceReceiptId=report.comparableGroups.length===1?report.comparableGroups[0][0]:null;
  if(!sourceReceiptId)blockers.push("scrim_review_source_required");
  const preview={schema:"zenith.scrim-development-preview.v1",leagueId,scrimId,seasonId:before.season_id,actorTmidNumber,evidenceRevision:before.evidence_revision,sourceReceiptId,planSha256:report.frozenPlan?.sha256??null,activation:report.activation,receipts:report.receipts};
- return {ready:blockers.length===0,blockers,preview,previewHash:await digest(preview),review:old?{evidenceRevision:old.evidence_revision,actorTmidNumber:old.actor_tmid_number,reason:old.reason,recordedAt:old.recorded_at,resultSha256:old.result_sha256,status:old.evidence_revision===after?.evidence_revision?"reviewed":"stale_evidence"}:null,report,competitiveCreditAllowed:false};
+ return {ready:blockers.length===0,blockers,preview,previewHash:await digest(preview),activeSuccessor,review:old?{evidenceRevision:old.evidence_revision,actorTmidNumber:old.actor_tmid_number,reason:old.reason,recordedAt:old.recorded_at,resultSha256:old.result_sha256,status:old.evidence_revision===after?.evidence_revision?"reviewed":"stale_evidence"}:null,report,competitiveCreditAllowed:false};
 }
 export async function acceptScrimDevelopmentReview(db,bucket,{leagueId,scrimId,actorTmidNumber,input}){
  const args={leagueId,scrimId,actorTmidNumber};await authorize(db,args);

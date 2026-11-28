@@ -62,3 +62,6 @@ P0-7 guarded panel/control batch 91c0a76 passed all seven CI workflows. P0-8 mig
 Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict passing-verification match successor publication and per-successor reviewed usage, preserving original events and allocations; source disagreements, NCP reversal, scrim replay and remaining policy-dependent corrections still open. New CI pending. See [P0-8 corrections](p0-8-corrections.md). No remote migration or deployment.
 
 0079 initial CI found one replacement test required refresh of the post-publication case. Follow-up preserves the guard, refreshes the fixture and adds clearer verification status and suspension credit protection. Follow-up CI pending.
+
+### P0-8 scrim correction checkpoint
+0079 follow-up 28cb39e: seven CI workflows passed. 0080/0081 add independent candidate-review successor lineage and persisted source-pinned non-authoritative season reconciliation plans. Accepted scrim result replacement and official economic replay promotion remain locked pending approved source; no speculative adjustment, salary or eligibility changes. CI pending. See [P0-8 corrections](p0-8-corrections.md).

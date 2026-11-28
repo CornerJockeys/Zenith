@@ -1,3 +1,4 @@
+import {readActiveScrimReviewSuccessor} from "./scrim-review-successor-read.js";
 import {readScrimReconciliation} from "./scrim-reconciliation.js";
 import {readDerivedJson,storeDerivedSessionJson} from "./replay-derived-storage.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
@@ -30,6 +31,7 @@ export async function previewScrimScoringReview(db,bucket,args){
  const before=await state(db,args);if(!before)fail("scrim_not_found");
  const report=await readScrimReconciliation(db,bucket,{leagueId,scrimId,scoringSelection:selection});
  const after=await state(db,args),existing=await reviewRow(db,args);
+ const activeSuccessor=await readActiveScrimReviewSuccessor(db,bucket,args);
  const blockers=[];
  if(!["competitive","casual"].includes(before.policy))blockers.push("scrim_scoring_review_policy_required");
  if(!report.validityPolicy?.rules.enabled||!report.validityPolicy?.scoring||!report.frozenPlan||!report.activation)blockers.push("scrim_scoring_review_context_unconfirmed");
@@ -40,7 +42,7 @@ export async function previewScrimScoringReview(db,bucket,args){
  if(existing)blockers.push("scrim_scoring_review_already_recorded");
  if(await db.prepare("SELECT 1 AS ok FROM scrim_accepted_results WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first())blockers.push("scrim_accepted_result_exists");
  const preview={schema:"zenith.scrim-scoring-review-preview.v1",leagueId,scrimId,seasonId:before.season_id,queueKey:before.queue_key,policy:before.policy,actorTmidNumber,evidenceRevision:before.evidence_revision,plan:report.frozenPlan,activation:report.activation,validity:report.validityPolicy,selection,receipts:report.receipts.map(r=>({receiptId:r.receiptId,tmidNumber:r.tmidNumber,rawSha256:r.rawSha256,parsedSha256:r.parsedSha256,integrity:r.integrity})),candidate:report.scoringPreview?.result??null};
- return {reviewReady:blockers.length===0,blockers,preview,previewHash:await digest(preview),review:existing?{status:existing.evidence_revision===after?.evidence_revision?"reviewed_candidate":"stale_evidence",resultSha256:existing.result_sha256,evidenceRevision:existing.evidence_revision}:null,acceptanceReady:false,competitiveCreditAllowed:false,acceptanceBlockers:["scrim_authoritative_source_uncommissioned"]};
+ return {reviewReady:blockers.length===0,blockers,preview,previewHash:await digest(preview),activeSuccessor,review:existing?{status:existing.evidence_revision===after?.evidence_revision?"reviewed_candidate":"stale_evidence",resultSha256:existing.result_sha256,evidenceRevision:existing.evidence_revision}:null,acceptanceReady:false,competitiveCreditAllowed:false,acceptanceBlockers:["scrim_authoritative_source_uncommissioned"]};
 }
 async function readStoredReview(db,bucket,args,row){
  const value=await readDerivedJson(bucket,{key:row.result_object_key,sha256:row.result_sha256});
@@ -51,6 +53,7 @@ async function readStoredReview(db,bucket,args,row){
 }
 export async function readScrimScoringReview(db,bucket,args){
  await authorize(db,args);
+ const successor=await readActiveScrimReviewSuccessor(db,bucket,args);if(successor?.kind==="scoring")return successor;
  const row=await reviewRow(db,args);
  if(!row)return null;
  return readStoredReview(db,bucket,args,row);
