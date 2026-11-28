@@ -1,3 +1,4 @@
+import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "./room-access-policy-drafts.js";
 import {readRoomAssignmentHistory,recordRoomAssignment} from "./room-assignment-history.js";
 import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "./historical-accounting-reconciliation.js";
 import {readNcpWithdrawalState,proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal} from "./ncp-withdrawal.js";
@@ -953,6 +954,20 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const roomAccessDraftRoute=url.pathname.match(/^\/api\/activity\/admin\/room-access-drafts\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})(?:\/scrims\/([A-Za-z0-9._:-]{1,120}))?$/);
+  if(roomAccessDraftRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:roomAccessDraftRoute[1],policyId:roomAccessDraftRoute[2],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(roomAccessDraftRoute[3]){
+        if(request.method!=="GET")return methodNotAllowed();
+        return jsonNoStore(await previewFrozenScrimRoomAccess(db,{...args,scrimId:roomAccessDraftRoute[3],policyRevision:Number(url.searchParams.get("revision"))}));
+      }
+      if(request.method==="GET")return jsonNoStore(await readRoomAccessDraft(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordRoomAccessDraft(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(typeof code==="string"&&code.startsWith("invalid_room_access_draft"))return jsonError(code,400);if(typeof code==="string"&&code.startsWith("room_access_draft_"))return jsonError(code,409);return jsonError("room_access_draft_unavailable",503);}
+  }
   const roomAssignmentRoute=url.pathname.match(/^\/api\/activity\/admin\/room-assignments\/matches\/([A-Za-z0-9._:-]{1,120})$/);
   if(roomAssignmentRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;

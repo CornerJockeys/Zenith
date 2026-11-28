@@ -1,3 +1,4 @@
+import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "../backend/api/src/room-access-policy-drafts.js";
 import {closeScrimSessionWithRoomFence} from "../backend/api/src/scrim-session-coordinator.js";
 import {deliverCoordinatorRoomAssignment} from "../backend/api/src/room-assignment-history.js";
 import {readExpectedMatchRoom} from "../backend/api/src/match-evidence-identity.js";
@@ -2445,5 +2446,25 @@ test("coordinator room delivery retries exact journal intent across unrelated ge
  const closure=await send(closed);assert.equal(closure.state,"closed");assert.equal(closure.revision,5);assert.deepEqual(await send(closed),closure);
  assert.deepEqual(await closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence:fence}),close);
  assert.throws(()=>sql.exec("DELETE FROM scrim_recording_room_close_fences"),/scrim_room_close_fence_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("room access draft revisions are admin-only and preview derives exact frozen scrim identity",async()=>{
+ const {sql,db,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000);
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const scrimId="access-draft-test",args={leagueId,seasonId:seed.seasonId,policyId:"test-policy",actorTmidNumber:900001};
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const registered=await registerScrimSession(db,{leagueId,scrimId,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ const state=await readRoomAccessDraft(db,args);
+ const input={confirm:true,reason:"Test draft only",expectedRevision:0,expectedGeneration:state.generation,policy:{purpose:"scrim",classification:"development",provider:"nadeo-club",clubId:144574,racersPerSide:2,maxSpectators:0,admission:"password-only",ready:"manual",spectators:"deny"}};
+ await assert.rejects(()=>recordRoomAccessDraft(db,{...args,actorTmidNumber:900002,input}),/league_admin_required/);
+ const saved=await recordRoomAccessDraft(db,{...args,input});assert.equal(saved.adopted,false);
+ const preview=await previewFrozenScrimRoomAccess(db,{...args,scrimId,policyRevision:1});assert.equal(preview.scopeToken,registered.planSha256);
+ assert.deepEqual(preview.orderedMapUids,["school"]);assert.equal(preview.racers.length,4);assert.equal(preview.joinAuthorized,false);
+ await assert.rejects(()=>recordRoomAccessDraft(db,{...args,input}),/room_access_draft_conflict/);
+ const fresh=await readRoomAccessDraft(db,args);
+ await recordRoomAccessDraft(db,{...args,input:{...input,expectedRevision:1,expectedGeneration:fresh.generation}});
+ await assert.rejects(()=>previewFrozenScrimRoomAccess(db,{...args,scrimId,policyRevision:1}),/room_access_draft_conflict/);
+ assert.throws(()=>sql.exec("DELETE FROM room_access_policy_drafts"),/room_access_draft_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

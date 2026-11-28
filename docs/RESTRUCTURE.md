@@ -116,3 +116,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 P0-9b closure fence validated at 683697c (8/8); opt-in reporting scheduler committed. P0-9c independent access-policy preview contract started; no native access or rule adoption. Authorized operator controls and full provider commissioning retained.
 
 P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview committed at 792b68e; CI pending. P0-10 [acceptance gate register](p0-10-acceptance-gates.md) added to separate implementation blockers, rule decisions and isolated acceptance from release. No P0 closure claim.
+
+9c D1 0087: audited room access drafts and canonical frozen-scrim identity/map preview; no adopted policy or access authority. e8a6b1c 8/8 CI. Match binding, native evidence and operator controls remain open.
