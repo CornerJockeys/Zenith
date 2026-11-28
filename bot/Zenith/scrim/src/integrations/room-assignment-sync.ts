@@ -19,8 +19,8 @@ function makeReport(c:Candidate):Report{
  return {confirm:true,requestId:id(c),previousRequestId:c.previous_request_id,expectedRevision:revision-1,planId:c.plan_id,scopeToken:c.plan_sha256,state:c.report_state,provider:'nadeo-club',clubId:p.clubId,roomName:p.roomName,mapUids:p.maps.map(m=>m.uid),reason:'PG room execution journal',activityId:c.provider_api_room_id,internalRoomId:c.provider_internal_room_id,serverLogin:null,attestReadback:c.report_state==='reported_ready',...(c.report_state==='closed'?{attestProviderClosed:true as const}:{})};
 }
 
-// Explicit worker service; no provider write or join delivery. The app does not
-// schedule it until close/teardown ordering and commissioning are approved.
+// Reporting only; no provider write or join delivery. The application schedules
+// this service only through the explicit disabled-by-default deployment option.
 export class RoomAssignmentSync {
  private running=false;
  private readonly base:URL;

@@ -1,5 +1,6 @@
 import { PostgresScrimActivation } from './integrations/postgres-scrim-activation.js';
 import { RecordingIntakeSync } from "./integrations/recording-intake-sync.js";
+import { RoomAssignmentSync } from "./integrations/room-assignment-sync.js";
 import { Client, GatewayIntentBits } from 'discord.js';
 import { QueueService } from './core/queue-service.js';
 import { InteractionHandler } from './discord/interaction-handler.js';
@@ -25,9 +26,11 @@ export interface ScrimBotAppOptions {
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
   recordingCoordinator?: {token:string;seasonId:string};
+  roomAssignmentSyncEnabled?: boolean;
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
+  if(options.roomAssignmentSyncEnabled&&!options.recordingCoordinator)throw Error('Room assignment synchronization requires recording coordinator configuration');
   const pool = createPool(options.databaseUrl);
   const queueRepository = new PostgresQueueRepository(pool);
   const scrimRepository = new PostgresScrimRepository(pool);
@@ -66,11 +69,12 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   });
   let checkinSweep: NodeJS.Timeout | null = null;
   const recordingSync = options.recordingCoordinator ? new RecordingIntakeSync(pool,{...options.recordingCoordinator,apiBaseUrl:options.apiBaseUrl,leagueId:TM_LEAGUE_CONFIG.league.id}) : null;
+  const roomSync=options.roomAssignmentSyncEnabled&&options.recordingCoordinator?new RoomAssignmentSync(pool,{token:options.recordingCoordinator.token,apiBaseUrl:options.apiBaseUrl,leagueId:TM_LEAGUE_CONFIG.league.id}):null;
   let recordingSweep: NodeJS.Timeout | null = null;
   let recordingTask: Promise<void> | null = null;
   const sweepRecordings = () => {
     if (!recordingSync || recordingTask) return;
-    recordingTask = (async()=>{await activation.sweepCancelled();await recordingSync.sweep();})().catch(()=>console.error('Scrim recording reconciliation failed')).finally(()=>{recordingTask=null;});
+    recordingTask = (async()=>{await activation.sweepCancelled();if(roomSync)await roomSync.sweep();await recordingSync.sweep();})().catch(()=>console.error('Scrim recording reconciliation failed')).finally(()=>{recordingTask=null;});
   };
 
   client.on('interactionCreate', async (interaction) => {

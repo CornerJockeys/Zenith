@@ -55,13 +55,18 @@ export interface BotEnvironment {
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
   recordingCoordinator?: {token:string;seasonId:string};
+  roomAssignmentSyncEnabled: boolean;
 }
 
 export function loadBotEnvironment(): BotEnvironment {
   const token=process.env.SCRIM_COORDINATOR_TOKEN?.trim();
   const seasonId=process.env.SCRIM_RECORDING_SEASON_ID?.trim();
   if(Boolean(token)!==Boolean(seasonId))throw new Error('SCRIM_COORDINATOR_TOKEN and SCRIM_RECORDING_SEASON_ID must be configured together');
+  const sync=process.env.SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(sync))throw Error('SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED must be true or false');
+  if(sync==='true'&&(!token||!seasonId))throw Error('Room assignment synchronization requires recording coordinator configuration');
   return {
+    roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     discordToken: required('DISCORD_TOKEN'),
     discordApplicationId: required('DISCORD_APPLICATION_ID'),

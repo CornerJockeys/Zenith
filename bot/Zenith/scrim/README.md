@@ -81,3 +81,6 @@ The retained command surface includes `/queue`, `/checkin`, and `/player`. Until
 - no salary, franchise-staff, legacy eligibility, or other league-specific presentation assumptions are applied.
 
 Real Discord, Ubisoft, Nadeo, database, and refresh-token credentials must remain outside tracked repository files and logs.
+
+### Room report synchronization and closure
+`SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED=false` is the default. After isolated PG/D1 migration and end-to-end acceptance, an operator may enable this reporting-only worker with the existing recording coordinator configuration. It forwards immutable room journal events before the recording worker attempts closure; a durable fence prevents closure from racing pending reports. It does not enable room creation, teardown, credentials, competitive credit, or queue modules. Deploy both database schemas and the compatible Worker together before testing this flag. Do not enable in production from this PR.
