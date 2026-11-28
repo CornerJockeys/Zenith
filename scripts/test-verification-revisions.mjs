@@ -2451,7 +2451,7 @@ test("coordinator room delivery retries exact journal intent across unrelated ge
 });
 
 test("room access draft revisions are admin-only and preview derives exact frozen scrim identity",async()=>{
- const {sql,db,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000);
+ const f=await fixture(),{sql,db,leagueId,seed}=f,now=Math.floor(Date.now()/1000);await prepareScheduled(f);
  sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
  const scrimId="access-draft-test",args={leagueId,seasonId:seed.seasonId,policyId:"test-policy",actorTmidNumber:900001};
  const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
