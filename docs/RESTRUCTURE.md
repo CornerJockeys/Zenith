@@ -112,3 +112,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 9b D1 0086: atomically close recording intake against frozen exact room lineage and persist receipt; PG checks exact acknowledgment. Legacy no-room close compatibility retained. CI pending.
 
 9b room report worker scheduling integrated behind explicit disabled-by-default opt-in; no provider writes. P0-9b authorized recovery controls and live commissioning remain open.
+
+P0-9b closure fence validated at 683697c (8/8); opt-in reporting scheduler committed. P0-9c independent access-policy preview contract started; no native access or rule adoption. Authorized operator controls and full provider commissioning retained.
