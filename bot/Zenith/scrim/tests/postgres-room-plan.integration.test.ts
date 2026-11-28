@@ -155,4 +155,15 @@ describeWithDb('Postgres room plan repository', () => {
   expect((await repository.claimRecovery(plan.planId,at))?.providerApiRoomId).toBe(provisionedRoom.apiRoomId);
  });
 
+ it('blocks interruption review while a provider worker holds the execution lock',async()=>{
+  const at=new Date();await repository.savePlanned(plan,'scrim-1',at);await repository.claimProvisioning(plan.planId,at);
+  const review=new RoomInterruptionReview(pool),view=await review.inspect(plan.leagueId,plan.planId);
+  const input={leagueId:plan.leagueId,planId:plan.planId,requestId:'lock-review',expectedJournalId:view!.journal_id,operatorId:'ops-test',reason:'Stopped workers',confirm:true as const,workersQuiesced:true as const};
+  await repository.withExecutionLock(plan.planId,async()=>{
+   await expect(review.markInterrupted(input)).rejects.toThrow('room_execution_busy');
+   await expect(repository.withExecutionLock(plan.planId,async()=>null)).rejects.toThrow('room_execution_busy');
+  });
+  expect((await review.markInterrupted(input)).disposition).toBe('uncertain');
+ });
+
 });

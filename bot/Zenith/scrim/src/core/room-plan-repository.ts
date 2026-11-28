@@ -23,6 +23,7 @@ export interface StoredRoomProvisioningPlan {
 }
 
 export interface RoomPlanRepository {
+  withExecutionLock?<T>(planId:string,run:()=>Promise<T>):Promise<T>;
   savePlanned(
     plan: RoomProvisioningPlan,
     aggregateId: string,

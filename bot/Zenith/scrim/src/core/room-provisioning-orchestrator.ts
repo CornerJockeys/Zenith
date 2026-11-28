@@ -41,16 +41,15 @@ export class RoomProvisioningOrchestrator {
   async provision(planId: string): Promise<ProvisionedRoom|null> {
     const repo=this.deps.roomPlanRepository;
     if(!repo.markCreated||!repo.markUncertain)throw Error('Durable room execution repository required');
-    const claimed=await repo.claimProvisioning(planId,this.now());
-    if(!claimed)return null;
-    return this.finish(claimed,false);
+    const run=async()=>{const claimed=await repo.claimProvisioning(planId,this.now());return claimed?this.finish(claimed,false):null;};
+    return repo.withExecutionLock?repo.withExecutionLock(planId,run):run();
   }
 
   // Explicit service entrypoint, not a scheduled retry; never calls create.
   async recoverKnownRoom(planId:string):Promise<ProvisionedRoom|null>{
     const repo=this.deps.roomPlanRepository;
     if(!repo.claimRecovery||!repo.markUncertain||!this.deps.roomProvisioner.resume)throw Error('Room recovery unavailable');
-    const claimed=await repo.claimRecovery(planId,this.now());
-    return claimed?this.finish(claimed,true):null;
+    const run=async()=>{const claimed=await repo.claimRecovery!(planId,this.now());return claimed?this.finish(claimed,true):null;};
+    return repo.withExecutionLock?repo.withExecutionLock(planId,run):run();
   }
 }

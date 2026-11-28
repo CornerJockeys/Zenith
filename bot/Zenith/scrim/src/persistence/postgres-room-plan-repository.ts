@@ -20,6 +20,20 @@ interface RoomPlanRow {
 export class PostgresRoomPlanRepository implements RoomPlanRepository {
   constructor(private readonly pool: DatabasePool) {}
 
+  // Session advisory lock is held across network I/O. It is not a lease and
+  // cannot justify takeover after connection loss; operator shutdown is still required.
+  async withExecutionLock<T>(planId:string,run:()=>Promise<T>):Promise<T>{
+    const c=await this.pool.connect();let held=false,broken=false;
+    try{
+      const r=await c.query("SELECT pg_try_advisory_lock(hashtextextended('zenith-room:'||$1::text,0)) AS acquired",[planId]);
+      held=r.rows[0]?.acquired===true;if(!held)throw Error('room_execution_busy');
+      return await run();
+    }finally{
+      if(held)try{await c.query("SELECT pg_advisory_unlock(hashtextextended('zenith-room:'||$1::text,0))",[planId]);}catch{broken=true;}
+      c.release(broken);
+    }
+  }
+
   async savePlanned(
     plan: RoomProvisioningPlan,
     aggregateId: string,

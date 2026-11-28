@@ -20,6 +20,8 @@ export class RoomInterruptionReview {
   const client=await this.pool.connect();
   try{
    await client.query('BEGIN');
+   const lock=await client.query("SELECT pg_try_advisory_xact_lock(hashtextextended('zenith-room:'||$1::text,0)) AS acquired",[i.planId]);
+   if(lock.rows[0]?.acquired!==true)throw Error('room_execution_busy');
    const p=await client.query("SELECT status,provider_api_room_id,provider_internal_room_id FROM room_provisioning_plans WHERE league_id=$1 AND plan_id=$2 FOR UPDATE",[i.leagueId,i.planId]);
    const previous=await client.query<Row>("SELECT * FROM room_interruption_reviews WHERE league_id=$1 AND request_id=$2",[i.leagueId,i.requestId]);
    if(previous.rows[0]){
