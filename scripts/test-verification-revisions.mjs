@@ -1,3 +1,4 @@
+import {deliverCoordinatorRoomAssignment} from "../backend/api/src/room-assignment-history.js";
 import {readExpectedMatchRoom} from "../backend/api/src/match-evidence-identity.js";
 import {readRoomAssignmentHistory,recordRoomAssignment,readReportedRoom} from "../backend/api/src/room-assignment-history.js";
 import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "../backend/api/src/historical-accounting-reconciliation.js";
@@ -2408,5 +2409,31 @@ test("room assignment reports are immutable, scope-pinned, idempotent and fail c
  await assert.rejects(()=>write(s,"planned",{planId:"scrim-room",mapUids:["wrong"]}),/room_assignment_context_changed/);
  await write(s,"planned",{planId:"scrim-room"});await write(s,"provisioning",{planId:"scrim-room"});await write(s,"reported_ready",{planId:"scrim-room",activityId:"31",internalRoomId:"32",attestReadback:true});
  assert.equal((await readReportedRoom(db,s)).activityId,"31");
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("coordinator room delivery retries exact journal intent across unrelated generations, not conflicting assignment revisions",async()=>{
+ const {sql,db,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000);
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const scrimId="delivery-test",a={leagueId,sessionKind:"scrim",sessionId:scrimId,coordinatorAuthenticated:true};
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const r=await registerScrimSession(db,{leagueId,scrimId,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ const base={confirm:true,planId:"pg-test-plan",scopeToken:r.planSha256,provider:"nadeo-club",clubId:144574,roomName:"TEST ROOM",mapUids:["school"],reason:"PG room execution journal",activityId:null,internalRoomId:null,serverLogin:null};
+ const send=input=>deliverCoordinatorRoomAssignment(db,{...a,input});
+ const first={...base,requestId:"pg-room:1",previousRequestId:null,expectedRevision:0,state:"planned"};
+ const ack=await send(first);assert.equal(ack.revision,1);assert.equal(ack.sessionId,scrimId);
+ sql.prepare("UPDATE verification_config_generations SET generation=generation+1 WHERE league_id=?").run(leagueId);
+ assert.deepEqual(await send(first),ack);
+ await assert.rejects(()=>send({...first,roomName:"DIFFERENT"}),/room_assignment_request_conflict/);
+ const second={...base,requestId:"pg-room:2",previousRequestId:first.requestId,expectedRevision:1,state:"provisioning"};
+ await assert.rejects(()=>send({...second,previousRequestId:"pg-room:wrong"}),/room_assignment_predecessor_conflict/);
+ const ack2=await send(second);assert.equal(ack2.revision,2);
+ const third={...base,requestId:"pg-room:3",previousRequestId:second.requestId,expectedRevision:2,state:"uncertain",activityId:"11",internalRoomId:"22"};
+ const ack3=await send(third);assert.equal(ack3.revision,3);
+ assert.deepEqual(await send(first),ack);
+ const fourth={...base,requestId:"pg-room:4",previousRequestId:third.requestId,expectedRevision:3,state:"reported_ready",activityId:"11",internalRoomId:"22",attestReadback:true};
+ assert.equal((await send(fourth)).authority,"reported_only");
+ await closeScrimSession(db,{leagueId,scrimId});assert.equal((await send(fourth)).revision,4);
+ await assert.rejects(()=>send({...fourth,requestId:"pg-room:5",previousRequestId:fourth.requestId,expectedRevision:4,state:"uncertain"}),/room_assignment_context_changed/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

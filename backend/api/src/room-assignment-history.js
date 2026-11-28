@@ -49,3 +49,24 @@ export async function recordRoomAssignment(db,a,{now=Math.floor(Date.now()/1000)
  catch(e){const concurrent=await lookup();if(concurrent)return exact(concurrent);const code=["room_assignment_context_changed","room_assignment_transition_invalid","room_assignment_provider_conflict"].find(x=>String(e?.message??"").includes(x));if(code)fail(code);throw e;}
  return exact(await lookup());
 }
+
+// Coordinator journal deliveries have stable intent and predecessor identity.
+// The league generation is a transport CAS, not part of the PG event. A
+// retry of a committed request uses its original CAS; a new write uses the
+// current CAS and cannot rebase across another assignment revision.
+export async function deliverCoordinatorRoomAssignment(db,a){
+ await authorize(db,a);
+ const i=a.input;
+ if(a.sessionKind!=="scrim"||!i||!key(i.requestId)||!i.requestId.startsWith("pg-room:")||!Number.isSafeInteger(i.expectedRevision)||i.expectedRevision<0||
+   (i.expectedRevision===0?i.previousRequestId!==null:!key(i.previousRequestId)||!i.previousRequestId.startsWith("pg-room:"))||
+   !["planned","provisioning","reported_ready","uncertain"].includes(i.state)||i.provider!=="nadeo-club")fail("invalid_room_assignment");
+ const lookup=id=>db.prepare("SELECT * FROM session_room_assignment_revisions WHERE league_id=? AND request_id=?").bind(a.leagueId,id).first();
+ if(i.expectedRevision>0){
+  const previous=await lookup(i.previousRequestId);
+  if(!previous||previous.session_kind!=="scrim"||previous.session_id!==a.sessionId||previous.revision!==i.expectedRevision||previous.plan_id!==i.planId||previous.scope_token!==i.scopeToken||previous.source!=="coordinator_reported")fail("room_assignment_predecessor_conflict");
+ }
+ const old=await lookup(i.requestId);
+ const expectedGeneration=old?old.expected_generation:await generation(db,a.leagueId);
+ const report=await recordRoomAssignment(db,{...a,input:{...i,expectedGeneration}});
+ return {leagueId:a.leagueId,sessionId:a.sessionId,...report};
+}
