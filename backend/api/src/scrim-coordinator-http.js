@@ -1,3 +1,4 @@
+import {readRoomInterruptionAuthorization} from "./room-interruption-authorization.js";
 import {readRoomAssignmentHistory,recordRoomAssignment,deliverCoordinatorRoomAssignment} from "./room-assignment-history.js";
 import {confirmScrimActivation} from "./scrim-plan-activation.js";
 import {cancelFrozenScrimPlan} from "./scrim-plan-cancellation.js";
@@ -5,7 +6,7 @@ import {resolveScrimIdentity,checkScrimAdmission} from "./scrim-admission.js";
 import {registerScrimSession,closeScrimSessionWithRoomFence} from "./scrim-session-coordinator.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function handleScrimCoordinator(request,url,env,leagueId){
- const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync)$/);
+ const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|room-interruption-authorization)$/);
  if(!route||request.method!=="POST")return reply({error:"not_found"},404);
  const expected=env.SCRIM_COORDINATOR_TOKEN;
  if(typeof expected!=="string"||expected.length<32||!env.OPS_CONTROL_DB)return reply({error:"coordinator_unavailable"},503);
@@ -33,6 +34,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
   if(route[1]!=="admission")return reply({error:"not_found"},404);
   return reply(await checkScrimAdmission(env.OPS_CONTROL_DB,{leagueId,seasonId:body.seasonId,queueKey:body.queueKey,participants:body.participants}));
  }
+ if(route[2]==="room-interruption-authorization")return reply(await readRoomInterruptionAuthorization(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],requestId:body.requestId,coordinatorAuthenticated:true}));
  if(route[2]==="room-read"||route[2]==="room-report"||route[2]==="room-sync"){
   const args={leagueId,sessionKind:"scrim",sessionId:route[1],coordinatorAuthenticated:true};
   return reply(route[2]==="room-read"?await readRoomAssignmentHistory(env.OPS_CONTROL_DB,args):route[2]==="room-sync"?await deliverCoordinatorRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}):await recordRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}));
@@ -40,6 +42,8 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null}):body.roomFence!==undefined?await closeScrimSessionWithRoomFence(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],roomFence:body.roomFence}):await closeLegacyScrimWithoutRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
  return reply({status:"ok",...result});
  }catch(e){
+ if(e.message==="invalid_room_interruption_authorization")return reply({error:e.message},400);
+ if(e.message==="room_interruption_authorization_conflict")return reply({error:e.message},409);
  if(["invalid_room_assignment","invalid_room_assignment_scope","invalid_scrim_room_close_fence"].includes(e.message))return reply({error:e.message},400);
  if(e.message==="room_assignment_session_not_found")return reply({error:e.message},404);
  if(typeof e.message==="string"&&/^room_assignment_[a-z_]+$/.test(e.message))return reply({error:e.message},409);

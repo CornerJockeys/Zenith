@@ -1,3 +1,4 @@
+import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "./player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanTeamAdmin} from "./match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "./match-pick-ban-drafts.js";
@@ -957,6 +958,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const roomInterruptionRoute=url.pathname.match(/^\/api\/activity\/admin\/room-interruptions\/([A-Za-z0-9._:-]{1,120})$/);
+  if(roomInterruptionRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:roomInterruptionRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readRoomInterruptionAuthorizationContext(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await authorizeRoomInterruption(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="invalid_room_interruption_authorization")return jsonError(code,400);if(code==="room_interruption_authorization_conflict")return jsonError(code,409);return jsonError("room_interruption_authorization_unavailable",503);}
+  }
   const playerRoomRoute=url.pathname.match(/^\/api\/activity\/(matches|scrims)\/([A-Za-z0-9._:-]{1,120})\/room-access$/);
   if(playerRoomRoute){
     const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;

@@ -1,3 +1,4 @@
+import {authorizeRoomInterruption,readRoomInterruptionAuthorization,readRoomInterruptionAuthorizationContext} from "../backend/api/src/room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "../backend/api/src/player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanMapLock} from "../backend/api/src/match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "../backend/api/src/match-pick-ban-drafts.js";
@@ -2562,4 +2563,22 @@ test("player room access status is participant-scoped, nonsecret and never a nat
  await closeScrimSession(db,{leagueId,scrimId});
  assert.ok((await readPlayerRoomAccess(db,a,{now})).issues.includes("session_not_open"));
  sql.close();
+});
+
+test("interruption authorization is admin-only, exact scoped, expires and is revoked with admin",async()=>{
+ const f=await fixture(),{sql,db,leagueId,seed}=f,now=Math.floor(Date.now()/1000);await prepareScheduled(f);
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const scrimId="recovery-auth-test",plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const registered=await registerScrimSession(db,{leagueId,scrimId,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ const a={leagueId,scrimId,actorTmidNumber:900001},view=await readRoomInterruptionAuthorizationContext(db,a);
+ const input={confirm:true,attestWorkersStopped:true,requestId:"recovery-auth-1",planId:"pg-plan",scopeToken:registered.planSha256,expectedJournalId:"123",expectedGeneration:view.generation,reason:"Stopped isolated worker"};
+ await assert.rejects(()=>authorizeRoomInterruption(db,{...a,actorTmidNumber:900002,input},{now}),/league_admin_required/);
+ const auth=await authorizeRoomInterruption(db,{...a,input},{now});assert.equal(auth.createAllowed,false);
+ const read={leagueId,scrimId,requestId:input.requestId,coordinatorAuthenticated:true};
+ assert.deepEqual(await readRoomInterruptionAuthorization(db,read,{now:now+1}),auth);
+ await assert.rejects(()=>readRoomInterruptionAuthorization(db,{...read,coordinatorAuthenticated:false},{now}),/invalid_room_interruption_authorization/);
+ await assert.rejects(()=>readRoomInterruptionAuthorization(db,read,{now:now+600}),/room_interruption_authorization_conflict/);
+ sql.prepare("UPDATE league_admins SET status='revoked',revoked_at=?,updated_at=? WHERE league_id=? AND tmid_number=900001").run(now+2,now+2,leagueId);
+ await assert.rejects(()=>readRoomInterruptionAuthorization(db,read,{now:now+3}),/room_interruption_authorization_conflict/);
+ assert.throws(()=>sql.exec("DELETE FROM room_interruption_authorizations"),/room_interruption_authorization_immutable/);sql.close();
 });

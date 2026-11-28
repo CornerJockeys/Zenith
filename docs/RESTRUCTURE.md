@@ -134,3 +134,5 @@ P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview commi
 9e: secret-free room outbox projection, participant-scoped access status and per-map lineup restriction; no actual join grant until independent provider commissioning. CI pending.
 
 9b provider worker advisory lock and interruption review conflict guard; explicit deployment shutdown still required after connection loss. CI pending.
+
+9b 0091: authenticated short-lived interrupted-worker authorization and local offline mark-uncertain command; PG scope/journal CAS and execution lock, no provider calls. Actual worker shutdown and live recovery/deactivation controls still require commissioning.
