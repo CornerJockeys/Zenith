@@ -14,7 +14,7 @@ describeDb('registered scrim activation',()=>{
  const sessions=new PostgresScrimRepository(pool),plans=new PostgresMatchPlanRepository(pool,true);
  const make=():ScrimSession=>({id:'plan-test',leagueId:'test',queueKey:'test',status:'checkin',participants:[1,2,3,4].map(slot=>({playerId:'TM'+slot,discordUserId:'123450'+slot,slot,checkedInAt:null})),createdAt:new Date(),startedAt:null,completedAt:null});
  const maps=[{order:1,key:'school',uid:'school',name:'School'}];
- beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');await pool.query('TRUNCATE room_provisioning_plans,room_execution_journal,room_assignment_delivery');});
+ beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');await pool.query('TRUNCATE room_provisioning_plans,room_execution_journal,room_assignment_delivery,room_interruption_reviews');});
  afterAll(async()=>{await pool.end();});
  afterEach(()=>vi.unstubAllGlobals());
  async function ready(){const s=make();await sessions.create(s);for(const p of s.participants)await sessions.checkIn(s.id,p.playerId,new Date());return (await sessions.get(s.id))!;}

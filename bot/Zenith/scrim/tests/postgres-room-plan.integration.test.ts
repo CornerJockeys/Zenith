@@ -1,3 +1,4 @@
+import {RoomInterruptionReview} from "../src/integrations/room-interruption-review.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
 import { PostgresRoomPlanRepository } from '../src/persistence/postgres-room-plan-repository.js';
@@ -44,7 +45,7 @@ describeWithDb('Postgres room plan repository', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('TRUNCATE TABLE room_provisioning_plans, room_execution_journal, room_assignment_delivery');
+    await pool.query('TRUNCATE TABLE room_provisioning_plans, room_execution_journal, room_assignment_delivery, room_interruption_reviews');
   });
 
   afterAll(async () => {
@@ -132,4 +133,26 @@ describeWithDb('Postgres room plan repository', () => {
       createdAt,
     });
   });
+ it('requires explicit stopped-worker review, pins the journal and never enables unknown-ID create',async()=>{
+  const at=new Date();await repository.savePlanned(plan,'scrim-1',at);await repository.claimProvisioning(plan.planId,at);
+  const review=new RoomInterruptionReview(pool),view=await review.inspect(plan.leagueId,plan.planId);
+  const input={leagueId:plan.leagueId,planId:plan.planId,requestId:'interruption-1',expectedJournalId:view!.journal_id,operatorId:'ops-test',reason:'Stopped worker after crash',confirm:true as const,workersQuiesced:true as const};
+  await expect(review.markInterrupted({...input,workersQuiesced:false as never})).rejects.toThrow('invalid_room_interruption_review');
+  await expect(review.markInterrupted({...input,expectedJournalId:'1'})).rejects.toThrow();
+  const a=await review.markInterrupted(input);expect(a).toMatchObject({disposition:'uncertain',recoveryPossible:false,createAllowed:false});
+  expect(await review.markInterrupted(input)).toEqual(a);
+  await expect(review.markInterrupted({...input,reason:'changed'})).rejects.toThrow('room_interruption_request_conflict');
+  expect(await repository.claimRecovery(plan.planId,at)).toBeNull();expect(await repository.claimProvisioning(plan.planId,at)).toBeNull();
+ });
+ it('preserves exact checkpoint identity during interrupted-worker review',async()=>{
+  const at=new Date();await repository.savePlanned(plan,'scrim-1',at);await repository.claimProvisioning(plan.planId,at);
+  const review=new RoomInterruptionReview(pool),before=await review.inspect(plan.leagueId,plan.planId);
+  await repository.markCreated(plan.planId,provisionedRoom,at);
+  const input={leagueId:plan.leagueId,planId:plan.planId,requestId:'interruption-2',expectedJournalId:before!.journal_id,operatorId:'ops-test',reason:'Stopped worker after checkpoint',confirm:true as const,workersQuiesced:true as const};
+  await expect(review.markInterrupted(input)).rejects.toThrow('room_interruption_context_changed');
+  const after=await review.inspect(plan.leagueId,plan.planId);
+  const a=await review.markInterrupted({...input,expectedJournalId:after!.journal_id});expect(a).toMatchObject({activityId:provisionedRoom.apiRoomId,recoveryPossible:true,createAllowed:false});
+  expect((await repository.claimRecovery(plan.planId,at))?.providerApiRoomId).toBe(provisionedRoom.apiRoomId);
+ });
+
 });

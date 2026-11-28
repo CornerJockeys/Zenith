@@ -98,3 +98,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 9b synchronization boundary: PG stable request/predecessor and D1 generation CAS, exact retry across unrelated generation changes, no competing assignment rebase. SQL checkpoint source defect repaired; CI pending.
 
 9b PG0094: durable ordered room report delivery, exact predecessor, deterministic retry, no provider actions or secrets; unscheduled until close/teardown ordering is implemented. 2999d9f 8/8 CI; latest pending.
+
+9b PG0095: explicit interrupted-worker reconciliation with immutable operator review and exact journal CAS; unknown provider outcome stays blocked, known identity recoverable. Operator authentication and verified worker shutdown remain commissioning prerequisites. eeeda32 8/8 green.
