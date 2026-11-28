@@ -96,3 +96,5 @@ P0-8 final head a46a7b6 passed all seven workflows. Independent foundation close
 P0-9a recorder DTO regression resolved (3875588 original seven checks green). Newly triggered OPS workflow hit TypeScript executable permissions; follow-up invokes compiler through Node. Production provider execution remains disabled. Latest CI pending.
 
 9b synchronization boundary: PG stable request/predecessor and D1 generation CAS, exact retry across unrelated generation changes, no competing assignment rebase. SQL checkpoint source defect repaired; CI pending.
+
+9b PG0094: durable ordered room report delivery, exact predecessor, deterministic retry, no provider actions or secrets; unscheduled until close/teardown ordering is implemented. 2999d9f 8/8 CI; latest pending.

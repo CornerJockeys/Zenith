@@ -1,3 +1,5 @@
+import {RoomAssignmentSync} from "../src/integrations/room-assignment-sync.js";
+import {PostgresRoomPlanRepository} from "../src/persistence/postgres-room-plan-repository.js";
 import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {RecordingIntakeSync} from '../src/integrations/recording-intake-sync.js';
 import {PostgresScrimActivation} from '../src/integrations/postgres-scrim-activation.js';
@@ -12,7 +14,7 @@ describeDb('registered scrim activation',()=>{
  const sessions=new PostgresScrimRepository(pool),plans=new PostgresMatchPlanRepository(pool,true);
  const make=():ScrimSession=>({id:'plan-test',leagueId:'test',queueKey:'test',status:'checkin',participants:[1,2,3,4].map(slot=>({playerId:'TM'+slot,discordUserId:'123450'+slot,slot,checkedInAt:null})),createdAt:new Date(),startedAt:null,completedAt:null});
  const maps=[{order:1,key:'school',uid:'school',name:'School'}];
- beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');});
+ beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');await pool.query('TRUNCATE room_provisioning_plans,room_execution_journal,room_assignment_delivery');});
  afterAll(async()=>{await pool.end();});
  afterEach(()=>vi.unstubAllGlobals());
  async function ready(){const s=make();await sessions.create(s);for(const p of s.participants)await sessions.checkIn(s.id,p.playerId,new Date());return (await sessions.get(s.id))!;}
@@ -56,4 +58,33 @@ describeDb('registered scrim activation',()=>{
   expect(await activation.prepare(s,async()=>maps)).toBeNull();
   expect((await sessions.get(s.id))?.status).toBe('cancelled');
  });
+ it('delivers ordered room reports from durable journal and retries identical lost acknowledgments',async()=>{
+  const s=await ready(),activation=new PostgresScrimActivation(pool,{registerPlan:vi.fn(async()=> 'a'.repeat(64)),cancelPlan:vi.fn(async()=>{})},'test','season');
+  const prepared=(await activation.prepare(s,async()=>maps))!;
+  await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date());
+  const repo=new PostgresRoomPlanRepository(pool),at=new Date();
+  const plan={planId:'room-sync-test',leagueId:'test',purpose:'scrim' as const,clubId:144574,roomName:'TEST ROOM',maps:[{key:'school',uid:'school'}],settings:{},region:'ca-central',maxPlayers:16,script:'test',scalable:false,password:true};
+  const room={provider:'nadeo-club',clubId:144574,apiRoomId:'11',internalRoomId:'22',name:'TEST ROOM',source:'automatic' as const,joinLink:'private-join',password:'private-password'};
+  await repo.savePlanned(plan,s.id,at);await repo.claimProvisioning(plan.planId,at);await repo.markCreated(plan.planId,room,at);await repo.markUncertain(plan.planId,at);
+  await repo.claimRecovery(plan.planId,at);await repo.markReady(plan.planId,room,at);
+  const calls:Record<string,unknown>[]=[];let lose=true;
+  const send=vi.fn(async (url:URL,init:RequestInit)=>{
+   expect(url.pathname).toBe('/v1/internal/scrim-intake/'+s.id+'/room-sync');
+   const input=JSON.parse(String(init.body));calls.push(input);
+   expect(JSON.stringify(input)).not.toContain('private-');
+   if(lose){lose=false;throw Error('lost acknowledgment');}
+   return new Response(JSON.stringify({...input,leagueId:'test',sessionId:s.id,seasonId:'season',revision:input.expectedRevision+1,source:'coordinator_reported',actorTmidNumber:null,authority:'reported_only',joinAuthorized:false}));
+  });vi.stubGlobal('fetch',send);
+  const worker=new RoomAssignmentSync(pool,{apiBaseUrl:'https://example.test',token:'x'.repeat(32),leagueId:'test'});
+  expect((await worker.sweep()).deferred).toBe(1);expect((await worker.sweep()).queued).toBe(0);
+  await pool.query("UPDATE room_assignment_delivery SET next_attempt_at=now() WHERE acknowledged_at IS NULL");
+  expect((await worker.sweep()).acknowledged).toBe(1);expect(calls[0]).toEqual(calls[1]);
+  for(let i=0;i<3;i++)expect((await worker.sweep()).acknowledged).toBe(1);
+  expect(calls.map(x=>x.state)).toEqual(['planned','planned','provisioning','uncertain','reported_ready']);
+  expect(calls[3]?.activityId).toBe('11');expect(calls[4]?.previousRequestId).toBe(calls[3]?.requestId);
+  expect((await worker.sweep()).queued).toBe(0);
+  const result=await pool.query('SELECT count(*)::int AS n FROM room_assignment_delivery WHERE acknowledged_at IS NOT NULL');expect(result.rows[0].n).toBe(4);
+  await expect(pool.query("UPDATE room_assignment_delivery SET request_json='{}'::jsonb")).rejects.toThrow();
+ });
+
 });
