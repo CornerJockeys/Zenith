@@ -68,3 +68,6 @@ Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict pa
 
 ### P0-8 disagreement correction checkpoint
 0080/0081 follow-up b0ae778: all seven CI workflows passed. 0082 adds explicit independent adjudicated match replacement with complete receipt dispositions and preserved original verifier verdict. CI pending. NCP/historical reconciliation still open.
+
+### P0-8 NCP checkpoint
+0082 adjudication: seven CI workflows passed. 0083 adds bilateral NCP withdrawal and immutable decision lineage. Withdrawn result remains explicitly unresolved, source held; no automatic fixture reschedule or sanction reversal. UI integration and CI pending. Historical correction policy decisions remain open.

@@ -1,3 +1,4 @@
+import {proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal,readNcpWithdrawalState} from "../backend/api/src/ncp-withdrawal.js";
 import {previewScrimReviewSuccessor,publishScrimReviewSuccessor,readScrimReviewSuccessors} from "../backend/api/src/scrim-review-successor.js";
 import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation,readScrimEconomyReconciliationRun} from "../backend/api/src/scrim-economy-reconciliation.js";
 import {previewMatchReplacement,publishMatchReplacement} from "../backend/api/src/match-result-replacement.js";
@@ -578,6 +579,18 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  assert.throws(()=>sql.prepare("UPDATE match_outcome_events SET penalized_team_key=? WHERE match_id=?").run(home.team,ncpMatch),/official_ncp_immutable/);
  assert.throws(()=>sql.prepare("UPDATE match_ncp_votes SET response='rejected' WHERE case_id=?").run(caseId),/official_ncp_immutable/);
  assert.throws(()=>sql.prepare("UPDATE match_ncp_cases SET reason='rewrite' WHERE case_id=?").run(caseId),/official_ncp_immutable/);
+ for(const player of [home,away])sql.prepare("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at) VALUES(?,?,?,?, 'gm',?,900001,?,?)").run("withdrawal-"+player.tmid,leagueId,player.tmid,player.team,now-1,now,now);
+ const next=await readCorrectionReview(db,correction);await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,expectedRevision:next.revision,expectedGeneration:next.generation,sourceContext:next.sourceContext,reason:"Bilateral reconsideration"}});
+ const view=await readCorrectionReview(db,correction),withdrawArgs={leagueId,matchId:ncpMatch,actorTmidNumber:900001};
+ const proposed=await proposeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,reason:"Teams request withdrawal",expectedHoldRevision:view.revision,expectedGeneration:view.generation,sourceContext:view.sourceContext}});assert.equal(proposed.status,"awaiting_votes");
+ const vote=(player,teamKey,response="accepted")=>voteNcpWithdrawal(db,{leagueId,matchId:ncpMatch,discordUserId:player.discordId,input:{confirm:true,proposalId:proposed.proposalId,teamKey,response}});
+ await assert.rejects(()=>vote(home,away.team),/franchise_authority_required/);
+ const beforeVotes=await readCorrectionReview(db,correction);await assert.rejects(()=>finalizeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,attestUnresolved:true,proposalId:proposed.proposalId,expectedGeneration:beforeVotes.generation,reason:"Premature"}}),/ncp_withdrawal_context_changed/);
+ await vote(home,home.team);await vote(away,away.team);assert.equal((await readNcpWithdrawalState(db,withdrawArgs)).status,"ready_for_review");
+ const ready=await readCorrectionReview(db,correction);const final=await finalizeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,attestUnresolved:true,proposalId:proposed.proposalId,expectedGeneration:ready.generation,reason:"Both franchises agreed"}});assert.equal(final.status,"withdrawn_unresolved");
+ const withdrawn=await readCompetitionEvent(db,bucket,{leagueId,eventId:ncp.eventId});assert.ok(withdrawn.issues.includes("ncp_withdrawn_unresolved"));assert.equal(withdrawn.source.withdrawn,true);assert.equal(withdrawn.source.votes.length,2);
+ const closed=await readCorrectionReview(db,correction);assert.equal(closed.canReaffirm,false);assert.equal(closed.status,"held");
+ assert.throws(()=>sql.exec("DELETE FROM ncp_withdrawal_decisions"),/ncp_withdrawal_immutable/);assert.equal((await list()).events.length,2);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
 test("event-feed migration indexes earlier official sources without inventing historical fixture scope",async()=>{

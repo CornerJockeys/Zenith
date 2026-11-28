@@ -1,3 +1,4 @@
+import {readNcpWithdrawalState,proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal} from "./ncp-withdrawal.js";
 import {readScrimReviewSuccessors,previewScrimReviewSuccessor,publishScrimReviewSuccessor} from "./scrim-review-successor.js";
 import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation,readScrimEconomyReconciliationRun} from "./scrim-economy-reconciliation.js";
 import {previewMatchReplacement,publishMatchReplacement} from "./match-result-replacement.js";
@@ -971,6 +972,19 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonNoStore(await recordScrimEconomyReconciliation(db,{...args,input:await request.json().catch(()=>null)}));
     }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(["economy_reconciliation_season_not_found","economy_reconciliation_run_not_found"].includes(code))return jsonError(code,404);if(["invalid_economy_reconciliation_scope","invalid_economy_reconciliation_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^economy_reconciliation_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("economy_reconciliation_unavailable",503);}
   }
+  const ncpWithdrawalAdmin=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/ncp-withdrawal$/);
+  if(ncpWithdrawalAdmin){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:ncpWithdrawalAdmin[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readNcpWithdrawalState(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      if(input?.action==="propose")return jsonNoStore(await proposeNcpWithdrawal(db,env.RECORDINGS_BUCKET,{...args,input}));
+      if(input?.action==="finalize")return jsonNoStore(await finalizeNcpWithdrawal(db,env.RECORDINGS_BUCKET,{...args,input}));
+      return jsonError("invalid_ncp_withdrawal_confirmation",400);
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="invalid_ncp_withdrawal_confirmation")return jsonError(code,400);if(typeof code==="string"&&/^(ncp_withdrawal_|correction_)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("ncp_withdrawal_unavailable",503);}
+  }
   const replacementRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/replacement(?:\/(preview))?$/);
   if(replacementRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
@@ -1596,6 +1610,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.principal.userId, decodeURIComponent(matchNcp[1]), env);
   }
 
+  const ncpWithdrawalVote=url.pathname.match(/^\/api\/activity\/matches\/([^/]+)\/ncp-withdrawal\/vote$/);
+  if(ncpWithdrawalVote){
+    const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    if(request.method!=="POST")return methodNotAllowed();
+    try{return jsonNoStore(await voteNcpWithdrawal(requireDb(env),{leagueId,matchId:decodeURIComponent(ncpWithdrawalVote[1]),discordUserId:auth.principal.userId,input:await request.json().catch(()=>null)}));}
+    catch(e){const code=e?.message;if(code==="franchise_authority_required")return jsonError(code,403);if(code==="invalid_ncp_withdrawal_confirmation")return jsonError(code,400);if(typeof code==="string"&&/^ncp_withdrawal_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("ncp_withdrawal_unavailable",503);}
+  }
   const matchNcpResponse = url.pathname.match(
     /^\/api\/activity\/matches\/([^/]+)\/ncp\/respond$/,
   );

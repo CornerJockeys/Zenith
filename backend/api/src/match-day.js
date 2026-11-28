@@ -1,3 +1,4 @@
+import {readNcpWithdrawalState} from "./ncp-withdrawal.js";
 import {readMatchSubmissionStatus} from "./match-submission-status.js";
 import { getSchedulingAccess } from "./franchise-access.js";
 import { getLeagueSetting } from "./league-config.js";
@@ -115,7 +116,9 @@ export async function readMatchDayState(db, leagueId, matchId) {
   const now = Math.floor(Date.now() / 1000);
   const deadline = match.scheduled_start_at == null ? null : Number(match.scheduled_start_at) + grace;
   const isCurrentCase = ncp && Number(ncp.schedule_version) === Number(match.schedule_version);
-  const state = outcome ? "ncp_processed" :
+  const ncpWithdrawal=outcome?await readNcpWithdrawalState(db,{leagueId,matchId}):null;
+  const held=outcome?await db.prepare("SELECT 1 AS held FROM current_competition_correction_holds WHERE league_id=? AND target_kind='match' AND target_id=?").bind(leagueId,matchId).first():null;
+  const state = ncpWithdrawal?.status==="withdrawn_unresolved"?"ncp_withdrawn_unresolved":outcome&&held?"ncp_under_review":outcome ? "ncp_processed" :
     isCurrentCase && ncp.status === "pending" ? "ncp_pending" :
     hasDispute ? "match_disputed" :
     hasBothPlayed ? "awaiting_submissions" :
@@ -139,8 +142,10 @@ export async function readMatchDayState(db, leagueId, matchId) {
       scheduleVersion: Number(ncp.schedule_version),
       votes,
     },
+    ncpWithdrawal,
     outcome: !outcome ? null : {
       type: outcome.outcome_type,
+      withdrawn:ncpWithdrawal?.status==="withdrawn_unresolved",
       penalizedTeamKey: outcome.penalized_team_key,
       sourceId: outcome.source_id,
     },
