@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import {RoomInterruptionReview} from "../src/integrations/room-interruption-review.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
@@ -166,4 +167,56 @@ describeWithDb('Postgres room plan repository', () => {
   expect((await review.markInterrupted(input)).disposition).toBe('uncertain');
  });
 
+
+  it('audits historical room outbox shapes without returning evidence values', async () => {
+    const client = await pool.connect();
+    try {
+      // A session-local table shadows the actual outbox. No real records are read or altered.
+      await client.query('CREATE TEMP TABLE event_outbox (topic text NOT NULL, payload jsonb NOT NULL, published_at timestamptz)');
+      const sql = await readFile(new URL('../scripts/audit-room-outbox.sql', import.meta.url), 'utf8');
+      const runAudit = async () => {
+        const results = await client.query(sql) as unknown as { command: string; rows: Record<string, unknown>[] }[];
+        return results.find(result => result.command === 'SELECT')!.rows;
+      };
+      const row = (kind: string, total: number, flagged: number, published: number, unpublished: number) => ({
+        kind, total: String(total), requires_review: String(flagged),
+        published_requires_review: String(published), unpublished_requires_review: String(unpublished),
+      });
+      expect(await runAudit()).toEqual([
+        row('failed',0,0,0,0), row('other_room_topic',0,0,0,0), row('planned',0,0,0,0), row('ready',0,0,0,0),
+      ]);
+      const planned = {planId:'plan',purpose:'scrim',clubId:1,roomName:'test',maps:[{key:'map',uid:'uid'}]};
+      const ready = {roomPlanId:'plan',provider:'nadeo-club',apiRoomId:'1',internalRoomId:null,joinAuthorized:false};
+      const failed = {roomPlanId:'plan',message:'Room provisioning requires review',joinAuthorized:false};
+      const fixtures: [string, unknown, boolean][] = [
+        ['scrim.room_planned',planned,true],
+        ['scrim.room_planned',{...planned,settings:{password:'fixture-only-secret'}},true],
+        ['scrim.room_planned',{...planned,maps:[{key:'map',uid:'uid',joinLink:'fixture-only-secret'}]},false],
+        ['scrim.room_planned',{...planned,maps:{key:'map'}},false],
+        ['scrim.room_planned',{...planned,maps:[null]},false],
+        ['scrim.room_ready',ready,false],
+        ['scrim.room_ready',{...ready,joinLink:'fixture-only-secret'},true],
+        ['scrim.room_ready',{...ready,joinAuthorized:true},false],
+        ['scrim.room_ready',[],false],
+        ['scrim.room_failed',failed,true],
+        ['scrim.room_failed',{...failed,message:'fixture-only-secret'},true],
+        ['scrim.room_failed',{roomPlanId:'plan',joinAuthorized:false},false],
+        ['scrim.room_future',{},false],
+        ['scrim.roomXnot_a_room',{},false],
+        ['other.topic',{},true],
+      ];
+      for (const [topic,payload,published] of fixtures) {
+        await client.query('INSERT INTO event_outbox(topic,payload,published_at) VALUES ($1,$2::jsonb,$3)',
+          [topic,JSON.stringify(payload),published ? new Date() : null]);
+      }
+      const report = await runAudit();
+      expect(report).toEqual([
+        row('failed',3,2,1,1), row('other_room_topic',1,1,0,1), row('planned',5,4,1,3), row('ready',4,3,1,2),
+      ]);
+      expect(JSON.stringify(report)).not.toContain('fixture-only-secret');
+      expect((await client.query('SELECT count(*) AS count FROM event_outbox')).rows[0].count).toBe(String(fixtures.length));
+    } finally {
+      try { await client.query('ROLLBACK'); } finally { client.release(true); }
+    }
+  });
 });

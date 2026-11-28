@@ -69,3 +69,5 @@ Observed 9dc239a: eight of eight CI workflows completed successfully. The histor
 | 10 | Acceptance matrix and existing sandbox runbook | Actual isolated evidence and blocking failure resolution |
 
 The count-only historical outbox audit query is prepared, not executed; see P0-9 for the isolation/fixture and remediation procedure. No credentials or raw payloads should enter acceptance artifacts. No rule adopted, live provider action, remote migration, deploy or release performed. P1 remains unchanged.
+
+The audit SQL now has an isolated PostgreSQL regression in the existing scrim admission CI workflow; it is not evidence of the real outbox state. Latest implementation CI pending.

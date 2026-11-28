@@ -12,7 +12,7 @@ WITH candidates AS (
     ELSE 'other_room_topic'
   END AS kind, payload, published_at IS NOT NULL AS published
   FROM event_outbox
-  WHERE topic LIKE 'scrim.room_%'
+  WHERE left(topic, length('scrim.room_')) = 'scrim.room_'
 ), checked AS (
   SELECT kind, published,
     CASE
