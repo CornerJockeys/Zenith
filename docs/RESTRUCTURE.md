@@ -20,7 +20,7 @@ Active work: [draft PR #25](https://github.com/CornerJockeys/Zenith/pull/25), fe
 | P0-6 | Shared league data engine | Foundation closed; [data engine](p0-6-league-data-engine.md); correction/rebuild and live acceptance dependencies. |
 | P0-S | Suspensions and substitutions | Foundation implemented; [restrictions and substitutions](p0-s-suspensions-and-substitutes.md); independent personal restrictions and reviewed eligibility remain in effect. |
 | P0-7 | Scrims, ratings, salaries and eligibility | Through 7h1 validated at baseline; 7h2/7i/7j guarded panel/control batch passed all seven CI workflows at 91c0a767b6954809d24e0df167565210e50b5b5b; authoritative source, approved rule choices, and live acceptance remain open. [Economy](p0-7-scrim-economy.md), [scrim checklist](SCRIM-SYSTEM-V1-CHECKLIST.md). |
-| P0-8 | Corrections and reconciliation | In progress: immutable dispute/reaffirmation, consumer invalidation and offline Elo replay preview; [corrections](p0-8-corrections.md). Replacement supersession and persisted reconciliation remain open. |
+| P0-8 | Corrections and reconciliation | Closeout in progress: immutable holds, reviewed match/usage supersession, disputed receipts, scrim candidate successors, economic and historical assessment history, bilateral NCP withdrawal, correction-aware match-day status. Final-head CI and remaining source/policy-dependent implementations open; [corrections and handoff](p0-8-corrections.md). |
 | P0-9 | Room management / pick-ban | Planned: authoritative room provisioning, provider sync, access, lifecycle, expected vs observed identity and recovery. |
 | P0-10 | Integration and live acceptance | Planned: isolated commissioning, full-stack integration, end-to-end regression and operational acceptance before release. |
 
@@ -80,3 +80,6 @@ Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict pa
 0083 follow-up f06ee8b passed all seven workflows. 0084 adds persistent historical match sanction/eligibility and salary-cutoff/cap comparison reviews, without retroactive promotion. Source/hold/generation CAS and immutable history. Remaining P0-8 closeout: user-facing canonical result audit, integration coverage, explicit decisions/acceptance handoff for real historical corrections. CI pending.
 
 0084 follow-up: canonical current-event match-day result status uses the standings adapter, shows revision and hides unresolved scores; new regression assertions. CI pending. Official historical policy promotion and full live acceptance remain open.
+
+### P0-8 closeout candidate
+0084 historical accounting c1021de passed all seven workflows. Canonical match-day result status and restored Match-Day markup are committed; final CI pending. Read the [closeout gate and dependencies](p0-8-corrections.md) before advancing. Foundation is not commissioned: official economic replay/accepted scrim successor, historical policy actions, fixture outcome transitions and integrated acceptance are still open. Do not erase or renumber these dependencies when starting P0-9. No merge, remote migrations or deployment.

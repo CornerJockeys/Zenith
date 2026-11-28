@@ -199,6 +199,7 @@ function matchMarkup(match: MatchRecord): string {
           <button type="submit" class="action secondary">Postpone</button>
          </form>
         </details>` : ""}
+      ${match.scheduledStartAt!==null||match.status==="played"?`<section data-match-day data-match-id="${escapeHtml(match.matchId)}"><button class="action secondary" type="button" data-match-day-open>Match-day status and result</button><div data-match-day-body hidden></div></section>`:""}
       <div class="proposal-list">
         ${proposals.length > 0
           ? proposals.map((proposal) => proposalMarkup(match, proposal)).join('')
