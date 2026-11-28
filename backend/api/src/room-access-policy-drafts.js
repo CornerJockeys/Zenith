@@ -43,7 +43,7 @@ export async function previewFrozenScrimRoomAccess(db,a){
  const sides={A:f.plan.participants.filter(x=>x.side==="A"),B:f.plan.participants.filter(x=>x.side==="B")};
  const accounts=f.plan.participants.map(x=>x.accountId);
  if(sides.A.length!==p.racersPerSide||sides.B.length!==p.racersPerSide||accounts.some(x=>!key(x))||new Set(accounts.map(x=>x.toLowerCase())).size!==accounts.length)fail("room_access_draft_field_conflict");
- // Recheck active player identity and moderation at preview time. The frozen
+ // Recheck active player identity at preview time. Current moderation and admission still require authorization. The frozen
  // plan is historical evidence, not a current join authorization.
  const ids=f.plan.participants.map(x=>x.tmidNumber);
  const rows=(await db.prepare("SELECT tmid_number,tm_account_id,membership_status FROM player_records WHERE league_id=? AND tmid_number IN ("+ids.map(()=>"?").join(",")+")").bind(a.leagueId,...ids).all()).results??[];

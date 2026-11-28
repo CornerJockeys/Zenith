@@ -47,3 +47,6 @@ Run only on a deliberately commissioned test environment. Record commit SHA, sch
 Do not label P0 complete while required implementation gates or adopted-policy decisions remain open. Do not label P0 commissioned until the isolated matrix has actual evidence and all blocking failures are resolved. Do not merge, deploy production, run live provider writes, apply remote migrations or turn on production automation merely because CI is green. Production release is separately authorized.
 
 The P1 IDs and advanced-feature scope remain unchanged; P1 work must not erase P0 carry-forward obligations.
+
+### Latest independent implementation checkpoint
+0087 adds administrator-reviewed immutable room access drafts and frozen-scrim identity/map preview. 0088 adds persistent staff-only pick-ban dry runs over active round maps with explicit turn/deadline/decider inputs. Advanced Activity admin controls added. Both are nonauthoritative and require CI, real policy adoption and team/provider integration. No authorized PG recovery control plane, native Competition adapter, or live acceptance has been completed by these changes.

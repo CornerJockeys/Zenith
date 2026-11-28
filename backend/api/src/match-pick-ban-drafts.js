@@ -18,7 +18,7 @@ async function pool(db,a,m){
 const latest=(db,a,v)=>db.prepare("SELECT * FROM match_pick_ban_draft_history WHERE league_id=? AND match_id=? AND schedule_version=? ORDER BY revision DESC LIMIT 1").bind(a.leagueId,a.matchId,v).first();
 const decode=(r,now)=>r?{revision:r.revision,requestId:r.request_id,actorTmidNumber:r.actor_tmid_number,recordedAt:r.recorded_at,reason:r.reason,draft:JSON.parse(r.draft_json),actions:JSON.parse(r.actions_json),state:replayPickBanDraft(JSON.parse(r.draft_json),JSON.parse(r.actions_json),{now})}:null;
 export async function readMatchPickBanDraft(db,a,{now=Math.floor(Date.now()/1000)}={}){
- const m=await scope(db,a),generation=await gen(db,a.leagueId),v=a.scheduleVersion??m.schedule_version;
+ const generation=await gen(db,a.leagueId),m=await scope(db,a),v=a.scheduleVersion??m.schedule_version;
  if(!int(v,1))fail("invalid_pick_ban_scope");
  const r=await latest(db,a,v),currentPool=await pool(db,a,m),entry=decode(r,now);
  const stale=!!r&&(m.schedule_version!==v||m.status!=="scheduled"||m.season_id!==r.season_id||m.round_key!==r.round_key||currentPool?.poolRevision!==entry.draft.poolRevision);
@@ -50,5 +50,6 @@ export async function writeMatchPickBanDraft(db,a,{now=Math.floor(Date.now()/100
  }
  try{await db.prepare("INSERT INTO match_pick_ban_draft_history(league_id,match_id,schedule_version,revision,season_id,round_key,request_id,draft_json,actions_json,expected_generation,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(a.leagueId,a.matchId,m.schedule_version,i.expectedRevision+1,m.season_id,m.round_key,i.requestId,JSON.stringify(draft),JSON.stringify(actions),i.expectedGeneration,a.actorTmidNumber,i.reason.trim(),now).run();}
  catch(e){if(String(e.message).includes("pick_ban_draft_conflict")||String(e.message).includes("UNIQUE constraint"))fail("pick_ban_draft_conflict");throw e;}
- return {entry:decode(await latest(db,a,m.schedule_version),now),replayed:false,providerWriteAllowed:false,officialMapAssignment:false};
+ const saved=await db.prepare("SELECT * FROM match_pick_ban_draft_history WHERE league_id=? AND request_id=?").bind(a.leagueId,i.requestId).first();
+ return {entry:decode(saved,now),replayed:false,providerWriteAllowed:false,officialMapAssignment:false};
 }
