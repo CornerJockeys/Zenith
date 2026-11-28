@@ -130,3 +130,5 @@ P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview commi
 9d 0090: completed team pick-ban map lock, verifier ordered-map binding and room report guard; no actual match policy enabled. CI pending.
 
 9d: Activity team turn controls and admin session/lock view integrated; browser acceptance remains pending.
+
+9e: secret-free room outbox projection, participant-scoped access status and per-map lineup restriction; no actual join grant until independent provider commissioning. CI pending.

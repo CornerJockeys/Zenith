@@ -170,8 +170,9 @@ describe('scrim room execution lifecycle', () => {
       provider: 'nadeo-club',
       apiRoomId: '1163159',
       internalRoomId: '466491',
-      joinLink: 'join-link',
+      joinAuthorized: false,
     });
+    expect(ready?.payload).not.toHaveProperty('joinLink');
     expect(outbox.events.some((event) => event.topic === 'scrim.started')).toBe(true);
   });
 
@@ -182,7 +183,7 @@ describe('scrim room execution lifecycle', () => {
 
     const failed = outbox.events.find((event) => event.topic === 'scrim.room_failed');
     expect(failed?.aggregateId).toBe(scrimId);
-    expect(failed?.payload).toMatchObject({ message: 'Nadeo unavailable' });
+    expect(failed?.payload).toMatchObject({ message: 'Room provisioning requires review' });
     expect(outbox.events.some((event) => event.topic === 'scrim.room_ready')).toBe(false);
     expect(outbox.events.some((event) => event.topic === 'scrim.started')).toBe(true);
   });

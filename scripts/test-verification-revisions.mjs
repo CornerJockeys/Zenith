@@ -1,3 +1,4 @@
+import {readPlayerRoomAccess} from "../backend/api/src/player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanMapLock} from "../backend/api/src/match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "../backend/api/src/match-pick-ban-drafts.js";
 import {normalizePickBanDraft,replayPickBanDraft,applyPickBanDraftAction} from "../backend/api/src/pick-ban-preview.js";
@@ -2547,4 +2548,18 @@ test("explicit pick-ban team session separates dry run, admin and opposing team 
  const snapshot=await resolveMatchVerificationSnapshot(db,leagueId,matchId);assert.deepEqual(snapshot.maps.orderedUids,["uid-c","uid-b"]);assert.equal(snapshot.resolution.pickBan.status,"locked");
  assert.throws(()=>sql.exec("DELETE FROM match_pick_ban_team_actions"),/pick_ban_team_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("player room access status is participant-scoped, nonsecret and never a native grant",async()=>{
+ const f=await fixture(),{sql,db,leagueId,seed}=f,now=Math.floor(Date.now()/1000);
+ sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const scrimId="participant-access-test",plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const r=await registerScrimSession(db,{leagueId,scrimId,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ const a={leagueId,sessionKind:"scrim",sessionId:scrimId,discordUserId:seed.players[0].discordId};
+ const view=await readPlayerRoomAccess(db,a,{now});assert.equal(view.scopeToken,r.planSha256);assert.equal(view.joinAuthorized,false);assert.ok(view.issues.includes("scrim_activation_unconfirmed"));assert.ok(view.issues.includes("native_access_uncommissioned"));
+ assert.equal(Object.hasOwn(view,"joinLink"),false);assert.equal(Object.hasOwn(view,"password"),false);
+ await assert.rejects(()=>readPlayerRoomAccess(db,{...a,discordUserId:"999999999999"},{now}),/room_participant_required/);
+ await closeScrimSession(db,{leagueId,scrimId});
+ assert.ok((await readPlayerRoomAccess(db,a,{now})).issues.includes("session_not_open"));
+ sql.close();
 });

@@ -1,3 +1,4 @@
+import {readPlayerRoomAccess} from "./player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanTeamAdmin} from "./match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "./match-pick-ban-drafts.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "./room-access-policy-drafts.js";
@@ -956,6 +957,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const playerRoomRoute=url.pathname.match(/^\/api\/activity\/(matches|scrims)\/([A-Za-z0-9._:-]{1,120})\/room-access$/);
+  if(playerRoomRoute){
+    const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    try{return jsonNoStore(await readPlayerRoomAccess(requireDb(env),{leagueId,sessionKind:playerRoomRoute[1]==="matches"?"match":"scrim",sessionId:playerRoomRoute[2],discordUserId:auth.principal.userId}));}
+    catch(e){const code=e?.message;if(code==="room_participant_required")return jsonError(code,403);if(code==="invalid_player_room_scope")return jsonError(code,400);if(code==="player_room_context_changed")return jsonError(code,409);return jsonError("room_access_unavailable",503);}
+  }
   const pickBanTeamAdmin=url.pathname.match(/^\/api\/activity\/admin\/pick-ban-team\/([A-Za-z0-9._:-]{1,120})$/);
   const pickBanTeamRoute=url.pathname.match(/^\/api\/activity\/matches\/([A-Za-z0-9._:-]{1,120})\/pick-ban$/);
   if(pickBanTeamAdmin||pickBanTeamRoute){

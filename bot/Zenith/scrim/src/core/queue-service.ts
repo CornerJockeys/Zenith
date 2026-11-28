@@ -1,3 +1,4 @@
+import {plannedRoomEvent,readyRoomEvent,failedRoomEvent} from "./room-event-payload.js";
 import { randomUUID } from 'node:crypto';
 import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
 import { TM_SCRIM_MAPS } from '../generated/scrim-maps.generated.js';
@@ -241,7 +242,7 @@ export class QueueService {
             leagueId: updated.leagueId,
             topic: 'scrim.room_planned',
             aggregateId: scrimId,
-            payload: roomPlan,
+            payload: plannedRoomEvent(roomPlan),
             occurredAt: activatedAt,
           });
 
@@ -254,26 +255,17 @@ export class QueueService {
                   leagueId: updated.leagueId,
                   topic: 'scrim.room_ready',
                   aggregateId: scrimId,
-                  payload: {
-                    roomPlanId: roomPlan.planId,
-                    provider: provisioned.provider,
-                    apiRoomId: provisioned.apiRoomId,
-                    internalRoomId: provisioned.internalRoomId ?? null,
-                    joinLink: provisioned.joinLink ?? null,
-                  },
+                  payload: readyRoomEvent(roomPlan.planId,provisioned),
                   occurredAt: this.now(),
                 });
               }
-            } catch (error) {
+            } catch {
               await this.deps.outbox.publish({
                 id: this.newId(),
                 leagueId: updated.leagueId,
                 topic: 'scrim.room_failed',
                 aggregateId: scrimId,
-                payload: {
-                  roomPlanId: roomPlan.planId,
-                  message: error instanceof Error ? error.message : String(error),
-                },
+                payload: failedRoomEvent(roomPlan.planId),
                 occurredAt: this.now(),
               });
             }
