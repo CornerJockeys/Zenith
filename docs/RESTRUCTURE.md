@@ -73,3 +73,5 @@ Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict pa
 0082 adjudication: seven CI workflows passed. 0083 adds bilateral NCP withdrawal and immutable decision lineage. Withdrawn result remains explicitly unresolved, source held; no automatic fixture reschedule or sanction reversal. UI integration and CI pending. Historical correction policy decisions remain open.
 
 0083 follow-up: Activity admin and team controls added; new CI pending. Withdrawal remains unresolved pending a separately reviewed fixture resolution.
+
+0083 match-day fixture now loads the complete migration sequence after CI caught missing correction tables in its partial schema. Latest CI pending.
