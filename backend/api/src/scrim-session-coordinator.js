@@ -47,3 +47,21 @@ export async function closeScrimSession(db,{leagueId,scrimId}){
  if(row?.status!=="closed")throw new Error("scrim_not_closable");
  return {scrimId,status:row.status,closedAt:row.closed_at};
 }
+
+// New coordinator workers always carry a frozen PG preclosure room receipt.
+// Atomic insert/trigger prevents concurrent room revision from overtaking close.
+export async function closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence}){
+ validateKey(leagueId);validateKey(scrimId);
+ const f=roomFence;
+ if(!f||!Number.isSafeInteger(f.revision)||f.revision<0||
+ (f.revision===0?(f.planId!==null||f.requestId!==null):(!keyPattern.test(typeof f.planId==="string"?f.planId:"")||!keyPattern.test(typeof f.requestId==="string"?f.requestId:"")||!f.requestId.startsWith("pg-room:"))))throw Error("invalid_scrim_room_close_fence");
+ const lookup=()=>db.prepare("SELECT * FROM scrim_recording_room_close_fences WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
+ const exact=r=>{
+  if(!r||r.plan_id!==f.planId||r.room_revision!==f.revision||r.room_request_id!==f.requestId)throw Error("scrim_room_close_context_changed");
+  return {scrimId,status:"closed",closedAt:r.closed_at,roomFence:{planId:r.plan_id,revision:r.room_revision,requestId:r.room_request_id}};
+ };
+ const previous=await lookup();if(previous)return exact(previous);
+ try{await db.prepare("INSERT INTO scrim_recording_room_close_fences(league_id,scrim_id,plan_id,room_revision,room_request_id,closed_at) VALUES(?,?,?,?,?,?)").bind(leagueId,scrimId,f.planId,f.revision,f.requestId,Math.floor(Date.now()/1000)).run();}
+ catch(e){const concurrent=await lookup();if(concurrent)return exact(concurrent);if(String(e?.message??"").includes("scrim_room_close_context_changed"))throw Error("scrim_room_close_context_changed");throw e;}
+ return exact(await lookup());
+}

@@ -108,3 +108,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 9b PG0097: forward confirmed teardown as D1 closed assignment, revoke stored join link at claim; preclosure delivery ordering, operator authorization and live commissioning outstanding.
 
 9b PG0098: local immutable recording close fence and acknowledged preclosure room lineage; exact D1 validation follows. 8f4d26e 8/8 CI.
+
+9b D1 0086: atomically close recording intake against frozen exact room lineage and persist receipt; PG checks exact acknowledgment. Legacy no-room close compatibility retained. CI pending.

@@ -2,7 +2,7 @@ import {readRoomAssignmentHistory,recordRoomAssignment,deliverCoordinatorRoomAss
 import {confirmScrimActivation} from "./scrim-plan-activation.js";
 import {cancelFrozenScrimPlan} from "./scrim-plan-cancellation.js";
 import {resolveScrimIdentity,checkScrimAdmission} from "./scrim-admission.js";
-import {registerScrimSession,closeScrimSession} from "./scrim-session-coordinator.js";
+import {registerScrimSession,closeScrimSessionWithRoomFence} from "./scrim-session-coordinator.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function handleScrimCoordinator(request,url,env,leagueId){
  const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync)$/);
@@ -37,14 +37,23 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
   const args={leagueId,sessionKind:"scrim",sessionId:route[1],coordinatorAuthenticated:true};
   return reply(route[2]==="room-read"?await readRoomAssignmentHistory(env.OPS_CONTROL_DB,args):route[2]==="room-sync"?await deliverCoordinatorRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}):await recordRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}));
  }
- const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null}):await closeScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
+ const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null}):body.roomFence!==undefined?await closeScrimSessionWithRoomFence(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],roomFence:body.roomFence}):await closeLegacyScrimWithoutRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
  return reply({status:"ok",...result});
  }catch(e){
- if(["invalid_room_assignment","invalid_room_assignment_scope"].includes(e.message))return reply({error:e.message},400);
+ if(["invalid_room_assignment","invalid_room_assignment_scope","invalid_scrim_room_close_fence"].includes(e.message))return reply({error:e.message},400);
  if(e.message==="room_assignment_session_not_found")return reply({error:e.message},404);
  if(typeof e.message==="string"&&/^room_assignment_[a-z_]+$/.test(e.message))return reply({error:e.message},409);
  if(["invalid_scrim_identity","invalid_scrim_policy","invalid_scrim_participants","invalid_scrim_plan","invalid_scrim_plan_cancellation","invalid_scrim_activation"].includes(e.message))return reply({error:e.message},400);
- if(["scrim_registration_conflict","scrim_not_closable","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed","scrim_plan_cancellation_conflict","scrim_plan_cancelled","scrim_activation_context_changed","scrim_activation_conflict","scrim_validity_policy_required","scrim_validity_binding_conflict"].includes(e.message))return reply({error:e.message},409);
+ if(["scrim_registration_conflict","scrim_not_closable","scrim_room_close_context_changed","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed","scrim_plan_cancellation_conflict","scrim_plan_cancelled","scrim_activation_context_changed","scrim_activation_conflict","scrim_validity_policy_required","scrim_validity_binding_conflict"].includes(e.message))return reply({error:e.message},409);
  return reply({error:"coordinator_operation_failed"},503);
  }
+}
+
+// Compatibility only for legacy no-room sessions. Atomic conditional update
+// avoids a check/write gap and does not fabricate a fenced receipt.
+async function closeLegacyScrimWithoutRoom(db,{leagueId,scrimId}){
+ await db.prepare("UPDATE scrim_intake_sessions SET status='closed',closed_at=? WHERE league_id=? AND scrim_id=? AND status='collecting' AND NOT EXISTS(SELECT 1 FROM current_session_room_assignments r WHERE r.league_id=? AND r.session_kind='scrim' AND r.session_id=?)").bind(Math.floor(Date.now()/1000),leagueId,scrimId,leagueId,scrimId).run();
+ const r=await db.prepare("SELECT status,closed_at FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
+ if(r?.status!=="closed")throw Error("scrim_room_close_context_changed");
+ return {scrimId,status:r.status,closedAt:r.closed_at};
 }

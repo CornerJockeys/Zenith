@@ -36,7 +36,7 @@ describeDb('registered scrim activation',()=>{
   const send=vi.fn(async (url:URL,init:RequestInit)=>{
     const input=JSON.parse(String(init.body));
     if(url.pathname.endsWith('/activate'))return new Response(JSON.stringify({scrimId:s.id,status:'activated',...input}));
-    if(url.pathname.endsWith('/close'))return new Response(JSON.stringify({scrimId:s.id,status:'closed'}));
+    if(url.pathname.endsWith('/close'))return new Response(JSON.stringify({scrimId:s.id,status:'closed',roomFence:input.roomFence}));
     return new Response(null,{status:500});
   });
   vi.stubGlobal('fetch',send);
@@ -128,7 +128,7 @@ describeDb('registered scrim activation',()=>{
   vi.stubGlobal('fetch',vi.fn(async(url:URL,init:RequestInit)=>{
    const action=url.pathname.split('/').pop()!,input=JSON.parse(String(init.body));calls.push({action,input});
    if(action==='activate')return new Response(JSON.stringify({scrimId:s.id,status:'activated',...input}));
-   if(action==='close')return new Response(JSON.stringify({scrimId:s.id,status:'closed'}));
+   if(action==='close')return new Response(JSON.stringify({scrimId:s.id,status:'closed',roomFence:input.roomFence}));
    return new Response(JSON.stringify({...input,leagueId:'test',sessionId:s.id,seasonId:'season',revision:input.expectedRevision+1,source:'coordinator_reported',actorTmidNumber:null,authority:'reported_only',joinAuthorized:false}));
   }));
   const recording=new RecordingIntakeSync(pool,opts),rooms=new RoomAssignmentSync(pool,opts);

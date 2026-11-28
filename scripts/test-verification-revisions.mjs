@@ -1,3 +1,4 @@
+import {closeScrimSessionWithRoomFence} from "../backend/api/src/scrim-session-coordinator.js";
 import {deliverCoordinatorRoomAssignment} from "../backend/api/src/room-assignment-history.js";
 import {readExpectedMatchRoom} from "../backend/api/src/match-evidence-identity.js";
 import {readRoomAssignmentHistory,recordRoomAssignment,readReportedRoom} from "../backend/api/src/room-assignment-history.js";
@@ -2433,10 +2434,16 @@ test("coordinator room delivery retries exact journal intent across unrelated ge
  assert.deepEqual(await send(first),ack);
  const fourth={...base,requestId:"pg-room:4",previousRequestId:third.requestId,expectedRevision:3,state:"reported_ready",activityId:"11",internalRoomId:"22",attestReadback:true};
  assert.equal((await send(fourth)).authority,"reported_only");
- await closeScrimSession(db,{leagueId,scrimId});assert.equal((await send(fourth)).revision,4);
+ const fence={planId:fourth.planId,revision:4,requestId:fourth.requestId};
+ await assert.rejects(()=>closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence:{planId:null,revision:0,requestId:null}}),/scrim_room_close_context_changed/);
+ await assert.rejects(()=>closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence:{...fence,revision:3,requestId:third.requestId}}),/scrim_room_close_context_changed/);
+ const close=await closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence:fence});assert.deepEqual(close.roomFence,fence);
+ assert.equal((await send(fourth)).revision,4);
  await assert.rejects(()=>send({...fourth,requestId:"pg-room:5",previousRequestId:fourth.requestId,expectedRevision:4,state:"uncertain"}),/room_assignment_context_changed/);
  const closed={...fourth,requestId:"pg-room:6",previousRequestId:fourth.requestId,expectedRevision:4,state:"closed",attestProviderClosed:true};
  await assert.rejects(()=>send({...closed,attestProviderClosed:false}),/invalid_room_assignment/);
  const closure=await send(closed);assert.equal(closure.state,"closed");assert.equal(closure.revision,5);assert.deepEqual(await send(closed),closure);
+ assert.deepEqual(await closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence:fence}),close);
+ assert.throws(()=>sql.exec("DELETE FROM scrim_recording_room_close_fences"),/scrim_room_close_fence_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

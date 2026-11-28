@@ -77,11 +77,15 @@ export class RecordingIntakeSync {
     const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
       headers:{Authorization:'Bearer '+this.options.token,'Content-Type':'application/json'},body:JSON.stringify(payload)});
     if (!response.ok) throw new Error('coordinator_delivery_failed');
-    const result=await response.json() as {scrimId?:string;status?:string;planSha256?:string;startedAt?:number};
+    const result=await response.json() as {scrimId?:string;status?:string;planSha256?:string;startedAt?:number;roomFence?:{planId:string|null;revision:number;requestId:string|null}};
     if(action==='activate'){
       const expected=payload as {planSha256:string;startedAt:number};
       if(result.scrimId!==id||result.status!=='activated'||result.planSha256!==expected.planSha256||result.startedAt!==expected.startedAt)throw Error('coordinator_activation_ack_invalid');
       return;
+    }
+    if(action==='close'){
+      const expected=(payload as {roomFence:{planId:string|null;revision:number;requestId:string|null}}).roomFence;
+      if(!result.roomFence||result.roomFence.planId!==expected.planId||result.roomFence.revision!==expected.revision||result.roomFence.requestId!==expected.requestId)throw Error('coordinator_close_fence_ack_invalid');
     }
     if(result.scrimId!==id || !['collecting','closed'].includes(result.status??'') ||
       (action==='close'&&result.status!=='closed'))throw new Error('coordinator_ack_invalid');
