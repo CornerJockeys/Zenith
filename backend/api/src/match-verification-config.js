@@ -1,3 +1,4 @@
+import {readMatchPickBanMapLock} from "./match-pick-ban-team.js";
 import {resolveMatchSalaryVerification} from "./match-salary-verification.js";
 import {resolveManagedMatchVerification} from "./managed-match-verification.js";
 import {readMatchModerationState} from "./competition-suspensions.js";
@@ -15,7 +16,8 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const mapRows=await db.prepare(`SELECT lm.map_uid,sm.slot_order,sm.round_key FROM season_maps sm JOIN league_maps lm ON lm.league_id=sm.league_id AND lm.map_id=sm.map_id WHERE sm.league_id=? AND sm.season_id=? AND sm.status='active' AND lm.status='active' AND (sm.round_key=? OR sm.round_key='') ORDER BY CASE WHEN sm.round_key=? THEN 0 ELSE 1 END,sm.slot_order, lm.map_uid`).bind(leagueId,match.season_id,match.round_key,match.round_key).all();
   const mapCandidates=mapRows.results??[];
   const specific=mapCandidates.filter(row=>row.round_key===match.round_key);
-  const ordered=(specific.length?specific:mapCandidates).map(row=>row.map_uid).filter(Boolean);
+  const pickBan=await readMatchPickBanMapLock(db,{leagueId,matchId,scheduleVersion:match.schedule_version??null,seasonId:match.season_id,scheduledStartAt:match.scheduled_start_at??null,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key});
+  const ordered=pickBan?pickBan.status==='locked'?pickBan.orderedMapUids:[]:(specific.length?specific:mapCandidates).map(row=>row.map_uid).filter(Boolean);
   // Membership establishes team association, not eligibility or usage permissions.
   // Include ended members who were rostered at scheduled start to avoid treating
   // post-match roster departures as if the player never belonged to the team.
@@ -63,7 +65,7 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
   const formatKnown=typeof mode==="string"&&mode.length>0&&Number.isSafeInteger(mapCount)&&mapCount>=1&&mapCount<=100&&
     ["verification.enforce_skill_divisions","verification.enforce_eligibility","verification.enforce_usage"].every(k=>typeof settings[k]==="boolean")&&
     (mode.toLowerCase()!=="cup"||(Number.isSafeInteger(finalistThreshold)&&finalistThreshold>0&&typeof pointsDistribution==="string"&&/^\d+(,\d+)+$/.test(pointsDistribution)&&Number.isSafeInteger(finishTimeout)&&finishTimeout>=0&&Number.isSafeInteger(winnersRequired)&&winnersRequired>0));
-  const unresolved=[...contextIssues,...(!moderation?["player_moderation"]:[]),...(enforceEligibility&&!eligibilityKnown?["player_eligibility"]:[]),...(enforceUsage&&!usageKnown?["player_usage"]:[]),...(divisionEnabled&&!skillKnown?["player_skill_division"]:[]),...(expectedParticipants==null?["participant_count"]:[]),...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[]),...(!ordered.length?["map_pool"]:[]),...(!formatKnown?["format_settings"]:[])];
+  const unresolved=[...contextIssues,...(pickBan?.status==='unresolved'?[pickBan.issue]:[]),...(pickBan?.status==='locked'&&pickBan.orderedMapUids.length!==mapCount?['pick_ban_map_count_changed']:[]),...(!moderation?["player_moderation"]:[]),...(enforceEligibility&&!eligibilityKnown?["player_eligibility"]:[]),...(enforceUsage&&!usageKnown?["player_usage"]:[]),...(divisionEnabled&&!skillKnown?["player_skill_division"]:[]),...(expectedParticipants==null?["participant_count"]:[]),...(asOf==null?["match_start_time"]:[]),...(players.length===0?["eligible_roster"]:[]),...(!ordered.length?["map_pool"]:[]),...(!formatKnown?["format_settings"]:[])];
   if(expectedParticipants!=null&&[match.home_team_key,match.away_team_key].some(team=>players.filter(p=>p.franchiseKey===team).length<expectedParticipants/2))unresolved.push("insufficient_roster");
   if(new Set(players.map(p=>p.tmidNumber)).size!==players.length||new Set(players.map(p=>p.login)).size!==players.length||players.some(p=>!p.login||p.login==="null"||p.login==="undefined"))unresolved.push("ambiguous_roster_identity");
   const expectedRoom=await readExpectedMatchRoom(db,leagueId,matchId);
@@ -72,10 +74,10 @@ export async function resolveMatchVerificationSnapshot(db,leagueId,matchId) {
     version:null, // Never manufacture a historical configuration version.
     match:{matchId:match.match_id,seasonId:match.season_id,division:match.division,format,skillDivision,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key,stage:match.stage,roundKey:match.round_key,scheduleVersion:Number(match.schedule_version),scheduledStartAt:asOf},
     rules:{strictParticipantIdentity:true,enforceModeration:true,...(managed?{enforceMatchLineup:true}:{}),enforceSkillDivisions:divisionEnabled,enforceEligibility,enforceUsage,formatKnown,expectedRoomMode:mode,cup:{finalistThreshold,pointsDistribution,finishTimeout,winnersRequired},playerEligibilityKnown:eligibilityKnown,usageKnown:usageKnown,expectedParticipants,mapCount},
-    maps:ordered.length?{allowedUids:[...new Set(ordered)]}:{},
+    maps:ordered.length?pickBan?.status==='locked'?{orderedUids:[...ordered]}:{allowedUids:[...new Set(ordered)]}:{},
     players,
     competitionPolicy:competition.scoped?policy??null:null,
-    resolution:{moderation,...(salaryVerification?{salaryVerification}:{}),...(managed?{matchLineup:managed.matchLineup,managedPlayoff:managed.playoff}:{}),calculatedPermissions:calculated,competitionContext:competitionContextReference(competition),source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
+    resolution:{moderation,...(pickBan?{pickBan}:{}),...(salaryVerification?{salaryVerification}:{}),...(managed?{matchLineup:managed.matchLineup,managedPlayoff:managed.playoff}:{}),calculatedPermissions:calculated,competitionContext:competitionContextReference(competition),source:"current_d1",historicalSnapshot:false,matchUpdatedAt:match.updated_at,permissionInputs:{revision:permissions.revision,applicable:permissions.applicable,source:permissions.source??null,sourceReference:permissions.sourceReference??null,policyVersion:permissions.policyVersion??null,effectiveAt:permissions.effectiveAt??null,recordedAt:permissions.recordedAt??null,actorTmidNumber:permissions.actorTmidNumber??null},unresolved},
   };
   return snapshot;
 }

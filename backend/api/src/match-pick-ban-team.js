@@ -65,3 +65,33 @@ export async function actMatchPickBanForTeam(db,a,{now=Math.floor(Date.now()/100
  catch(error){if(String(error.message).includes("pick_ban_team_context_changed")||String(error.message).includes("UNIQUE constraint"))fail("pick_ban_team_context_changed");throw error;}
  return {event:e,replayed:false,providerWriteAllowed:false};
 }
+
+// Map selection is authoritative only after the independent team journal is
+// complete and an explicit pre-match lock has been saved. Never fall back to
+// round pool after an opted-in match is rescheduled or left incomplete.
+export async function readMatchPickBanMapLock(db,{leagueId,matchId,scheduleVersion,seasonId,scheduledStartAt,homeTeamKey,awayTeamKey}){
+ const a={leagueId,matchId};
+ const current=await session(db,a,scheduleVersion);
+ if(!current){
+  const prior=await db.prepare("SELECT 1 AS found FROM match_pick_ban_team_sessions WHERE league_id=? AND match_id=? LIMIT 1").bind(leagueId,matchId).first();
+  return prior?{status:"unresolved",issue:"pick_ban_schedule_changed"}:null;
+ }
+ const p=await getSeasonCompetitionPolicy(db,leagueId,seasonId,scheduledStartAt);
+ if(current.season_id!==seasonId||current.home_team_key!==homeTeamKey||current.away_team_key!==awayTeamKey||p?.revision!==current.policy_revision)return {status:"unresolved",issue:"pick_ban_policy_changed"};
+ const r=await db.prepare("SELECT * FROM match_pick_ban_map_locks WHERE league_id=? AND match_id=? AND schedule_version=?").bind(leagueId,matchId,scheduleVersion).first();
+ if(!r)return {status:"unresolved",issue:"pick_ban_map_lock_required"};
+ const actions=await events(db,a,scheduleVersion),state=replayPickBanDraft(JSON.parse(current.draft_json),actions.map(action),{now:r.recorded_at});
+ const orderedMapUids=JSON.parse(r.map_uids_json);
+ if(state.status!=="complete"||r.turn_count!==actions.length||JSON.stringify(state.orderedMapUids)!==JSON.stringify(orderedMapUids))return {status:"unresolved",issue:"pick_ban_lock_integrity_failure"};
+ return {status:"locked",scheduleVersion,policyRevision:current.policy_revision,poolRevision:JSON.parse(current.draft_json).poolRevision,turnCount:r.turn_count,orderedMapUids,recordedAt:r.recorded_at};
+}
+export async function lockMatchPickBanMaps(db,a,{now=Math.floor(Date.now()/1000)}={}){
+ const i=a.input;
+ if(i?.confirm!==true||!int(a.actorTmidNumber,1)||!int(i.expectedGeneration,0)||!int(i.expectedScheduleVersion,1)||!int(i.expectedRevision,0)||!Array.isArray(i.orderedMapUids)||typeof i.reason!=="string"||!i.reason.trim()||i.reason.trim().length>500)fail("invalid_pick_ban_map_lock");
+ if(!await db.prepare("SELECT 1 AS ok FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(a.leagueId,a.actorTmidNumber).first())fail("league_admin_required");
+ const c=await context(db,a,now);
+ if(!c.s||c.stale||c.generation!==i.expectedGeneration||c.m.schedule_version!==i.expectedScheduleVersion||c.state.status!=="complete"||c.rows.length!==i.expectedRevision||JSON.stringify(c.state.orderedMapUids)!==JSON.stringify(i.orderedMapUids))fail("pick_ban_map_lock_conflict");
+ try{await db.prepare("INSERT INTO match_pick_ban_map_locks(league_id,match_id,schedule_version,turn_count,map_uids_json,expected_generation,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(a.leagueId,a.matchId,c.m.schedule_version,c.rows.length,JSON.stringify(i.orderedMapUids),i.expectedGeneration,a.actorTmidNumber,i.reason.trim(),now).run();}
+ catch(e){if(String(e.message).includes("pick_ban_map_lock_conflict")||String(e.message).includes("UNIQUE constraint"))fail("pick_ban_map_lock_conflict");throw e;}
+ return readMatchPickBanMapLock(db,{...a,scheduleVersion:c.m.schedule_version,seasonId:c.m.season_id,scheduledStartAt:c.m.scheduled_start_at,homeTeamKey:c.m.home_team_key,awayTeamKey:c.m.away_team_key});
+}

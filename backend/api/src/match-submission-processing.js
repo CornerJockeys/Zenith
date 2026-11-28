@@ -1,3 +1,4 @@
+import {readMatchPickBanMapLock} from "./match-pick-ban-team.js";
 import {resolveMatchSalaryVerification} from "./match-salary-verification.js";
 import {usesManagedMatchRoster} from "./managed-match-verification.js";
 import {resolveMatchVerificationSnapshot} from "./match-verification-config.js";
@@ -112,6 +113,8 @@ export async function evaluateStoredMatchSubmissions(db,{leagueId,matchId,persis
  if(ncp)additionalFindings.push({code:"match_ncp_pending",severity:"block"});
  const snapshot=await getLatestMatchVerificationSnapshot(db,leagueId,matchId);
  const permissionInputs=await getLatestMatchPermissionInputs(db,leagueId,matchId);
+ const pickBan=await readMatchPickBanMapLock(db,{leagueId,matchId,scheduleVersion:match.schedule_version,seasonId:match.season_id,scheduledStartAt:match.scheduled_start_at,homeTeamKey:match.home_team_key,awayTeamKey:match.away_team_key});
+ if(pickBan&& (pickBan.status!=='locked'||!snapshot||JSON.stringify(pickBan)!==JSON.stringify(snapshot.resolution?.pickBan)||JSON.stringify(pickBan.orderedMapUids)!==JSON.stringify(snapshot.maps?.orderedUids)))additionalFindings.push({code:'pick_ban_snapshot_stale',severity:'block',issue:pickBan.issue??null});
  if(snapshot){
   const competition=await resolveSeasonCompetitionContext(db,leagueId,match);
    const salary=await resolveMatchSalaryVerification(db,leagueId,match,competition);

@@ -1,4 +1,4 @@
-import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam} from "../backend/api/src/match-pick-ban-team.js";
+import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanMapLock} from "../backend/api/src/match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "../backend/api/src/match-pick-ban-drafts.js";
 import {normalizePickBanDraft,replayPickBanDraft,applyPickBanDraftAction} from "../backend/api/src/pick-ban-preview.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "../backend/api/src/room-access-policy-drafts.js";
@@ -2539,8 +2539,12 @@ test("explicit pick-ban team session separates dry run, admin and opposing team 
  assert.equal((await readMatchPickBanForTeam(db,actor(1),{now:now+11})).canAct,true);
  const x=await actMatchPickBanForTeam(db,{...actor(1),input:first},{now:now+11});assert.equal(x.event.turnIndex,0);
  assert.equal((await actMatchPickBanForTeam(db,{...actor(1),input:first},{now:now+12})).replayed,true);
- await actMatchPickBanForTeam(db,{...actor(2),input:{...first,requestId:"team-second",expectedRevision:1,side:"away",action:"pick",mapKey:"c"}},{now:now+13});
+ await actMatchPickBanForTeam(db,{...actor(2),input:{...first,requestId:"team-second",expectedGeneration:g(),expectedRevision:1,side:"away",action:"pick",mapKey:"c"}},{now:now+13});
  const done=await readMatchPickBanForTeam(db,actor(2),{now:now+14});assert.deepEqual(done.state.orderedMapUids,["uid-c","uid-b"]);assert.equal(done.officialMapAssignment,false);
+ const lockInput={confirm:true,expectedGeneration:g(),expectedScheduleVersion:2,expectedRevision:2,orderedMapUids:["uid-c","uid-b"],reason:"Synthetic completed team picks"};
+ await assert.rejects(()=>lockMatchPickBanMaps(db,{...args,input:{...lockInput,orderedMapUids:["uid-b","uid-c"]}},{now:now+15}),/pick_ban_map_lock_conflict/);
+ const locked=await lockMatchPickBanMaps(db,{...args,input:lockInput},{now:now+15});assert.equal(locked.status,"locked");assert.deepEqual(locked.orderedMapUids,["uid-c","uid-b"]);
+ const snapshot=await resolveMatchVerificationSnapshot(db,leagueId,matchId);assert.deepEqual(snapshot.maps.orderedUids,["uid-c","uid-b"]);assert.equal(snapshot.resolution.pickBan.status,"locked");
  assert.throws(()=>sql.exec("DELETE FROM match_pick_ban_team_actions"),/pick_ban_team_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

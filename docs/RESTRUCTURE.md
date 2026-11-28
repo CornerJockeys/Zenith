@@ -126,3 +126,5 @@ P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview commi
 9c/9d Activity advanced admin routes surfaced for access drafts and pick-ban dry runs; historical scope read and frozen-scrim preview. Native access, authorized recovery and official team/map binding remain open. CI pending.
 
 9d 0089: opt-in team pick-ban journal and authenticated Activity API, explicit approved rules and positions, season map count, distinct team authority and no dry-run promotion. Official map binding next. CI pending.
+
+9d 0090: completed team pick-ban map lock, verifier ordered-map binding and room report guard; no actual match policy enabled. CI pending.
