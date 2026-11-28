@@ -1016,7 +1016,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="league_admin_required")return jsonError(code,403);
       if(code==="correction_target_not_found")return jsonError(code,404);
       if(["invalid_correction_scope","invalid_correction_confirmation"].includes(code))return jsonError(code,400);
-      if(["correction_context_changed","correction_original_source_unconfirmed"].includes(code))return jsonError(code,409);
+      if(["correction_context_changed","correction_original_source_unconfirmed","ncp_withdrawal_finalized"].includes(code))return jsonError(code,409);
       return jsonError("correction_review_unavailable",503);
     }
   }

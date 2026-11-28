@@ -45,6 +45,6 @@ export async function recordCorrectionReview(db,bucket,a,{now=Math.floor(Date.no
  // Scrim reaffirmation does not certify scoring/credit or bypass source locks.
  try{
  await db.prepare("INSERT INTO competition_correction_reviews(league_id,target_kind,target_id,revision,action,season_id,source_context,expected_generation,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(...target(a),revision,i.action,view.seasonId,i.sourceContext,i.expectedGeneration,a.actorTmidNumber,reason,now).run();
- }catch(e){const concurrent=await lookup();if(concurrent)return exact(concurrent);if(/correction_context_changed|UNIQUE constraint failed/.test(String(e?.message??"")))fail("correction_context_changed");throw e;}
+ }catch(e){const concurrent=await lookup();if(concurrent)return exact(concurrent);if(/correction_context_changed|ncp_withdrawal_finalized|UNIQUE constraint failed/.test(String(e?.message??"")))fail("correction_context_changed");throw e;}
  return exact(await lookup());
 }

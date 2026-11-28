@@ -16,7 +16,8 @@ type MatchDayState = {
     reason: string;
     votes: Array<{ teamKey: string; response: string }>;
   };
-  outcome: null | { type: string; penalizedTeamKey: string };
+  outcome: null | { type: string; penalizedTeamKey: string; withdrawn?:boolean };
+  ncpWithdrawal?:null|{proposalId:string;status:string;reason:string;votes:Array<{teamKey:string;response:string}>};
 };
 
 type ActivityApi = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -34,6 +35,15 @@ function choices(teams: string[]): string {
 
 function formTeamChoices(teams: string[]): string {
   return '<label>Acting for<select name="teamKey" required>' + choices(teams) + '</select></label>';
+}
+
+function withdrawalMarkup(info:MatchDayState,teams:string[]):string {
+ const w=info.ncpWithdrawal;if(!w)return '';
+ const votes=w.votes.map(v=>escape(v.teamKey)+': '+escape(v.response)).join(' · ');
+ const detail='<div class="proposal-list"><p><strong>NCP withdrawal:</strong> '+escape(w.status.replaceAll('_',' '))+'</p><p>'+escape(w.reason)+'</p><p>'+ (votes||'Awaiting franchise decisions') +'</p></div>';
+ const pending=teams.filter(t=>!w.votes.some(v=>v.teamKey===t));
+ if(w.status!=='awaiting_votes'||!pending.length)return detail;
+ return detail+'<form class="schedule-form" data-day-withdrawal><strong>Respond to NCP withdrawal</strong><p>Acceptance withdraws the penalty only after administrator review. The fixture remains unresolved.</p>'+formTeamChoices(pending)+'<label>Decision<select name="response"><option value="accepted">Accept withdrawal</option><option value="rejected">Reject withdrawal</option></select></label><button class="action secondary" type="submit">Confirm team decision</button></form>';
 }
 
 function dayMarkup(info: MatchDayState): string {
@@ -59,9 +69,10 @@ function dayMarkup(info: MatchDayState): string {
         <p>Votes: ${accepted || 'None'}</p>
         <p>Reason: ${escape(info.ncp.reason)}</p>
       ` : ''}
-      ${info.outcome ? '<p>Recorded result: ' + escape(info.outcome.type) +
+      ${info.outcome ? '<p>'+ (info.outcome.withdrawn?'Historical withdrawn result: ':'Recorded result: ') + escape(info.outcome.type) +
         ' against ' + escape(info.outcome.penalizedTeamKey) + '</p>' : ''}
     </div>
+    ${withdrawalMarkup(info,teams)}
     ${info.outcome ? '' : `
       <form class="schedule-form" data-day-checkin>
         <strong>Confirm match played</strong>
@@ -110,7 +121,7 @@ export function installMatchDayControls(panel: HTMLElement, api: ActivityApi): v
         '/api/activity/matches/' + encodeURIComponent(matchId) + '/match-day'
       );
       details.innerHTML = dayMarkup(info);
-      for (const action of ['checkin', 'ncp', 'vote']) {
+      for (const action of ['checkin', 'ncp', 'vote','withdrawal']) {
         const form = details.querySelector<HTMLFormElement>('[data-day-' + action + ']');
         if (!form) continue;
         form.addEventListener('submit', async (event) => {
@@ -119,10 +130,10 @@ export function installMatchDayControls(panel: HTMLElement, api: ActivityApi): v
           const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
           if (!button) return;
           let route = action === 'checkin' ? 'checkin'
-            : action === 'ncp' ? 'ncp' : 'ncp/respond';
+            : action === 'ncp' ? 'ncp' : action==='withdrawal'?'ncp-withdrawal/vote':'ncp/respond';
           const body = action === 'vote'
             ? { ...data, caseId: info.ncp?.caseId }
-            : data;
+            : action==='withdrawal'?{...data,proposalId:info.ncpWithdrawal?.proposalId,confirm:true}:data;
           await runButtonAction(button, 'Saving…', async () => {
             await api(
               '/api/activity/matches/' + encodeURIComponent(matchId) + '/' + route,

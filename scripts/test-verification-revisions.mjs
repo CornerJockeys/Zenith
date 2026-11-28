@@ -1,3 +1,4 @@
+import {readMatchDayState} from "../backend/api/src/match-day.js";
 import {proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal,readNcpWithdrawalState} from "../backend/api/src/ncp-withdrawal.js";
 import {previewScrimReviewSuccessor,publishScrimReviewSuccessor,readScrimReviewSuccessors} from "../backend/api/src/scrim-review-successor.js";
 import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation,readScrimEconomyReconciliationRun} from "../backend/api/src/scrim-economy-reconciliation.js";
@@ -590,6 +591,8 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  const ready=await readCorrectionReview(db,correction);const final=await finalizeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,attestUnresolved:true,proposalId:proposed.proposalId,expectedGeneration:ready.generation,reason:"Both franchises agreed"}});assert.equal(final.status,"withdrawn_unresolved");
  const withdrawn=await readCompetitionEvent(db,bucket,{leagueId,eventId:ncp.eventId});assert.ok(withdrawn.issues.includes("ncp_withdrawn_unresolved"));assert.equal(withdrawn.source.withdrawn,true);assert.equal(withdrawn.source.votes.length,2);
  const closed=await readCorrectionReview(db,correction);assert.equal(closed.canReaffirm,false);assert.equal(closed.status,"held");
+ const day=await (await readMatchDayState(db,leagueId,ncpMatch)).json();assert.equal(day.state,"ncp_withdrawn_unresolved");assert.equal(day.outcome.withdrawn,true);assert.equal(day.ncpWithdrawal.status,"withdrawn_unresolved");
+ await assert.rejects(()=>recordCorrectionReview(db,bucket,{...correction,input:{action:"reaffirm",confirm:true,attestOriginalStillValid:true,expectedRevision:closed.revision,expectedGeneration:closed.generation,sourceContext:closed.sourceContext,reason:"Do not reverse withdrawal"}}),/correction_context_changed/);
  assert.throws(()=>sql.exec("DELETE FROM ncp_withdrawal_decisions"),/ncp_withdrawal_immutable/);assert.equal((await list()).events.length,2);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
