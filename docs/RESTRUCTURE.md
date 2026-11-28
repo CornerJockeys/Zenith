@@ -22,7 +22,7 @@ Active work: [draft PR #25](https://github.com/CornerJockeys/Zenith/pull/25), fe
 | P0-7 | Scrims, ratings, salaries and eligibility | Through 7h1 validated at baseline; 7h2/7i/7j guarded panel/control batch passed all seven CI workflows at 91c0a767b6954809d24e0df167565210e50b5b5b; authoritative source, approved rule choices, and live acceptance remain open. [Economy](p0-7-scrim-economy.md), [scrim checklist](SCRIM-SYSTEM-V1-CHECKLIST.md). |
 | P0-8 | Corrections and reconciliation | Independent foundation validated at a46a7b6 (7/7 CI); immutable holds, reviewed match/usage supersession, disputed receipts, scrim candidate successors, economic and historical assessment history, bilateral NCP withdrawal, correction-aware match-day status. Remaining source/policy-dependent implementations open; [corrections and handoff](p0-8-corrections.md). |
 | P0-9 | Room management / pick-ban | 9a validated; 9b execution and closure foundations validated at 8f4d26e (8/8); close fence and authorized controls in progress. [Room management](p0-9-room-management.md). Recorder integration, provider execution, access, pick-ban and commissioning open. |
-| P0-10 | Integration and live acceptance | Planned: isolated commissioning, full-stack integration, end-to-end regression and operational acceptance before release. |
+| P0-10 | Integration and live acceptance | Planned; [acceptance gate register](p0-10-acceptance-gates.md) preserves unresolved implementation, policy and commissioning dependencies. |
 
 ## P1 — Advanced league features
 
@@ -114,3 +114,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 9b room report worker scheduling integrated behind explicit disabled-by-default opt-in; no provider writes. P0-9b authorized recovery controls and live commissioning remain open.
 
 P0-9b closure fence validated at 683697c (8/8); opt-in reporting scheduler committed. P0-9c independent access-policy preview contract started; no native access or rule adoption. Authorized operator controls and full provider commissioning retained.
+
+P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview committed at 792b68e; CI pending. P0-10 [acceptance gate register](p0-10-acceptance-gates.md) added to separate implementation blockers, rule decisions and isolated acceptance from release. No P0 closure claim.

@@ -1,0 +1,49 @@
+# P0-10 — Integration acceptance and P0 closeout gates
+
+This register supplements the living roadmap and subsystem documents, not a replacement for them. It does not adopt league rules or commission an external provider. P0 code foundations, approved policy, isolated acceptance and production release are different milestones.
+
+## Validated baseline
+
+- 8f4d26e: eight CI workflows passed, including PostgreSQL interruption/teardown and confirmed closure delivery.
+- 683697c: eight CI workflows passed, including the PostgreSQL and D1 recording close fences.
+- 8e58e3b: eight CI workflows passed, including opt-in reporting scheduler. Room provider automation and reporting opt-in remain disabled by default.
+- 792b68e: shared room-access preview committed, CI pending at this checkpoint. No native access grant or provider contract adoption.
+
+## Remaining implementation gates
+
+| Gate | Required output | State |
+|---|---|---|
+| 9b | Authorized operator control plane for scoped review/recovery/teardown; verify actor, actual worker quiescence, immutable review and safe retries | Service foundation validated; authorized control plane open |
+| 9c | Versioned canonical access policy binding, independently commissioned Competition/Club capabilities, lineup/spectator authorization, native readiness | Preview only; policy and provider evidence open |
+| 9d | Frozen map pool and match-specific pick/ban state machine; deadline, turn order, timeout and map-selection rules explicitly approved; no provisioning from unresolved picks | Open |
+| 9e | Scoped join credentials and staff/player controls; no secrets in general recorder context, logs, outbox or public DTOs; recovery and revocation | Open |
+| 9f | Exact observed provider identity and independent ordered results/participation evidence reconciled against raw receipts | Open |
+| 7/8 carry-forward | Authoritative accepted scrim successors, cross-session corrected Elo and points promotion, salary/eligibility review and historical accounting policy, correction/withdrawal outcome paths | Guarded previews/reviews; official promotion open |
+
+## Decisions and external dependencies
+
+No inherited MLE rules or guessed native API response shape. The actual Zenith test club and credentials, room settings, access policy, spectators/substitute/start controls, pick-ban format/order/timeout choices, authoritative scrim result source, DNF/tie/participation treatment, Elo and salary policy, cap and eligibility award/lifetime rules, suspension/credit and historical correction treatment need explicit confirmation before enabling their affected paths. Prior generic Club room lifecycle evidence is not Competition whitelist, Ready Manager or independent result evidence.
+
+## Isolated end-to-end acceptance matrix
+
+Run only on a deliberately commissioned test environment. Record commit SHA, schema versions, policy revisions, provider/test-club identity (no secrets), fixtures, evidence hashes, expected vs actual outcomes and unresolved failures. A passing mock or package build is not a live pass.
+
+| Area | Acceptance evidence |
+|---|---|
+| Isolation | Test-only D1/R2/PG, Discord guild and Nadeo test resources; production routes, cron, notifications and credentials remain separate |
+| Recorder | Compile/runtime in Openplanet; two players finish/disconnect; warmups, respawns, same-map restart, spectators, map changes, recovery, explicit consent; original bytes and receipt provenance retained |
+| Scheduling | Actual and original competitive week, authorization, both-team votes, stale schedule revisions, rescheduling/withdrawal review and Discord/Activity consistency |
+| Provisioning | Frozen exact map order and participant identities; exclusive claim; interrupted create before/after checkpoint; known-ID recovery, unknown-ID block; no duplicate rooms or blind name matching |
+| Access and readiness | Actual account whitelist, race sides, unauthorized spectator/substitute denial, ready manager, reconnect and roster revision changes; inspect provider readback independently |
+| Teardown and intake | Explicit inactivity readback, lost teardown and close responses, ordered PG-to-D1 delivery and exact retry; verify local join access revoked and historical room identity retained |
+| Official match verification | Independent opposite-team receipts, no duplicate-hash quorum, conflicting copies retained, stale scope/room mismatch blocked; canonical publication and standings/usage/playoff projections |
+| Scrim evidence/economy | Independent provider participation and ordered rounds, valid frozen scope and policy; unknown/DNF/tie treatment approved; no credit for development evidence or unapproved source |
+| Corrections | Hold and supersede with original evidence intact; replay all dependent later ratings/points atomically, handle historical salary/eligibility and already-served restrictions per approved rules |
+| Activity and Discord | Role-scoped views and actions in actual clients; no private ratings or credentials to unauthorized actors; delivery/retry and staff controls |
+| Operations | Restore/recovery runbook, migration order, deployment compatibility, no stale data promotion, review audit and rollback/disable switches; documented remaining exceptions |
+
+## Exit criteria
+
+Do not label P0 complete while required implementation gates or adopted-policy decisions remain open. Do not label P0 commissioned until the isolated matrix has actual evidence and all blocking failures are resolved. Do not merge, deploy production, run live provider writes, apply remote migrations or turn on production automation merely because CI is green. Production release is separately authorized.
+
+The P1 IDs and advanced-feature scope remain unchanged; P1 work must not erase P0 carry-forward obligations.
