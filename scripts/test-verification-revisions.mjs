@@ -592,7 +592,7 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  const ready=await readCorrectionReview(db,correction);const final=await finalizeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,attestUnresolved:true,proposalId:proposed.proposalId,expectedGeneration:ready.generation,reason:"Both franchises agreed"}});assert.equal(final.status,"withdrawn_unresolved");
  const withdrawn=await readCompetitionEvent(db,bucket,{leagueId,eventId:ncp.eventId});assert.ok(withdrawn.issues.includes("ncp_withdrawn_unresolved"));assert.equal(withdrawn.source.withdrawn,true);assert.equal(withdrawn.source.votes.length,2);
  const closed=await readCorrectionReview(db,correction);assert.equal(closed.canReaffirm,false);assert.equal(closed.status,"held");
- const day=await (await readMatchDayState(db,leagueId,ncpMatch)).json();assert.equal(day.state,"ncp_withdrawn_unresolved");assert.equal(day.outcome.withdrawn,true);assert.equal(day.ncpWithdrawal.status,"withdrawn_unresolved");
+ const day=await (await readMatchDayState(db,leagueId,ncpMatch)).json();assert.equal(day.state,"ncp_withdrawn_unresolved");assert.equal(day.outcome.withdrawn,true);assert.equal(day.ncpWithdrawal.status,"withdrawn_unresolved");assert.equal(day.officialResult.status,"withdrawn_unresolved");assert.equal(day.officialResult.matchOutcome,null);
  await assert.rejects(()=>recordCorrectionReview(db,bucket,{...correction,input:{action:"reaffirm",confirm:true,attestOriginalStillValid:true,expectedRevision:closed.revision,expectedGeneration:closed.generation,sourceContext:closed.sourceContext,reason:"Do not reverse withdrawal"}}),/correction_context_changed/);
  assert.throws(()=>sql.exec("DELETE FROM ncp_withdrawal_decisions"),/ncp_withdrawal_immutable/);assert.equal((await list()).events.length,2);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
@@ -1145,6 +1145,7 @@ test("managed official publication preserves substitute appearances and covered-
  bucket.put=put;
  const publication=await publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision});
  const event=(await listCompetitionEvents(db,{leagueId})).events[0];assert.equal(event.sourceId,publication.publicationId);
+ const originalDay=await (await readMatchDayState(db,leagueId,args.matchId,bucket)).json();assert.equal(originalDay.officialResult.activeSourceId,publication.publicationId);assert.equal(originalDay.officialResult.resultRevision,0);
  const reviewed=await recordReviewedUsageAllocation(db,bucket,{leagueId,eventId:event.eventId,actorTmidNumber:900001,input:{confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:2,expectedLineupRevision:1,expectedSourceId:event.sourceId,actualMaps:actual,reason:"Reviewed match",sourceReference:"Synthetic match evidence"}});
  assert.equal(reviewed.allocation.charges.length,4);assert.equal(reviewed.allocation.players.length,5);
  assert.deepEqual(reviewed.allocation.players.find(p=>p.tmidNumber===900005).mapIndices,[1]);
@@ -1158,6 +1159,7 @@ test("managed official publication preserves substitute appearances and covered-
  const correction={leagueId,targetKind:"match",targetId:args.matchId,actorTmidNumber:900001};
  const old=await readCorrectionReview(db,correction);
  await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,reason:"Review original",expectedRevision:old.revision,expectedGeneration:old.generation,sourceContext:old.sourceContext}});
+ const heldDay=await (await readMatchDayState(db,leagueId,args.matchId,bucket)).json();assert.equal(heldDay.officialResult.status,"under_review");assert.equal(heldDay.officialResult.maps.length,0);assert.equal(heldDay.state,"result_under_review");
  // Publication transitions scheduled -> played, which intentionally invalidates the original case revision.
  await assert.rejects(()=>previewMatchReplacement(db,bucket,correction),/replacement_case_refresh_required/);
  const refreshed=await evaluateStoredMatchSubmissions(db,{...args,persist:true});assert.equal(refreshed.status,"pass",JSON.stringify(refreshed.verification.findings));assert.equal(refreshed.case.status,"pass");
@@ -1170,6 +1172,7 @@ test("managed official publication preserves substitute appearances and covered-
  assert.equal((await readCorrectionReview(db,correction)).status,"not_held");
  const feed=await listCompetitionEvents(db,{leagueId});assert.equal(feed.events.length,1);assert.equal(feed.events[0].eventId,event.eventId);assert.equal(feed.events[0].sourceId,successor.replacement_id);
  assert.equal((await readCompetitionEvent(db,bucket,{leagueId,eventId:event.eventId})).source.resultRevision,1);
+ const revisedDay=await (await readMatchDayState(db,leagueId,args.matchId,bucket)).json();assert.equal(revisedDay.officialResult.activeSourceId,successor.replacement_id);assert.equal(revisedDay.officialResult.originalSourceId,publication.publicationId);assert.equal(revisedDay.officialResult.resultRevision,1);assert.notEqual(revisedDay.officialResult.status,"under_review");
  assert.equal((await readUsageLedger(db,{leagueId,seasonId:seed.seasonId,division:"ML",stage:"regular"})).complete,false);
  const revised={leagueId,eventId:event.eventId,actorTmidNumber:900001,input:{confirm:true,attestParticipation:true,expectedPolicyRevision:1,expectedRosterRevision:2,expectedLineupRevision:1,expectedSourceId:successor.replacement_id,actualMaps:actual,reason:"Reviewed replacement",sourceReference:"Synthetic replacement evidence"}};
  await assert.rejects(()=>recordReviewedUsageAllocation(db,bucket,{...revised,input:{...revised.input,expectedSourceId:event.sourceId}}),/usage_event_scope_changed/);

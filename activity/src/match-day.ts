@@ -17,6 +17,7 @@ type MatchDayState = {
     votes: Array<{ teamKey: string; response: string }>;
   };
   outcome: null | { type: string; penalizedTeamKey: string; withdrawn?:boolean };
+  officialResult?:null|{sourceKind:string;status:string;resultRevision:number;adjudicated:boolean;matchOutcome:string|null;maps:Array<{mapIndex:number;uid:string;homeScore:number;awayScore:number;outcome:string}>;issues:string[]};
   ncpWithdrawal?:null|{proposalId:string;status:string;reason:string;votes:Array<{teamKey:string;response:string}>};
 };
 
@@ -46,6 +47,16 @@ function withdrawalMarkup(info:MatchDayState,teams:string[]):string {
  return detail+'<form class="schedule-form" data-day-withdrawal><strong>Respond to NCP withdrawal</strong><p>Acceptance withdraws the penalty only after administrator review. The fixture remains unresolved.</p>'+formTeamChoices(pending)+'<label>Decision<select name="response"><option value="accepted">Accept withdrawal</option><option value="rejected">Reject withdrawal</option></select></label><button class="action secondary" type="submit">Confirm team decision</button></form>';
 }
 
+function officialResultMarkup(info:MatchDayState):string {
+ const r=info.officialResult;if(!r)return '';
+ const title=r.status==='resolved'?'Official result':r.status==='under_review'?'Result under review':r.status==='withdrawn_unresolved'?'Withdrawn result — unresolved':'Result not yet confirmed';
+ const revision=r.resultRevision?' · Revision '+r.resultRevision:'';
+ const method=r.adjudicated?' · Administrative correction':'';
+ const winner=r.matchOutcome==='home'?info.homeTeamKey:r.matchOutcome==='away'?info.awayTeamKey:r.matchOutcome==='draw'?'Draw':'';
+ const maps=r.status==='resolved'?r.maps.map(m=>'<p>Map '+escape(m.mapIndex+1)+': '+escape(m.homeScore)+' – '+escape(m.awayScore)+'</p>').join(''):'';
+ return '<div class="proposal-list"><p><strong>'+escape(title)+'</strong>'+escape(revision+method)+'</p>'+(winner?'<p>Outcome: '+escape(winner)+'</p>':'')+maps+(r.status!=='resolved'?'<p>Do not use this result as a confirmed score.</p>':'')+'</div>';
+}
+
 function dayMarkup(info: MatchDayState): string {
   const teams = [info.homeTeamKey, info.awayTeamKey];
   const accepted = (info.ncp?.votes ?? []).map((vote) =>
@@ -72,8 +83,9 @@ function dayMarkup(info: MatchDayState): string {
       ${info.outcome ? '<p>'+ (info.outcome.withdrawn?'Historical withdrawn result: ':'Recorded result: ') + escape(info.outcome.type) +
         ' against ' + escape(info.outcome.penalizedTeamKey) + '</p>' : ''}
     </div>
+    ${officialResultMarkup(info)}
     ${withdrawalMarkup(info,teams)}
-    ${info.outcome ? '' : `
+    ${info.outcome || info.officialResult ? '' : `
       <form class="schedule-form" data-day-checkin>
         <strong>Confirm match played</strong>
         ${formTeamChoices(teams)}

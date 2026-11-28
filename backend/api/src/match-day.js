@@ -1,3 +1,4 @@
+import {readMatchOfficialResultStatus} from "./match-official-result-status.js";
 import {readNcpWithdrawalState} from "./ncp-withdrawal.js";
 import {readMatchSubmissionStatus} from "./match-submission-status.js";
 import { getSchedulingAccess } from "./franchise-access.js";
@@ -100,7 +101,7 @@ async function matchOutcome(db, leagueId, matchId) {
   ).bind(leagueId, matchId).first();
 }
 
-export async function readMatchDayState(db, leagueId, matchId) {
+export async function readMatchDayState(db, leagueId, matchId, bucket=null) {
   const match = await matchRow(db, leagueId, matchId);
   if (!match) return error("match_not_found", 404);
   const [confirmations, ncp, outcome, grace] = await Promise.all([
@@ -116,9 +117,11 @@ export async function readMatchDayState(db, leagueId, matchId) {
   const now = Math.floor(Date.now() / 1000);
   const deadline = match.scheduled_start_at == null ? null : Number(match.scheduled_start_at) + grace;
   const isCurrentCase = ncp && Number(ncp.schedule_version) === Number(match.schedule_version);
+  const officialResult=await readMatchOfficialResultStatus(db,bucket,{leagueId,matchId});
   const ncpWithdrawal=outcome?await readNcpWithdrawalState(db,{leagueId,matchId}):null;
   const held=outcome?await db.prepare("SELECT 1 AS held FROM current_competition_correction_holds WHERE league_id=? AND target_kind='match' AND target_id=?").bind(leagueId,matchId).first():null;
   const state = ncpWithdrawal?.status==="withdrawn_unresolved"?"ncp_withdrawn_unresolved":outcome&&held?"ncp_under_review":outcome ? "ncp_processed" :
+    officialResult?.sourceKind==="publication"?officialResult.status==="under_review"?"result_under_review":officialResult.status==="resolved"?"result_published":"result_unconfirmed":
     isCurrentCase && ncp.status === "pending" ? "ncp_pending" :
     hasDispute ? "match_disputed" :
     hasBothPlayed ? "awaiting_submissions" :
@@ -143,6 +146,7 @@ export async function readMatchDayState(db, leagueId, matchId) {
       votes,
     },
     ncpWithdrawal,
+    officialResult,
     outcome: !outcome ? null : {
       type: outcome.outcome_type,
       withdrawn:ncpWithdrawal?.status==="withdrawn_unresolved",

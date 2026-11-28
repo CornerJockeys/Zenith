@@ -1598,7 +1598,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     const matchId = decodeURIComponent(matchDay[1]);
     if (request.method !== "GET") return methodNotAllowed();
-    return readMatchDayState(requireDb(env), leagueId, matchId);
+    return readMatchDayState(requireDb(env), leagueId, matchId, env.RECORDINGS_BUCKET);
   }
 
   const checkin = url.pathname.match(
