@@ -1,3 +1,4 @@
+import {readMatchPickBanDraft,writeMatchPickBanDraft} from "./match-pick-ban-drafts.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "./room-access-policy-drafts.js";
 import {readRoomAssignmentHistory,recordRoomAssignment} from "./room-assignment-history.js";
 import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "./historical-accounting-reconciliation.js";
@@ -954,6 +955,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const pickBanDraftRoute=url.pathname.match(/^\/api\/activity\/admin\/pick-ban-drafts\/([A-Za-z0-9._:-]{1,120})$/);
+  if(pickBanDraftRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:pickBanDraftRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readMatchPickBanDraft(db,{...args,...(url.searchParams.has("scheduleVersion")?{scheduleVersion:Number(url.searchParams.get("scheduleVersion"))}:{})}));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await writeMatchPickBanDraft(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="pick_ban_match_not_found")return jsonError(code,404);if(typeof code==="string"&&code.startsWith("invalid_pick_ban_"))return jsonError(code,400);if(typeof code==="string"&&code.startsWith("pick_ban_"))return jsonError(code,409);return jsonError("pick_ban_draft_unavailable",503);}
+  }
   const roomAccessDraftRoute=url.pathname.match(/^\/api\/activity\/admin\/room-access-drafts\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})(?:\/scrims\/([A-Za-z0-9._:-]{1,120}))?$/);
   if(roomAccessDraftRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;

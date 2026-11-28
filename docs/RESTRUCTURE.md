@@ -120,3 +120,5 @@ P0-9b opt-in reporting scheduler validated at 8e58e3b (8/8). P0-9c preview commi
 9c D1 0087: audited room access drafts and canonical frozen-scrim identity/map preview; no adopted policy or access authority. e8a6b1c 8/8 CI. Match binding, native evidence and operator controls remain open.
 
 9d pure explicit pick/ban draft engine started: ordered pool/turns, exact revision, deadline, optional explicit remaining-map decider, no auto timeout choice or official map authority. Zenith canonical map catalog empty. Persistent match draft and team authorization remain open.
+
+9d D1 0088: persistent dry-run pick-ban history from canonical active round pool; exact request retry and schedule scope, no official selection or team authority. 0087 test fixture admin corrected. CI pending.

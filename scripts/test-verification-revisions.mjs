@@ -1,3 +1,4 @@
+import {readMatchPickBanDraft,writeMatchPickBanDraft} from "../backend/api/src/match-pick-ban-drafts.js";
 import {normalizePickBanDraft,replayPickBanDraft,applyPickBanDraftAction} from "../backend/api/src/pick-ban-preview.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "../backend/api/src/room-access-policy-drafts.js";
 import {closeScrimSessionWithRoomFence} from "../backend/api/src/scrim-session-coordinator.js";
@@ -2486,4 +2487,30 @@ test("pick-ban draft replay freezes explicit ordered maps and never guesses time
  assert.equal(third.state.policyAdopted,false);assert.equal(third.state.teamAuthorityConfirmed,false);
  assert.throws(()=>normalizePickBanDraft({...draft,pool:[...draft.pool,{key:"x",uid:"uid-a"}]}),/invalid_pick_ban_pool/);
  assert.throws(()=>normalizePickBanDraft({...draft,mapCount:2}),/invalid_pick_ban_draft/);
+});
+
+test("persistent pick-ban dry run freezes active round pool, exact retry and schedule history",async()=>{
+ const f=await fixture(),{sql,db,leagueId,matchId,seed}=f,args=await prepareScheduled(f),now=Math.floor(Date.now()/1000);
+ sql.prepare("UPDATE matches SET scheduled_start_at=?,schedule_version=2 WHERE league_id=? AND match_id=?").run(now+1000,leagueId,matchId);
+ const round=sql.prepare("SELECT round_key FROM matches WHERE league_id=? AND match_id=?").get(leagueId,matchId).round_key;
+ for(const [i,k] of ["a","b","c"].entries()){
+  sql.prepare("INSERT INTO league_maps(league_id,map_id,map_uid,name,created_by_tmid_number,created_at,updated_at) VALUES(?,?,?,?,900001,1,1)").run(leagueId,k,"uid-"+k,k);
+  sql.prepare("INSERT INTO season_maps(league_id,season_id,map_id,round_key,slot_order,assigned_by_tmid_number,assigned_at,updated_at) VALUES(?,?,?,?,?,900001,1,1)").run(leagueId,seed.seasonId,k,round,i);
+ }
+ const view=await readMatchPickBanDraft(db,args,{now});
+ const base={confirm:true,expectedGeneration:view.generation,expectedScheduleVersion:2,reason:"Dry run"};
+ const input={...base,operation:"create",requestId:"draft-create",expectedRevision:0,expectedPoolRevision:view.currentPool.poolRevision,rules:{turns:[{side:"home",action:"ban",seconds:20},{side:"away",action:"pick",seconds:20}],mapCount:2,appendLastRemaining:true,opensAt:now,closesAt:now+100}};
+ const write=(input,t)=>writeMatchPickBanDraft(db,{...args,input},{now:t});
+ await assert.rejects(()=>writeMatchPickBanDraft(db,{...args,actorTmidNumber:900002,input},{now}),/league_admin_required/);
+ const d=await write(input,now);assert.equal(d.entry.state.status,"awaiting_turn");assert.equal(d.officialMapAssignment,false);
+ const a={...base,operation:"act",requestId:"draft-action-1",expectedRevision:1,side:"home",action:"ban",mapKey:"a"};
+ const first=await write(a,now+1);assert.equal(first.replayed,false);assert.equal((await write(a,now+2)).replayed,true);
+ await assert.rejects(()=>write({...a,requestId:"draft-action-2",expectedRevision:2,side:"away",action:"pick",mapKey:"a"},now+3),/invalid_pick_ban_history/);
+ const done=await write({...a,requestId:"draft-action-2",expectedRevision:2,side:"away",action:"pick",mapKey:"c"},now+3);
+ assert.deepEqual(done.entry.state.orderedMapUids,["uid-c","uid-b"]);assert.equal(done.providerWriteAllowed,false);
+ sql.prepare("UPDATE matches SET schedule_version=3 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ assert.equal((await readMatchPickBanDraft(db,{...args,scheduleVersion:2},{now:now+5})).stale,true);
+ assert.equal((await readMatchPickBanDraft(db,args,{now:now+5})).entry,null);
+ assert.throws(()=>sql.exec("DELETE FROM match_pick_ban_draft_history"),/pick_ban_draft_immutable/);
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
