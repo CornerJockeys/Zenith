@@ -10,7 +10,7 @@ async function scope(db,a){
  const m=await db.prepare("SELECT * FROM matches WHERE league_id=? AND match_id=?").bind(a.leagueId,a.matchId).first();
  if(!m)fail("pick_ban_match_not_found");return m;
 }
-async function pool(db,a,m){
+export async function readCurrentPickBanPool(db,a,m){
  const rows=(await db.prepare("SELECT lm.map_id,lm.map_uid,sm.slot_order,sm.updated_at AS assigned_updated_at,lm.updated_at AS map_updated_at FROM season_maps sm JOIN league_maps lm ON lm.league_id=sm.league_id AND lm.map_id=sm.map_id WHERE sm.league_id=? AND sm.season_id=? AND sm.round_key=? AND sm.status='active' AND lm.status='active' ORDER BY sm.slot_order,lm.map_id LIMIT 33").bind(a.leagueId,m.season_id,m.round_key).all()).results??[];
  if(rows.length<1||rows.length>32||rows.some(x=>!key(x.map_id)||typeof x.map_uid!=="string"||!x.map_uid.trim()))return null;
  return {poolRevision:await hash([m.season_id,m.round_key,rows]),pool:rows.map(x=>({key:x.map_id,uid:x.map_uid}))};
@@ -20,7 +20,7 @@ const decode=(r,now)=>r?{revision:r.revision,requestId:r.request_id,actorTmidNum
 export async function readMatchPickBanDraft(db,a,{now=Math.floor(Date.now()/1000)}={}){
  const generation=await gen(db,a.leagueId),m=await scope(db,a),v=a.scheduleVersion??m.schedule_version;
  if(!int(v,1))fail("invalid_pick_ban_scope");
- const r=await latest(db,a,v),currentPool=await pool(db,a,m),entry=decode(r,now);
+ const r=await latest(db,a,v),currentPool=await readCurrentPickBanPool(db,a,m),entry=decode(r,now);
  const stale=!!r&&(m.schedule_version!==v||m.status!=="scheduled"||m.season_id!==r.season_id||m.round_key!==r.round_key||currentPool?.poolRevision!==entry.draft.poolRevision);
  if(generation!==await gen(db,a.leagueId))fail("pick_ban_draft_conflict");
  return {leagueId:a.leagueId,matchId:a.matchId,scheduleVersion:v,generation,currentPool,entry,stale,providerWriteAllowed:false,officialMapAssignment:false};

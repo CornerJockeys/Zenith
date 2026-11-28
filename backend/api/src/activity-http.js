@@ -1,3 +1,4 @@
+import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam} from "./match-pick-ban-team.js";
 import {readMatchPickBanDraft,writeMatchPickBanDraft} from "./match-pick-ban-drafts.js";
 import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "./room-access-policy-drafts.js";
 import {readRoomAssignmentHistory,recordRoomAssignment} from "./room-assignment-history.js";
@@ -955,6 +956,19 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const pickBanTeamAdmin=url.pathname.match(/^\/api\/activity\/admin\/pick-ban-team\/([A-Za-z0-9._:-]{1,120})$/);
+  const pickBanTeamRoute=url.pathname.match(/^\/api\/activity\/matches\/([A-Za-z0-9._:-]{1,120})\/pick-ban$/);
+  if(pickBanTeamAdmin||pickBanTeamRoute){
+    const auth=pickBanTeamAdmin?await requireLeagueAdmin(request,env,leagueId):await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:(pickBanTeamAdmin??pickBanTeamRoute)[1]};
+    try{
+      if(pickBanTeamAdmin){if(request.method!=="POST")return methodNotAllowed();return jsonNoStore(await authorizeMatchPickBanTeamSession(db,{...args,actorTmidNumber:auth.tmidNumber,input:await request.json().catch(()=>null)}));}
+      const a={...args,discordUserId:auth.principal.userId};
+      if(request.method==="GET")return jsonNoStore(await readMatchPickBanForTeam(db,a));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await actMatchPickBanForTeam(db,{...a,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(["league_admin_required","franchise_authority_required"].includes(code))return jsonError(code,403);if(code==="pick_ban_match_not_found")return jsonError(code,404);if(typeof code==="string"&&code.startsWith("invalid_pick_ban_"))return jsonError(code,400);if(typeof code==="string"&&code.startsWith("pick_ban_"))return jsonError(code,409);return jsonError("pick_ban_team_unavailable",503);}
+  }
   const pickBanDraftRoute=url.pathname.match(/^\/api\/activity\/admin\/pick-ban-drafts\/([A-Za-z0-9._:-]{1,120})$/);
   if(pickBanDraftRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
