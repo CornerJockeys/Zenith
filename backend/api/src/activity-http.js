@@ -1,3 +1,4 @@
+import {readRoomAssignmentHistory,recordRoomAssignment} from "./room-assignment-history.js";
 import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "./historical-accounting-reconciliation.js";
 import {readNcpWithdrawalState,proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal} from "./ncp-withdrawal.js";
 import {readScrimReviewSuccessors,previewScrimReviewSuccessor,publishScrimReviewSuccessor} from "./scrim-review-successor.js";
@@ -952,6 +953,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const roomAssignmentRoute=url.pathname.match(/^\/api\/activity\/admin\/room-assignments\/matches\/([A-Za-z0-9._:-]{1,120})$/);
+  if(roomAssignmentRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,sessionKind:"match",sessionId:roomAssignmentRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readRoomAssignmentHistory(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordRoomAssignment(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="room_assignment_session_not_found")return jsonError(code,404);if(["invalid_room_assignment","invalid_room_assignment_scope"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^room_assignment_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("room_assignment_unavailable",503);}
+  }
   const successorRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/scrim\/([A-Za-z0-9._:-]{1,120})\/review-successor(?:\/(preview))?$/);
   if(successorRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;

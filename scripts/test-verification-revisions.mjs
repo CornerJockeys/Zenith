@@ -1,3 +1,4 @@
+import {readRoomAssignmentHistory,recordRoomAssignment,readReportedRoom} from "../backend/api/src/room-assignment-history.js";
 import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "../backend/api/src/historical-accounting-reconciliation.js";
 import {readMatchDayState} from "../backend/api/src/match-day.js";
 import {proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal,readNcpWithdrawalState} from "../backend/api/src/ncp-withdrawal.js";
@@ -2371,4 +2372,40 @@ test("reviewed disagreement replacement preserves full verdict and requires inde
  assert.equal(corrected.source.adjudicated,true);assert.equal(corrected.source.verifierStatus,"blocked");assert.equal(corrected.source.originalPublicationId,published.publicationId);
  assert.equal(sql.prepare("SELECT count(*) n FROM match_replay_submissions").get().n,3);assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,1);
  assert.equal((await listCompetitionEvents(db,{leagueId})).events.length,1);assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
+});
+
+test("room assignment reports are immutable, scope-pinned, idempotent and fail closed without provider authority",async()=>{
+ const fixtureData=await fixture(),{sql,db,leagueId,matchId,seed}=fixtureData;await prepareScheduled(fixtureData);
+ const a={leagueId,sessionKind:"match",sessionId:matchId,actorTmidNumber:900001};
+ const base={confirm:true,planId:"match-room-1",provider:"nadeo-club",clubId:144574,roomName:"TEST vs TEST",mapUids:["school"],reason:"Synthetic room report"};
+ const write=async(args,state,extra={})=>{const v=await readRoomAssignmentHistory(db,args);const input={...base,requestId:crypto.randomUUID(),scopeToken:v.scopeToken,expectedRevision:v.revision,expectedGeneration:v.generation,state,...extra};return {input,result:await recordRoomAssignment(db,{...args,input})};};
+ const planned=await write(a,"planned");assert.equal(planned.result.state,"planned");
+ assert.deepEqual(await recordRoomAssignment(db,{...a,input:planned.input}),planned.result);
+ await assert.rejects(()=>recordRoomAssignment(db,{...a,actorTmidNumber:900002,input:planned.input}),/league_admin_required/);
+ await assert.rejects(()=>write(a,"reported_ready",{activityId:"11",internalRoomId:"22",attestReadback:true}),/room_assignment_transition_invalid/);
+ await write(a,"provisioning");
+ const identity={activityId:"11",internalRoomId:"22",serverLogin:"server-one"};
+ await write(a,"reported_ready",{...identity,attestReadback:true});
+ const room=await readReportedRoom(db,a);assert.equal(room.status,"ready");assert.equal(room.authority,"reported_only");assert.equal(room.planId,base.planId);
+ await assert.rejects(()=>write(a,"planned",{planId:"retry-room"}),/room_assignment_transition_invalid/);
+ await write(a,"uncertain",identity);
+ assert.equal((await readReportedRoom(db,a)).status,"failed");
+ await assert.rejects(()=>write(a,"reported_ready",{...identity,activityId:"wrong",attestReadback:true}),/room_assignment_transition_invalid/);
+ await write(a,"reported_ready",{...identity,attestReadback:true});
+ sql.prepare("UPDATE matches SET schedule_version=schedule_version+1 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ assert.equal((await readReportedRoom(db,a)).stale,true);
+ await assert.rejects(()=>write(a,"planned",{planId:"next-room"}),/room_assignment_transition_invalid/);
+ await write(a,"closed",{...identity,scopeToken:planned.input.scopeToken,attestProviderClosed:true});
+ await write(a,"planned",{planId:"next-room"});
+ assert.equal((await readRoomAssignmentHistory(db,a)).revision,7);
+ assert.throws(()=>sql.exec("DELETE FROM session_room_assignment_revisions"),/room_assignment_immutable/);
+ const now=Math.floor(Date.now()/1000);sql.prepare("UPDATE seasons SET status='active',ends_at=? WHERE league_id=? AND season_id=?").run(now+86400,leagueId,seed.seasonId);
+ const s={leagueId,sessionKind:"scrim",sessionId:"room-scrim",coordinatorAuthenticated:true};
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ await registerScrimSession(db,{leagueId,scrimId:s.sessionId,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid),plan},{now});
+ await assert.rejects(()=>readRoomAssignmentHistory(db,{...s,coordinatorAuthenticated:false}),/room_coordinator_required/);
+ await assert.rejects(()=>write(s,"planned",{planId:"scrim-room",mapUids:["wrong"]}),/room_assignment_context_changed/);
+ await write(s,"planned",{planId:"scrim-room"});await write(s,"provisioning",{planId:"scrim-room"});await write(s,"reported_ready",{planId:"scrim-room",activityId:"31",internalRoomId:"32",attestReadback:true});
+ assert.equal((await readReportedRoom(db,s)).activityId,"31");
+ assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
