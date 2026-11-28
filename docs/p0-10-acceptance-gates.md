@@ -53,3 +53,19 @@ The P1 IDs and advanced-feature scope remain unchanged; P1 work must not erase P
 
 ### Further closeout work
 0089/0090 add explicit team pick-ban opt-in, immutable authenticated franchise actions and ordered map lock bound to room reports/verifier; Activity team/admin controls. 3bbab22 passed 8/8. No actual league rules adopted. 9e secret-free general room events and participant-scoped room-access status; no join credentials issued. 9b advisory execution lock plus 0091 authenticated short-lived offline interruption authorization. 9f normalized independent provider round observation and scrim comparison contract; no native source trust. Real provider adapter/evidence, join transport, live recovery/deactivation, actual policy adoption, official economy/correction promotion and integrated acceptance still open. Latest CI pending.
+
+### Validated head and independent closeout preparation — 2026-11-28
+
+Observed 9dc239a: eight of eight CI workflows completed successfully. The historical table above describes earlier checkpoints; current outstanding gates are:
+
+| Gate | Validated foundation | Outstanding |
+|---|---|---|
+| 9b | Scoped offline interruption authorization and execution lock | Actual worker quiescence, known-ID live recovery and authorized teardown control/transport |
+| 9c | Immutable access drafts and frozen-scrim preview | Adopted versioned access policy, exact match binding and native whitelist/Ready Manager evidence |
+| 9d | Team journal, ordered map lock, verifier/room binding and Activity controls | Actual format/turn/timeout/position rules, populated canonical pool, browser and live acceptance |
+| 9e | Secret-free general event projection and participant/per-map status | Historical exposure audit/remediation, secure credential transport and revocation, native enforcement |
+| 9f | Provider-neutral observation and comparison | Native retrieval/mapping, provenance archive, source authentication and independent acceptance |
+| 7/8 | Guarded atomic application, immutable history and correction previews | Authoritative accepted successors and cross-session official replay, approved historical policies, coverage and acceptance |
+| 10 | Acceptance matrix and existing sandbox runbook | Actual isolated evidence and blocking failure resolution |
+
+The count-only historical outbox audit query is prepared, not executed; see P0-9 for the isolation/fixture and remediation procedure. No credentials or raw payloads should enter acceptance artifacts. No rule adopted, live provider action, remote migration, deploy or release performed. P1 remains unchanged.
