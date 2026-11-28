@@ -2435,5 +2435,8 @@ test("coordinator room delivery retries exact journal intent across unrelated ge
  assert.equal((await send(fourth)).authority,"reported_only");
  await closeScrimSession(db,{leagueId,scrimId});assert.equal((await send(fourth)).revision,4);
  await assert.rejects(()=>send({...fourth,requestId:"pg-room:5",previousRequestId:fourth.requestId,expectedRevision:4,state:"uncertain"}),/room_assignment_context_changed/);
+ const closed={...fourth,requestId:"pg-room:6",previousRequestId:fourth.requestId,expectedRevision:4,state:"closed",attestProviderClosed:true};
+ await assert.rejects(()=>send({...closed,attestProviderClosed:false}),/invalid_room_assignment/);
+ const closure=await send(closed);assert.equal(closure.state,"closed");assert.equal(closure.revision,5);assert.deepEqual(await send(closed),closure);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });

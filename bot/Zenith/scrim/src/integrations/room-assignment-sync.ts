@@ -2,8 +2,8 @@ import {createHash} from 'node:crypto';
 import type {RoomProvisioningPlan} from '@tm-league/room-provisioning';
 import type {DatabasePool} from '../persistence/pool.js';
 
-type State='planned'|'provisioning'|'reported_ready'|'uncertain';
-type Report={confirm:true;requestId:string;previousRequestId:string|null;expectedRevision:number;planId:string;scopeToken:string;state:State;provider:'nadeo-club';clubId:number;roomName:string;mapUids:string[];reason:string;activityId:string|null;internalRoomId:string|null;serverLogin:null;attestReadback:boolean};
+type State='planned'|'provisioning'|'reported_ready'|'uncertain'|'closed';
+type Report={confirm:true;requestId:string;previousRequestId:string|null;expectedRevision:number;planId:string;scopeToken:string;state:State;provider:'nadeo-club';clubId:number;roomName:string;mapUids:string[];reason:string;activityId:string|null;internalRoomId:string|null;serverLogin:null;attestReadback:boolean;attestProviderClosed?:true};
 type Candidate={journal_id:string;plan_id:string;league_id:string;aggregate_id:string;plan_json:RoomProvisioningPlan;plan_sha256:string;season_id:string;report_state:State;provider_api_room_id:string|null;provider_internal_room_id:string|null;report_revision:string;previous_journal_id:string|null;previous_request_id:string|null};
 type Delivery={journal_id:string;league_id:string;session_id:string;season_id:string;request_id:string;report_revision:number;request_json:Report;attempts:number};
 const key=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(s)&&s!=='.'&&s!=='..';
@@ -15,8 +15,8 @@ function makeReport(c:Candidate):Report{
  ||!Number.isSafeInteger(revision)||revision<1||revision>2147483647||!Number.isSafeInteger(p.clubId)||p.clubId<1||typeof p.roomName!=='string'||!p.roomName.trim()||p.roomName.length>20
  ||!Array.isArray(p.maps)||p.maps.length<1||p.maps.length>32||p.maps.some(m=>typeof m.uid!=='string'||!m.uid.trim()||m.uid.length>120)
  ||(revision===1?c.previous_journal_id!==null||c.previous_request_id!==null:!c.previous_journal_id||!c.previous_request_id)
- ||!['planned','provisioning','reported_ready','uncertain'].includes(c.report_state))throw Error('room_delivery_invalid_context');
- return {confirm:true,requestId:id(c),previousRequestId:c.previous_request_id,expectedRevision:revision-1,planId:c.plan_id,scopeToken:c.plan_sha256,state:c.report_state,provider:'nadeo-club',clubId:p.clubId,roomName:p.roomName,mapUids:p.maps.map(m=>m.uid),reason:'PG room execution journal',activityId:c.provider_api_room_id,internalRoomId:c.provider_internal_room_id,serverLogin:null,attestReadback:c.report_state==='reported_ready'};
+ ||!['planned','provisioning','reported_ready','uncertain','closed'].includes(c.report_state))throw Error('room_delivery_invalid_context');
+ return {confirm:true,requestId:id(c),previousRequestId:c.previous_request_id,expectedRevision:revision-1,planId:c.plan_id,scopeToken:c.plan_sha256,state:c.report_state,provider:'nadeo-club',clubId:p.clubId,roomName:p.roomName,mapUids:p.maps.map(m=>m.uid),reason:'PG room execution journal',activityId:c.provider_api_room_id,internalRoomId:c.provider_internal_room_id,serverLogin:null,attestReadback:c.report_state==='reported_ready',...(c.report_state==='closed'?{attestProviderClosed:true as const}:{})};
 }
 
 // Explicit worker service; no provider write or join delivery. The app does not

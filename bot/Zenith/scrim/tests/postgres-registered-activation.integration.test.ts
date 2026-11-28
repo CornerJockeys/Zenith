@@ -108,6 +108,10 @@ describeDb('registered scrim activation',()=>{
   expect(await teardown.reconcile({...input,workersQuiesced:true})).toMatchObject({state:'confirmed_inactive'});
   expect((await repo.get(plan.planId))?.status).toBe('deactivated');
   expect(readActivityState).toHaveBeenCalledTimes(1);expect(deactivateConfirmed).toHaveBeenCalledTimes(1);
+  const reports:Record<string,unknown>[]=[];vi.stubGlobal('fetch',vi.fn(async(_url:URL,init:RequestInit)=>{const input=JSON.parse(String(init.body));reports.push(input);return new Response(JSON.stringify({...input,leagueId:'test',sessionId:s.id,seasonId:'season',revision:input.expectedRevision+1,source:'coordinator_reported',actorTmidNumber:null,authority:'reported_only',joinAuthorized:false}));}));
+  const worker=new RoomAssignmentSync(pool,{apiBaseUrl:'https://example.test',token:'x'.repeat(32),leagueId:'test'});
+  for(let n=0;n<4;n++)expect((await worker.sweep()).acknowledged).toBe(1);
+  expect(reports.map(r=>r.state)).toEqual(['planned','provisioning','reported_ready','closed']);expect(reports[3]?.attestProviderClosed).toBe(true);expect((await worker.sweep()).queued).toBe(0);
  });
 
 });

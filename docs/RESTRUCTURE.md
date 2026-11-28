@@ -104,3 +104,5 @@ P0-9a recorder DTO regression resolved (3875588 original seven checks green). Ne
 9b: confirmed Club teardown adapter, exact activity readback before/after write, no closure inferred from absence; live provider shape uncommissioned.
 
 9b PG0096: durable one-shot teardown claim and immutable observations; terminal scrim and exact identity required, uncertainty resolved by readback only. D1 closure and authorized operator controls remain pending.
+
+9b PG0097: forward confirmed teardown as D1 closed assignment, revoke stored join link at claim; preclosure delivery ordering, operator authorization and live commissioning outstanding.

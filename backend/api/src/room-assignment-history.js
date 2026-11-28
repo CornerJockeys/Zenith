@@ -59,7 +59,7 @@ export async function deliverCoordinatorRoomAssignment(db,a){
  const i=a.input;
  if(a.sessionKind!=="scrim"||!i||!key(i.requestId)||!i.requestId.startsWith("pg-room:")||!Number.isSafeInteger(i.expectedRevision)||i.expectedRevision<0||
    (i.expectedRevision===0?i.previousRequestId!==null:!key(i.previousRequestId)||!i.previousRequestId.startsWith("pg-room:"))||
-   !["planned","provisioning","reported_ready","uncertain"].includes(i.state)||i.provider!=="nadeo-club")fail("invalid_room_assignment");
+   !["planned","provisioning","reported_ready","uncertain","closed"].includes(i.state)||i.provider!=="nadeo-club"||i.state==="closed"&&i.attestProviderClosed!==true)fail("invalid_room_assignment");
  const lookup=id=>db.prepare("SELECT * FROM session_room_assignment_revisions WHERE league_id=? AND request_id=?").bind(a.leagueId,id).first();
  if(i.expectedRevision>0){
   const previous=await lookup(i.previousRequestId);

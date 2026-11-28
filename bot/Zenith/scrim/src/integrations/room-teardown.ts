@@ -30,6 +30,8 @@ export class RoomTeardown {
    if(conflicts.rowCount)throw Error('room_teardown_identity_conflict');
    const saved=await c.query<Attempt>(`INSERT INTO room_teardown_attempts(plan_id,league_id,session_id,request_id,operator_id,reason,provider_api_room_id,provider_internal_room_id,club_id,expected_journal_id,claimed_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()) RETURNING *`,[i.planId,i.leagueId,r.aggregate_id,i.requestId,i.operatorId,i.reason,r.provider_api_room_id,r.provider_internal_room_id,club,i.expectedJournalId]);
+   // Revoke locally stored join delivery at claim time, even if the worker crashes next.
+   await c.query('UPDATE room_provisioning_plans SET join_link=NULL WHERE plan_id=$1 AND league_id=$2',[i.planId,i.leagueId]);
    await c.query('COMMIT');return {attempt:saved.rows[0]!,fresh:true};
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  }
