@@ -1,3 +1,4 @@
+import {readExpectedMatchRoom} from "../backend/api/src/match-evidence-identity.js";
 import {readRoomAssignmentHistory,recordRoomAssignment,readReportedRoom} from "../backend/api/src/room-assignment-history.js";
 import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "../backend/api/src/historical-accounting-reconciliation.js";
 import {readMatchDayState} from "../backend/api/src/match-day.js";
@@ -2386,7 +2387,7 @@ test("room assignment reports are immutable, scope-pinned, idempotent and fail c
  await write(a,"provisioning");
  const identity={activityId:"11",internalRoomId:"22",serverLogin:"server-one"};
  await write(a,"reported_ready",{...identity,attestReadback:true});
- const room=await readReportedRoom(db,a);assert.equal(room.status,"ready");assert.equal(room.authority,"reported_only");assert.equal(room.planId,base.planId);
+ const room=await readReportedRoom(db,a);assert.deepEqual(await readExpectedMatchRoom(db,leagueId,matchId),room);assert.equal(room.status,"ready");assert.equal(room.authority,"reported_only");assert.equal(room.planId,base.planId);
  await assert.rejects(()=>write(a,"planned",{planId:"retry-room"}),/room_assignment_transition_invalid/);
  await write(a,"uncertain",identity);
  assert.equal((await readReportedRoom(db,a)).status,"failed");

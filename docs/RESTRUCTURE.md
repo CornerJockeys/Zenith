@@ -86,3 +86,5 @@ Initial correction batch d7f7e9d passed all seven workflows. 0079 adds strict pa
 
 ### P0-9 start
 P0-8 final head a46a7b6 passed all seven workflows. Independent foundation closed, not commissioned; outstanding obligations retained. 0085 begins immutable room report history, stale scope checks and coordinator/admin boundaries. No provider write or access activation. CI pending.
+
+9a follow-up: recorder and match/scrim verifier context integrated with reported room history, stale-scope and authority review findings, admin JSON report controls. Latest CI pending; provider execution is still uncommissioned.

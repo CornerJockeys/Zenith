@@ -1,16 +1,20 @@
+import {readReportedRoom} from "./room-assignment-history.js";
 // Room observations are client evidence, never proof of admission or trusted completion.
 const str=v=>typeof v==="string"&&v.trim()?v.trim():null;
 const name=v=>str(v)?.toLowerCase()??null;
 export async function readExpectedMatchRoom(db,leagueId,matchId){
+ const reported=await readReportedRoom(db,{leagueId,sessionKind:"match",sessionId:matchId});if(reported)return reported;
  const r=await db.prepare("SELECT provider,club_id,activity_id,internal_room_id,expected_server_login,expected_room_name,status,updated_at FROM match_room_assignments WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
  return r?{provider:r.provider??null,clubId:r.club_id??null,activityId:r.activity_id??null,internalRoomId:r.internal_room_id??null,serverLogin:r.expected_server_login??null,roomName:r.expected_room_name??null,status:r.status,updatedAt:r.updated_at}:null;
 }
 export function roomIdentity(room){
- return room?JSON.stringify([room.provider??null,room.clubId??null,room.activityId??null,room.internalRoomId??null,room.serverLogin??null,room.roomName??null]):null;
+ return room?JSON.stringify([room.provider??null,room.clubId??null,room.activityId??null,room.internalRoomId??null,room.serverLogin??null,room.roomName??null,...(room.planId?[room.planId,room.scopeToken,room.authority]:[])]):null;
 }
 export function inspectRecordingRoom(raw,snapshot){
  const findings=[],add=(code,severity,details={})=>findings.push({code,severity,...details});
- const match=snapshot?.match??{},expected=snapshot?.expectedRoom??null;
+ const match=snapshot?.match??{},expected=snapshot?.expectedRoom??null,kind=snapshot?.sessionType??"matches";
+ if(expected?.authority==="reported_only")add("room_provider_authority_uncommissioned","review");
+ if(expected?.stale)add("expected_room_scope_stale","block");
  if(raw?.matchId!=null&&raw.matchId!==match.matchId||raw?.sessionId!=null&&raw.sessionId!==match.matchId)
   add("recording_match_identity_mismatch","block");
  if(raw?.source!=="zenith-recorder"){
@@ -23,13 +27,13 @@ export function inspectRecordingRoom(raw,snapshot){
  for(const e of open)if(e.data?.roomIdentifierType==="server_login"&&str(e.data.observedRoomId))logins.add(str(e.data.observedRoomId));
  for(const e of contexts){
   const d=e.data??{};
-  if(d.requestedSessionId!=null&&d.requestedSessionId!==match.matchId||d.sessionType!=null&&d.sessionType!=="matches")
+  if(d.requestedSessionId!=null&&d.requestedSessionId!==match.matchId||d.sessionType!=null&&d.sessionType!==kind)
    add("recording_session_context_mismatch","block");
   if(str(d.observedServerLogin))logins.add(str(d.observedServerLogin));
   const cached=d.backendContext;
-  if(cached&&(cached.sessionId!==match.matchId||cached.sessionType!=="matches"||
+  if(cached&&(cached.sessionId!==match.matchId||cached.sessionType!==kind||
     match.scheduleVersion!=null&&cached.scheduleVersion!==match.scheduleVersion||
-    match.seasonId!=null&&cached.seasonId!==match.seasonId))
+    match.seasonId!=null&&cached.seasonId!==match.seasonId||expected?.planId!=null&&cached.expectedRoom?.planId!=null&&cached.expectedRoom.planId!==expected.planId))
    add("recording_cached_context_mismatch","review");
   if(str(expected?.roomName)&&str(d.observedRoomName)&&expected.roomName!==d.observedRoomName)
    add("recording_room_name_differs","review");

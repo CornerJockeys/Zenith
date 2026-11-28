@@ -1,3 +1,5 @@
+import {readExpectedMatchRoom} from "./match-evidence-identity.js";
+import {readReportedRoom} from "./room-assignment-history.js";
 import {authorizeCapabilityRequest} from "./capability-sessions.js";
 
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -19,10 +21,10 @@ export async function handleRecorderContext(request,url,env,leagueId){
    const row=await db.prepare("SELECT m.season_id,m.status,m.schedule_version,m.round_key,m.division,m.manual_room_number,a.provider,a.activity_id,a.internal_room_id,a.expected_server_login,a.expected_room_name,a.status AS assignment_status,a.updated_at AS assignment_updated_at FROM matches m LEFT JOIN match_room_assignments a ON a.league_id=m.league_id AND a.match_id=m.match_id WHERE m.league_id=? AND m.match_id=?").bind(leagueId,id).first();
    if(!row||(testing&&row.season_id!=="sandbox-weekend"))return reply({error:"session_not_found"},404);
    // Planned/failed/closed assignments are evidence of assignment state, not a ready-room promise.
-   return reply({sessionType:"matches",sessionId:id,seasonId:row.season_id,status:row.status,scheduleVersion:Number(row.schedule_version),roundKey:row.round_key,division:row.division,manualRoomNumber:row.manual_room_number??null,expectedRoom:row.assignment_status?{provider:row.provider??null,activityId:row.activity_id??null,internalRoomId:row.internal_room_id??null,serverLogin:row.expected_server_login??null,roomName:row.expected_room_name??null,status:row.assignment_status,updatedAt:Number(row.assignment_updated_at)}:null});
+   return reply({sessionType:"matches",sessionId:id,seasonId:row.season_id,status:row.status,scheduleVersion:Number(row.schedule_version),roundKey:row.round_key,division:row.division,manualRoomNumber:row.manual_room_number??null,expectedRoom:await readExpectedMatchRoom(db,leagueId,id)});
   }
   const row=await db.prepare("SELECT s.season_id,s.status FROM scrim_intake_sessions s JOIN scrim_intake_participants p ON p.league_id=s.league_id AND p.scrim_id=s.scrim_id WHERE s.league_id=? AND s.scrim_id=? AND p.tmid_number=?").bind(leagueId,id,actor.tmidNumber).first();
   if(!row||(testing&&row.season_id!=="sandbox-weekend"))return reply({error:"session_not_found"},404);
-  return reply({sessionType:"scrims",sessionId:id,seasonId:row.season_id,status:row.status,expectedRoom:null});
+  return reply({sessionType:"scrims",sessionId:id,seasonId:row.season_id,status:row.status,expectedRoom:await readReportedRoom(db,{leagueId,sessionKind:"scrim",sessionId:id})});
  }catch{return reply({error:"recorder_context_unavailable"},503);}
 }

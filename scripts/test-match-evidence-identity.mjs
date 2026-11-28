@@ -25,3 +25,16 @@ test("stable identities cannot silently fall back to name; unique podium bridge 
  assert.equal(buildParticipantResolver([a],{strict:true})({name:"Same"}).code,"participant_stable_identity_required");
  assert.equal(buildParticipantResolver([a])({name:"Same"}).entry,a);
 });
+
+test("reported room is not native authority; scrim session identity is distinct from match context",()=>{
+ const reported={...s.expectedRoom,authority:"reported_only",planId:"plan-1",scopeToken:"1"};
+ const snapshot={...s,sessionType:"scrims",expectedRoom:reported};
+ const observed=raw("server-1",{sessionType:"scrims",backendContext:{sessionId:"m",sessionType:"scrims",seasonId:"s",scheduleVersion:1,expectedRoom:{planId:"plan-1"}}});
+ const findings=inspectRecordingRoom(observed,snapshot);
+ assert.deepEqual(findings.map(x=>x.code),["room_provider_authority_uncommissioned"]);
+ assert.ok(inspectRecordingRoom(observed,{...snapshot,expectedRoom:{...reported,stale:true}}).some(x=>x.code==="expected_room_scope_stale"&&x.severity==="block"));
+ assert.ok(inspectRecordingRoom(observed,{...snapshot,expectedRoom:{...reported,planId:"plan-2"}}).some(x=>x.code==="recording_cached_context_mismatch"));
+ assert.ok(inspectRecordingRoom({maps:[]},snapshot).some(x=>x.code==="room_provider_authority_uncommissioned"));
+ assert.notEqual(roomIdentity(reported),roomIdentity({...reported,scopeToken:"2"}));
+ assert.equal(roomIdentity(reported),roomIdentity({...reported,status:"closed",assignmentRevision:2}));
+});
