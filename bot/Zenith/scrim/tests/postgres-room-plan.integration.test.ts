@@ -44,7 +44,7 @@ describeWithDb('Postgres room plan repository', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('TRUNCATE TABLE room_provisioning_plans');
+    await pool.query('TRUNCATE TABLE room_provisioning_plans, room_execution_journal');
   });
 
   afterAll(async () => {
@@ -94,6 +94,20 @@ describeWithDb('Postgres room plan repository', () => {
       status: 'provisioning',
     });
     expect((await repository.get(plan.planId))?.status).toBe('provisioning');
+  });
+
+  it('persists create identity and journals uncertain recovery atomically',async()=>{
+    const at=new Date('2026-09-05T20:30:00Z');await repository.savePlanned(plan,'scrim-1',at);await repository.claimProvisioning(plan.planId,at);
+    expect(await repository.markCreated(plan.planId,provisionedRoom,at)).toBe(true);
+    expect(await repository.markUncertain(plan.planId,at)).toBe(true);
+    expect(await repository.claimProvisioning(plan.planId,at)).toBeNull();
+    const recovery=await Promise.all([repository.claimRecovery(plan.planId,at),repository.claimRecovery(plan.planId,at)]);expect(recovery.filter(Boolean)).toHaveLength(1);
+    expect(recovery.find(Boolean)?.providerApiRoomId).toBe(provisionedRoom.apiRoomId);
+    expect(await repository.markReady(plan.planId,provisionedRoom,at)).toBe(true);
+    const j=await pool.query('SELECT state,provider_api_room_id FROM room_execution_journal WHERE plan_id=$1 ORDER BY journal_id',[plan.planId]);
+    expect(j.rows.map(x=>x.state)).toEqual(['planned','provisioning','provisioning','uncertain','provisioning','ready']);
+    expect(j.rows[2].provider_api_room_id).toBe(provisionedRoom.apiRoomId);
+    await expect(pool.query("UPDATE room_execution_journal SET state='planned'")).rejects.toThrow('room_execution_journal_immutable');
   });
 
   it('records provider identifiers only after a successful provisioning claim', async () => {

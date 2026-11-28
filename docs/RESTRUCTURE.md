@@ -90,3 +90,5 @@ P0-8 final head a46a7b6 passed all seven workflows. Independent foundation close
 9a follow-up: recorder and match/scrim verifier context integrated with reported room history, stale-scope and authority review findings, admin JSON report controls. Latest CI pending; provider execution is still uncommissioned.
 
 9b first slice: repair recorder DTO regression, checkpoint-capable Club provider and exact-ID resume, readiness fail closed. PostgreSQL execution journal integration follows; CI pending.
+
+9b PG0093: execution checkpoint/immutable journal, uncertainty and exact-ID recovery, regression workflow expanded. Unknown creation and crashed in-flight attempt remain blocked. D1 synchronization and teardown pending. CI pending.
