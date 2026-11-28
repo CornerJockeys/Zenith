@@ -14,8 +14,9 @@ export function buildScrimEconomyReconciliationPlan(source){
  const sessions=source.sessions.map(s=>{
   const stale=(sha,rev,close)=>sha!==null&&(s.status!=="closed"||s.holdRevision!==null||sha!==s.acceptedSha256||rev!==s.evidenceRevision||close!==s.closedAt);
   const eloStale=stale(s.eloSourceSha256,s.eloEvidenceRevision,s.eloClosedAt),pointStale=stale(s.pointSourceSha256,s.pointEvidenceRevision,s.pointClosedAt)||s.pointSourceSha256!==null&&s.pointLedgerCount!==s.pointParticipants;
+  const ratingUnknown=s.policy==="competitive"&&s.status!=="cancelled"&&s.validityEnabled===null,pointsUnknown=s.policy!=="development"&&s.status==="closed"&&s.validityEnabled===null;
   const ratingExpected=s.policy==="competitive"&&s.validityEnabled===1&&s.ratingAllowed===1&&s.status!=="cancelled",pointsExpected=s.policy!=="development"&&s.validityEnabled===1&&s.eligibilityPoints>0&&s.status==="closed";
-  return {scrimId:s.scrimId,holdRevision:s.holdRevision,elo:eloStale?"stale":s.eloSourceSha256!==null?"requires_authoritative_replay":ratingExpected?"awaiting_source":"not_applicable",points:pointStale?"stale":s.pointSourceSha256!==null?"requires_authoritative_reconciliation":pointsExpected?"awaiting_source":"not_applicable",existingPoints:s.points,existingParticipantCredits:s.pointLedgerCount};
+  return {scrimId:s.scrimId,holdRevision:s.holdRevision,elo:eloStale?"stale":s.eloSourceSha256!==null?"requires_authoritative_replay":ratingUnknown?"policy_unconfirmed":ratingExpected?"awaiting_source":"not_applicable",points:pointStale?"stale":s.pointSourceSha256!==null?"requires_authoritative_reconciliation":pointsUnknown?"policy_unconfirmed":pointsExpected?"awaiting_source":"not_applicable",existingPoints:s.points,existingParticipantCredits:s.pointLedgerCount};
  });
  const rated=sessions.filter(s=>s.elo!=="not_applicable"),points=sessions.filter(s=>s.points!=="not_applicable");
  // Seeds are the only reconstructible ratings until an authoritative ordered
@@ -50,4 +51,18 @@ export async function recordScrimEconomyReconciliation(db,a){
  await db.prepare("INSERT INTO scrim_economy_reconciliation_runs(league_id,season_id,revision,expected_generation,source_context,plan_json,preview_sha256,actor_tmid_number,reason,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(a.leagueId,a.seasonId,p.revision,p.generation,p.sourceContext,JSON.stringify(p.plan),p.previewHash,a.actorTmidNumber,reason,Math.floor(Date.now()/1000)).run();
  }catch(e){const concurrent=await lookup();if(concurrent)return exact(concurrent);if(/economy_reconciliation_context_changed|UNIQUE constraint failed/.test(String(e?.message??"")))fail("economy_reconciliation_context_changed");throw e;}
  return exact(await lookup());
+}
+
+// Explicit immutable historical revision retrieval; never use as live credit.
+export async function readScrimEconomyReconciliationRun(db,a){
+ await authorize(db,a);
+ if(!Number.isSafeInteger(a.revision)||a.revision<1)fail("invalid_economy_reconciliation_scope");
+ const generation=await gen(db,a.leagueId),ctx=await context(db,a);
+ const row=await db.prepare("SELECT * FROM scrim_economy_reconciliation_runs WHERE league_id=? AND season_id=? AND revision=?").bind(a.leagueId,a.seasonId,a.revision).first();
+ if(!row||!ctx)fail("economy_reconciliation_run_not_found");
+ const source=JSON.parse(row.source_context),plan=JSON.parse(row.plan_json);
+ const preview={leagueId:a.leagueId,seasonId:a.seasonId,actorTmidNumber:row.actor_tmid_number,generation:row.expected_generation,revision:row.revision,sourceContextSha256:await digest(source),plan};
+ if(plan.promotionAllowed!==false||await digest(preview)!==row.preview_sha256)fail("economy_reconciliation_integrity_failure");
+ if(generation!==await gen(db,a.leagueId)||ctx.source_context!==(await context(db,a))?.source_context)fail("economy_reconciliation_context_changed");
+ return {...preview,previewHash:row.preview_sha256,reason:row.reason,recordedAt:row.recorded_at,source,stale:row.source_context!==ctx.source_context||row.expected_generation!==generation,promotionAllowed:false};
 }

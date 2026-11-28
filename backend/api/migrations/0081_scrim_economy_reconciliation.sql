@@ -5,7 +5,7 @@ CREATE VIEW scrim_economy_reconciliation_sources AS
  json_object('scrimId',s.scrim_id,'status',s.status,'policy',s.policy,'queueKey',s.queue_key,'createdAt',s.created_at,'closedAt',s.closed_at,'evidenceRevision',s.evidence_revision,
  'planSha256',b.plan_sha256,'validityRevision',b.revision,'ratingAllowed',v.rating_allowed,'eligibilityPoints',v.eligibility_points,'validityEnabled',v.enabled,'startedAt',a.started_at,
  'acceptedSha256',r.result_sha256,'acceptedObjectKey',r.result_object_key,'verifiedAt',r.verified_at,
- 'holdRevision',h.revision,'reviewSuccessorSha256',z.result_sha256,
+ 'holdRevision',h.revision,'reviewSuccessorSha256',z.result_sha256,'originalReviewSha256',COALESCE((SELECT result_sha256 FROM scrim_scoring_reviews r0 WHERE r0.league_id=s.league_id AND r0.scrim_id=s.scrim_id),(SELECT result_sha256 FROM scrim_development_reviews r0 WHERE r0.league_id=s.league_id AND r0.scrim_id=s.scrim_id)),
  'eloSourceSha256',e.result_sha256,'eloEvidenceRevision',e.evidence_revision,'eloClosedAt',e.closed_at,'eloPolicyRevision',e.policy_revision,'eloAppliedAt',e.applied_at,'eloRoundCount',e.round_count,
  'pointSourceSha256',p.result_sha256,'pointEvidenceRevision',p.evidence_revision,'pointClosedAt',p.closed_at,'pointAppliedAt',p.applied_at,'points',p.points,'pointParticipants',p.participant_count,
  'pointLedgerCount',(SELECT count(*) FROM scrim_point_ledger l WHERE l.league_id=s.league_id AND l.scrim_id=s.scrim_id)) AS source_json
@@ -25,7 +25,7 @@ CREATE VIEW scrim_economy_reconciliation_context AS SELECT s.league_id,s.season_
  FROM seasons s;
 CREATE TABLE scrim_economy_reconciliation_runs(
  league_id TEXT NOT NULL,season_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),expected_generation INTEGER NOT NULL,
- source_context TEXT NOT NULL CHECK(json_valid(source_context) AND length(source_context)<=500000),plan_json TEXT NOT NULL CHECK(json_valid(plan_json) AND length(plan_json)<=500000 AND json_extract(plan_json,'$.promotionAllowed')=0),
+ source_context TEXT NOT NULL CHECK(json_valid(source_context) AND length(source_context)<=500000),plan_json TEXT NOT NULL CHECK(json_valid(plan_json) AND length(plan_json)<=500000 AND json_type(plan_json,'$.promotionAllowed') IS 'false'),
  preview_sha256 TEXT NOT NULL CHECK(length(preview_sha256)=64),actor_tmid_number INTEGER NOT NULL,reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500),recorded_at INTEGER NOT NULL CHECK(recorded_at>0),
  PRIMARY KEY(league_id,season_id,revision),UNIQUE(league_id,season_id,actor_tmid_number,preview_sha256),
  FOREIGN KEY(league_id,season_id) REFERENCES seasons(league_id,season_id),FOREIGN KEY(league_id,actor_tmid_number) REFERENCES player_records(league_id,tmid_number)

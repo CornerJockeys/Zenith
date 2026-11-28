@@ -1,5 +1,5 @@
 import {previewScrimReviewSuccessor,publishScrimReviewSuccessor,readScrimReviewSuccessors} from "../backend/api/src/scrim-review-successor.js";
-import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation} from "../backend/api/src/scrim-economy-reconciliation.js";
+import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation,readScrimEconomyReconciliationRun} from "../backend/api/src/scrim-economy-reconciliation.js";
 import {previewMatchReplacement,publishMatchReplacement} from "../backend/api/src/match-result-replacement.js";
 import {readCorrectionReview,recordCorrectionReview} from "../backend/api/src/competition-corrections.js";
 import {previewEloSeasonReplay} from "../backend/api/src/elo-replay-preview.js";
@@ -1638,6 +1638,8 @@ test("development scrim review pins evidence revision, independent reviewer and 
  const conflict=structuredClone(raw);conflict.maps[0].rounds[0].players[0].roundPoints=99;await upload(2,conflict);await parsePendingScrimRecordings(db,bucket,leagueId);
  const stale=await preview();assert.equal(stale.review.status,"stale_evidence");assert.equal(stale.activeSuccessor.status,"stale_evidence");assert.equal(stale.ready,false);
  assert.equal((await previewScrimEconomyReconciliation(db,economyArgs)).previousRun.stale,true);
+ const historicalRun=await readScrimEconomyReconciliationRun(db,{...economyArgs,revision:1});assert.equal(historicalRun.stale,true);assert.deepEqual(historicalRun.plan,run.plan);
+ await assert.rejects(()=>readScrimEconomyReconciliationRun(db,{...economyArgs,actorTmidNumber:900002,revision:1}),/league_admin_required/);
  assert.equal((await submit(final)).status,"stale_evidence");
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_development_reviews").get().n,1);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
@@ -1914,6 +1916,7 @@ test("Elo application plans exact prior states and atomically commits all player
  const refreshed=await prepare(second);assert.ok(refreshed.updates.every(p=>p.priorSequence===2&&p.roundsPlayed===2&&!p.provisional));
  sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id='elo-first'").run(leagueId);
  assert.throws(()=>insert(refreshed),/elo_application_history_stale/);
+ const economy=await previewScrimEconomyReconciliation(db,{leagueId,seasonId:seed.seasonId,actorTmidNumber:900001});assert.equal(economy.plan.elo.staleSessions,1);assert.equal(economy.plan.elo.seedOnlyReplay,null);assert.equal(economy.plan.elo.replayBlocked,true);assert.equal(economy.plan.promotionAllowed,false);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_elo_ledger").get().n,8);
  assert.throws(()=>sql.prepare("UPDATE scrim_accepted_results SET rating_applied_at=NULL WHERE scrim_id='elo-first'").run(),/elo_application_immutable/);
  assert.throws(()=>sql.prepare("DELETE FROM scrim_elo_applications WHERE scrim_id='elo-first'").run(),/elo_application_immutable/);
@@ -2217,9 +2220,12 @@ test("scrim point ledger is independently gated, atomic and historical",async()=
  assert.equal((await preview()).status,"unknown");
  assert.equal((await history()).entries.find(x=>x.scrimId===first.scrimId).sourceStatus,"stale");
  const held=await readCorrectionReview(db,correction);assert.equal(held.affected.pointCredits,4);
+ const economyArgs={leagueId,seasonId:seed.seasonId,actorTmidNumber:scope.actorTmidNumber};const economy=await previewScrimEconomyReconciliation(db,economyArgs);assert.equal(economy.plan.points.staleSessions,1);assert.equal(economy.plan.points.adjustments,null);assert.equal(economy.plan.sessions.find(s=>s.scrimId===first.scrimId).existingParticipantCredits,4);
+ await assert.rejects(()=>previewScrimReviewSuccessor(db,bucket,{leagueId,scrimId:first.scrimId,actorTmidNumber:scope.actorTmidNumber}),/scrim_successor_hold_required/);
  assert.ok((await readScrimEconomyInput(db,{leagueId,scrimId:first.scrimId})).blockers.includes("competition_correction_held"));
  await recordCorrectionReview(db,bucket,{...correction,input:{action:"reaffirm",expectedRevision:1,expectedGeneration:held.generation,sourceContext:held.sourceContext,reason:"Withdraw dispute",confirm:true,attestOriginalStillValid:true}},{now:now+23});
  assert.equal((await preview()).activePoints,4);
+ await assert.rejects(()=>recordScrimEconomyReconciliation(db,{...economyArgs,input:{confirm:true,attestNoCredit:true,previewHash:economy.previewHash,reason:"Stale plan"}}),/economy_reconciliation_context_changed/);
  assert.equal((await history({asOf:now+19})).entries.length,0);
  const page=await history({limit:1});assert.equal(page.entries.length,1);assert.equal((await history(page.next)).entries[0].scrimId,first.scrimId);
  sql.prepare("UPDATE scrim_intake_sessions SET evidence_revision=evidence_revision+1 WHERE league_id=? AND scrim_id=?").run(leagueId,first.scrimId);
