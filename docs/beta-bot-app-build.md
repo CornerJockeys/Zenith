@@ -1,10 +1,10 @@
 # Zenith Beta Bot + Activity Build
 
-This document freezes the beta-season scope for the Zenith Discord bot / Discord Activity combination.
+This document records the original beta-season scope for the Zenith Discord bot / Discord Activity combination. Current integration sequencing is in [client-integration-roadmap.md](client-integration-roadmap.md); later foundations do not by themselves adopt deferred rules or commission modules.
 
 ## Goal
 
-Ship a serverless beta operations platform on the existing Zenith Cloudflare Worker + D1 backend. No always-on Discord Gateway process is required for beta production.
+Ship a serverless beta operations platform on the existing Zenith Cloudflare Worker + D1 backend. No always-on Discord Gateway process is required for the Worker-owned beta interaction surface. This is not a claim that every Zenith service is serverless: the separate scrim coordinator uses a persistent process and PostgreSQL; standalone OPS tooling also exists. Deployment and command ownership must be explicitly reviewed before commissioning.
 
 Discord is used for quick actions, notifications, tickets, and match-scheduling acknowledgements. The Discord Activity is used for forms, dashboards, staff work queues, and admin configuration. D1 is authoritative for league state.
 
@@ -289,3 +289,7 @@ Beta categories:
 ## Non-goal
 
 Do not add availability back into beta as a dependency of scheduling. Match scheduling must work with direct proposed times only.
+
+## Client integration clarification — 2026-11-29
+
+Worker /interactions is the primary match/league interaction surface; standalone OPS retains player/staff tooling and the scrim bot owns queue/check-in, PostgreSQL activation/room/report coordination. Do not duplicate commands or register competing guild command sets without deployment review. Activity is a client of the same domain services. Missing-submission notices already have a backend worker; integrate status and verified-result notices rather than rebuilding it. Proposed Discord extensions and Activity completion are listed in the integration roadmap, not adopted commands. Existing beta availability deferral remains. Next shared contracts first, then recorder, Discord, scrim and Activity batches; isolated commissioning separately.

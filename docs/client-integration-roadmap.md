@@ -1,0 +1,42 @@
+# Zenith client integration roadmap
+
+User-approved direction following the read-only audit at 49ecfd7 (all eight CI workflows passed). This is an implementation sequence within existing P0/P1 IDs, not new league rules. Backend foundation is sufficiently advanced to integrate clients; P0 is not complete or commissioned. See [master roadmap](RESTRUCTURE.md), [protocol](plugin-protocol.md), [acceptance gates](p0-10-acceptance-gates.md).
+
+## Audit inventory
+
+| Surface | Existing foundation | Integration gap |
+|---|---|---|
+| Zenith Recorder | eight source modules: persistent device auth, experimental gameplay capture, room context, local journal/recovery, consent and authenticated upload | discovery/recognition, attribution, readiness and receipt/status UI, local protection/export/retention, Openplanet compilation and multiplayer validation |
+| PROD | independent broadcast overlay, ranking, banners, records, themes, operator layout and legacy recorder code; inactive production profile | canonical fixture/maps/lineup/result and correction-aware reads; no second official recorder |
+| COM | early community/career workspace | defer to P1-3 |
+| Worker Discord | /interactions, player/team/schedule/replay/match/quarantine, bilateral NCP, check-in and missing-submission notifications | discovery, status parity, pick-ban, room readiness, NCP withdrawal and verification result notices |
+| Standalone OPS | registration, staff prefix/role/ticket tooling and room planning foundations | clarify deployment/command ownership, avoid competing command registration or duplicated domain rules |
+| Standalone scrim bot | PostgreSQL queue/check-in, identity, activation, room journal, recording/report sync, disabled configuration | enabled only after policy/commissioning; player session/room/recording/status UX |
+| Activity | My Zenith, devices, applications/registration, teams/matches, match-day, pick-ban, eligibility, inbox/admin, verification/correction/economy controls | lifecycle parity, proper forms/selectors, standings/statistics dashboards, room status and browser acceptance |
+
+Audit sources: zenith-recorder/src and REQUIREMENTS.md; prod-plugin and com-plugin READMEs/source inventory; backend/api/src/entry.js, discord-interactions.js, activity-http.js, recorder-context-http.js, recorder-intake-http.js, match-submission-access/status/notices.js; bot/Zenith/{ops,scrim}/src and READMEs; activity/src controllers and scripts/register-beta-commands.mjs. Static inspection and CI only, not proof of live behavior.
+
+## Implementation sequence
+
+| Batch | Existing milestone | Deliverable / exit |
+|---|---|---|
+| A | P0-4/5/9 | A1 session discovery, A2 attribution, A3 receipt/status, A4 contract parity; authorization, scope, stale/ambiguity/coverage tests; document actual routes |
+| B | P0-4/5 | recorder discovery/selection/recognition, readiness, pinned context, receipt status, local management and safe fallback; no guessed native fields |
+| C | P0-3/5/8/9 | Discord match discovery/status, pick-ban, notifications, room status, correction workflows; use shared domain services, existing outbox/idempotency, no duplicate bot logic |
+| D | P0-7/9 | scrim queue/check-in/room/recording lifecycle, plugin discovery and player history; eligibility/salary read distinction; provider and official credit remain gated |
+| E | P0-6/7/8/9 | Activity match/scrim parity, standings/statistics, player/team dashboards, guided admin controls and browser acceptance |
+| F | P0-10 | isolated integrated commissioning, actual Openplanet compile and multiplayer, provider authorization/readback, Discord/Activity acceptance, rules and operational gates |
+
+Proposed command names are not final: extend /match status, consider /match upcoming, /match pickban, /match room, /replay status, /scrim status, /eligibility, /remind. Prefer existing commands and authoritative DTOs over duplicates. Audit actual deployment configuration before registering commands. Preserve earlier decisions, including direct match scheduling without availability dependency and manual evidence submission. Older beta scope deferred scrims/transactions/etc.; integration development does not commission them or change approved policy.
+
+## Target flow
+
+Scheduled fixture -> confirmed maps/lineup where configured -> prepared room -> recorder context and explicit capture -> local durable evidence and consent -> private R2 + D1 receipt -> independent opposing-team reconciliation and provider evidence as applicable -> authorized verification/publication -> canonical standings/statistics and correction-aware clients. Raw warmups and duplicates are retained; never treat matching hashes as independent. Missing room identity must not destroy or prevent local capture. Device readiness, racer eligibility, room access, archive acknowledgement and official result are different states.
+
+## Deferred / dependencies
+
+User deferred larger reconciliation pagination/materialization until real data is populated. Existing 8-receipt, 500-session, 1000-seed, 200-policy and size limits stay fail closed; no silent partial acceptance. Keep P0-7/8 authoritative successor/replay and historical policy obligations; P0-9 native whitelist/Ready Manager, actual provider evidence retrieval/mapping/authentication, secure credential transport, teardown/recovery and historical outbox audit remain open. CI-validated SQL audit is not actual exposure review. Full-length recording size and native capture behavior require live acceptance. PROD/P1-4 and COM/P1-3 expansions, advanced analytics P1-1, Data Hub and other preserved P1 scope follow core client integration. Tracked OPS node_modules cleanup separate from feature changes. No production deployment or policy activation.
+
+## Current checkpoint
+
+Documentation-only update after user approved audit direction and mandatory per-turn design handoff. Next: A1 bounded authenticated session discovery; start from existing recorder context, franchise membership/assignment, scrim participant and environment boundaries. Validate route and tests before reporting completion. See master roadmap for latest observed code/CI checkpoint. Update this section and relevant subsystem docs every development turn; record changed overall path, concrete next step, blockers, implementation/validation/commissioning distinction.
