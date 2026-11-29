@@ -51,18 +51,30 @@ export function compareProviderScrimRounds({observation,expectedRoom,plan,candid
   if(!Array.isArray(rec.rounds)||rec.rounds.length!==scoring.length){add("provider_scoring_round_count_mismatch","block",{mapIndex:i});continue;}
   for(const [ordinal,r] of scoring.entries()){
    const loc={mapIndex:i,scoringRoundOrdinal:ordinal,providerRoundId:r.providerRoundId};
-   const facts=[],ids=new Set();
+   const facts=[],ids=new Set(),reported=rec.rounds[ordinal]?.players;
+   const byTmid=new Map(Array.isArray(reported)?reported.map(x=>[x.tmidNumber,x]):[]);
    for(const x of r.players){
     const member=byAccount.get(x.accountId);
     if(!member||ids.has(member.tmidNumber)){add("provider_participant_identity_mismatch","block",loc);continue;}
     ids.add(member.tmidNumber);
     if(x.side!==member.side)add("provider_participant_side_mismatch",x.side===null?"review":"block",{...loc,tmidNumber:member.tmidNumber});
     if(x.finishState==="unknown"||x.roundPoints===null||x.finishState==="finished"&&(x.placement===null||x.finishTimeMs===null))add("provider_participant_fact_unknown","review",{...loc,tmidNumber:member.tmidNumber});
+    const local=byTmid.get(member.tmidNumber),playerLoc={...loc,tmidNumber:member.tmidNumber};
+    if(local){
+     for(const [field,max] of [["finishTimeMs",Number.MAX_SAFE_INTEGER],["placement",64]]){
+      const a=local[field],b=x[field],validA=int(a,1,max),validB=int(b,1,max);
+      // Both sources may explicitly lack DNF placement/time. Do not invent a rank.
+      if(a!=null&&!validA||field==="finishTimeMs"&&a!=null&&local.finished!==true)add("recorder_timing_fact_invalid","block",{...playerLoc,field});
+      else if(validA&&validB&&a!==b)add("provider_recorder_timing_disagreement","block",{...playerLoc,field});
+      else if(x.finishState==="finished"&&(!validA||!validB)||validA!==validB)add("provider_recorder_timing_unconfirmed","review",{...playerLoc,field});
+     }
+    }
     facts.push({tmidNumber:member.tmidNumber,side:x.side,points:x.roundPoints,finished:x.finishState==="unknown"?null:x.finishState==="finished",dnf:x.finishState==="unknown"?null:x.finishState==="dnf"});
    }
    if(!same([...ids].sort((a,b)=>a-b),expectedIds))add("provider_participation_incomplete","block",loc);
-   const actual=facts.sort((a,b)=>a.tmidNumber-b.tmidNumber),reported=rec.rounds[ordinal]?.players;
-   if(!Array.isArray(reported)||!same(actual,[...reported].sort((a,b)=>a.tmidNumber-b.tmidNumber)))add("provider_recorder_round_disagreement","block",loc);
+   const actual=facts.sort((a,b)=>a.tmidNumber-b.tmidNumber);
+   const core=Array.isArray(reported)?reported.map(({tmidNumber,side,points,finished,dnf})=>({tmidNumber,side,points,finished,dnf})).sort((a,b)=>a.tmidNumber-b.tmidNumber):null;
+   if(!core||!same(actual,core))add("provider_recorder_round_disagreement","block",loc);
   }
  }
  const comparisonFindings=[...findings];

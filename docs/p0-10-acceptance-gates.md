@@ -71,3 +71,5 @@ Observed 9dc239a: eight of eight CI workflows completed successfully. The histor
 The count-only historical outbox audit query is prepared, not executed; see P0-9 for the isolation/fixture and remediation procedure. No credentials or raw payloads should enter acceptance artifacts. No rule adopted, live provider action, remote migration, deploy or release performed. P1 remains unchanged.
 
 The audit SQL now has an isolated PostgreSQL regression in the existing scrim admission CI workflow; it is not evidence of the real outbox state. Latest implementation CI pending.
+
+9f timing comparison follow-up: prior audit head 0723daf passed 8/8. Exact explicit current-run timing/placement mismatches now block, missing finished-player facts require review; legacy candidate shape retained when fields absent. Proposed normalized fields are not commissioned exporter semantics. Synthetic tests pending CI; native source mapping/authentication and official promotion remain open.

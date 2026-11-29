@@ -1820,6 +1820,13 @@ test("explicit scoring candidate rejects missing points, uncertain finish flags 
  const selection=[{mapIndex:0,rounds:[{roundIndex:0,kind:"scoring"}]}];
  const calc=(input=raw,policy=scoring)=>calculateScrimScoringCandidate(buildRawScrimRoundEvidence(input,plan),{...binding,scoring:policy},selection,plan);
  assert.equal(calc().outcome,"draw");assert.equal(calc().competitiveCreditAllowed,false);
+ const legacy=structuredClone(raw);legacy.maps[0].rounds[0].players[0].bestTime=12345;
+ assert.equal(Object.hasOwn(calc(legacy).maps[0].rounds[0].players[0],"finishTimeMs"),false);
+ const explicit=structuredClone(raw);Object.assign(explicit.maps[0].rounds[0].players[0],{finishTimeMs:23456,placement:2,bestTime:12345});
+ assert.deepEqual(calc(explicit).maps[0].rounds[0].players[0],{tmidNumber:1,side:"A",points:1,finished:true,dnf:false,finishTimeMs:23456,placement:2});
+ assert.equal(calc(explicit).outcome,"draw");
+ const invalid=structuredClone(explicit);invalid.maps[0].rounds[0].players[0].finishTimeMs=-1;
+ assert.ok(calc(invalid).findings.some(f=>f.code==="scrim_scoring_timing_fact_invalid"));
  assert.equal(calc(raw,{...scoring,tieTreatment:"reject"}).outcome,null);
  const dnf=structuredClone(raw);Object.assign(dnf.maps[0].rounds[0].players[0],{finished:false,dnf:true,roundPoints:1});
  assert.ok(calc(dnf).findings.some(f=>f.code==="scrim_scoring_dnf_policy_mismatch"));
@@ -2588,12 +2595,20 @@ test("provider observation comparison preserves exact room and scoring-round sco
  const scopeToken="a".repeat(64),expectedRoom={provider:"nadeo-competition",clubId:1,activityId:"10",internalRoomId:"20",planId:"plan",scopeToken,stale:false};
  const plan={sha256:scopeToken,plan:{leagueId:"Zenith",scrimId:"s",maps:[{uid:"map"}],participants:[{tmidNumber:1,accountId:"p1",side:"A"},{tmidNumber:2,accountId:"p2",side:"B"}]}};
  const observation={schema:"zenith.provider-round-observation.v1",leagueId:"Zenith",sessionKind:"scrim",sessionId:"s",scopeToken,planId:"plan",provider:"nadeo-competition",clubId:1,activityId:"10",internalRoomId:"20",providerSessionId:"native-session",retrievedAt:100,rawSha256:"b".repeat(64),maps:[{mapIndex:0,uid:"map",providerMapId:"native-map",rounds:[{roundIndex:0,providerRoundId:"warmup",classification:"non_scoring",players:[]},{roundIndex:1,providerRoundId:"scoring",classification:"scoring",players:[{accountId:"p1",side:"A",finishState:"finished",roundPoints:4,placement:1,finishTimeMs:20000},{accountId:"p2",side:"B",finishState:"dnf",roundPoints:0,placement:null,finishTimeMs:null}]}]}]};
- const candidate={schema:"zenith.scrim-scoring-candidate.v1",status:"calculated",findings:[],maps:[{mapIndex:0,uid:"map",rounds:[{roundIndex:4,players:[{tmidNumber:1,side:"A",points:4,finished:true,dnf:false},{tmidNumber:2,side:"B",points:0,finished:false,dnf:true}]}]}]};
+ const candidate={schema:"zenith.scrim-scoring-candidate.v1",status:"calculated",findings:[],maps:[{mapIndex:0,uid:"map",rounds:[{roundIndex:4,players:[{tmidNumber:1,side:"A",points:4,finished:true,dnf:false,finishTimeMs:20000,placement:1},{tmidNumber:2,side:"B",points:0,finished:false,dnf:true}]}]}]};
  const compare=(o,c=candidate)=>compareProviderScrimRounds({observation:o,expectedRoom,plan,candidate:c});
  const agreed=compare(observation);assert.equal(agreed.status,"facts_agree");assert.equal(agreed.independentSourceVerified,false);assert.equal(agreed.competitiveCreditAllowed,false);
  assert.equal(compare({...observation,internalRoomId:"wrong"}).status,"blocked");
  const missing=structuredClone(observation);missing.maps[0].rounds[1].players.pop();assert.equal(compare(missing).status,"blocked");
  const unknown=structuredClone(observation);unknown.maps[0].rounds[1].players[0].placement=null;assert.equal(compare(unknown).status,"review");
+ const legacy=structuredClone(candidate);delete legacy.maps[0].rounds[0].players[0].finishTimeMs;delete legacy.maps[0].rounds[0].players[0].placement;
+ assert.equal(compare(observation,legacy).status,"review");assert.ok(compare(observation,legacy).findings.some(f=>f.code==="provider_recorder_timing_unconfirmed"));
+ for(const [field,value] of [["finishTimeMs",20001],["placement",2]]){
+  const wrongFact=structuredClone(observation);wrongFact.maps[0].rounds[1].players[0][field]=value;
+  const mismatch=compare(wrongFact);assert.equal(mismatch.status,"blocked");assert.ok(mismatch.findings.some(f=>f.code==="provider_recorder_timing_disagreement"&&f.field===field));
+ }
+ const invalid=structuredClone(candidate);invalid.maps[0].rounds[0].players[0].finishTimeMs=-1;
+ assert.equal(compare(observation,invalid).status,"blocked");
  const wrong=structuredClone(observation);wrong.maps[0].rounds[1].players[0].roundPoints=5;assert.equal(compare(wrong).status,"blocked");
  const duplicate=structuredClone(observation);duplicate.maps[0].rounds[1].providerRoundId="warmup";assert.throws(()=>normalizeProviderRoundEvidence(duplicate),/invalid_provider_round_observation/);
 });

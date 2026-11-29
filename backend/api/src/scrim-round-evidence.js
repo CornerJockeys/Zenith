@@ -62,7 +62,7 @@ export function buildRawScrimRoundEvidence(raw,plan){
     // Missing and invalid numeric values are intentionally distinct from zero.
     // Signed bestTime includes possible exporter sentinels; never use it as a
     // current-run finish time without a supported evidence contract.
-    return {tmidNumber:id,identity:id===null?"unconfirmed":"resolved",team,finished,dnf,roundPoints:field(p,"roundPoints",integer),cumulativePoints:field(p,"points",integer),reportedBestTime:field(p,"bestTime",integer),checkpointTimes:field(p,"cpTimes",ints),respawnCount:field(p,"nbRespawns",integer)};
+    return {tmidNumber:id,identity:id===null?"unconfirmed":"resolved",team,finished,dnf,roundPoints:field(p,"roundPoints",integer),cumulativePoints:field(p,"points",integer),reportedBestTime:field(p,"bestTime",integer),reportedFinishTimeMs:field(p,"finishTimeMs",x=>integer(x)&&x>0),reportedPlacement:field(p,"placement",x=>integer(x)&&x>=1&&x<=64),checkpointTimes:field(p,"cpTimes",ints),respawnCount:field(p,"nbRespawns",integer)};
    });
    const fieldComplete=JSON.stringify([...seen].sort((a,b)=>a-b))===JSON.stringify(expected)&&players.length===expected.length&&players.every(p=>p.identity==="resolved")&&!issues.some(x=>x.code==="scrim_raw_player_duplicate");
    const sidePartitionConfirmed=fieldComplete&&teams.size===2&&partition([...teams.values()])===sides;
