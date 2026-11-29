@@ -1,5 +1,5 @@
 import {authorizeCapabilityRequest} from "./capability-sessions.js";
-import {createAuthorizedReplayReceipt} from "./match-submission-access.js";
+import {createAuthorizedReplayReceipt,UNCREDITED_CLAIM} from "./match-submission-access.js";
 import {MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import {archiveAuditedMatchReceipt} from "./match-submission-audit.js";
 import {archiveScrimRecording} from "./scrim-recording-intake.js";
@@ -47,7 +47,7 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
  const filename=request.headers.get("x-recording-filename")??"";
  const team=request.headers.get("x-franchise-key")??"";
  if(!uuid.test(uploadUuid)||!filename.toLowerCase().endsWith(".json")||filename.length>255||
-   (route[1]==="matches"&&!key.test(team)))return fail("invalid_recording_metadata",400);
+   (route[1]==="matches"&&!key.test(team)&&team!==UNCREDITED_CLAIM))return fail("invalid_recording_metadata",400);
  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type")??""))return fail("json_recording_required",415);
  let bytes;
  try{bytes=await readRecordingBytes(request);}catch(error){
@@ -65,7 +65,7 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
   await db.prepare("UPDATE match_replay_submissions SET recovery_due_at=? WHERE league_id=? AND submission_id=? AND status NOT IN ('parsed','review') AND recovery_lease IS NULL AND (recovery_due_at IS NULL OR recovery_due_at>?)")
    .bind(Math.floor(Date.now()/1000),leagueId,receipt.submissionId,Math.floor(Date.now()/1000)).run();
   if(ctx?.waitUntil)ctx.waitUntil(recoverPendingMatchReceipts(db,bucket,leagueId).catch(()=>console.error("Recorder processing deferred")));
-  return reply({status:"archived",archived:true,receiptId:receipt.submissionId,sha256:archive.sha256,byteLength:archive.byteLength,processing:"queued"});
+  return reply({status:"archived",archived:true,receiptId:receipt.submissionId,creditedFranchiseKey:receipt.creditedFranchiseKey,sha256:archive.sha256,byteLength:archive.byteLength,processing:"queued"});
  }catch(error){
   if(["receipt_evidence_conflict","retry_identity_conflict","archive_evidence_conflict"].includes(error.message))return fail("recording_identity_conflict",409);
   if(error.message==="scrim_submission_not_authorized")return fail("scrim_submission_not_authorized",403);

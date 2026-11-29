@@ -18,7 +18,7 @@ const cursorFor=(a,asOf,g,row)=>btoa(JSON.stringify({v:1,league:a.leagueId,actor
 // One statement per page. Re-evaluate all actor scope constraints on every read.
 // Cursor is not authority; this is a live discovery list, not a verification case.
 const PAGE_SQL=`
-WITH args(league,actor,as_of,testing,after_time,after_kind,after_id) AS (VALUES(?,?,?,?,?,?,?)),
+WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id) AS (VALUES(?,?,?,?,?,?,?,?)),
  candidates AS (
  SELECT 'matches' AS kind,m.match_id AS id,m.season_id,m.status,m.scheduled_start_at AS sort_time,
  m.schedule_version,CAST(m.schedule_version AS TEXT) AS scope_token,m.round_key,m.division,m.home_team_key,m.away_team_key,
@@ -29,8 +29,8 @@ WITH args(league,actor,as_of,testing,after_time,after_kind,after_id) AS (VALUES(
  JOIN franchises w ON w.league_id=m.league_id AND w.franchise_key=m.away_team_key
  WHERE s.status='active' AND (a.testing=0 OR s.season_id='sandbox-weekend')
  AND m.status IN ('scheduled','played') AND m.scheduled_start_at BETWEEN a.as_of-86400 AND a.as_of+604800
- AND (EXISTS(SELECT 1 FROM season_roster_memberships r WHERE r.league_id=m.league_id AND r.season_id=m.season_id AND r.tmid_number=a.actor AND r.franchise_key IN (m.home_team_key,m.away_team_key) AND r.status='active' AND r.joined_at<=a.as_of AND (r.left_at IS NULL OR r.left_at>a.as_of))
- OR EXISTS(SELECT 1 FROM franchise_staff_assignments f WHERE f.league_id=m.league_id AND f.tmid_number=a.actor AND f.franchise_key IN (m.home_team_key,m.away_team_key) AND f.position IN ('gm','agm','captain') AND f.status='active' AND f.starts_at<=a.as_of AND (f.ends_at IS NULL OR f.ends_at>a.as_of)))
+ AND (EXISTS(SELECT 1 FROM season_roster_memberships r WHERE r.league_id=m.league_id AND r.season_id=m.season_id AND r.tmid_number=a.actor AND r.franchise_key IN (m.home_team_key,m.away_team_key) AND r.status='active' AND r.joined_at<=a.auth_now AND (r.left_at IS NULL OR r.left_at>a.auth_now))
+ OR EXISTS(SELECT 1 FROM franchise_staff_assignments f WHERE f.league_id=m.league_id AND f.tmid_number=a.actor AND f.franchise_key IN (m.home_team_key,m.away_team_key) AND f.position IN ('gm','agm','captain') AND f.status='active' AND f.starts_at<=a.auth_now AND (f.ends_at IS NULL OR f.ends_at>a.auth_now)))
  UNION ALL
  SELECT 'scrims',x.scrim_id,x.season_id,x.status,x.created_at,NULL,p.plan_sha256,NULL,NULL,NULL,NULL,NULL,NULL,x.queue_key,x.policy
  FROM args a JOIN scrim_intake_participants sp ON sp.league_id=a.league AND sp.tmid_number=a.actor
@@ -64,7 +64,7 @@ export async function discoverPlayerSessions(db,a,{now=Math.floor(Date.now()/100
  if((await identity(db,a))?.membership_status!=="active")fail("active_player_required");
  const c=parseCursor(cursor,a,now),asOf=c?.asOf??now,g=await generation(db,a.leagueId);
  if(c&&c.generation!==g)fail("discovery_context_changed");
- const args=[a.leagueId,a.tmidNumber,asOf,Number(a.environment==="testing"),c?.time??0,c?.kind??"",c?.id??""];
+ const args=[a.leagueId,a.tmidNumber,asOf,now,Number(a.environment==="testing"),c?.time??0,c?.kind??"",c?.id??""];
  const read=async()=> (await db.prepare(PAGE_SQL).bind(...args).all()).results??[];
  const rows=await read();
  if(rows.some(r=>!key(r.id)||!key(r.season_id)||!pos(r.sort_time)))fail("discovery_context_changed");

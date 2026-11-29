@@ -1,6 +1,9 @@
 import { refreshSubmissionTiming } from "./submission-timing.js";
 import { getActiveFranchiseAssignments } from "./franchise-access.js";
 
+// Explicit no-claim value lies outside the recorder franchise-key grammar.
+export const UNCREDITED_CLAIM="@uncredited";
+
 export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey,now=Math.floor(Date.now()/1000)}) {
   if(!db||!leagueId||!matchId||!discordUserId||!franchiseKey) return {ok:false,reason:"invalid_request"};
   const match=await db.prepare("SELECT season_id,home_team_key,away_team_key,status,schedule_version FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
@@ -8,7 +11,7 @@ export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUser
   const player=await db.prepare("SELECT tmid_number FROM player_records WHERE league_id=? AND discord_user_id=?").bind(leagueId,discordUserId).first();
   if(!player)return {ok:false,reason:"registered_player_required"};
   const accepted={ok:true,role:"registered_player",tmidNumber:Number(player.tmid_number),seasonId:match.season_id,scheduleVersion:Number(match.schedule_version),creditedFranchiseKey:null};
-  if(match.status==="cancelled"||(franchiseKey!==match.home_team_key&&franchiseKey!==match.away_team_key))return accepted;
+  if(franchiseKey===UNCREDITED_CLAIM||match.status==="cancelled"||(franchiseKey!==match.home_team_key&&franchiseKey!==match.away_team_key))return accepted;
   const roster=await db.prepare(`SELECT 1 AS member FROM season_roster_memberships rm
     JOIN player_records p ON p.league_id=rm.league_id AND p.tmid_number=rm.tmid_number
     WHERE rm.league_id=? AND rm.season_id=? AND rm.franchise_key=?

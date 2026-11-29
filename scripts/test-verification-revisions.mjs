@@ -1,3 +1,4 @@
+import {readMatchAttributionOptions,handleRecorderAttribution} from "../backend/api/src/submission-attribution.js";
 import {discoverPlayerSessions,handleRecorderDiscovery} from "../backend/api/src/session-discovery.js";
 import {createRecorderPairing,approveRecorderPairing,redeemRecorderPairing,revokeOwnedRecorderDevice} from "../backend/api/src/recorder-pairing.js";
 import {normalizeProviderRoundEvidence,compareProviderScrimRounds} from "../backend/api/src/provider-round-evidence.js";
@@ -2649,4 +2650,38 @@ test("session discovery: scoped live pages, device auth, room staleness and no a
  assert.equal((await call(device.capability,new URL(url+"?actor=900003"))).status,400);
  await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);
  assert.equal((await call()).status,401);sql.close();
+});
+
+test("submission attribution: explicit selection, ambiguous affiliations, uncredited evidence and device boundary",async()=>{
+ const {sql,db,bucket,leagueId,seed,matchId}=await fixture();
+ const now=Math.floor(Date.now()/1000),p=seed.players[0],q=seed.players[2];
+ const a={leagueId,matchId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"};
+ const read=(actor=a)=>readMatchAttributionOptions(db,actor,{now});
+ let v=await read();assert.deepEqual(v.options.map(o=>o.claim),[p.team,"@uncredited"]);assert.equal(v.selectionRequired,true);assert.equal(v.creditGuaranteed,false);
+ assert.deepEqual((await read({...a,tmidNumber:q.tmid,discordUserId:q.discordId})).options.map(o=>o.claim),[q.team,"@uncredited"]);
+ await assert.rejects(()=>read({...a,discordUserId:q.discordId}),/registered_player_required/);
+ await assert.rejects(()=>read({...a,leagueId:"other"}),/registered_player_required/);
+ sql.prepare("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,ends_at,granted_by_tmid_number,created_at,updated_at) VALUES('attribution-away',?,?,?,'gm',?,?,900001,?,?)").run(leagueId,p.tmid,q.team,now-1,now+60,now,now);
+ v=await read();assert.equal(v.ambiguous,true);assert.deepEqual(v.options.map(o=>o.claim),[p.team,q.team,"@uncredited"]);
+ const submit=(franchiseKey,retryKey=crypto.randomUUID())=>createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId:p.discordId,franchiseKey,filename:"evidence.json",source:"recorder",retryKey});
+ const retryKey=crypto.randomUUID(),receipt=await submit("@uncredited",retryKey);
+ assert.equal(receipt.ok,true);assert.equal(receipt.creditedFranchiseKey,null);
+ assert.equal((await submit("@uncredited",retryKey)).submissionId,receipt.submissionId);
+ assert.equal((await submit(p.team,retryKey)).reason,"retry_identity_conflict");
+ assert.equal((await submit(p.team)).creditedFranchiseKey,p.team);
+ sql.prepare("UPDATE franchise_staff_assignments SET status='revoked' WHERE assignment_id='attribution-away'").run();
+ assert.equal((await submit(q.team)).creditedFranchiseKey,null);
+ sql.prepare("UPDATE season_roster_memberships SET status='ended',left_at=? WHERE league_id=? AND tmid_number=?").run(now,leagueId,p.tmid);
+ assert.deepEqual((await read()).options.map(o=>o.claim),["@uncredited"]);
+ const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket,ZENITH_COMPETITION_ENVIRONMENT:"testing",TM_OPS_SESSION_SIGNING_SECRET:"fixture-only-signing-secret-not-production"};
+ const challenge=await (await createRecorderPairing(env,leagueId)).json();
+ assert.equal((await approveRecorderPairing(env,leagueId,p.discordId,challenge.userCode)).status,200);
+ const device=await (await redeemRecorderPairing(new Request("https://fixture.invalid/",{method:"POST",headers:{Authorization:"Bearer "+challenge.secret}}),env,leagueId,challenge.pairingId)).json();
+ const url=new URL("https://fixture.invalid/v1/recorder/matches/"+matchId+"/attribution");
+ const call=(token=device.capability,u=url)=>handleRecorderAttribution(new Request(u,{headers:{Authorization:"Bearer "+token}}),u,env,leagueId);
+ assert.equal((await call()).status,200);assert.equal((await call("invalid")).status,401);
+ assert.equal((await call(device.capability,new URL(url+"?actor=900003"))).status,400);
+ await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);
+ assert.equal((await call()).status,401);
+ assert.equal(sql.prepare("SELECT credited_franchise_key FROM match_replay_submissions WHERE submission_id=?").get(receipt.submissionId).credited_franchise_key,null);sql.close();
 });
