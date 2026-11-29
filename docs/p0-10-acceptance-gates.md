@@ -77,3 +77,5 @@ The audit SQL now has an isolated PostgreSQL regression in the existing scrim ad
 ### Client integration transition — 2026-11-29
 
 49ecfd7 passed all eight CI workflows. Exact explicit timing and placement comparison is CI validated; native mapping and authentication remain open. User approved deferring larger reconciliation pagination/materialization until actual populated data warrants it, keeping protective limits and all carry-forward obligations. Begin [client integration A-F](client-integration-roadmap.md); A1 shared authenticated discovery first. Client integration is not a P0 closeout or authorization to enable official promotion, native provider access, queues, production cron, migrations or deployment. Record actual Openplanet compilation/browser/Discord/provider evidence under P0-10. Documentation-only checkpoint; no live acceptance performed.
+
+A1 session-discovery implementation and migrated-schema regression added. Actual client consumption, cross-client status/attribution, browser and live acceptance remain open. 277c2c6 8/8; new CI pending. No provider writes, deployment or policy changes.

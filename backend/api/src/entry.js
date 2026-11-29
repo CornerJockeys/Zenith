@@ -1,3 +1,4 @@
+import {handleRecorderDiscovery} from "./session-discovery.js";
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
 import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.js";
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
@@ -162,6 +163,7 @@ export default {
       }
     }
     if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/context$/.test(url.pathname))return handleRecorderContext(request,url,env,ACTIVE_LEAGUE_ID);
+    if (url.pathname === "/v1/recorder/sessions") return handleRecorderDiscovery(request,url,env,ACTIVE_LEAGUE_ID);
     if (url.pathname.startsWith("/v1/recorder/")) {
       return handleRecorderIntake(request,url,env,ACTIVE_LEAGUE_ID,ctx);
     }

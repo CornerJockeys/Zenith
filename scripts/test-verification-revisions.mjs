@@ -1,3 +1,5 @@
+import {discoverPlayerSessions,handleRecorderDiscovery} from "../backend/api/src/session-discovery.js";
+import {createRecorderPairing,approveRecorderPairing,redeemRecorderPairing,revokeOwnedRecorderDevice} from "../backend/api/src/recorder-pairing.js";
 import {normalizeProviderRoundEvidence,compareProviderScrimRounds} from "../backend/api/src/provider-round-evidence.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorization,readRoomInterruptionAuthorizationContext} from "../backend/api/src/room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "../backend/api/src/player-room-access.js";
@@ -2611,4 +2613,40 @@ test("provider observation comparison preserves exact room and scoring-round sco
  assert.equal(compare(observation,invalid).status,"blocked");
  const wrong=structuredClone(observation);wrong.maps[0].rounds[1].players[0].roundPoints=5;assert.equal(compare(wrong).status,"blocked");
  const duplicate=structuredClone(observation);duplicate.maps[0].rounds[1].providerRoundId="warmup";assert.throws(()=>normalizeProviderRoundEvidence(duplicate),/invalid_provider_round_observation/);
+});
+
+test("session discovery: scoped live pages, device auth, room staleness and no authority",async()=>{
+ const {sql,db,leagueId,seed,matchId}=await fixture();
+ const now=Math.floor(Date.now()/1000),p=seed.players[0],other=seed.players[2];
+ const a={leagueId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"};
+ sql.prepare("UPDATE matches SET status='scheduled',scheduled_start_at=?,schedule_version=1 WHERE league_id=? AND match_id=?").run(now+60,leagueId,matchId);
+ const read=(actor=a,cursor=null)=>discoverPlayerSessions(db,actor,{now,cursor});
+ let result=await read();assert.equal(result.sessions.length,2);assert.equal(result.joinAuthorized,false);
+ assert.equal(result.automaticBindingAllowed,false);assert.equal(result.manualCaptureAllowed,true);
+ assert.equal(result.sessions.find(x=>x.sessionId===matchId).scopeToken,"1");
+ assert.ok(!JSON.stringify(result).includes(p.accountId));assert.ok(!JSON.stringify(result).includes(p.discordId));
+ // A nonparticipant cannot discover the scrim; current franchise affiliation can still show the match.
+ sql.prepare("DELETE FROM scrim_intake_participants WHERE league_id=? AND scrim_id=? AND tmid_number=?").run(leagueId,seed.scrimId,other.tmid);
+ assert.deepEqual((await read({...a,tmidNumber:other.tmid,discordUserId:other.discordId})).sessions.map(x=>x.sessionId),[matchId]);
+ await assert.rejects(()=>read({...a,discordUserId:other.discordId}),/active_player_required/);
+ await assert.rejects(()=>read({...a,leagueId:"other"}),/active_player_required/);
+ // Add deterministic tie-time rows; the page cursor cannot be used by another actor.
+ for(let i=0;i<12;i++)sql.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,?,?,'sandbox','development',?)").run(leagueId,"page-"+String(i).padStart(2,"0"),seed.seasonId,now);
+ for(let i=0;i<12;i++)sql.prepare("INSERT INTO scrim_intake_participants VALUES(?,?,?)").run(leagueId,"page-"+String(i).padStart(2,"0"),p.tmid);
+ result=await read();assert.equal(result.sessions.length,10);assert.equal(result.hasMore,true);
+ const second=await read(a,result.nextCursor);assert.equal(second.hasMore,false);assert.equal(new Set([...result.sessions,...second.sessions].map(x=>x.sessionId)).size,14);
+ await assert.rejects(()=>read({...a,tmidNumber:other.tmid,discordUserId:other.discordId},result.nextCursor),/invalid_or_expired_discovery_cursor/);
+ await assert.rejects(()=>discoverPlayerSessions(db,a,{now:now+301,cursor:result.nextCursor}),/invalid_or_expired_discovery_cursor/);
+ sql.prepare("UPDATE matches SET schedule_version=2 WHERE league_id=? AND match_id=?").run(leagueId,matchId);
+ await assert.rejects(()=>read(a,result.nextCursor),/discovery_context_changed/);
+ const env={OPS_CONTROL_DB:db,ZENITH_COMPETITION_ENVIRONMENT:"testing",TM_OPS_SESSION_SIGNING_SECRET:"fixture-only-signing-secret-not-production"};
+ const challenge=await (await createRecorderPairing(env,leagueId)).json();
+ assert.equal((await approveRecorderPairing(env,leagueId,p.discordId,challenge.userCode)).status,200);
+ const device=await (await redeemRecorderPairing(new Request("https://fixture.invalid/",{method:"POST",headers:{Authorization:"Bearer "+challenge.secret}}),env,leagueId,challenge.pairingId)).json();
+ const url=new URL("https://fixture.invalid/v1/recorder/sessions");
+ const call=(token=device.capability,u=url)=>handleRecorderDiscovery(new Request(u,{headers:{Authorization:"Bearer "+token}}),u,env,leagueId);
+ assert.equal((await call()).status,200);assert.equal((await call("invalid")).status,401);
+ assert.equal((await call(device.capability,new URL(url+"?actor=900003"))).status,400);
+ await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);
+ assert.equal((await call()).status,401);sql.close();
 });
