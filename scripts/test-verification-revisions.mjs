@@ -1,3 +1,5 @@
+import {dispatchRecorderData} from "../backend/api/src/recorder-data-http.js";
+import {handleSandboxRecorder} from "../backend/api/src/testing/recorder-auth.js";
 import {readOwnedReceiptStatus,handleRecorderReceiptStatus} from "../backend/api/src/owned-receipt-status.js";
 import {readMatchAttributionOptions,handleRecorderAttribution} from "../backend/api/src/submission-attribution.js";
 import {discoverPlayerSessions,handleRecorderDiscovery} from "../backend/api/src/session-discovery.js";
@@ -2721,4 +2723,47 @@ test("owner receipt status distinguishes archive, parsing, quorum, publication a
  assert.equal((await call()).status,200);assert.equal((await call("invalid")).status,401);assert.equal((await call(device.capability,new URL(url+"?actor=900003"))).status,400);
  assert.equal((await call(device.capability,new URL("https://fixture.invalid/v1/recorder/matches/"+matchId+"/receipts/"+away))).status,404);
  await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);assert.equal((await call()).status,401);sql.close();
+});
+
+test("recorder data route parity: sandbox gate, device owner, no-store, methods and upload scope",async()=>{
+ const {sql,db,bucket,leagueId,seed,matchId,submit}=await fixture();
+ const p=seed.players[0],q=seed.players[2],ownId=await submit(0),otherId=await submit(2);
+ const signing="fixture-only-signing-secret-not-production",operator="fixture-only-operator-secret-not-production";
+ const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket,TM_OPS_SESSION_SIGNING_SECRET:signing,ZENITH_COMPETITION_ENVIRONMENT:"testing"};
+ const raw={TEST_CONTROL_DB:db,TEST_RECORDINGS_BUCKET:bucket,TEST_RECORDER_SIGNING_SECRET:signing,TEST_RECORDER_OPERATOR_TOKEN:operator,TEST_RECORDER_ENABLED:"true",ZENITH_COMPETITION_ENVIRONMENT:"testing"};
+ const challenge=await (await createRecorderPairing(env,leagueId)).json();
+ assert.equal((await approveRecorderPairing(env,leagueId,p.discordId,challenge.userCode)).status,200);
+ const device=await (await redeemRecorderPairing(new Request("https://fixture.invalid/",{method:"POST",headers:{Authorization:"Bearer "+challenge.secret}}),env,leagueId,challenge.pairingId)).json();
+ const prefix="/v1/recorder/",m=prefix+"matches/"+matchId;
+ const call=(path,{token=device.capability,method="GET",body,headers={},sandbox=true,bindings=raw}={})=>{
+  const url=new URL("https://fixture.invalid"+path),request=new Request(url,{method,headers:{Authorization:"Bearer "+token,...headers},...(body===undefined?{}:{body})});
+  return sandbox?handleSandboxRecorder(request,url,bindings,leagueId):dispatchRecorderData(request,url,env,leagueId);
+ };
+ for(const path of [prefix+"sessions",m+"/context",m+"/attribution",m+"/receipts/"+ownId,prefix+"scrims/"+seed.scrimId+"/context"]){
+  for(const sandbox of [true,false]){
+   const ok=await call(path,{sandbox});assert.equal(ok.status,200,path);assert.equal(ok.headers.get("Cache-Control"),"no-store");
+   assert.equal((await call(path,{sandbox,token:"invalid"})).status,401);
+   assert.equal((await call(path,{sandbox,method:"POST"})).status,405);
+   assert.equal((await call(path+"?actor="+q.tmid,{sandbox})).status,400);
+  }
+  assert.equal((await call(path,{bindings:{...raw,TEST_RECORDER_ENABLED:"false"}})).status,503);
+  assert.equal((await call(path,{token:operator})).status,401);
+ }
+ assert.equal((await call(m+"/receipts/"+otherId)).status,404);
+ assert.equal((await call(m+"/recordings")).status,405);
+ const uploadHeaders={"Content-Type":"application/json","X-Recording-Id":crypto.randomUUID(),"X-Recording-Filename":"evidence.json","X-Franchise-Key":"@uncredited"};
+ const send=(path)=>call(path,{method:"POST",headers:uploadHeaders,body:'{"maps":[]}'});
+ const now=Math.floor(Date.now()/1000);
+ sql.prepare("INSERT INTO seasons(league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at) VALUES(?,'non-sandbox','Other','planned',?,?,?)").run(leagueId,p.tmid,now,now);
+ sql.prepare("INSERT INTO matches(league_id,match_id,season_id,round_key,home_team_key,away_team_key,created_at,updated_at) VALUES(?,'outside-match','non-sandbox','week-1',?,?,?,?)").run(leagueId,p.team,q.team,now,now);
+ sql.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,'outside-scrim','non-sandbox','test','development',?)").run(leagueId,now);
+ sql.prepare("INSERT INTO scrim_intake_participants VALUES(?,'outside-scrim',?)").run(leagueId,p.tmid);
+ assert.equal((await send(prefix+"matches/outside-match/recordings")).status,404);
+ assert.equal((await send(prefix+"scrims/outside-scrim/recordings")).status,404);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM match_replay_submissions WHERE match_id='outside-match'").get().n,0);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_recording_receipts WHERE scrim_id='outside-scrim'").get().n,0);
+ const ack=await send(m+"/recordings");assert.equal(ack.status,200);const saved=await ack.json();assert.equal(saved.archived,true);assert.equal(saved.creditedFranchiseKey,null);
+ const owned=await (await call(m+"/receipts/"+saved.receiptId)).json();assert.equal(owned.receipt.sha256,saved.sha256);assert.equal(owned.receipt.claimedFranchiseKey,"@uncredited");
+ await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);
+ assert.equal((await call(prefix+"sessions")).status,401);assert.equal((await send(m+"/recordings")).status,401);sql.close();
 });

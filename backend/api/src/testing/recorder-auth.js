@@ -1,7 +1,4 @@
-import {handleRecorderReceiptStatus} from "../owned-receipt-status.js";
-import {handleRecorderAttribution} from "../submission-attribution.js";
-import {handleRecorderDiscovery} from "../session-discovery.js";
-import {handleRecorderContext} from "../recorder-context-http.js";
+import {dispatchRecorderData} from "../recorder-data-http.js";
 import {expireScheduleProposals} from "../scheduling/maintenance.js";
 import {handleCalendarAdmin,handleFixtureDraftAdmin} from "../scheduling/calendar-http.js";
 import {inspectSandboxEvidence,verifySandboxReceipt} from "./evidence.js";
@@ -11,7 +8,6 @@ import {parsePendingScrimRecordings} from "../scrim-recording-intake.js";
 import {isolatedTestBindings} from "./environment.js";
 import {createRecorderPairing,redeemRecorderPairing,handleRecorderDevice,approveRecorderPairing,listRecorderDevices,revokeOwnedRecorderDevice} from "../recorder-pairing.js";
 import {recorderAuthLimit,pruneRecorderAuthLimits} from "../recorder-auth-limits.js";
-import {handleRecorderIntake} from "../recorder-intake-http.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const digest=async s=>new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)));
 async function authorized(request,secret){
@@ -78,10 +74,8 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    }
    return reply({error:"method_not_allowed"},405);
   }
-  if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/context$/.test(url.pathname))return handleRecorderContext(request,url,env,leagueId);
-  if(/^\/v1\/recorder\/matches\/[A-Za-z0-9._:-]{1,120}\/attribution$/.test(url.pathname))return handleRecorderAttribution(request,url,env,leagueId);
-  if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/receipts\/[A-Za-z0-9._:-]{1,120}$/.test(url.pathname))return handleRecorderReceiptStatus(request,url,env,leagueId);
-  if(url.pathname==="/v1/recorder/sessions")return handleRecorderDiscovery(request,url,env,leagueId);
+  const recorderData=await dispatchRecorderData(request,url,env,leagueId,ctx);
+  if(recorderData)return recorderData;
   if(request.method!=="POST")return reply({error:"sandbox_route_not_allowed"},404);
   const redeem=url.pathname.match(/^\/v1\/recorder\/pairings\/([0-9a-f]{32})\/redeem$/);
   const device=url.pathname.match(/^\/v1\/recorder\/devices\/([0-9a-f]{32})\/(renew|revoke)$/);
@@ -92,8 +86,6 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
    if(redeem)return redeemRecorderPairing(request,env,leagueId,redeem[1]);
    return handleRecorderDevice(request,env,leagueId,device[1],device[2]);
   }
-  if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/recordings$/.test(url.pathname))
-   return handleRecorderIntake(request,url,env,leagueId,ctx);
   return reply({error:"sandbox_route_not_allowed"},404);
  }catch{return reply({error:"sandbox_recorder_unavailable"},503);}
 }

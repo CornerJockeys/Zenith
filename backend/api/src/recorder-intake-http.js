@@ -32,12 +32,14 @@ export async function readRecordingBytes(request){
 export async function handleRecorderIntake(request,url,env,leagueId,ctx){
  const receivedAt=Math.floor(Date.now()/1000);
  const route=url.pathname.match(/^\/v1\/recorder\/(matches|scrims)\/([A-Za-z0-9._:-]{1,120})\/recordings$/);
- if(!route||request.method!=="POST")return fail("recorder_route_not_found",404);
+ if(!route)return fail("recorder_route_not_found",404);
+ if(request.method!=="POST")return fail("method_not_allowed",405);
  const db=env?.OPS_CONTROL_DB,bucket=env?.RECORDINGS_BUCKET;
  if(!db||!bucket)return fail("recording_storage_unavailable",503);
  const auth=await authorizeCapabilityRequest(request,env,leagueId,"submission.upload");
  if(!auth.ok)return auth.response;
  if(auth.session.source!=="recorder"||!auth.session.deviceId)return fail("recorder_device_required",403);
+ if(url.search)return fail("invalid_recording_query",400);
  const actor=auth.session.actor;
  if(!Number.isSafeInteger(actor.tmidNumber)||actor.tmidNumber<1)return fail("registered_player_required",403);
  const identity=await db.prepare("SELECT tmid_number FROM player_records WHERE league_id=? AND discord_user_id=? AND tmid_number=?")
@@ -54,6 +56,13 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
   return fail(error.message==="attachment_too_large"?"attachment_too_large":"invalid_recording_body",error.message==="attachment_too_large"?413:400);
  }
  try{
+  // Recheck after reading the bounded body, before any receipt/archive write.
+  const fresh=await authorizeCapabilityRequest(request,env,leagueId,"submission.upload");if(!fresh.ok)return fresh.response;
+  if(env.ZENITH_COMPETITION_ENVIRONMENT==="testing"){
+   const query=route[1]==="matches"?"SELECT season_id FROM matches WHERE league_id=? AND match_id=?":"SELECT season_id FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?";
+   const row=await db.prepare(query).bind(leagueId,route[2]).first();
+   if(row?.season_id!=="sandbox-weekend")return fail("session_not_found",404);
+  }
   if(route[1]==="scrims"){
    const receipt=await archiveScrimRecording(db,bucket,{leagueId,scrimId:route[2],actorTmid:actor.tmidNumber,uploadUuid,bytes});
    return reply({status:"archived",...receipt,processing:"queued"});

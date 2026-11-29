@@ -1,6 +1,4 @@
-import {handleRecorderReceiptStatus} from "./owned-receipt-status.js";
-import {handleRecorderAttribution} from "./submission-attribution.js";
-import {handleRecorderDiscovery} from "./session-discovery.js";
+import {dispatchRecorderData} from "./recorder-data-http.js";
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
 import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.js";
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
@@ -9,14 +7,12 @@ import {expireSubstituteAffiliations} from "./substitute-transactions.js";
 import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
 import {processSubmissionNotices} from "./match-submission-notices.js";
-import {handleRecorderContext} from "./recorder-context-http.js";
 import {queueOverdueSchedules,deliverScheduleNotices} from "./scheduling/notification-outbox.js";
 import {expireScheduleProposals} from "./scheduling/maintenance.js";
 import { handleSandboxRecorder } from "./testing/recorder-auth.js";
 import { recorderAuthLimit, pruneRecorderAuthLimits } from "./recorder-auth-limits.js";
 import { createRecorderPairing, redeemRecorderPairing, handleRecorderDevice } from "./recorder-pairing.js";
 import { handleScrimCoordinator } from "./scrim-coordinator-http.js";
-import { handleRecorderIntake } from "./recorder-intake-http.js";
 import { competitionEnvironment, isolatedTestBindings } from "./competition-environment.js";
 import { parsePendingScrimRecordings } from "./scrim-recording-intake.js";
 import { recoverPendingMatchReceipts } from "./replay-recovery.js";
@@ -164,13 +160,9 @@ export default {
         return jsonError("device_registry_unavailable",503);
       }
     }
-    if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/context$/.test(url.pathname))return handleRecorderContext(request,url,env,ACTIVE_LEAGUE_ID);
-    if(/^\/v1\/recorder\/matches\/[A-Za-z0-9._:-]{1,120}\/attribution$/.test(url.pathname))return handleRecorderAttribution(request,url,env,ACTIVE_LEAGUE_ID);
-    if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/receipts\/[A-Za-z0-9._:-]{1,120}$/.test(url.pathname))return handleRecorderReceiptStatus(request,url,env,ACTIVE_LEAGUE_ID);
-    if (url.pathname === "/v1/recorder/sessions") return handleRecorderDiscovery(request,url,env,ACTIVE_LEAGUE_ID);
-    if (url.pathname.startsWith("/v1/recorder/")) {
-      return handleRecorderIntake(request,url,env,ACTIVE_LEAGUE_ID,ctx);
-    }
+    const recorderData=await dispatchRecorderData(request,url,env,ACTIVE_LEAGUE_ID,ctx);
+    if(recorderData)return recorderData;
+    if(url.pathname.startsWith("/v1/recorder/"))return jsonError("recorder_route_not_found",404);
 
     if (request.method === "POST" && url.pathname === "/interactions") {
       return handleDiscordInteraction(request, env, ACTIVE_LEAGUE_ID, ctx);
