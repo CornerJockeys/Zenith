@@ -1,3 +1,4 @@
+import {readOwnedReceiptStatus,handleRecorderReceiptStatus} from "../backend/api/src/owned-receipt-status.js";
 import {readMatchAttributionOptions,handleRecorderAttribution} from "../backend/api/src/submission-attribution.js";
 import {discoverPlayerSessions,handleRecorderDiscovery} from "../backend/api/src/session-discovery.js";
 import {createRecorderPairing,approveRecorderPairing,redeemRecorderPairing,revokeOwnedRecorderDevice} from "../backend/api/src/recorder-pairing.js";
@@ -166,15 +167,18 @@ test("snapshot confirmation is canonical, immutable and invalidated by settings 
  sql.close();
 });
 test("normal publication atomically transitions scheduled match, rejects stale and duplicate attempts",async()=>{
- const f=await fixture(),{sql,db,submit}=f,args=await prepareScheduled(f);
- await submit(0);await submit(2);
+ const f=await fixture(),{sql,db,submit,bucket,leagueId,matchId,seed}=f,args=await prepareScheduled(f);
+ const ownId=await submit(0);await submit(2);
+ const ownerScope={leagueId,sessionType:"matches",sessionId:matchId,receiptId:ownId,tmidNumber:seed.players[0].tmid,discordUserId:seed.players[0].discordId,environment:"testing"};
  const evaluate=()=>evaluateStoredMatchSubmissions(db,{...args,persist:true});
  const pass=await evaluate();assert.equal(pass.status,"pass");
+ const pre=await readOwnedReceiptStatus(db,bucket,ownerScope);assert.equal(pre.progress.verificationState,"passed");assert.equal(pre.progress.officialResult,null);
  await submit(1);
  await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:pass.case.revision}),/verification_changed_before_publication/);
  const latest=await evaluate();
  const result=await publishVerifiedMatch(db,{...args,expectedRevision:latest.case.revision});
  assert.equal(result.publicationMethod,"normal");
+ const published=await readOwnedReceiptStatus(db,bucket,ownerScope);assert.equal(published.progress.officialResult.sourceKind,"publication");assert.equal(published.progress.officialResult.status,(await (await readMatchDayState(db,leagueId,matchId,bucket)).json()).officialResult.status);
  assert.equal(sql.prepare("SELECT status FROM matches WHERE match_id=?").get(args.matchId).status,"played");
  assert.equal(sql.prepare("SELECT count(*) n FROM match_publications").get().n,1);
  await assert.rejects(publishVerifiedMatch(db,{...args,expectedRevision:latest.case.revision}),/verification_changed_before_publication|already_published_or_conditions_changed/);
@@ -2684,4 +2688,37 @@ test("submission attribution: explicit selection, ambiguous affiliations, uncred
  await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);
  assert.equal((await call()).status,401);
  assert.equal(sql.prepare("SELECT credited_franchise_key FROM match_replay_submissions WHERE submission_id=?").get(receipt.submissionId).credited_franchise_key,null);sql.close();
+});
+
+test("owner receipt status distinguishes archive, parsing, quorum, publication and scrim closure",async()=>{
+ const f=await fixture(),{sql,db,bucket,leagueId,seed,matchId,submit}=f,args=await prepareScheduled(f);
+ const p=seed.players[0],other=seed.players[2];
+ const a={leagueId,sessionType:"matches",sessionId:matchId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"};
+ const reserved=await createAuthorizedReplayReceipt(db,{leagueId,matchId,discordUserId:p.discordId,franchiseKey:p.team,filename:"pending.json",source:"recorder",retryKey:crypto.randomUUID()});
+ const pending=await readOwnedReceiptStatus(db,bucket,{...a,receiptId:reserved.submissionId});
+ assert.equal(pending.receipt.archiveState,"awaiting_archive");assert.equal(pending.progress.officialResult,null);
+ const id=await submit(0),scope={...a,receiptId:id},read=()=>readOwnedReceiptStatus(db,bucket,scope);
+ let v=await read();assert.equal(v.receipt.archiveState,"archive_recorded");assert.equal(v.receipt.bodyReverified,false);assert.equal(v.receipt.processingState,"parsed");assert.equal(v.progress.officialResult,null);
+ assert.deepEqual(v.progress.submissionProgress.missingCreditedTeams,[other.team]);
+ assert.ok(!JSON.stringify(v).includes("raw_object_key"));assert.ok(!JSON.stringify(v).includes(other.discordId));assert.ok(!JSON.stringify(v).includes(other.accountId));
+ await assert.rejects(()=>readOwnedReceiptStatus(db,bucket,{...scope,tmidNumber:other.tmid,discordUserId:other.discordId}),/receipt_not_found/);
+ await assert.rejects(()=>readOwnedReceiptStatus(db,bucket,{...scope,sessionId:"wrong"}),/receipt_not_found/);
+ await assert.rejects(()=>readOwnedReceiptStatus(db,bucket,{...scope,leagueId:"other"}),/registered_player_required/);
+ const away=await submit(2);
+ await assert.rejects(()=>readOwnedReceiptStatus(db,bucket,{...scope,receiptId:away}),/receipt_not_found/);
+ assert.equal((await read()).progress.officialResult,null);
+ // Unarchived reserved receipt may prevent publication: use independent existing
+ // publication fixture tests for canonical result integrity; status stays separate.
+ const raw=JSON.stringify({maps:[]}),scrim=await archiveScrimRecording(db,bucket,{leagueId,scrimId:seed.scrimId,actorTmid:p.tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(raw).buffer});
+ const s={...a,sessionType:"scrims",sessionId:seed.scrimId,receiptId:scrim.receiptId};
+ v=await readOwnedReceiptStatus(db,bucket,s);assert.equal(v.receipt.archiveState,"archive_recorded");assert.equal(v.sessionStatus,"collecting");assert.equal(v.receipt.processingState,"pending");assert.equal(v.progress.competitiveCreditConfirmed,false);
+ await assert.rejects(()=>readOwnedReceiptStatus(db,bucket,{...s,tmidNumber:other.tmid,discordUserId:other.discordId}),/receipt_not_found/);
+ const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket,ZENITH_COMPETITION_ENVIRONMENT:"testing",TM_OPS_SESSION_SIGNING_SECRET:"fixture-only-signing-secret-not-production"};
+ const challenge=await (await createRecorderPairing(env,leagueId)).json();assert.equal((await approveRecorderPairing(env,leagueId,p.discordId,challenge.userCode)).status,200);
+ const device=await (await redeemRecorderPairing(new Request("https://fixture.invalid/",{method:"POST",headers:{Authorization:"Bearer "+challenge.secret}}),env,leagueId,challenge.pairingId)).json();
+ const url=new URL("https://fixture.invalid/v1/recorder/matches/"+matchId+"/receipts/"+id);
+ const call=(token=device.capability,u=url)=>handleRecorderReceiptStatus(new Request(u,{headers:{Authorization:"Bearer "+token}}),u,env,leagueId);
+ assert.equal((await call()).status,200);assert.equal((await call("invalid")).status,401);assert.equal((await call(device.capability,new URL(url+"?actor=900003"))).status,400);
+ assert.equal((await call(device.capability,new URL("https://fixture.invalid/v1/recorder/matches/"+matchId+"/receipts/"+away))).status,404);
+ await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);assert.equal((await call()).status,401);sql.close();
 });

@@ -131,3 +131,5 @@ Roster observations now read CSmScriptPlayer.RequestsSpectate when the native ha
 A1 backend session discovery implemented; CI pending. Plugin has not yet been wired to the new route. Keep manual capture and context lookup; automatic binding explicitly disabled pending Integration B and native acceptance. Next A2 attribution contract.
 
 A2 backend attribution options implemented (CI pending). Integration B must support explicit @uncredited selection in local consent/pin/delivery validation, offer only backend choices, handle ambiguous/missing choices and display stored creditedFranchiseKey without interpreting it as verification. Existing manual capture remains available. Next A3 owner receipt status.
+
+A3 shared owner receipt status implemented (CI pending). Integration B polls only known receipt IDs with bounded backoff and explicit stale/unavailable UX; retain original upload retry for lost acknowledgement. Archive status is recorded metadata, not a fresh body verification. Show match result separately, never call scrim review competitive credit. Next A4 contract audit.
