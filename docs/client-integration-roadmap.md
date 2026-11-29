@@ -26,6 +26,7 @@ Audit sources: zenith-recorder/src and REQUIREMENTS.md; prod-plugin and com-plug
 | D | P0-7/9 | scrim queue/check-in/room/recording lifecycle, plugin discovery and player history; eligibility/salary read distinction; provider and official credit remain gated |
 | E | P0-6/7/8/9 | Activity match/scrim parity, standings/statistics, player/team dashboards, guided admin controls and browser acceptance |
 | F | P0-10 | isolated integrated commissioning, actual Openplanet compile and multiplayer, provider authorization/readback, Discord/Activity acceptance, rules and operational gates |
+| G | All P0/integration carry-forward | [Living gap, testing and remediation register](integration-gap-register.md); maintain throughout B–F, triage missing implementation/policy/data/test items, record reproducible findings, fix and retest; not a duplicate commissioning environment |
 
 Proposed command names are not final: extend /match status, consider /match upcoming, /match pickban, /match room, /replay status, /scrim status, /eligibility, /remind. Prefer existing commands and authoritative DTOs over duplicates. Audit actual deployment configuration before registering commands. Preserve earlier decisions, including direct match scheduling without availability dependency and manual evidence submission. Older beta scope deferred scrims/transactions/etc.; integration development does not commission them or change approved policy.
 
@@ -39,7 +40,7 @@ User deferred larger reconciliation pagination/materialization until real data i
 
 ## Current checkpoint
 
-A1–A3 validated; A4 implementation committed, CI pending. Next observe A4 CI, repair if necessary, then Integration B1 recorder session discovery and selection. See latest checkpoint below and master roadmap for observed code/CI state. Update this section and relevant subsystem docs every development turn; record changed overall path, concrete next step, blockers, implementation/validation/commissioning distinction.
+A1–A4 CI validated (a0b2880, 8/8); IG register established and maintained in parallel. Next Integration B1 recorder session discovery and selection. See latest checkpoint below and master roadmap for observed code/CI state. Update this section and relevant subsystem docs every development turn; record changed overall path, concrete next step, blockers, implementation/validation/commissioning distinction.
 
 ### A1 implementation checkpoint
 
@@ -56,3 +57,7 @@ A2 6a3c537 passed 8/8 CI. A3 implemented shared readOwnedReceiptStatus and authe
 ### A4 checkpoint / Integration B handoff
 
 A3 0877213 passed all eight CI workflows. A4 shared recorder data dispatcher now used by production and commissioned sandbox (discovery, selected context, attribution, owner receipt, upload); exact routes, method errors, no-store and sanitized unexpected-failure response. Selected context adds scopeToken (match schedule version or frozen scrim plan), repeated read/generation checks and final device reauthorization; reported/legacy room history retained as evidence, explicit no join/auto-binding. Intake rejects unexpected query parameters, rechecks device after bounded body read and enforces sandbox-weekend season before writing receipts/objects. Full-schema regression exercises shared dispatcher and actual sandbox handler, commissioning gate, operator vs device authorization, wrong method/query, other owner, out-of-season match/scrim upload rejection and explicit uncredited archive/status roundtrip. CI pending; do not mark A fully validated yet. Remaining A limitations: live list not immutable, current match context intentionally broader than discovery; no claimed authority from room facts; upload is not an atomic cross-storage auth transaction; live Openplanet/Discord/provider acceptance pending. Next observe CI and fix failures, then B1 session discovery/selection and selected-context scope UI; B2 attribution and immutable consent compatibility; B3 owner receipt/status, B4 local management and package/acceptance preparation. No migrations, deploy, merge or rule activation.
+
+### IG checkpoint
+
+User approved Integration G (IG): [living gap, testing and remediation register](integration-gap-register.md), maintained from now alongside IB–IF. IF/P0-10 owns isolated commissioning and integrated execution; IG records unfinished implementation, test unknowns, policy/data/operations dependencies, observations, defects, regression/retest and closure without renumbering original milestones. A4 a0b2880 passed all eight CI workflows; IA fully CI validated, not live commissioned. Initial register seeded from P0 subsystem docs and A contracts; not exhaustive, no live results fabricated. Next IB1 discovery/selection; update IG during every meaningful development turn, including new deferred/unknown items and test evidence. No runtime changes, remote migrations, deployment, provider actions or policy activation.
