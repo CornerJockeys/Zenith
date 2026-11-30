@@ -43,7 +43,7 @@ async function matchProgress(db,bucket,a,r,now){
   submissionProgress:{bothPlayed:submissions.bothPlayed,submissionDeadlineAt:submissions.submissionDeadlineAt,deadlineState:submissions.deadlineState,teams:submissions.teams,priorOrUnscopedReceipts:submissions.priorOrUnscopedReceipts,missingCreditedTeams:missing},
   officialResult:canonical?{status:canonical.status,sourceKind:canonical.sourceKind,resultRevision:canonical.resultRevision,adjudicated:canonical.adjudicated,matchOutcome:canonical.status==="resolved"?canonical.matchOutcome:null,maps:canonical.status==="resolved"?canonical.maps:[]}:null};
 }
-function scrimProgress(r){
+export function scrimProgress(r){
  return {scopeToken:r.plan_sha256??null,evidenceRevision:r.evidence_revision,policy:r.policy,
   reviewRevision:r.review_revision??null,reviewState:r.held?"under_review":r.review_revision==null?"not_reviewed":r.status!=="closed"||r.review_evidence_revision!==r.evidence_revision?"stale_evidence":"review_recorded",
   officialResult:r.accepted_record_exists?{status:"unconfirmed",sourceKind:"legacy_accepted_record"}:null,competitiveCreditConfirmed:false};

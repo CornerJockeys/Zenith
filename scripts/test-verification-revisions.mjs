@@ -1,3 +1,4 @@
+import {readPlayerScrimHistory} from "../backend/api/src/scrim-player-history.js";
 import {readScrimParticipantContext} from "../backend/api/src/scrim-participant-context.js";
 import {handleReplaySubmit} from "../backend/api/src/replay-manual-interactions.js";
 import {processMatchResultNotices} from "../backend/api/src/match-result-notices.js";
@@ -2938,4 +2939,23 @@ test("manual scrim coordinator archives only participant evidence and resolves r
  assert.equal((await call(receiptPath,JSON.stringify({tmidNumber:q.tmid,discordUserId:q.discordId}))).status,404);
  assert.equal((await call(receiptPath,JSON.stringify({...owner,sessionId:seed.scrimId}))).status,400);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_recording_receipts WHERE scrim_id=?").get(seed.scrimId).n,1);sql.close();
+});
+
+test("participant history is recent-first, bounded, and independent of receipt ownership",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();const p=seed.players[0],q=seed.players[2],now=Math.floor(Date.now()/1000);
+ const a={leagueId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"};
+ for(let i=0;i<5;i++){
+  const id="history-"+i;sql.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,status,created_at,closed_at) VALUES(?,?,?,?,?,?,?,?)").run(leagueId,id,seed.seasonId,"history","development",i===0?"cancelled":"closed",now-10+i,now-1);
+  sql.prepare("INSERT INTO scrim_intake_participants VALUES(?,?,?)").run(leagueId,id,p.tmid);
+  sql.prepare("INSERT INTO scrim_intake_participants VALUES(?,?,?)").run(leagueId,id,q.tmid);
+ }
+ await archiveScrimRecording(db,bucket,{leagueId,scrimId:"history-4",actorTmid:q.tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode("{}").buffer});
+ const page=await readPlayerScrimHistory(db,a,{now});assert.equal(page.sessions.length,3);assert.equal(page.sessions[0].sessionId,"history-4");assert.equal(page.sessions[0].evidenceState,"archived");assert.equal(page.hasMore,true);
+ const older=await readPlayerScrimHistory(db,a,{now,cursor:page.nextCursor});assert.ok(older.sessions.some(s=>s.sessionId==="history-0"&&s.status==="cancelled"));assert.ok(older.sessions.every(s=>!page.sessions.some(r=>r.sessionId===s.sessionId)));
+ assert.ok(page.sessions.every(r=>r.competitiveCreditConfirmed===false));assert.ok(!JSON.stringify(page).includes(q.discordId));assert.ok(!JSON.stringify(page).includes("raw_object_key"));
+ await assert.rejects(()=>readPlayerScrimHistory(db,{...a,discordUserId:q.discordId},{now}),/scrim_history_owner_required/);
+ await assert.rejects(()=>readPlayerScrimHistory(db,{...a,tmidNumber:q.tmid,discordUserId:q.discordId},{now,cursor:page.nextCursor}),/invalid_scrim_history_cursor/);
+ await assert.rejects(()=>readPlayerScrimHistory(db,a,{now:now+301,cursor:page.nextCursor}),/invalid_scrim_history_cursor/);
+ const token="fixture-only-coordinator-secret-123456789",url=new URL("https://fixture.invalid/v1/internal/scrim-intake/participant/history");const call=(auth,body)=>handleScrimCoordinator(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+auth},body:JSON.stringify(body)}),url,{OPS_CONTROL_DB:db,SCRIM_COORDINATOR_TOKEN:token,ZENITH_COMPETITION_ENVIRONMENT:"testing"},leagueId);
+ const body={tmidNumber:p.tmid,discordUserId:p.discordId,cursor:null};assert.equal((await call("bad",body)).status,401);const response=await call(token,body);assert.equal(response.status,200);assert.equal(response.headers.get("Cache-Control"),"no-store");assert.equal((await call(token,{...body,tmidNumber:q.tmid})).status,403);assert.equal((await call(token,{...body,seasonId:seed.seasonId})).status,400);sql.close();
 });

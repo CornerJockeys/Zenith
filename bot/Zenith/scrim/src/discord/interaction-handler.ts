@@ -4,7 +4,7 @@ import type {
 } from 'discord.js';
 import {formatScrimContext} from './scrim-context.js';
 import type {ScrimAttachment} from './scrim-attachment.js';
-import type {ScrimArchiveAck,ScrimOwnedReceipt,ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
+import type {ScrimArchiveAck,ScrimHistoryPage,ScrimOwnedReceipt,ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
 import { formatPlayerSessionStatus } from './player-session-status.js';
 import type { PlayerSessionStatus } from '../persistence/player-session-status.js';
 import type { EligibilityRepository } from '../core/contracts.js';
@@ -17,6 +17,7 @@ import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 export interface InteractionHandlerDeps {
   queueService: QueueService;
   recordingGuildIds: readonly string[];
+  playerHistory: (playerId:string,discordId:string,cursor:string|null)=>Promise<ScrimHistoryPage>;
   submitRecording: (id:string,playerId:string,discordId:string,interactionId:string,file:ScrimAttachment)=>Promise<ScrimArchiveAck>;
   ownedReceipt: (id:string,playerId:string,discordId:string)=>Promise<ScrimOwnedReceipt>;
   readScrimContext: (scrimId:string,playerId:string,discordId:string)=>Promise<ScrimParticipantContext>;
@@ -85,14 +86,21 @@ export class InteractionHandler {
         return;
       }
 
-      if(interaction.commandName==='queue'&&['submit','receipt'].includes(interaction.options.getSubcommand(true))){
+      if(interaction.commandName==='queue'&&['submit','receipt','history'].includes(interaction.options.getSubcommand(true))){
         await interaction.deferReply({ephemeral:true});
         const action=interaction.options.getSubcommand(true);
         try{
           if(!interaction.guildId||!this.deps.recordingGuildIds.includes(interaction.guildId)){await interaction.editReply('Use this command in a configured Zenith server.');return;}
           const owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
           if(!owner||owner.discordId!==interaction.user.id){await interaction.editReply('Your linked player identity could not be confirmed.');return;}
-          if(action==='submit'){
+          if(action==='history'){
+            const page=await this.deps.playerHistory(owner.playerId,interaction.user.id,interaction.options.getString('cursor'));
+            const lines=['**Your recent scrims**',...page.sessions.map(r=>'<t:'+r.createdAt+':d> · '+r.queueKey+' · '+r.status+'\nScrim: `'+r.sessionId+'`\nEvidence: '+r.evidenceState+' · Review: '+r.reviewState)];
+            if(!page.sessions.length)lines.push('No registered scrims found on this page.');
+            if(page.nextCursor)lines.push('Older scrims: use /queue history cursor with this code (expires after 5 minutes):\n`'+page.nextCursor+'`');
+            lines.push('Registration and evidence status do not establish played results or competitive credit.');
+            await interaction.editReply({content:lines.join('\n\n'),allowedMentions:{parse:[]}});
+          }else if(action==='submit'){
             const id=interaction.options.getString('session',true),file=interaction.options.getAttachment('file',true);
             const v=await this.deps.submitRecording(id,owner.playerId,interaction.user.id,interaction.id,file);
             await interaction.editReply({content:['Original scrim recording archived.','Receipt: `'+v.receiptId+'`','SHA-256: '+v.sha256,'Bytes: '+v.byteLength,'Processing queued; archival does not establish competitive credit. Keep the original file. Use /queue receipt.'].join('\n'),allowedMentions:{parse:[]}});
@@ -100,7 +108,7 @@ export class InteractionHandler {
             const id=interaction.options.getString('receipt',true),v=await this.deps.ownedReceipt(id,owner.playerId,interaction.user.id);
             await interaction.editReply({content:['Your scrim recording receipt: '+v.receipt.receiptId,'Scrim: '+v.sessionId+' ('+v.sessionStatus+')','Source: '+v.receipt.source,'Archive: '+v.receipt.archiveState+' (body not reverified by status lookup)','Processing: '+v.receipt.processingState,'Review: '+v.progress.reviewState,'Competitive credit not confirmed.'].join('\n'),allowedMentions:{parse:[]}});
           }
-        }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':'Receipt unavailable to your linked identity or current scope.');}
+        }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':action==='history'?'History unavailable. Try /queue history without a cursor.':'Receipt unavailable to your linked identity or current scope.');}
         return;
       }
 

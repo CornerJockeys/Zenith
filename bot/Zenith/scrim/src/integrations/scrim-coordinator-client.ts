@@ -9,7 +9,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
@@ -35,6 +35,15 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Scrim archive not confirmed.');
     const v=await response.json() as ScrimArchiveAck;
     if(v.status!=='archived'||v.archived!==true||v.source!=='manual'||v.sessionId!==scrimId||!/^[a-f0-9]{64}$/.test(v.receiptId)||v.byteLength!==bytes.byteLength||v.sha256!==createHash('sha256').update(new Uint8Array(bytes)).digest('hex')||v.processing!=='queued')throw Error('Scrim archive acknowledgment not confirmed.');
+    return v;
+  }
+  async playerHistory(playerId:string,discordUserId:string,cursor:string|null):Promise<ScrimHistoryPage>{
+    const tmidNumber=Number(playerId.slice(2));
+    if(!/^TM[1-9]\d*$/.test(playerId)||!Number.isSafeInteger(tmidNumber)||cursor!==null&&(!/^[A-Za-z0-9_-]{1,512}$/.test(cursor)))throw Error('Invalid history request.');
+    const response=await this.request('participant/history',{tmidNumber,discordUserId,cursor});
+    if(!response.ok)throw Error('History unavailable.');
+    const v=await response.json() as ScrimHistoryPage;
+    if(v.schema!=='zenith.scrim-history.v1'||!Array.isArray(v.sessions)||v.sessions.length>3||typeof v.hasMore!=='boolean'||(v.hasMore?typeof v.nextCursor!=='string'||!/^[A-Za-z0-9_-]{1,512}$/.test(v.nextCursor):v.nextCursor!==null)||v.sessions.some(r=>!/^[A-Za-z0-9._:-]{1,120}$/.test(r.sessionId)||!/^[A-Za-z0-9._:-]{1,120}$/.test(r.queueKey)||!Number.isSafeInteger(r.createdAt)||r.createdAt<1||!['collecting','closed','cancelled'].includes(r.status)||!['competitive','casual','development'].includes(r.policy)||!['none','awaiting_archive','archived','parsed','review_required'].includes(r.evidenceState)||!['under_review','not_reviewed','stale_evidence','review_recorded'].includes(r.reviewState)||r.competitiveCreditConfirmed!==false))throw Error('History unavailable.');
     return v;
   }
   async ownedReceipt(receiptId:string,playerId:string,discordUserId:string):Promise<ScrimOwnedReceipt>{
@@ -86,3 +95,5 @@ export interface ScrimParticipantContext {
 
 export interface ScrimArchiveAck {status:'archived';archived:true;source:'manual';sessionId:string;receiptId:string;sha256:string;byteLength:number;processing:'queued'}
 export interface ScrimOwnedReceipt {schema:string;sessionType:string;sessionId:string;sessionStatus:string;receipt:{receiptId:string;source:string;archiveState:string;processingState:string};progress:{competitiveCreditConfirmed:false;reviewState:string}}
+
+export interface ScrimHistoryPage {schema:string;hasMore:boolean;nextCursor:string|null;sessions:{sessionId:string;queueKey:string;policy:string;createdAt:number;status:string;evidenceState:string;reviewState:string;competitiveCreditConfirmed:false}[]}

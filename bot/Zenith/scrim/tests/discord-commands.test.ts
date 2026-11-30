@@ -40,3 +40,9 @@ it('restricts CDN and verifies actual bytes',async()=>{
  await expect(downloadScrimAttachment(file,async()=>new Response('longer'))).rejects.toThrow();
  await expect(downloadScrimAttachment({...file,size:5242881},good)).rejects.toThrow();
 });
+
+it('history is self-scoped with optional continuation only',()=>{
+ const q=commandDefinitions.find(c=>c.name==='queue') as any;
+ const h=q.options.find((o:any)=>o.name==='history');
+ expect(h.options.map((o:any)=>[o.name,o.required])).toEqual([['cursor',false]]);
+});

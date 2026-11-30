@@ -60,6 +60,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     recordingGuildIds:options.discordGuildIds,
     submitRecording:coordinator.submitRecording.bind(coordinator),
     ownedReceipt:coordinator.ownedReceipt.bind(coordinator),
+    playerHistory:coordinator.playerHistory.bind(coordinator),
     readScrimContext: (id,playerId,discordId)=>coordinator.participantContext(id,playerId,discordId),
     readPlayerSessionStatus: (leagueId, playerId, discordId) => readPlayerSessionStatus(pool, leagueId, playerId, discordId),
     playerIdentityResolver,
