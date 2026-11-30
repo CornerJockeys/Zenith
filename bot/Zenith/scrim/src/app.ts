@@ -56,6 +56,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,
+    readScrimContext: (id,playerId,discordId)=>coordinator.participantContext(id,playerId,discordId),
     readPlayerSessionStatus: (leagueId, playerId, discordId) => readPlayerSessionStatus(pool, leagueId, playerId, discordId),
     playerIdentityResolver,
     playerProfileProvider,

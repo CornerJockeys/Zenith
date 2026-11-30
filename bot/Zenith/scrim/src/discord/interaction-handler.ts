@@ -2,6 +2,8 @@ import type {
   AutocompleteInteraction,
   ChatInputCommandInteraction,
 } from 'discord.js';
+import {formatScrimContext} from './scrim-context.js';
+import type {ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
 import { formatPlayerSessionStatus } from './player-session-status.js';
 import type { PlayerSessionStatus } from '../persistence/player-session-status.js';
 import type { EligibilityRepository } from '../core/contracts.js';
@@ -13,6 +15,7 @@ import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 
 export interface InteractionHandlerDeps {
   queueService: QueueService;
+  readScrimContext: (scrimId:string,playerId:string,discordId:string)=>Promise<ScrimParticipantContext>;
   readPlayerSessionStatus: (leagueId: string, playerId: string, discordId: string) => Promise<PlayerSessionStatus>;
   playerIdentityResolver: PlayerIdentityResolver;
   playerProfileProvider: PlayerProfileProvider;
@@ -75,6 +78,19 @@ export class InteractionHandler {
     try {
       if (interaction.commandName === 'player') {
         await this.handlePlayer(interaction);
+        return;
+      }
+
+      if(interaction.commandName==='queue'&&interaction.options.getSubcommand(true)==='room'){
+        await interaction.deferReply({ephemeral:true});
+        try{
+          const owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
+          if(!owner||owner.discordId!==interaction.user.id){await interaction.editReply('Your linked player identity could not be confirmed.');return;}
+          const id=interaction.options.getString('session',true);
+          if(!/^[A-Za-z0-9._:-]{1,120}$/.test(id)){await interaction.editReply('Invalid scrim ID. Use /queue status.');return;}
+          const v=await this.deps.readScrimContext(id,owner.playerId,interaction.user.id);
+          await interaction.editReply({content:formatScrimContext(v),allowedMentions:{parse:[]}});
+        }catch{await interaction.editReply('Scrim context is unavailable or not associated with your linked identity.');}
         return;
       }
 

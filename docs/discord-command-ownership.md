@@ -23,3 +23,5 @@ IC4 all three registration entry points are now offline inventory only: `node sc
 ID1a: standalone scrim offline inventory adds /queue status (no new root), owner-only coordinator snapshot. Registration remains blocked; IG-CLIENT-01a unchanged. No live registration.
 
 ID1c: /queue retry added to standalone scrim offline manifest; same root and ownership, no registration. Durable events not delivery; channel routing/consumer deferred to IE.
+
+ID2a: standalone scrim offline manifest adds /queue room session:<id> (private participant context); no new root or registration. Existing ownership gate unchanged.

@@ -22,6 +22,8 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('queue')
     .setDescription('Join, leave or view your scrim queue status')
+    .addSubcommand(subcommand=>subcommand.setName('room').setDescription('View your registered scrim room context')
+      .addStringOption(option=>option.setName('session').setDescription('Scrim ID from /queue status').setRequired(true).setMaxLength(120)))
     .addSubcommand((subcommand) =>
       subcommand.setName('status').setDescription('View your current queue and scrim status'),
     )

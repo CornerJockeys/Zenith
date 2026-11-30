@@ -7,11 +7,19 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
     }catch{throw new Error('Scrim admission service is temporarily unavailable. Please retry.');}
+  }
+  async participantContext(scrimId:string,playerId:string,discordUserId:string):Promise<ScrimParticipantContext>{
+    if(!/^TM[1-9]\d*$/.test(playerId)||!Number.isSafeInteger(Number(playerId.slice(2))))throw Error('Scrim identity not confirmed.');
+    const response=await this.request(scrimId+'/participant-context',{tmidNumber:Number(playerId.slice(2)),discordUserId});
+    if(!response.ok)throw Error('Scrim context could not be confirmed.');
+    const v=await response.json() as ScrimParticipantContext;
+    if(v.sessionType!=='scrims'||v.sessionId!==scrimId||!['collecting','closed','cancelled'].includes(v.status)||!['plan_unconfirmed','activation_unconfirmed','activation_conflict','activation_confirmed'].includes(v.activationState)||!['manual_room_unreported','reported_room_stale','reported_room_only'].includes(v.roomContextState)||!(v.side===null||v.side==='A'||v.side==='B')||!Array.isArray(v.maps)||v.maps.length>32||v.maps.some((m,i)=>m.order!==i+1||typeof m.key!=='string'||typeof m.uid!=='string')||v.joinAuthorized!==false||v.automaticBindingAllowed!==false||v.competitiveCreditConfirmed!==false)throw Error('Scrim context could not be confirmed.');
+    return v;
   }
   async registerPlan(scrimId:string,body:object):Promise<string>{
     const response=await this.request(scrimId+'/register',body);
@@ -42,4 +50,11 @@ export class ScrimCoordinatorClient {
       if(data.allowed!==true)throw new Error(ids.length===1?'You are not currently cleared for scrims. Contact league staff if you believe this is incorrect.':'Scrim participants could not all be cleared. Contact league staff or retry after restrictions are resolved.');
     };
   }
+}
+
+export interface ScrimParticipantContext {
+  sessionType:'scrims';sessionId:string;seasonId:string;status:string;scopeToken:string|null;
+  activationState:string;side:'A'|'B'|null;maps:{order:number;key:string;uid:string}[];
+  roomContextState:string;expectedRoom:{roomName?:string;status?:string;stale?:boolean}|null;
+  joinAuthorized:false;automaticBindingAllowed:false;competitiveCreditConfirmed:false;
 }

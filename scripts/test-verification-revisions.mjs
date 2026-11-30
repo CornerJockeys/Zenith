@@ -1,3 +1,4 @@
+import {readScrimParticipantContext} from "../backend/api/src/scrim-participant-context.js";
 import {handleReplaySubmit} from "../backend/api/src/replay-manual-interactions.js";
 import {processMatchResultNotices} from "../backend/api/src/match-result-notices.js";
 import {submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "../backend/api/src/discord-match-controls.js";
@@ -2762,6 +2763,25 @@ test("owner receipt status distinguishes archive, parsing, quorum, publication a
  await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);assert.equal((await call()).status,401);sql.close();
 });
 
+test("ID2 participant context is owner-scoped and manual-room context is not access",async()=>{
+ const {sql,db,leagueId,seed}=await fixture();
+ const p=seed.players[0],q=seed.players[2],scope={leagueId,scrimId:seed.scrimId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"};
+ const v=await readScrimParticipantContext(db,scope);
+ assert.equal(v.sessionId,seed.scrimId);assert.equal(v.joinAuthorized,false);assert.equal(v.automaticBindingAllowed,false);assert.equal(v.competitiveCreditConfirmed,false);
+ assert.equal(v.roomContextState,"manual_room_unreported");assert.equal(v.expectedRoom,null);
+ await assert.rejects(()=>readScrimParticipantContext(db,{...scope,discordUserId:q.discordId}),/scrim_context_not_found/);
+ await assert.rejects(()=>readScrimParticipantContext(db,{...scope,scrimId:"wrong"}),/scrim_context_not_found/);
+ const secret="fixture-only-coordinator-secret-123456789";
+ const url=new URL("https://fixture.invalid/v1/internal/scrim-intake/"+seed.scrimId+"/participant-context");
+ const call=(token,body)=>handleScrimCoordinator(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token},body:JSON.stringify(body)}),url,{OPS_CONTROL_DB:db,SCRIM_COORDINATOR_TOKEN:secret,ZENITH_COMPETITION_ENVIRONMENT:"testing"},leagueId);
+ const payload={tmidNumber:p.tmid,discordUserId:p.discordId};
+ assert.equal((await call("bad",payload)).status,401);
+ const ok=await call(secret,payload);assert.equal(ok.status,200);assert.equal(ok.headers.get("Cache-Control"),"no-store");assert.deepEqual(await ok.json(),v);
+ assert.equal((await call(secret,{...payload,discordUserId:q.discordId})).status,404);
+ assert.equal((await call(secret,{...payload,leagueId:"other"})).status,400);
+ sql.close();
+});
+
 test("recorder data route parity: sandbox gate, device owner, no-store, methods and upload scope",async()=>{
  const {sql,db,bucket,leagueId,seed,matchId,submit}=await fixture();
  const p=seed.players[0],q=seed.players[2],ownId=await submit(0),otherId=await submit(2);
@@ -2786,6 +2806,9 @@ test("recorder data route parity: sandbox gate, device owner, no-store, methods 
   assert.equal((await call(path,{bindings:{...raw,TEST_RECORDER_ENABLED:"false"}})).status,503);
   assert.equal((await call(path,{token:operator})).status,401);
  }
+ const scrimContext=await (await call(prefix+"scrims/"+seed.scrimId+"/context")).json();
+ assert.equal(scrimContext.sessionType,"scrims");assert.equal(scrimContext.joinAuthorized,false);
+ assert.equal(scrimContext.roomContextState,"manual_room_unreported");assert.equal(scrimContext.competitiveCreditConfirmed,false);
  assert.equal((await call(m+"/receipts/"+otherId)).status,404);
  assert.equal((await call(m+"/recordings")).status,405);
  const uploadHeaders={"Content-Type":"application/json","X-Recording-Id":crypto.randomUUID(),"X-Recording-Filename":"evidence.json","X-Franchise-Key":"@uncredited"};

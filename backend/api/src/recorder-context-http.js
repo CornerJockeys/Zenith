@@ -1,5 +1,5 @@
 import {readExpectedMatchRoom} from "./match-evidence-identity.js";
-import {readReportedRoom} from "./room-assignment-history.js";
+import {readScrimParticipantContext} from "./scrim-participant-context.js";
 import {authorizeCapabilityRequest} from "./capability-sessions.js";
 
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -25,9 +25,7 @@ export async function handleRecorderContext(request,url,env,leagueId){
     if(!row||(testing&&row.season_id!=="sandbox-weekend"))return null;
     return {sessionType:kind,sessionId:id,seasonId:row.season_id,status:row.status,scheduleVersion:Number(row.schedule_version),scopeToken:String(row.schedule_version),roundKey:row.round_key,division:row.division,manualRoomNumber:row.manual_room_number??null,expectedRoom:await readExpectedMatchRoom(db,leagueId,id)};
    }
-   const row=await db.prepare("SELECT s.season_id,s.status,f.plan_sha256 FROM scrim_intake_sessions s JOIN scrim_intake_participants p ON p.league_id=s.league_id AND p.scrim_id=s.scrim_id LEFT JOIN scrim_frozen_plans f ON f.league_id=s.league_id AND f.scrim_id=s.scrim_id WHERE s.league_id=? AND s.scrim_id=? AND p.tmid_number=?").bind(leagueId,id,actor.tmidNumber).first();
-   if(!row||(testing&&row.season_id!=="sandbox-weekend"))return null;
-   return {sessionType:kind,sessionId:id,seasonId:row.season_id,status:row.status,scopeToken:row.plan_sha256??null,expectedRoom:await readReportedRoom(db,{leagueId,sessionKind:"scrim",sessionId:id})};
+   return readScrimParticipantContext(db,{leagueId,scrimId:id,tmidNumber:actor.tmidNumber,discordUserId:actor.discordUserId,environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"});
   };
   const g=await generation(db,leagueId),view=await read();
   if(!view)return reply({error:"session_not_found"},404);
@@ -37,5 +35,9 @@ export async function handleRecorderContext(request,url,env,leagueId){
   // Preserve expected historical room facts for evidence; never imply admission
   // or automatic binding from this response, even when a room is reported ready.
   return reply({...view,joinAuthorized:false,automaticBindingAllowed:false});
- }catch{return reply({error:"recorder_context_unavailable"},503);}
+ }catch(e){
+  if(e.message==="scrim_context_not_found")return reply({error:"session_not_found"},404);
+  if(e.message==="scrim_context_changed")return reply({error:"recorder_context_changed"},409);
+  return reply({error:"recorder_context_unavailable"},503);
+ }
 }
