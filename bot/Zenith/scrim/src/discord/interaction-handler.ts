@@ -2,6 +2,8 @@ import type {
   AutocompleteInteraction,
   ChatInputCommandInteraction,
 } from 'discord.js';
+import { formatPlayerSessionStatus } from './player-session-status.js';
+import type { PlayerSessionStatus } from '../persistence/player-session-status.js';
 import type { EligibilityRepository } from '../core/contracts.js';
 import type { PlayerIdentityResolver } from '../core/player-identity.js';
 import type { PlayerProfileProvider } from '../core/player-profile.js';
@@ -11,6 +13,7 @@ import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 
 export interface InteractionHandlerDeps {
   queueService: QueueService;
+  readPlayerSessionStatus: (leagueId: string, playerId: string, discordId: string) => Promise<PlayerSessionStatus>;
   playerIdentityResolver: PlayerIdentityResolver;
   playerProfileProvider: PlayerProfileProvider;
   eligibilityRepository: EligibilityRepository;
@@ -72,6 +75,23 @@ export class InteractionHandler {
     try {
       if (interaction.commandName === 'player') {
         await this.handlePlayer(interaction);
+        return;
+      }
+
+      if (interaction.commandName === 'queue' && interaction.options.getSubcommand(true) === 'status') {
+        await interaction.deferReply({ ephemeral: true });
+        try {
+          const owner = await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
+          if (!owner || owner.discordId !== interaction.user.id) {
+            await interaction.editReply('I could not confirm your linked Zenith Trackmania profile.');
+            return;
+          }
+          const snapshot = await this.deps.readPlayerSessionStatus(TM_LEAGUE_CONFIG.league.id, owner.playerId, interaction.user.id);
+          await interaction.editReply({content: formatPlayerSessionStatus(snapshot, TM_SCRIM_RULES.enabled), allowedMentions: {parse: []}});
+        } catch {
+          console.error('Scrim player status unavailable');
+          await interaction.editReply('Your scrim status is temporarily unavailable. Please try again.');
+        }
         return;
       }
 

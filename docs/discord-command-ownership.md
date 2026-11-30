@@ -19,3 +19,5 @@ IC3 source-only Worker adds ncp-withdraw-vote and opt-in result notices; registr
 Channel assignments will be administered separately from application/command ownership. See [channel configuration](discord-channel-configuration.md). Admin channel control does not authorize command registration or change trusted guild IDs.
 
 IC4 all three registration entry points are now offline inventory only: `node scripts/register-beta-commands.mjs --dry-run`, OPS `npm run deploy:commands -- --dry-run`, scrim `npm run discord:register -- --dry-run` from their package directories. No tokens, GET or PUT; non-dry-run fails. Worker inventory excludes match and replay from non-league guilds. Scrim scope must be independently verified. Restore a write-capable authoritative manifest only after IG-CLIENT-01a signoff; no implicit override.
+
+ID1a: standalone scrim offline inventory adds /queue status (no new root), owner-only coordinator snapshot. Registration remains blocked; IG-CLIENT-01a unchanged. No live registration.

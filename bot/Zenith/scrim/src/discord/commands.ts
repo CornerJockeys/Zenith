@@ -21,7 +21,10 @@ function queueChoices(): Array<{ name: string; value: string }> {
 export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('queue')
-    .setDescription('Join or leave a scrim queue')
+    .setDescription('Join, leave or view your scrim queue status')
+    .addSubcommand((subcommand) =>
+      subcommand.setName('status').setDescription('View your current queue and scrim status'),
+    )
     .addSubcommand((subcommand) =>
       subcommand
         .setName('join')

@@ -12,6 +12,7 @@ import { TmLeagueApiPlayerResolver } from './integrations/tm-league-api-player-r
 import { PostgresMapHistoryRepository } from './persistence/postgres-map-history-repository.js';
 import { PostgresMatchPlanRepository } from './persistence/postgres-match-plan-repository.js';
 import { PostgresRoomPlanRepository } from './persistence/postgres-room-plan-repository.js';
+import { readPlayerSessionStatus } from './persistence/player-session-status.js';
 import { createPool } from './persistence/pool.js';
 import {
   PostgresEligibilityRepository,
@@ -55,6 +56,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,
+    readPlayerSessionStatus: (leagueId, playerId, discordId) => readPlayerSessionStatus(pool, leagueId, playerId, discordId),
     playerIdentityResolver,
     playerProfileProvider,
     eligibilityRepository,

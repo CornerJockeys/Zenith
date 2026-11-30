@@ -4,6 +4,8 @@ import {PostgresRoomPlanRepository} from "../src/persistence/postgres-room-plan-
 import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {RecordingIntakeSync} from '../src/integrations/recording-intake-sync.js';
 import {PostgresScrimActivation} from '../src/integrations/postgres-scrim-activation.js';
+import {readPlayerSessionStatus} from '../src/persistence/player-session-status.js';
+import {formatPlayerSessionStatus} from '../src/discord/player-session-status.js';
 import {PostgresScrimRepository} from '../src/persistence/postgres-repositories.js';
 import {PostgresMatchPlanRepository} from '../src/persistence/postgres-match-plan-repository.js';
 import {createPool} from '../src/persistence/pool.js';
@@ -19,6 +21,25 @@ describeDb('registered scrim activation',()=>{
  afterAll(async()=>{await pool.end();});
  afterEach(()=>vi.unstubAllGlobals());
  async function ready(){const s=make();await sessions.create(s);for(const p of s.participants)await sessions.checkIn(s.id,p.playerId,new Date());return (await sessions.get(s.id))!;}
+ it('reads only the linked player queue/session snapshot and never confirms activation from readiness',async()=>{
+  const s=await ready();
+  await pool.query('DELETE FROM queue_entries WHERE id=$1',['status-test-queue']);
+  try {
+   await pool.query('INSERT INTO queue_entries (id,league_id,queue_key,player_id,discord_user_id,joined_at) VALUES ($1,$2,$3,$4,$5,$6)',['status-test-queue','test','casual','TM1','1234501',new Date()]);
+   const snapshot=await readPlayerSessionStatus(pool,'test','TM1','1234501');
+   expect(snapshot.queues).toHaveLength(1);
+   expect(snapshot.sessions).toEqual([{id:s.id,queueKey:'test',status:'checkin',checkedIn:true,readyCount:4,participantCount:4}]);
+   const display=formatPlayerSessionStatus(snapshot,false);
+   expect(display).toContain('activation not yet confirmed');
+   expect(display).toContain('Queue actions are currently disabled');
+   expect(display).not.toContain('1234502');
+   for(const [league,player,discord] of [['other','TM1','1234501'],['test','TM1','wrong'],['test','TM2','1234501']]){
+    expect(await readPlayerSessionStatus(pool,league!,player!,discord!)).toEqual({queues:[],sessions:[],truncated:false});
+   }
+   await sessions.cancelCheckin(s.id,new Date());
+   expect((await readPlayerSessionStatus(pool,'test','TM1','1234501')).sessions).toEqual([]);
+  } finally {await pool.query('DELETE FROM queue_entries WHERE id=$1',['status-test-queue']);}
+ });
  it('persists exact selection across lost acknowledgment and requires matching registration for activation',async()=>{
   const s=await ready(),select=vi.fn(async()=>maps);
   const registerPlan=vi.fn(async (_id:string,_body:object)=>'a'.repeat(64)).mockRejectedValueOnce(Error('lost acknowledgment'));
