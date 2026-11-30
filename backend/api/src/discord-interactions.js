@@ -1,4 +1,4 @@
-import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError} from "./discord-match-controls.js";
+import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
 import { handleReplaySubmit } from "./replay-manual-interactions.js";
 import { getLeagueOverview } from "./league-public.js";
@@ -491,9 +491,13 @@ async function handleMatchCommand(interaction, env, leagueId) {
   }
   const matchId = String(optionValue(command, "match") ?? "").trim();
   if (!matchId || matchId.length > 120) return interactionMessage("A valid match ID is required.");
-  if(["pick-ban","pick-ban-act","room"].includes(command?.name)){
+  if(["pick-ban","pick-ban-act","room","ncp-withdraw-vote"].includes(command?.name)){
     const args={leagueId,matchId,discordUserId:String(actor.id),environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"};
     try{
+      if(command.name==="ncp-withdraw-vote"){
+        const state=await submitDiscordNcpWithdrawalVote(db,{...args,input:{confirm:optionValue(command,"confirm"),proposalId:optionValue(command,"proposal"),teamKey:optionValue(command,"team"),response:optionValue(command,"response")}});
+        return interactionMessage(formatDiscordNcpWithdrawal(state));
+      }
       if(command.name==="room")return interactionMessage(formatDiscordMatchRoom(await readDiscordMatchRoom(db,args)));
       if(command.name==="pick-ban")return interactionMessage(formatDiscordPickBan(matchId,await readDiscordPickBan(db,args),optionValue(command,"page")??1));
       const result=await submitDiscordPickBan(db,{...args,interactionId:interaction.id,input:{
@@ -639,6 +643,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/match status match:<id>` — check evidence and official result status.",
             "• `/match pick-ban` — view authorized team selection; `/match pick-ban-act` records a confirmed turn.",
             "• `/match room` — privately check personal room readiness (no join credentials).",
+            "• `/match ncp-withdraw-vote` — confirm your franchise decision on an existing withdrawal proposal.",
             "• `/quarantine status` — privately check your recovery status.",
             "• `/quarantine verify account_id:<id>` — privately submit a recovery check.",
             "",

@@ -1,3 +1,4 @@
+import {formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
 // Discord presentation only; authoritative list, permissions and match-day
 // outcomes are shared domain reads. Never expose raw receipts or staff reasons.
 import {discoverPlayerSessions} from "./session-discovery.js";
@@ -53,6 +54,6 @@ export function formatDiscordMatchStatus(v){
   lines.push("Official result: "+(r.sourceKind==="ncp"?"NCP":"Published")+" · revision "+safe(r.resultRevision)+" · "+outcome);
   if(r.adjudicated)lines.push("Administratively adjudicated");
  }else lines.push("Official result: "+words(r.status)+" — no confirmed current outcome");
- if(v.ncpWithdrawal?.status==="withdrawn_unresolved")lines.push("NCP withdrawn; disposition unresolved.");
+ if(v.ncpWithdrawal)lines.push(formatDiscordNcpWithdrawal(v.ncpWithdrawal));
  return lines.join("\n").slice(0,1900);
 }

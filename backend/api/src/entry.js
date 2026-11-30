@@ -1,3 +1,4 @@
+import {processMatchResultNotices} from "./match-result-notices.js";
 import {dispatchRecorderData} from "./recorder-data-http.js";
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
 import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.js";
@@ -101,6 +102,7 @@ export default {
         ),
         processDueMatchCheckins(env, env?.OPS_CONTROL_DB, ACTIVE_LEAGUE_ID),
         processSubmissionNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
+        processMatchResultNotices(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         processAutomaticMatchPublications(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),

@@ -347,3 +347,30 @@ export async function notifyMatchSubmissionMissing(env,db,leagueId,{matchId,team
   "No automatic penalty has been applied."
  ].join("\n"));
 }
+
+// Separate result transport: never log response bodies, credentials or staff
+// reasons. A possibly accepted POST is not safe to blindly repeat.
+export async function notifyMatchResultLifecycle(env,db,leagueId,{matchId,noticeKey,status,sourceKind,resultRevision,correctionRevision,matchOutcome,adjudicated}){
+ const channelId=await schedulingChannelId(db,leagueId);
+ if(!channelId)return {state:"skipped",error:"notification_not_configured"};
+ const token=String(env?.DISCORD_BOT_TOKEN??"").trim();
+ if(!token)return {state:"retry",error:"notification_not_configured"};
+ const match=await getMatchDisplay(db,leagueId,matchId);
+ if(!match)return {state:"skipped",error:"match_not_found"};
+ const safe=x=>String(x??"").replace(/[\r\n\u0000-\u001f\u007f]/g," ").replace(/[@<>`*_~|\\]/g,"").slice(0,120);
+ const heading=status==="withdrawn_unresolved"?"NCP withdrawn — disposition unresolved":status==="under_review"?"Match result under review":resultRevision>0?"Corrected match result":correctionRevision>0?"Match result reaffirmed":"Match result published";
+ const winner=matchOutcome==="home"?safe(match.homeName):matchOutcome==="away"?safe(match.awayName):"Draw";
+ const lines=["### "+heading,safe(match.homeName)+" vs "+safe(match.awayName)+" — "+safe(match.roundKey),"Match ID: "+safe(matchId)];
+ if(status==="resolved")lines.push("Official outcome: "+winner+(sourceKind==="ncp"?" (NCP)":"")+(adjudicated?" · administratively adjudicated":""));
+ else lines.push("No confirmed current outcome. Original history retained; no automatic reschedule or accounting reversal.");
+ lines.push("Result revision: "+resultRevision+" · Correction revision: "+correctionRevision,"Check /match status or Zenith Activity for current state.");
+ const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([leagueId,noticeKey])));
+ const nonce=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("").slice(0,24);
+ try{
+  const response=await fetch(DISCORD_API_BASE+"/channels/"+channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+token,"Content-Type":"application/json"},signal:AbortSignal.timeout(10000),body:JSON.stringify({content:lines.join("\n"),allowed_mentions:{parse:[]},nonce,enforce_nonce:true})});
+  if(response.ok)return {state:"sent"};
+  if(response.status===429)return {state:"retry",error:"rate_limited"};
+  if(response.status>=400&&response.status<500)return {state:"failed",error:"discord_rejected"};
+  return {state:"uncertain",error:"delivery_unconfirmed"};
+ }catch{return {state:"uncertain",error:"delivery_unconfirmed"};}
+}

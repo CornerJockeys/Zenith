@@ -164,6 +164,16 @@ const commands = [
         ],
       },
       {
+        type:1,name:"ncp-withdraw-vote",description:"Record your franchise vote on an existing NCP withdrawal proposal.",
+        options:[
+          {type:3,name:"match",description:"Match ID",required:true,max_length:120},
+          {type:3,name:"proposal",description:"Withdrawal proposal ID from match status",required:true,max_length:120},
+          {type:3,name:"team",description:"Your franchise key",required:true,max_length:120},
+          {type:3,name:"response",description:"Your franchise decision",required:true,choices:[{name:"Accept",value:"accepted"},{name:"Reject",value:"rejected"}]},
+          {type:5,name:"confirm",description:"Confirm this immutable franchise vote",required:true},
+        ],
+      },
+      {
         type: 1, name: "ncp-respond", description: "Approve or reject an outstanding NCP request.",
         options: [
           {type: 3, name: "match", description: "Match ID", required: true},

@@ -1,3 +1,5 @@
+import {processMatchResultNotices} from "../backend/api/src/match-result-notices.js";
+import {submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "../backend/api/src/discord-match-controls.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom} from "../backend/api/src/discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "../backend/api/src/discord-match-views.js";
 import {handleDiscordInteraction} from "../backend/api/src/discord-interactions.js";
@@ -609,16 +611,36 @@ test("official feed freezes source scope, uses exact snapshot and checks publica
  const next=await readCorrectionReview(db,correction);await recordCorrectionReview(db,bucket,{...correction,input:{action:"hold",confirm:true,expectedRevision:next.revision,expectedGeneration:next.generation,sourceContext:next.sourceContext,reason:"Bilateral reconsideration"}});
  const view=await readCorrectionReview(db,correction),withdrawArgs={leagueId,matchId:ncpMatch,actorTmidNumber:900001};
  const proposed=await proposeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,reason:"Teams request withdrawal",expectedHoldRevision:view.revision,expectedGeneration:view.generation,sourceContext:view.sourceContext}});assert.equal(proposed.status,"awaiting_votes");
- const vote=(player,teamKey,response="accepted")=>voteNcpWithdrawal(db,{leagueId,matchId:ncpMatch,discordUserId:player.discordId,input:{confirm:true,proposalId:proposed.proposalId,teamKey,response}});
+ const vote=(player,teamKey,response="accepted")=>submitDiscordNcpWithdrawalVote(db,{leagueId,matchId:ncpMatch,discordUserId:player.discordId,environment:"testing",input:{confirm:true,proposalId:proposed.proposalId,teamKey,response}});
+ assert.ok(formatDiscordNcpWithdrawal(proposed).includes(proposed.proposalId));
+ assert.ok(!formatDiscordNcpWithdrawal(proposed).includes(proposed.reason));
  await assert.rejects(()=>vote(home,away.team),/franchise_authority_required/);
  const beforeVotes=await readCorrectionReview(db,correction);await assert.rejects(()=>finalizeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,attestUnresolved:true,proposalId:proposed.proposalId,expectedGeneration:beforeVotes.generation,reason:"Premature"}}),/ncp_withdrawal_context_changed/);
- await vote(home,home.team);await vote(away,away.team);assert.equal((await readNcpWithdrawalState(db,withdrawArgs)).status,"ready_for_review");
+ await assert.rejects(()=>submitDiscordNcpWithdrawalVote(db,{leagueId,matchId:ncpMatch,discordUserId:home.discordId,environment:"testing",input:{confirm:false,proposalId:proposed.proposalId,teamKey:home.team,response:"accepted"}}),/invalid_ncp_withdrawal_confirmation/);
+ await vote(home,home.team);await vote(home,home.team);await vote(away,away.team);assert.equal((await readNcpWithdrawalState(db,withdrawArgs)).status,"ready_for_review");
  const ready=await readCorrectionReview(db,correction);const final=await finalizeNcpWithdrawal(db,bucket,{...withdrawArgs,input:{confirm:true,attestUnresolved:true,proposalId:proposed.proposalId,expectedGeneration:ready.generation,reason:"Both franchises agreed"}});assert.equal(final.status,"withdrawn_unresolved");
  const withdrawn=await readCompetitionEvent(db,bucket,{leagueId,eventId:ncp.eventId});assert.ok(withdrawn.issues.includes("ncp_withdrawn_unresolved"));assert.equal(withdrawn.source.withdrawn,true);assert.equal(withdrawn.source.votes.length,2);
  const closed=await readCorrectionReview(db,correction);assert.equal(closed.canReaffirm,false);assert.equal(closed.status,"held");
  const day=await (await readMatchDayState(db,leagueId,ncpMatch)).json();assert.equal(day.state,"ncp_withdrawn_unresolved");assert.equal(day.outcome.withdrawn,true);assert.equal(day.ncpWithdrawal.status,"withdrawn_unresolved");assert.equal(day.officialResult.status,"withdrawn_unresolved");assert.equal(day.officialResult.matchOutcome,null);
  await assert.rejects(()=>recordCorrectionReview(db,bucket,{...correction,input:{action:"reaffirm",confirm:true,attestOriginalStillValid:true,expectedRevision:closed.revision,expectedGeneration:closed.generation,sourceContext:closed.sourceContext,reason:"Do not reverse withdrawal"}}),/correction_context_changed/);
  assert.throws(()=>sql.exec("DELETE FROM ncp_withdrawal_decisions"),/ncp_withdrawal_immutable/);assert.equal((await list()).events.length,2);
+ // Opt-in result notices use current canonical state, not initial NCP reminders
+ // or raw review reasons. Synthetic transport only.
+ const noticeNow=Math.floor(Date.now()/1000)+1,noticeEnv={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_MATCH_RESULT_NOTICES_ENABLED:"true",ZENITH_MATCH_RESULT_NOTICES_SINCE:"1"};
+ const payloads=[],send=async p=>{payloads.push(p);return {state:"sent"};};
+ assert.equal((await processMatchResultNotices({},db,bucket,leagueId,{now:noticeNow,send})).queued,0);
+ assert.equal((await processMatchResultNotices({...noticeEnv,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,bucket,leagueId,{now:noticeNow,send})).queued,0);
+ assert.equal((await processMatchResultNotices({...noticeEnv,ZENITH_MATCH_RESULT_NOTICES_SINCE:String(noticeNow+1)},db,bucket,leagueId,{now:noticeNow,send})).queued,0);
+ await processMatchResultNotices(noticeEnv,db,bucket,leagueId,{now:noticeNow,send});
+ const withdrawnNotice=payloads.find(x=>x.matchId===ncpMatch);
+ assert.equal(withdrawnNotice.status,"withdrawn_unresolved");assert.equal(withdrawnNotice.matchOutcome,null);
+ assert.ok(!JSON.stringify(withdrawnNotice).includes("Bilateral reconsideration"));
+ const count=payloads.length;await processMatchResultNotices(noticeEnv,db,bucket,leagueId,{now:noticeNow+1,send});assert.equal(payloads.length,count);
+ // A previously claimed send with expired lease is ambiguous; no retry.
+ sql.prepare("UPDATE match_result_notices SET state='sending',lease_token='fixture-lost-ack',lease_until=? WHERE league_id=? AND match_id=?").run(noticeNow,leagueId,ncpMatch);
+ const recovered=await processMatchResultNotices(noticeEnv,db,bucket,leagueId,{now:noticeNow+2,send});
+ assert.equal(recovered.uncertain,1);assert.equal(sql.prepare("SELECT state FROM match_result_notices WHERE league_id=? AND match_id=?").get(leagueId,ncpMatch).state,"uncertain");
+ assert.equal(payloads.length,count);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
 });
 test("event-feed migration indexes earlier official sources without inventing historical fixture scope",async()=>{

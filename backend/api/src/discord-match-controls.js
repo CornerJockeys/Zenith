@@ -1,3 +1,4 @@
+import {voteNcpWithdrawal} from "./ncp-withdrawal.js";
 // Discord adapter only: no provider calls, no rule adoption or admin map lock.
 import {getPlayerIdentityByDiscord} from "./player-identity.js";
 import {readMatchPickBanForTeam,actMatchPickBanForTeam} from "./match-pick-ban-team.js";
@@ -87,7 +88,29 @@ export function discordMatchControlError(error){
  const code=error?.message;
  if(["active_player_required","franchise_authority_required","room_participant_required","match_not_available","pick_ban_match_not_found"].includes(code))return "This match control is unavailable to your current identity or session scope.";
  if(["pick_ban_team_context_changed","pick_ban_draft_conflict","pick_ban_draft_not_open","invalid_pick_ban_history","discord_match_context_changed","player_room_context_changed"].includes(code))return "The match, turn or authorization changed. Refresh the current status before trying again.";
+ if(["ncp_withdrawal_context_changed","ncp_withdrawal_vote_already_recorded","ncp_withdrawal_finalized"].includes(code))return "Withdrawal proposal or vote has changed; refresh /match status. Existing votes cannot be replaced.";
+ if(code==="invalid_ncp_withdrawal_confirmation")return "Provide the exact proposal ID, franchise, decision and explicit confirmation.";
  if(code==="invalid_pick_ban_page")return "That map page is unavailable; start at page 1.";
  if(["invalid_discord_pick_ban_action","invalid_pick_ban_team_action","invalid_discord_match_scope"].includes(code))return "Provide the exact displayed revisions, side, action, map key and confirmation.";
  return "Match control not confirmed. Refresh status before retrying; no provider action was requested.";
+}
+
+export async function submitDiscordNcpWithdrawalVote(db,a){
+ const i=a.input;
+ if(i?.confirm!==true||!key(i.proposalId)||!key(i.teamKey)||!["accepted","rejected"].includes(i.response))fail("invalid_ncp_withdrawal_confirmation");
+ await scope(db,a);
+ // Domain service and immutable SQL guard enforce proposal context,
+ // current team authority, distinct actors and no finalization here.
+ return voteNcpWithdrawal(db,{leagueId:a.leagueId,matchId:a.matchId,discordUserId:a.discordUserId,input:{
+  confirm:true,proposalId:i.proposalId,teamKey:i.teamKey,response:i.response
+ }});
+}
+export function formatDiscordNcpWithdrawal(state){
+ if(!state)return "No recorded NCP withdrawal proposal.";
+ const lines=["NCP withdrawal: "+safe(state.status),"Proposal ID: "+safe(state.proposalId)];
+ for(const vote of (state.votes??[]).slice(0,2))lines.push(safe(vote.teamKey)+" — "+safe(vote.response));
+ if(state.status==="awaiting_votes")lines.push("Authorized franchise leaders may use /match ncp-withdraw-vote with explicit confirmation.");
+ if(state.status==="ready_for_review")lines.push("Both franchises agreed; administrative review is still required.");
+ if(state.status==="withdrawn_unresolved")lines.push("Withdrawal recorded; match disposition unresolved. No automatic reschedule or historical accounting reversal.");
+ return lines.join("\n");
 }
