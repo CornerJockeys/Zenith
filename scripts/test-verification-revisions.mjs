@@ -2944,6 +2944,8 @@ test("manual scrim coordinator archives only participant evidence and resolves r
 test("participant history is recent-first, bounded, and independent of receipt ownership",async()=>{
  const {sql,db,bucket,leagueId,seed}=await fixture();const p=seed.players[0],q=seed.players[2],now=Math.floor(Date.now()/1000);
  const a={leagueId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"};
+ // Keep the shared seeded session in the history, but make the ordering deterministic.
+ assert.equal(sql.prepare("UPDATE scrim_intake_sessions SET created_at=? WHERE league_id=? AND scrim_id=?").run(now-20,leagueId,seed.scrimId).changes,1);
  for(let i=0;i<5;i++){
   const id="history-"+i;sql.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,status,created_at,closed_at) VALUES(?,?,?,?,?,?,?,?)").run(leagueId,id,seed.seasonId,"history","development",i===0?"cancelled":"closed",now-10+i,now-1);
   sql.prepare("INSERT INTO scrim_intake_participants VALUES(?,?,?)").run(leagueId,id,p.tmid);
