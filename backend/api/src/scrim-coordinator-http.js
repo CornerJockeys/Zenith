@@ -1,3 +1,4 @@
+import {handleManualScrimUpload,readCoordinatorScrimReceipt} from "./scrim-manual-intake-http.js";
 import {readScrimParticipantContext} from "./scrim-participant-context.js";
 import {readRoomInterruptionAuthorization} from "./room-interruption-authorization.js";
 import {readRoomAssignmentHistory,recordRoomAssignment,deliverCoordinatorRoomAssignment} from "./room-assignment-history.js";
@@ -7,7 +8,7 @@ import {resolveScrimIdentity,checkScrimAdmission} from "./scrim-admission.js";
 import {registerScrimSession,closeScrimSessionWithRoomFence} from "./scrim-session-coordinator.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function handleScrimCoordinator(request,url,env,leagueId){
- const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|room-interruption-authorization|participant-context)$/);
+ const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|room-interruption-authorization|participant-context|manual-recording|receipt-status)$/);
  if(!route||request.method!=="POST")return reply({error:"not_found"},404);
  const expected=env.SCRIM_COORDINATOR_TOKEN;
  if(typeof expected!=="string"||expected.length<32||!env.OPS_CONTROL_DB)return reply({error:"coordinator_unavailable"},503);
@@ -16,6 +17,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("Bearer "+expected));
  let diff=0;for(let i=0;i<32;i++)diff|=new Uint8Array(a)[i]^new Uint8Array(b)[i];
  if(diff)return reply({error:"unauthorized"},401);
+ if(route[2]==="manual-recording")return handleManualScrimUpload(request,url,env,leagueId,route[1]);
  let body;
  try{
  const reader=request.body?.getReader();if(!reader)throw Error();
@@ -26,6 +28,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  if(!body||typeof body!=="object"||Array.isArray(body))throw Error();
  }catch{return reply({error:"invalid_request"},400);}
  try{
+ if(route[2]==="receipt-status")return readCoordinatorScrimReceipt(url,env,leagueId,route[1],body);
  if(route[2]==="resolve"){
   if(route[1]!=="identity")return reply({error:"not_found"},404);
   const player=await resolveScrimIdentity(env.OPS_CONTROL_DB,{leagueId,discordUserId:body.discordUserId});

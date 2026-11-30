@@ -4,6 +4,7 @@ import { loadBotEnvironment } from './config/env.js';
 const env = loadBotEnvironment();
 const app = createScrimBotApp({
   discordToken: env.discordToken,
+  discordGuildIds: env.discordGuildIds,
   databaseUrl: env.databaseUrl,
   apiBaseUrl: env.apiBaseUrl,
   checkinTimeoutMinutes: env.checkinTimeoutMinutes,

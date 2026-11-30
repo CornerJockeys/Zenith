@@ -2918,3 +2918,24 @@ test("IC4 manual baseline preserves original bytes, explicit uncredited claim an
  await assert.rejects(()=>archiveScrimRecording(db,bucket,input),/archive_evidence_conflict/);
  sql.close();
  });
+
+test("manual scrim coordinator archives only participant evidence and resolves receipt without session input",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const p=seed.players[0],q=seed.players[2],token="fixture-only-coordinator-secret-123456789";
+ const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket,SCRIM_COORDINATOR_TOKEN:token,ZENITH_COMPETITION_ENVIRONMENT:"testing"};
+ const call=(path,body,headers={})=>{const url=new URL("https://fixture.invalid/v1/internal/scrim-intake/"+path);return handleScrimCoordinator(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token,...headers},body}),url,env,leagueId);};
+ const headers={"Content-Type":"application/json","X-Scrim-Tmid":String(p.tmid),"X-Scrim-Discord-Actor":p.discordId,"X-Recording-Id":crypto.randomUUID()};
+ const path=seed.scrimId+"/manual-recording";
+ assert.equal((await call(path,"{}",{...headers,Authorization:"Bearer wrong"})).status,401);
+ assert.equal((await call(path,"{}",{...headers,"X-Scrim-Discord-Actor":q.discordId})).status,404);
+ assert.equal((await call(path,"{}",{...headers,"Content-Type":"text/plain"})).status,415);
+ assert.equal((await call(path,new Uint8Array(5242881),headers)).status,413);
+ const response=await call(path,"{}",headers);assert.equal(response.status,200);const ack=await response.json();assert.equal(ack.source,"manual");assert.equal(ack.archived,true);assert.equal(ack.byteLength,2);
+ assert.deepEqual(await (await call(path,"{}",headers)).json(),ack);
+ assert.equal((await call(path,"different",headers)).status,409);
+ const receiptPath=ack.receiptId+"/receipt-status",owner={tmidNumber:p.tmid,discordUserId:p.discordId};
+ const status=await call(receiptPath,JSON.stringify(owner));assert.equal(status.status,200);const v=await status.json();assert.equal(v.sessionId,seed.scrimId);assert.equal(v.receipt.source,"manual");assert.equal(v.progress.competitiveCreditConfirmed,false);
+ assert.equal((await call(receiptPath,JSON.stringify({tmidNumber:q.tmid,discordUserId:q.discordId}))).status,404);
+ assert.equal((await call(receiptPath,JSON.stringify({...owner,sessionId:seed.scrimId}))).status,400);
+ assert.equal(sql.prepare("SELECT count(*) n FROM scrim_recording_receipts WHERE scrim_id=?").get(seed.scrimId).n,1);sql.close();
+});

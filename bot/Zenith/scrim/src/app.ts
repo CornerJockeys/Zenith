@@ -23,6 +23,7 @@ import {
 
 export interface ScrimBotAppOptions {
   discordToken: string;
+  discordGuildIds: readonly string[];
   databaseUrl: string;
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
@@ -56,6 +57,9 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,
+    recordingGuildIds:options.discordGuildIds,
+    submitRecording:coordinator.submitRecording.bind(coordinator),
+    ownedReceipt:coordinator.ownedReceipt.bind(coordinator),
     readScrimContext: (id,playerId,discordId)=>coordinator.participantContext(id,playerId,discordId),
     readPlayerSessionStatus: (leagueId, playerId, discordId) => readPlayerSessionStatus(pool, leagueId, playerId, discordId),
     playerIdentityResolver,

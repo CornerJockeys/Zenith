@@ -1,3 +1,5 @@
+import {createHash} from "node:crypto";
+import {downloadScrimAttachment,type ScrimAttachment} from "../discord/scrim-attachment.js";
 import type { ScrimAdmissionCheck } from '../core/queue-service.js';
 
 export class ScrimCoordinatorClient {
@@ -7,7 +9,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
@@ -19,6 +21,29 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Scrim context could not be confirmed.');
     const v=await response.json() as ScrimParticipantContext;
     if(v.sessionType!=='scrims'||v.sessionId!==scrimId||!['collecting','closed','cancelled'].includes(v.status)||!['plan_unconfirmed','activation_unconfirmed','activation_conflict','activation_confirmed'].includes(v.activationState)||!['manual_room_unreported','reported_room_stale','reported_room_only'].includes(v.roomContextState)||!(v.side===null||v.side==='A'||v.side==='B')||!Array.isArray(v.maps)||v.maps.length>32||v.maps.some((m,i)=>m.order!==i+1||typeof m.key!=='string'||typeof m.uid!=='string')||v.joinAuthorized!==false||v.automaticBindingAllowed!==false||v.competitiveCreditConfirmed!==false)throw Error('Scrim context could not be confirmed.');
+    return v;
+  }
+  async submitRecording(scrimId:string,playerId:string,discordUserId:string,interactionId:string,attachment:ScrimAttachment):Promise<ScrimArchiveAck>{
+    const tmidNumber=Number(playerId.slice(2));
+    if(!/^TM[1-9]\d*$/.test(playerId)||!Number.isSafeInteger(tmidNumber)||!/^[A-Za-z0-9._:-]{1,120}$/.test(scrimId)||scrimId==='.'||scrimId==='..'||!/^\d{5,32}$/.test(interactionId)||!this.token||this.token.length<32)throw Error('Invalid scrim submission.');
+    const context=await this.participantContext(scrimId,playerId,discordUserId);
+    if(context.status==='cancelled')throw Error('Scrim cancelled.');
+    const bytes=await downloadScrimAttachment(attachment);
+    const hex=createHash('sha256').update('zenith-discord-scrim:'+interactionId).digest('hex').slice(0,32);
+    const uploadUuid=hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+    const response=await fetch(new URL('/v1/internal/scrim-intake/'+scrimId+'/manual-recording',this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json','X-Scrim-Tmid':String(tmidNumber),'X-Scrim-Discord-Actor':discordUserId,'X-Recording-Id':uploadUuid},body:bytes});
+    if(!response.ok)throw Error('Scrim archive not confirmed.');
+    const v=await response.json() as ScrimArchiveAck;
+    if(v.status!=='archived'||v.archived!==true||v.source!=='manual'||v.sessionId!==scrimId||!/^[a-f0-9]{64}$/.test(v.receiptId)||v.byteLength!==bytes.byteLength||v.sha256!==createHash('sha256').update(new Uint8Array(bytes)).digest('hex')||v.processing!=='queued')throw Error('Scrim archive acknowledgment not confirmed.');
+    return v;
+  }
+  async ownedReceipt(receiptId:string,playerId:string,discordUserId:string):Promise<ScrimOwnedReceipt>{
+    const tmidNumber=Number(playerId.slice(2));
+    if(!/^TM[1-9]\d*$/.test(playerId)||!Number.isSafeInteger(tmidNumber)||!/^[a-f0-9]{64}$/.test(receiptId))throw Error('Invalid receipt.');
+    const response=await this.request(receiptId+'/receipt-status',{tmidNumber,discordUserId});
+    if(!response.ok)throw Error('Receipt unavailable.');
+    const v=await response.json() as ScrimOwnedReceipt;
+    if(v.schema!=='zenith.owned-receipt-status.v1'||v.sessionType!=='scrims'||v.receipt?.receiptId!==receiptId||v.progress?.competitiveCreditConfirmed!==false||!['recorder','manual','unknown'].includes(v.receipt.source)||!['archive_recorded','archive_unconfirmed','awaiting_archive'].includes(v.receipt.archiveState)||!['pending','parsed','review'].includes(v.receipt.processingState)||!['collecting','closed','cancelled'].includes(v.sessionStatus)||!['under_review','not_reviewed','stale_evidence','review_recorded'].includes(v.progress.reviewState)||!/^[A-Za-z0-9._:-]{1,120}$/.test(v.sessionId))throw Error('Receipt unavailable.');
     return v;
   }
   async registerPlan(scrimId:string,body:object):Promise<string>{
@@ -58,3 +83,6 @@ export interface ScrimParticipantContext {
   roomContextState:string;expectedRoom:{roomName?:string;status?:string;stale?:boolean}|null;
   joinAuthorized:false;automaticBindingAllowed:false;competitiveCreditConfirmed:false;
 }
+
+export interface ScrimArchiveAck {status:'archived';archived:true;source:'manual';sessionId:string;receiptId:string;sha256:string;byteLength:number;processing:'queued'}
+export interface ScrimOwnedReceipt {schema:string;sessionType:string;sessionId:string;sessionStatus:string;receipt:{receiptId:string;source:string;archiveState:string;processingState:string};progress:{competitiveCreditConfirmed:false;reviewState:string}}

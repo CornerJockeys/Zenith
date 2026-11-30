@@ -22,6 +22,11 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('queue')
     .setDescription('Join, leave or view your scrim queue status')
+    .addSubcommand(subcommand=>subcommand.setName('submit').setDescription('Submit your scrim JSON recording')
+      .addStringOption(option=>option.setName('session').setDescription('Scrim ID').setRequired(true).setMaxLength(120))
+      .addAttachmentOption(option=>option.setName('file').setDescription('Original JSON recording (max 5 MiB)').setRequired(true)))
+    .addSubcommand(subcommand=>subcommand.setName('receipt').setDescription('View your own recording receipt')
+      .addStringOption(option=>option.setName('receipt').setDescription('Recording receipt ID').setRequired(true).setMinLength(64).setMaxLength(64)))
     .addSubcommand(subcommand=>subcommand.setName('room').setDescription('View your registered scrim room context')
       .addStringOption(option=>option.setName('session').setDescription('Scrim ID from /queue status').setRequired(true).setMaxLength(120)))
     .addSubcommand((subcommand) =>

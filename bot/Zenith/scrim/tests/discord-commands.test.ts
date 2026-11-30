@@ -25,3 +25,18 @@ describe('Discord command definitions', () => {
     expect(name?.autocomplete).toBe(true);
   });
 });
+
+import {downloadScrimAttachment} from '../src/discord/scrim-attachment.js';
+it('defines explicit submission and owner receipt options',()=>{
+ const queue=commandDefinitions.find(c=>c.name==='queue') as any;
+ expect(queue.options.find((o:any)=>o.name==='submit').options.map((o:any)=>[o.name,o.required])).toEqual([['session',true],['file',true]]);
+ expect(queue.options.find((o:any)=>o.name==='receipt').options.map((o:any)=>[o.name,o.required])).toEqual([['receipt',true]]);
+});
+it('restricts CDN and verifies actual bytes',async()=>{
+ const file={id:'12345',name:'evidence.json',size:2,url:'https://cdn.discordapp.com/attachments/23456/12345/evidence.json'};
+ const good:typeof fetch=async()=>new Response('{}');
+ expect(new Uint8Array(await downloadScrimAttachment(file,good))).toEqual(new Uint8Array([123,125]));
+ await expect(downloadScrimAttachment({...file,url:'https://example.com/attachments/23456/12345/evidence.json'},good)).rejects.toThrow();
+ await expect(downloadScrimAttachment(file,async()=>new Response('longer'))).rejects.toThrow();
+ await expect(downloadScrimAttachment({...file,size:5242881},good)).rejects.toThrow();
+});
