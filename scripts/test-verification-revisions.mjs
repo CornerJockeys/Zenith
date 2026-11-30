@@ -1,3 +1,4 @@
+import {handleReplaySubmit} from "../backend/api/src/replay-manual-interactions.js";
 import {processMatchResultNotices} from "../backend/api/src/match-result-notices.js";
 import {submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "../backend/api/src/discord-match-controls.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom} from "../backend/api/src/discord-match-controls.js";
@@ -2851,4 +2852,23 @@ test("IC2 room status remains private and fail-closed; map pagination bounded",a
  }
  assert.throws(()=>formatDiscordPickBan(matchId,v,5),/invalid_pick_ban_page/);
  sql.close();
+});
+
+test("IC4 manual baseline preserves original bytes, explicit uncredited claim and owner status",async()=>{
+ const {sql,db,bucket,leagueId,matchId,seed}=await fixture();
+ const actor=seed.players[0],other=seed.players[2],bytes=new TextEncoder().encode(JSON.stringify({maps:[],note:"é"}));
+ const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket,ZENITH_COMPETITION_ENVIRONMENT:"testing"};
+ const event={guild_id:LEAGUE_GUILD_ID,channel_id:"123456789012345678",id:"123456789012345679",application_id:"123456789012345680",token:"fixture",member:{user:{id:actor.discordId}},data:{options:[{type:1,name:"submit",options:[{name:"match",value:matchId},{name:"team",value:"@uncredited"},{name:"file",value:"123456789012345681"}]}],resolved:{attachments:{"123456789012345681":{id:"123456789012345681",filename:"fixture.json",size:bytes.length,url:"https://cdn.discordapp.com/attachments/1/2/fixture.json"}}}}};
+ const oldFetch=globalThis.fetch,replies=[],pending=[];
+ globalThis.fetch=async(url,init)=>{if(String(url).startsWith("https://cdn.discordapp.com/"))return new Response(bytes);if(String(url).startsWith("https://discord.com/api/v10/webhooks/")){replies.push(JSON.parse(init.body));return new Response("{}");}throw Error("unexpected_fetch");};
+ try{
+  assert.equal((await handleReplaySubmit(event,env,leagueId,{waitUntil(p){pending.push(p)}})).type,5);await Promise.all(pending);
+  const row=sql.prepare("SELECT * FROM match_replay_submissions WHERE source='manual'").get();
+  assert.equal(row.submitting_franchise_key,"@uncredited");assert.equal(row.credited_franchise_key,null);assert.equal(row.original_discord_guild_id,LEAGUE_GUILD_ID);assert.equal(row.raw_byte_length,bytes.length);
+  assert.deepEqual(new Uint8Array(await (await bucket.get(row.raw_object_key)).arrayBuffer()),bytes);
+  const status={...event,data:{options:[{type:1,name:"status",options:[{name:"match",value:matchId},{name:"receipt",value:row.submission_id}]}]}};
+  const own=await handleReplaySubmit(status,env,leagueId,{});assert.match(own.data.content,/archive_recorded/);assert.match(own.data.content,/Recorded credit: Uncredited/);assert.equal(own.data.flags,64);
+  const denied=await handleReplaySubmit({...status,member:{user:{id:other.discordId}}},env,leagueId,{});assert.match(denied.data.content,/unavailable/);
+  assert.ok(replies[0].content.includes(row.submission_id));
+ }finally{globalThis.fetch=oldFetch;sql.close();}
 });

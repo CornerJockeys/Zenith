@@ -40,3 +40,5 @@ Inventory remaining notifications and channels in IC4/ID/IE, including staff/sys
 - Current state: requested and documented, not implemented beyond existing scheduling setting. No IDs needed from user now. IC3 commit 1a599e6 passed all eight workflows. IC4 remains next development batch.
 
 User layout clarification: preserve the current admin navigation where possible. Existing Discord tab confirmed in `activity/src/admin.ts`; no additional top-level tab assumed.
+
+IC4 source inventory: match/replay commands are league-only in desired Worker manifest; manual replay attachment provenance is signed interaction guild/channel, not a dump-channel routing requirement. Legacy replay dump is not required by current R2 intake. Keep inventory of remaining legacy consumers and do not create a new mandatory dump channel. Actual scrim destinations deferred to ID audit.

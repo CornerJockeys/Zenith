@@ -17,3 +17,5 @@ IC2 source-only Worker adds pick-ban, pick-ban-act and room subcommands under ma
 IC3 source-only Worker adds ncp-withdraw-vote and opt-in result notices; registration/notification activation remains blocked pending commissioning and ownership review.
 
 Channel assignments will be administered separately from application/command ownership. See [channel configuration](discord-channel-configuration.md). Admin channel control does not authorize command registration or change trusted guild IDs.
+
+IC4 all three registration entry points are now offline inventory only: `node scripts/register-beta-commands.mjs --dry-run`, OPS `npm run deploy:commands -- --dry-run`, scrim `npm run discord:register -- --dry-run` from their package directories. No tokens, GET or PUT; non-dry-run fails. Worker inventory excludes match and replay from non-league guilds. Scrim scope must be independently verified. Restore a write-capable authoritative manifest only after IG-CLIENT-01a signoff; no implicit override.

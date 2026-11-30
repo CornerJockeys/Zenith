@@ -46,6 +46,8 @@ jobs:
           node --check backend/api/src/activity-http.js
           node --check backend/api/src/discord-interactions.js
           node --check scripts/register-beta-commands.mjs
+          node scripts/register-beta-commands.mjs --dry-run > /tmp/zenith-command-inventory.json
+          if node scripts/register-beta-commands.mjs; then echo "Registration must remain blocked"; exit 1; fi
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema
