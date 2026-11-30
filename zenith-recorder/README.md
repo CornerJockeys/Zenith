@@ -2,7 +2,7 @@
 
 The player evidence recorder is a standalone Openplanet plugin, independent of `prod-plugin`. Do not copy/import legacy recorder implementations or turn the broadcast plugin into a second official intake pipeline. Existing game API calls can inform independently verified observation adapters.
 
-## Current implementation (development 0.0.5)
+## Current implementation (development 0.0.6)
 
 | Module | Responsibility |
 |---|---|
@@ -22,7 +22,7 @@ The source is wired to gameplay observation APIs but has not been compiled or ac
 
 The development build targets the fixed isolated testing Worker. Pairing uses a public short-lived code approved by the account owner and a private device credential. Device-bound upload capabilities are short lived; local credential storage is not claimed to be encrypted or OS-backed. Do not put credentials into recording files, settings, logs or URLs.
 
-Explicitly consent to submission of the original local JSON bytes; upload to the authenticated backend, which archives private originals in R2 and records receipt/provenance in D1. A successful archive acknowledgement confirms receipt ID, SHA-256 and byte length, **not** parsing or verification. Identical hashes do not prove independent evidence. Preserve conflicting receipts and originals. Legacy Discord dump references are transitional, not the target archive. Match attribution is currently a claimed franchise validated by the backend; a registered non-rostered submitter may provide uncredited evidence. Scrim intake requires registered participant scope.
+Explicitly consent to submission of the original local JSON bytes; upload to the authenticated backend, which archives private originals in R2 and records receipt/provenance in D1. A successful archive acknowledgement confirms receipt ID, SHA-256 and byte length, **not** parsing or verification. Identical hashes do not prove independent evidence. Preserve conflicting receipts and originals. Legacy Discord dump references are transitional, not the target archive. IB2 loads backend-derived match attribution options, requires explicit selection including @uncredited, and displays actual archive credit separately from claimed attribution. Historical consent and receipt files remain compatible; missing historical credit is unknown. A registered non-rostered submitter may provide uncredited evidence. Scrim intake requires registered participant scope.
 
 Manual selection and local capture remain possible when room assignment is unknown. Current upload ceiling is 5 MiB (4 MiB warning); oversized recordings remain local. Cumulative snapshots can grow rapidly. Automatic retention/deletion, protection/export/re-upload UX, large-file delivery and automatic unattended session discovery remain incomplete. IB1 adds explicit refresh/next-page and selection in the Capture window; it never arms automatically. Selected scope changes require re-selection or explicit manual fallback.
 
