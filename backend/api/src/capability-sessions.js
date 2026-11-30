@@ -239,7 +239,6 @@ function logSecurityEvent(event, claims, extra = {}) {
       sessionId: claims.sessionId,
       leagueId: claims.leagueId,
       actor: {
-        discordUserId: claims.actor.discordUserId,
         tmid: claims.actor.tmid ?? "",
         tmidNumber: claims.actor.tmidNumber ?? null,
         tmAccountId: claims.actor.tmAccountId ?? "",

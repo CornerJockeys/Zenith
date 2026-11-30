@@ -25,7 +25,7 @@ const scrimReceipt=(db,a)=>db.prepare(`SELECT r.receipt_id,r.status AS receipt_s
  LEFT JOIN current_scrim_review_successors z ON z.league_id=s.league_id AND z.scrim_id=s.scrim_id
  LEFT JOIN scrim_development_reviews d ON d.league_id=s.league_id AND d.scrim_id=s.scrim_id
  LEFT JOIN scrim_scoring_reviews c ON c.league_id=s.league_id AND c.scrim_id=s.scrim_id
- WHERE r.league_id=? AND r.scrim_id=? AND r.receipt_id=? AND r.tmid_number=? AND (r.submitting_discord_id IS NULL OR r.submitting_discord_id=?)`).bind(a.leagueId,a.sessionId,a.receiptId,a.tmidNumber,a.discordUserId).first();
+ WHERE r.league_id=? AND r.scrim_id=? AND r.receipt_id=? AND r.tmid_number=?`).bind(a.leagueId,a.sessionId,a.receiptId,a.tmidNumber).first();
 function receipt(a,r){
  const recorded=r.archived_at!=null&&r.raw_object_key===rawReplayKey({leagueId:a.leagueId,seasonId:r.season_id,sessionType:a.sessionType==="matches"?"MATCH":"SCRIM",sessionId:a.sessionId,receiptId:a.receiptId})&&/^[a-f0-9]{64}$/.test(r.raw_sha256??"")&&Number.isSafeInteger(r.raw_byte_length)&&r.raw_byte_length>0&&r.raw_byte_length<=MAX_REPLAY_BYTES;
  return {receiptId:r.receipt_id,source:r.source??"recorder",receivedAt:r.received_at,archiveState:recorded?"archive_recorded":r.archived_at!=null?"archive_unconfirmed":"awaiting_archive",archivedAt:recorded?r.archived_at:null,sha256:recorded?r.raw_sha256:null,byteLength:recorded?r.raw_byte_length:null,bodyReverified:false,processingState:r.receipt_status,creditedFranchiseKey:r.credited_franchise_key??null,claimedFranchiseKey:r.submitting_franchise_key??null,timingStatus:r.timing_status??null,receiptScheduleVersion:r.receipt_schedule_version??null};

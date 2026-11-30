@@ -88,10 +88,11 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
  const {sql,env}=fixture(),p=await pair(env);
  sql.exec("CREATE TABLE seasons(league_id TEXT,season_id TEXT,PRIMARY KEY(league_id,season_id)); INSERT INTO seasons VALUES('z','s');");
  sql.exec(readFileSync(new URL("../backend/api/migrations/0014_scrim_recording_intake.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../backend/api/migrations/0093_scrim_receipt_provenance.sql",import.meta.url),"utf8"));
  sql.exec("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES('z','scrim1','s','test','development',1); INSERT INTO scrim_intake_participants VALUES('z','scrim1',1);");
  const objects=new Map();
  let puts=0,fail=true;
- env.RECORDINGS_BUCKET={async head(k){return objects.get(k)??null;},async put(k,bytes,opts){if(fail)throw Error("test outage");puts++;assert.equal(opts.onlyIf.get("If-None-Match"),"*");const o={size:bytes.byteLength,customMetadata:opts.customMetadata,bytes:bytes.slice(0)};objects.set(k,o);return o;}};
+ env.RECORDINGS_BUCKET={async head(k){return objects.get(k)??null;},async get(k){const o=objects.get(k);return o?{...o,async arrayBuffer(){return o.bytes.slice(0);}}:null;},async put(k,bytes,opts){if(fail)throw Error("test outage");puts++;assert.equal(opts.onlyIf.get("If-None-Match"),"*");const o={size:bytes.byteLength,customMetadata:opts.customMetadata,bytes:bytes.slice(0)};objects.set(k,o);return o;}};
  const url=new URL("https://fixture.invalid/v1/recorder/scrims/scrim1/recordings");
  // Representative P0-4 journal; the transport must preserve ambiguous observations without normalization.
  const events=[
@@ -116,7 +117,7 @@ test("authenticated scrim delivery preserves original bytes and returns repeatab
  assert.equal(sql.prepare("SELECT archived_at FROM scrim_recording_receipts").get().archived_at,null);
  fail=false;
  const first=await send();assert.equal(first.status,200);
- const ack=await first.json();assert.equal(ack.archived,true);assert.equal(ack.byteLength,new TextEncoder().encode(body).byteLength);
+ const ack=await first.json();assert.equal(ack.archived,true);assert.equal(ack.source,"recorder");assert.equal(sql.prepare("SELECT submitting_username FROM scrim_recording_receipts").get().submitting_username,"a");assert.equal(ack.byteLength,new TextEncoder().encode(body).byteLength);
  assert.equal(ack.sha256,Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body))).toString("hex"));
  assert.deepEqual(await (await send()).json(),ack);
  assert.equal(puts,1);assert.equal(objects.size,1);

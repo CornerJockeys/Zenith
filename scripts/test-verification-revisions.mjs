@@ -2904,6 +2904,10 @@ test("IC4 manual baseline preserves original bytes, explicit uncredited claim an
  assert.equal((await archiveScrimRecording(db,bucket,{...a,source:"recorder",discordUserId:p.discordId})).source,"unknown");
  const input={...a,uploadUuid:crypto.randomUUID(),source:"manual",discordUserId:p.discordId};
  const first=await archiveScrimRecording(db,bucket,input);assert.equal(first.source,"manual");
+ const saved=sql.prepare("SELECT submitting_username FROM scrim_recording_receipts WHERE receipt_id=?").get(first.receiptId);
+ assert.equal(saved.submitting_username,sql.prepare("SELECT discord_name FROM player_records WHERE league_id=? AND tmid_number=?").get(leagueId,p.tmid).discord_name?.trim().slice(0,128)||null);
+ assert.ok(!sql.prepare("PRAGMA table_info(scrim_recording_receipts)").all().some(c=>c.name==="submitting_discord_id"));
+ assert.throws(()=>sql.prepare("UPDATE scrim_recording_receipts SET submitting_username=? WHERE receipt_id=?").run("changed",first.receiptId),/scrim_receipt_provenance_immutable/);
  assert.equal((await archiveScrimRecording(db,bucket,input)).receiptId,first.receiptId);
  await assert.rejects(()=>archiveScrimRecording(db,bucket,{...input,source:"recorder"}),/retry_identity_conflict/);
  await assert.rejects(()=>archiveScrimRecording(db,bucket,{...input,discordUserId:other.discordId}),/scrim_submission_not_authorized/);
