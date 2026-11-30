@@ -8,6 +8,7 @@ void Main() {
         RecorderPairing::Tick();
         SessionDiscovery::Tick();
         RecordingDelivery::Tick();
+        ReceiptTracking::Tick();
         CaptureJournal::Tick();
         GameplayCapture::Tick();
     }

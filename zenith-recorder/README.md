@@ -2,7 +2,7 @@
 
 The player evidence recorder is a standalone Openplanet plugin, independent of `prod-plugin`. Do not copy/import legacy recorder implementations or turn the broadcast plugin into a second official intake pipeline. Existing game API calls can inform independently verified observation adapters.
 
-## Current implementation (development 0.0.6)
+## Current implementation (development 0.0.7)
 
 | Module | Responsibility |
 |---|---|
@@ -15,6 +15,7 @@ The player evidence recorder is a standalone Openplanet plugin, independent of `
 | RaceEvents.as | observed round/session boundaries |
 | CheckpointSpeed.as | bounded checkpoint speed estimates with provenance and freshness |
 | RecordingDelivery.as | local recovery, explicit consent, pinned bytes/hash/UUID, retry and durable receipt acknowledgement |
+| ReceiptTracking.as | one explicitly tracked owner receipt, bounded status refresh and independent official-result presentation |
 
 The source is wired to gameplay observation APIs but has not been compiled or accepted in live Openplanet/Trackmania. Native room/roster, warmup, finish-placement, remote telemetry and mixed-platform semantics are not commissioned. Unknown observations remain unknown; best time is not current-run time, and rank/points/polling order is not official placement. Preserve every raw round including warmups, partial and non-scoring observations. Backend owns classification, verification and result publication.
 
@@ -31,3 +32,5 @@ Manual selection and local capture remain possible when room assignment is unkno
 `python3 scripts/package-zenith-recorder.py` produces the reproducible testing .op archive/checksum; profile CI packages sources, not AngelScript compilation. Install MLHook and MLFeedRaceData for the isolated package and inspect Openplanet compiler/runtime logs. No production package or activation implied.
 
 Read [requirements](REQUIREMENTS.md), [current protocol](../docs/plugin-protocol.md), [integration roadmap](../docs/client-integration-roadmap.md), [storage architecture](../docs/recording-storage-architecture.md) and [sandbox runbook](../docs/sandbox-testing-runbook.md). Integration A establishes discovery, attribution and receipt/status contracts; Integration B connects these to recorder UX while preserving manual fallback. P0-10 acceptance requires real isolated multiplayer evidence before release.
+
+IB3 tracks one archived receipt at a time while the Recordings window is open. Status checks never trigger uploads or modify consent/acknowledgment. Current match publication, NCP, correction hold and scrim review are distinct from evidence processing. No live Openplanet validation yet.

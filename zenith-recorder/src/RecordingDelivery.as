@@ -390,6 +390,7 @@ namespace RecordingDelivery {
                     }
                     if(item.owner!=RecorderPairing::playerTmid||item.origin!=RecorderPairing::baseUrl)UI::TextWrapped("Saved consent belongs to a different linked identity or environment; no upload.");
                 }
+                ReceiptTracking::Draw(item);
                 if(!item.consent&&!item.blocked&&!busy&&CaptureJournal::sessionId.Length==0){
                     if(UI::Button(item.mode=="matches"?"Type: Match":"Type: Scrim")){
                         item.mode=item.mode=="matches"?"scrims":"matches";ClearAttribution(item);
