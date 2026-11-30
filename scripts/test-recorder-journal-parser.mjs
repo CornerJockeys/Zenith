@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parseMatchEvidence,parseMatchExport} from "../backend/api/src/match-export-parser.js";
@@ -85,4 +86,18 @@ test("journal classification uses matching active context and pre-finish score b
  assert.equal(isObservationOnly(p),true);assert.equal(isObservationOnly({format:"zenith.recorder-journal.observations.v1"}),true);
  const missing=entries.filter(([kind])=>kind!=="finish_score_observation");
  assert.equal(parseMatchEvidence(journal(missing)).maps[0].rounds[0].classification.kind,"unresolved");
+});
+
+// Static integration guards, not an AngelScript runtime/filesystem test.
+test("recorder local layout keeps UUID metadata stable and scans known categories",()=>{
+ const source=name=>readFileSync(new URL("../zenith-recorder/src/"+name,import.meta.url),"utf8");
+ const folders=source("RecordingFolders.as"),capture=source("CaptureJournal.as"),delivery=source("RecordingDelivery.as"),local=source("LocalRecordingManager.as");
+ assert.match(folders,/Matches/);assert.match(folders,/Scrims/);assert.match(folders,/Unassigned/);
+ assert.ok(folders.includes('IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false)'));
+ assert.ok(capture.includes('RecordingFolders::CapturePath(captureKey'));
+ assert.ok(delivery.includes('RecordingFolders::Scan(paths,misplacedIds)'));
+ assert.ok(delivery.includes('IO::FromStorageFolder("ZenithRecorder/"+item.id+"-"+suffix+".json")'));
+ assert.ok(local.includes('IO::FromStorageFolder("ZenithRecorder/"+item.id+"-local-"'));
+ assert.ok(local.includes('IO::FromStorageFolder("ZenithRecorderExports/"+category+"/"'));
+ assert.ok(source("GameplayCapture.as").includes('bound ? sessionMode : ""'));
 });

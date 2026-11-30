@@ -5,6 +5,7 @@ namespace CaptureJournal {
     string sessionId = "";
     string fileName = "";
     string captureKey = "";
+    string captureFolder = "Unassigned";
     uint nextSequence = 0;
     string recordingId = "";
     uint checkpointNumber = 0;
@@ -15,7 +16,7 @@ namespace CaptureJournal {
     bool finalized = false;
     string status = "Idle";
 
-    bool Start(const string &in newSessionId) {
+    bool Start(const string &in newSessionId, const string &in boundKind = "") {
         if (sessionId.Length > 0) {
             status = "Existing recording must be closed first";
             return false;
@@ -32,16 +33,17 @@ namespace CaptureJournal {
         diskError = false;
         finalized = false;
         @records = Json::Array();
+        captureFolder = RecordingFolders::Category(boundKind);
         string prefix = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now);
         captureKey = prefix;
         uint suffix = 0;
-        while (IO::FileExists(IO::FromStorageFolder(captureKey + "-0.json"))) {
+        while (RecordingFolders::CheckpointExists(captureKey + "-0.json")) {
             captureKey = prefix + "-" + tostring(++suffix);
         }
         fileName = "";
         recordingId = "";
         try {
-            IO::CreateFolder(IO::FromStorageFolder("ZenithRecorder"));
+            RecordingFolders::Ensure("ZenithRecorder",captureFolder);
         } catch {}
         recordingId = RecordingDelivery::NewId(captureKey);
         Flush();
@@ -62,9 +64,10 @@ namespace CaptureJournal {
         root["events"] = records;
         string candidate;
         do {
-            candidate = captureKey + "-" + tostring(checkpointNumber++) + ".json";
+            candidate = RecordingFolders::CapturePath(captureKey + "-" + tostring(checkpointNumber++) + ".json",captureFolder);
         } while (IO::FileExists(IO::FromStorageFolder(candidate)));
         try {
+            RecordingFolders::Ensure("ZenithRecorder",captureFolder);
             string path = IO::FromStorageFolder(candidate);
             Json::ToFile(path, root);
             auto check = Json::FromFile(path);

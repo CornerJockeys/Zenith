@@ -56,10 +56,11 @@ namespace LocalRecordingManager {
             string bytes=RecordingDelivery::Read(item.path);
             if(bytes.Length==0||(item.consent&&(bytes.Length!=item.bytes||Crypto::Sha256(bytes).ToLower()!=item.hash)))
                 throw("source bytes differ");
-            string folder=IO::FromStorageFolder("ZenithRecorderExports");
-            try{IO::CreateFolder(folder);}catch{}
+            string kind=item.consent?item.mode:(item.capturedContextConfirmed?item.capturedKind:"");
+            string category=RecordingFolders::Category(kind);
+            RecordingFolders::Ensure("ZenithRecorderExports",category);
             string digest=Crypto::Sha256(bytes).ToLower();
-            string path=IO::FromStorageFolder("ZenithRecorderExports/"+item.id+"-"+digest+".json");
+            string path=IO::FromStorageFolder("ZenithRecorderExports/"+category+"/"+item.id+"-"+digest+".json");
             if(!IO::FileExists(path)){
                 {IO::File output(path,IO::FileMode::Write);output.Write(bytes);}
             }

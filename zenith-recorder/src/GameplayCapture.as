@@ -114,7 +114,7 @@ namespace GameplayCapture {
         }
         bool bound = RoomContext::Fresh(sessionMode, sessionLabel);
         string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
-        if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered")) return false;
+        if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered", bound ? sessionMode : "")) return false;
         auto context = Json::Object();
         context["sessionType"] = sessionMode;
         context["requestedSessionId"] = sessionLabel;

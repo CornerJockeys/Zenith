@@ -5,8 +5,8 @@ namespace RaceEvents {
     int roundIndex = -1;
     bool active = false;
 
-    bool OpenSession(const string &in sessionId, const string &in observedRoomId, const string &in expectedRoomId, const string &in expectedRoomSource) {
-        if (!CaptureJournal::Start(sessionId)) return false;
+    bool OpenSession(const string &in sessionId, const string &in observedRoomId, const string &in expectedRoomId, const string &in expectedRoomSource, const string &in boundKind = "") {
+        if (!CaptureJournal::Start(sessionId, boundKind)) return false;
         roomId = observedRoomId;
         roundIndex = -1;
         mapUid = "";

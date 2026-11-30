@@ -10,6 +10,7 @@ namespace RecordingDelivery {
         string id, path, key, target, team, owner, origin, hash, receipt;
         string sessionLabel, pinnedPath, pinnedHash;
         string capturedKind="", capturedScope="", capturedSeason="";
+        bool capturedContextConfirmed=false;
         string attributionOwner="", attributionDevice="", attributionAccount="", attributionTarget="", attributionScope="";
         string attributionStatus="Load available franchise choices";
         uint attributionGeneration=0;
@@ -102,6 +103,7 @@ namespace RecordingDelivery {
                 item.capturedKind=kind;item.mode=kind;
                 auto ctx=data["backendContext"];
                 if(Json::Write(ctx)!="null"&&SessionDiscovery::Text(ctx["sessionType"])==kind&&SessionDiscovery::Text(ctx["sessionId"])==item.sessionLabel){
+                    item.capturedContextConfirmed=Json::Write(data["backendContextAvailable"])=="true";
                     item.capturedScope=SessionDiscovery::Text(ctx["scopeToken"]);
                     item.capturedSeason=SessionDiscovery::Text(ctx["seasonId"]);
                 }
@@ -249,7 +251,8 @@ namespace RecordingDelivery {
         items.Resize(0);
         uint invalidSnapshots=0;
         try {
-            const array<string>@ paths=IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false);
+            array<string> paths, misplacedIds;
+            RecordingFolders::Scan(paths,misplacedIds);
             for(uint i=0;i<paths.Length;i++){
                 string path=paths[i];
                 if(!path.EndsWith(".json")||path.EndsWith("-consent.json")||path.EndsWith("-declined.json")||path.EndsWith("-receipt.json")||path.Contains("-local-"))continue;
@@ -296,6 +299,7 @@ namespace RecordingDelivery {
             }
             for(uint i=0;i<items.Length;i++){
                 auto item=items[i];
+                for(uint j=0;j<misplacedIds.Length;j++)if(misplacedIds[j]==item.id)item.blocked=true;
                 LocalRecordingManager::Load(item);
                 if(item.pinnedHash.Length>0){
                     if(item.pinnedPath.Length==0)item.blocked=true;
@@ -304,7 +308,7 @@ namespace RecordingDelivery {
                 if(item.path.Length>0){ReadCaptureHint(item);LoadState(item);}
             }
             status="Local recordings: "+tostring(items.Length)+"; unreadable or invalid files retained: "+tostring(invalidSnapshots);
-        }catch{status="Could not scan local recordings";}
+        }catch{for(uint i=0;i<items.Length;i++)items[i].blocked=true;status="Could not scan local recordings; delivery paused";}
     }
     void Confirm(Item@ item) {
         if(busy||item.blocked||item.localStateInvalid||item.consent||!RecorderPairing::IsLinked()||!Key(item.target)||(item.mode!="matches"&&item.mode!="scrims")||(item.mode=="matches"&&!Offered(item)))return;
