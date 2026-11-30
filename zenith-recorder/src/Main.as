@@ -6,6 +6,7 @@ void Main() {
     while (true) {
         yield();
         RecorderPairing::Tick();
+        SessionDiscovery::Tick();
         RecordingDelivery::Tick();
         CaptureJournal::Tick();
         GameplayCapture::Tick();

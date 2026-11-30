@@ -109,6 +109,9 @@ namespace GameplayCapture {
             status = "Enter a session label (1-120 characters)";
             return false;
         }
+        if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) {
+            status = "Refresh selected session context or explicitly switch to manual capture"; return false;
+        }
         bool bound = RoomContext::Fresh(sessionMode, sessionLabel);
         string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
         if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered")) return false;
@@ -667,14 +670,21 @@ namespace GameplayCapture {
             UI::TextWrapped("Observed room name: " + ObservedServerName());
             UI::Text("Storage: " + CaptureJournal::status);
             if (!armed && CaptureJournal::sessionId.Length == 0) {
+                SessionDiscovery::Draw();
+                if (RoomContext::discovered && !RoomContext::busy && UI::Button("Use manual capture instead")) {
+                    RoomContext::Clear(); expectedServerLogin = ""; operatorObservedRoomName = "";
+                }
                 if (UI::Button(sessionMode == "matches" ? "Type: Match" : "Type: Scrim") && !RoomContext::busy) {
                     sessionMode = sessionMode == "matches" ? "scrims" : "matches";
                     RoomContext::Clear();
                 }
-                sessionLabel = UI::InputText("Session ID / local label", sessionLabel);
+                string editedLabel = UI::InputText("Session ID / local label", sessionLabel);
+                if (!RoomContext::busy && editedLabel != sessionLabel) { sessionLabel = editedLabel; RoomContext::Clear(); expectedServerLogin = ""; operatorObservedRoomName = ""; }
                 if (RecorderPairing::IsLinked() && !RoomContext::busy && UI::Button("Load backend room context")) startnew(RoomContext::Fetch);
                 UI::TextWrapped(RoomContext::status);
                 if (RoomContext::Fresh(sessionMode, sessionLabel)) {
+                    UI::TextWrapped("Scope: " + (RoomContext::Scope().Length > 0 ? RoomContext::Scope() : "unknown / no frozen plan"));
+                    UI::TextWrapped("Room assignment: " + RoomContext::RoomState() + " (not admission authority)");
                     if (RoomContext::RoomName().Length > 0) UI::TextWrapped("Expected room name: " + RoomContext::RoomName());
                     if (RoomContext::ManualRoomNumber().Length > 0) UI::TextWrapped("Scheduled room number: " + RoomContext::ManualRoomNumber());
                 }
@@ -685,7 +695,8 @@ namespace GameplayCapture {
                 if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::ServerLogin().Length > 0 && RoomContext::ServerLogin() != ObservedServerLogin()) UI::TextWrapped("WARNING: observed room differs from backend expected server login. Evidence will be retained with mismatch.");
                 expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
                 UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
-                if (ZR_Enabled && !RoomContext::busy && UI::Button("Arm recording")) Arm();
+                if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) UI::TextWrapped("Selected session needs fresh context; refresh or explicitly choose manual capture.");
+                if (ZR_Enabled && !RoomContext::busy && !SessionDiscovery::busy && UI::Button("Arm recording")) Arm();
             }
             if (armed && UI::Button("Stop and save")) Stop("operator_stop");
             if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();

@@ -6,19 +6,49 @@ namespace RoomContext {
     string target = "";
     string owner = "";
     uint64 fetchedAt = 0;
+    uint ownerGeneration = 0;
+    string ownerDevice = "", ownerAccount = "";
+    bool discovered = false;
+    string selectedKind = "", selectedId = "", selectedSeason = "", selectedScope = "";
+    uint selectedGeneration = 0;
+    string selectedDevice = "", selectedOwner = "", selectedAccount = "";
     Json::Value@ snapshot = Json::Value();
 
-    void Clear() {
+    void ClearSnapshot() {
         @snapshot = Json::Value();
         fetchedAt = 0;
         target = "";
         owner = "";
         status = "No backend context loaded";
     }
+    void Clear() {
+        ClearSnapshot();
+        discovered = false; selectedKind = ""; selectedId = ""; selectedSeason = ""; selectedScope = "";
+    }
+    void SelectDiscovered(const string &in kind, const string &in id, const string &in season, const string &in scope) {
+        discovered = true; selectedKind = kind; selectedId = id; selectedSeason = season; selectedScope = scope;
+        selectedGeneration = RecorderPairing::generation; selectedDevice = RecorderPairing::deviceId;
+        selectedOwner = RecorderPairing::playerTmid; selectedAccount = RecorderPairing::accountId;
+    }
+    bool SelectionCurrent() {
+        return discovered && RecorderPairing::IsLinked() && selectedGeneration == RecorderPairing::generation &&
+            selectedDevice == RecorderPairing::deviceId && selectedOwner == RecorderPairing::playerTmid &&
+            selectedAccount == RecorderPairing::accountId && selectedKind == GameplayCapture::sessionMode && selectedId == GameplayCapture::sessionLabel;
+    }
+    string Scope() { try { return SessionDiscovery::Text(snapshot["scopeToken"]); } catch { return ""; } }
+    string RoomState() {
+        try {
+            auto room = snapshot["expectedRoom"];
+            if (Json::Write(room) == "null") return "unknown";
+            if (Json::Write(room["stale"]) == "true") return "stale";
+            return SessionDiscovery::Text(room["status"]);
+        } catch { return "unknown"; }
+    }
     bool Fresh(const string &in kind, const string &in id) {
         return !busy && fetchedAt > 0 && Time::Now - fetchedAt <= 60000 &&
             mode == kind && target == id && RecorderPairing::IsLinked() &&
-            owner == RecorderPairing::playerTmid;
+            owner == RecorderPairing::playerTmid && ownerGeneration == RecorderPairing::generation &&
+            ownerDevice == RecorderPairing::deviceId && ownerAccount == RecorderPairing::accountId && (!discovered || SelectionCurrent());
     }
     string ServerLogin() {
         try {
@@ -48,13 +78,15 @@ namespace RoomContext {
     void Fetch() {
         if (busy || GameplayCapture::armed || !RecorderPairing::IsLinked() ||
             !RecordingDelivery::Key(GameplayCapture::sessionLabel)) return;
-        Clear();
+        if (discovered && !SelectionCurrent()) { ClearSnapshot(); status = "Selected account/session changed; refresh or use manual capture"; return; }
+        ClearSnapshot();
         busy = true;
         status = "Checking backend assignment...";
         string id = GameplayCapture::sessionLabel;
         string kind = GameplayCapture::sessionMode;
         string actor = RecorderPairing::playerTmid;
         uint attempt = RecorderPairing::generation;
+        string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
             auto req = Net::HttpRequest();
             req.Url = RecorderPairing::baseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
@@ -63,19 +95,30 @@ namespace RoomContext {
             req.Start();
             if (!RecorderPairing::Wait(req, attempt) || req.ResponseCode() != 200)
                 throw("context request not confirmed");
-            auto value = Json::Parse(req.String());
+            string body = req.String();
+            if (body.Length > SessionDiscovery::MaxResponse) throw("context too large");
+            auto value = Json::Parse(body);
             if (string(value["sessionId"]) != id || string(value["sessionType"]) != kind ||
                 GameplayCapture::sessionLabel != id || GameplayCapture::sessionMode != kind ||
-                actor != RecorderPairing::playerTmid || !RecorderPairing::IsLinked())
+                actor != RecorderPairing::playerTmid || device != RecorderPairing::deviceId || account != RecorderPairing::accountId ||
+                attempt != RecorderPairing::generation || !RecorderPairing::IsLinked() || GameplayCapture::armed || CaptureJournal::sessionId.Length > 0 ||
+                SessionDiscovery::Text(value["seasonId"]) != "sandbox-weekend" || Json::Write(value["joinAuthorized"]) != "false" || Json::Write(value["automaticBindingAllowed"]) != "false")
                 throw("context changed during request");
+            string scope = SessionDiscovery::Text(value["scopeToken"]);
+            if ((kind == "matches" && (scope.Length == 0 || scope != tostring(uint64(value["scheduleVersion"])))) ||
+                (kind == "scrims" && Json::Write(value["scopeToken"]) != "null" && !RecorderPairing::Hex(scope, 64))) throw("invalid context scope");
+            if (discovered && (!SelectionCurrent() || selectedSeason != SessionDiscovery::Text(value["seasonId"]) || selectedScope != scope)) {
+                status = "Session revision changed; refresh and select again, or choose manual capture";
+                busy = false; return;
+            }
             @snapshot = value;
             mode = kind;
             target = id;
-            owner = actor;
+            owner = actor; ownerGeneration = attempt; ownerDevice = device; ownerAccount = account;
             fetchedAt = Time::Now;
-            status = ServerLogin().Length > 0 ? "Backend expected login: " + ServerLogin() : "Session found; expected server login unknown";
+            status = "Session context loaded; room state: " + RoomState() + " (evidence only)";
         } catch {
-            Clear();
+            ClearSnapshot();
             status = "Backend context unavailable; manual capture is still possible";
         }
         busy = false;

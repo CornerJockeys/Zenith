@@ -2,13 +2,14 @@
 
 The player evidence recorder is a standalone Openplanet plugin, independent of `prod-plugin`. Do not copy/import legacy recorder implementations or turn the broadcast plugin into a second official intake pipeline. Existing game API calls can inform independently verified observation adapters.
 
-## Current implementation (development 0.0.4)
+## Current implementation (development 0.0.5)
 
 | Module | Responsibility |
 |---|---|
 | Main.as | lifecycle and experimental capture controls |
 | Pairing.as | persistent device pairing, renewal, local credential storage and revocation |
-| RoomContext.as | authenticated, manually selected match/scrim context and expected room identity |
+| RoomContext.as | authenticated selected match/scrim scope and expected room identity |
+| SessionDiscovery.as | bounded relevant-session pages, explicit selection, advisory native login comparison and fresh context request |
 | GameplayCapture.as | read-only MLFeed V4/native observation polling, round/map/player/finish/respawn/team context |
 | CaptureJournal.as | append-only event history, local checkpoint snapshots and finalization |
 | RaceEvents.as | observed round/session boundaries |
@@ -23,7 +24,7 @@ The development build targets the fixed isolated testing Worker. Pairing uses a 
 
 Explicitly consent to submission of the original local JSON bytes; upload to the authenticated backend, which archives private originals in R2 and records receipt/provenance in D1. A successful archive acknowledgement confirms receipt ID, SHA-256 and byte length, **not** parsing or verification. Identical hashes do not prove independent evidence. Preserve conflicting receipts and originals. Legacy Discord dump references are transitional, not the target archive. Match attribution is currently a claimed franchise validated by the backend; a registered non-rostered submitter may provide uncredited evidence. Scrim intake requires registered participant scope.
 
-Manual selection and local capture remain possible when room assignment is unknown. Current upload ceiling is 5 MiB (4 MiB warning); oversized recordings remain local. Cumulative snapshots can grow rapidly. Automatic retention/deletion, protection/export/re-upload UX, large-file delivery and automatic session discovery remain incomplete.
+Manual selection and local capture remain possible when room assignment is unknown. Current upload ceiling is 5 MiB (4 MiB warning); oversized recordings remain local. Cumulative snapshots can grow rapidly. Automatic retention/deletion, protection/export/re-upload UX, large-file delivery and automatic unattended session discovery remain incomplete. IB1 adds explicit refresh/next-page and selection in the Capture window; it never arms automatically. Selected scope changes require re-selection or explicit manual fallback.
 
 ## Build and next work
 

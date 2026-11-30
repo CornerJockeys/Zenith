@@ -40,7 +40,7 @@ User deferred larger reconciliation pagination/materialization until real data i
 
 ## Current checkpoint
 
-A1–A4 CI validated (a0b2880, 8/8); IG register established and maintained in parallel. Next Integration B1 recorder session discovery and selection. See latest checkpoint below and master roadmap for observed code/CI state. Update this section and relevant subsystem docs every development turn; record changed overall path, concrete next step, blockers, implementation/validation/commissioning distinction.
+A1–A4 CI validated (a0b2880, 8/8); IG creation validated (5d010b2, 8/8). IB1 source implemented, CI pending. Next verify IB1 CI, then IB2 attribution/consent. IG maintained in parallel. See latest checkpoint below and master roadmap for observed code/CI state. Update this section and relevant subsystem docs every development turn; record changed overall path, concrete next step, blockers, implementation/validation/commissioning distinction.
 
 ### A1 implementation checkpoint
 
@@ -61,3 +61,7 @@ A3 0877213 passed all eight CI workflows. A4 shared recorder data dispatcher now
 ### IG checkpoint
 
 User approved Integration G (IG): [living gap, testing and remediation register](integration-gap-register.md), maintained from now alongside IB–IF. IF/P0-10 owns isolated commissioning and integrated execution; IG records unfinished implementation, test unknowns, policy/data/operations dependencies, observations, defects, regression/retest and closure without renumbering original milestones. A4 a0b2880 passed all eight CI workflows; IA fully CI validated, not live commissioned. Initial register seeded from P0 subsystem docs and A contracts; not exhaustive, no live results fabricated. Next IB1 discovery/selection; update IG during every meaningful development turn, including new deferred/unknown items and test evidence. No runtime changes, remote migrations, deployment, provider actions or policy activation.
+
+### IB1 checkpoint
+
+IG creation checkpoint 5d010b2 passed 8/8 CI. IB1 implements development recorder 0.0.5 source: new SessionDiscovery.as in existing Capture window, explicit refresh and next-page (10 per page), bounded response/cursor/schema checks, account/device/generation and 60-second list freshness, sandbox-only season, advisory exact native login comparison, explicit selected match/scrim context and scope comparison. No automatic arm, room grant or inferred native identity; stale selected scope requires fresh selection or explicit manual fallback. Existing raw capture/journal and upload consent remain independent. Manual label edits invalidate cached context. Package requires new source; CI pending, actual Openplanet compile/runtime and multiplayer not tested. Engineering choices: manual refresh rather than unattended polling; UTC epoch display pending friendly date formatting and live UI feedback. Next observe CI, repair if needed, then IB2 attribution choices and immutable consent @uncredited compatibility. IG-A-01/02 and IG-REC-01/06/10 updated; no remote deployment, policy or migration.
