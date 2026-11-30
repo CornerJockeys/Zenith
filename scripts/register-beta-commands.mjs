@@ -113,11 +113,15 @@ const commands = [
   },
   {
     name: "match",
-    description: "Zenith match-day check-in and non-compete tools.",
+    description: "Zenith match discovery, status and match-day tools.",
     type: 1,
     options: [
       {
-        type: 1, name: "status", description: "Show match-day status and NCP votes.",
+        type: 1, name: "upcoming", description: "Find your recent and upcoming relevant matches.",
+        options: [{type:3,name:"cursor",description:"Continuation from the previous match list",required:false,max_length:1024}],
+      },
+      {
+        type: 1, name: "status", description: "Show match-day evidence and official result status.",
         options: [{type: 3, name: "match", description: "Match ID", required: true}],
       },
       {
@@ -298,6 +302,11 @@ for (const guildId of guildIds) {
     currentCommands = [];
   }
 
+  const desiredNames=new Set(guildCommands.map(c=>String(c.type)+":"+c.name));
+  if(!Array.isArray(currentCommands)||currentCommands.some(c=>!desiredNames.has(String(c.type)+":"+c.name))){
+    console.error("Unexpected guild command ownership; refusing bulk replacement. Review Integration C command ownership before registration.");
+    process.exit(1);
+  }
   if (sameCommandSet(currentCommands, guildCommands)) {
     console.log(
       `Zenith guild commands for ${guildId} are already current; skipping registration.`,

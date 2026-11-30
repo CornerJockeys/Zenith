@@ -86,3 +86,5 @@ Provider authentication, Nadeo room creation, join-link polling, persistence, Di
 ### Integration boundary (2026-11-29)
 
 The above command inventory describes this standalone workspace, not the entire current Discord surface. The Worker /interactions owns match/schedule/replay and league interactions; the standalone scrim coordinator has separate PostgreSQL state. Audit actual command registration/deployment ownership before adding or replacing commands; share backend domain services and preserve permanent TMIDs. See [integration roadmap](../../../docs/client-integration-roadmap.md). No live bot deployment or command registration performed.
+
+IC1 ownership warning: this legacy bulk guild registration targets the same configured application/guilds as the Worker. Do not run deploy:commands until ownership is reconciled; see [audit](../../../docs/discord-command-ownership.md) and IG-CLIENT-01a. Staff prefix functionality remains unchanged.

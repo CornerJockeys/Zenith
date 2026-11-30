@@ -1,0 +1,13 @@
+# IC1 Discord command ownership audit
+
+Observed source at IB4 checkpoint 2282666. No remote Discord reads or writes performed.
+
+| Surface | Registration owner/source | Current command surface |
+|---|---|---|
+| Worker | scripts/register-beta-commands.mjs; config/leagues/Zenith/platform.json discord.applicationId/guildIds; DISCORD_BOT_TOKEN | help, player, quarantine, team, schedule, replay, match; global launch |
+| OPS | bot/Zenith/ops/scripts/deploy-commands.ts; same platform discord.applicationId/guildIds; DISCORD_TOKEN | player register self, nickname self, show; gateway staff z. prefix and ticket handlers |
+| Scrim | bot/Zenith/scrim/scripts/deploy-commands.ts; loadBotEnvironment application/guild/token | queue, checkin, player eligibility card; PostgreSQL session lifecycle |
+
+Worker and OPS guild scripts both bulk PUT their own full set to the SAME configured application/guild IDs. They can erase each other's commands. Scrim also bulk PUTs, but actual environment application/guild identity is unverified. All three define incompatible player roots. Gateway and HTTP interaction ownership for a shared application also needs verification; command names alone cannot route to different runtimes.
+
+IC1 source direction: Worker owns official match discovery/status/check-in/NCP, and existing manual replay. OPS staff prefix and identity support and scrim queue lifecycle remain unchanged. No new match commands in either standalone gateway. Worker registration now refuses bulk replacement when unexpected existing guild command names/types are observed; this does not detect same-root schema conflict or protect against the legacy OPS/scrim deployers. Do not run ANY command registration script until operator verifies application IDs, guild IDs, active interaction transport, token ownership, current command inventory, and approves a single authoritative manifest per application/guild (or distinct applications). Preserve existing player/nickname/card functionality; no migration of user-facing command names adopted. IG-CLIENT-01a tracks resolution and safe dry-run/registration. No credentials requested or recorded.

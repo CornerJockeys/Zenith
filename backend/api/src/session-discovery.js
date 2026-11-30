@@ -5,20 +5,20 @@ const fail=x=>{throw Error(x)};
 const PAGE=10;
 const generation=async(db,l)=>Number((await db.prepare("SELECT COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=?),0) AS n").bind(l).first())?.n??0);
 const identity=(db,a)=>db.prepare("SELECT membership_status FROM player_records WHERE league_id=? AND tmid_number=? AND discord_user_id=?").bind(a.leagueId,a.tmidNumber,a.discordUserId).first();
-function parseCursor(value,a,now){
+function parseCursor(value,a,now,kindFilter){
  if(value==null)return null;
  try{
   if(typeof value!=="string"||value.length>1024||!/^[A-Za-z0-9_-]+$/.test(value))throw Error();
   const c=JSON.parse(atob(value.replace(/-/g,"+").replace(/_/g,"/")));
-  if(c.v!==1||c.league!==a.leagueId||c.actor!==a.tmidNumber||c.environment!==a.environment||!pos(c.asOf)||c.asOf>now||now-c.asOf>300||!Number.isSafeInteger(c.generation)||c.generation<0||!pos(c.time)||!["matches","scrims"].includes(c.kind)||!key(c.id))throw Error();
+  if(c.v!==1||(c.filter??null)!==kindFilter||c.league!==a.leagueId||c.actor!==a.tmidNumber||c.environment!==a.environment||!pos(c.asOf)||c.asOf>now||now-c.asOf>300||!Number.isSafeInteger(c.generation)||c.generation<0||!pos(c.time)||!["matches","scrims"].includes(c.kind)||!key(c.id))throw Error();
   return c;
  }catch{fail("invalid_or_expired_discovery_cursor");}
 }
-const cursorFor=(a,asOf,g,row)=>btoa(JSON.stringify({v:1,league:a.leagueId,actor:a.tmidNumber,environment:a.environment,asOf,generation:g,time:row.sort_time,kind:row.kind,id:row.id})).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const cursorFor=(a,asOf,g,row,kindFilter)=>btoa(JSON.stringify({v:1,...(kindFilter?{filter:kindFilter}:{}),league:a.leagueId,actor:a.tmidNumber,environment:a.environment,asOf,generation:g,time:row.sort_time,kind:row.kind,id:row.id})).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 // One statement per page. Re-evaluate all actor scope constraints on every read.
 // Cursor is not authority; this is a live discovery list, not a verification case.
 const PAGE_SQL=`
-WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id) AS (VALUES(?,?,?,?,?,?,?,?)),
+WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kind_filter) AS (VALUES(?,?,?,?,?,?,?,?,?)),
  candidates AS (
  SELECT 'matches' AS kind,m.match_id AS id,m.season_id,m.status,m.scheduled_start_at AS sort_time,
  m.schedule_version,CAST(m.schedule_version AS TEXT) AS scope_token,m.round_key,m.division,m.home_team_key,m.away_team_key,
@@ -41,7 +41,7 @@ WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id) AS
  AND (x.status='collecting' OR (x.status='closed' AND x.closed_at BETWEEN a.as_of-86400 AND a.as_of))
  ), page AS (
  SELECT c.* FROM candidates c CROSS JOIN args a
- WHERE (c.sort_time,c.kind,c.id)>(a.after_time,a.after_kind,a.after_id)
+ WHERE (a.kind_filter IS NULL OR c.kind=a.kind_filter) AND (c.sort_time,c.kind,c.id)>(a.after_time,a.after_kind,a.after_id)
  ORDER BY c.sort_time,c.kind,c.id LIMIT 11
  )
  SELECT p.*,r.revision AS room_revision,r.scope_token AS room_scope,r.season_id AS room_season,
@@ -59,18 +59,18 @@ function project(r){
   expectedRoom:r.room_revision==null?null:{assignmentRevision:r.room_revision,status:stale||r.room_state==="uncertain"?"failed":ready?"ready":r.room_state,stale,authority:"reported_only",roomName:stale?null:r.room_name,serverLogin:ready?r.server_login:null,provider:stale?null:r.provider,activityId:ready?r.activity_id:null,internalRoomId:ready?r.internal_room_id:null},
   joinAuthorized:false,automaticBindingAllowed:false};
 }
-export async function discoverPlayerSessions(db,a,{now=Math.floor(Date.now()/1000),cursor=null}={}){
- if(!key(a.leagueId)||!pos(a.tmidNumber)||typeof a.discordUserId!=="string"||!/^\d{5,32}$/.test(a.discordUserId)||!["testing","production"].includes(a.environment)||!pos(now))fail("invalid_discovery_scope");
+export async function discoverPlayerSessions(db,a,{now=Math.floor(Date.now()/1000),cursor=null,kindFilter=null}={}){
+ if(![null,"matches","scrims"].includes(kindFilter)||!key(a.leagueId)||!pos(a.tmidNumber)||typeof a.discordUserId!=="string"||!/^\d{5,32}$/.test(a.discordUserId)||!["testing","production"].includes(a.environment)||!pos(now))fail("invalid_discovery_scope");
  if((await identity(db,a))?.membership_status!=="active")fail("active_player_required");
- const c=parseCursor(cursor,a,now),asOf=c?.asOf??now,g=await generation(db,a.leagueId);
+ const c=parseCursor(cursor,a,now,kindFilter),asOf=c?.asOf??now,g=await generation(db,a.leagueId);
  if(c&&c.generation!==g)fail("discovery_context_changed");
- const args=[a.leagueId,a.tmidNumber,asOf,now,Number(a.environment==="testing"),c?.time??0,c?.kind??"",c?.id??""];
+ const args=[a.leagueId,a.tmidNumber,asOf,now,Number(a.environment==="testing"),c?.time??0,c?.kind??"",c?.id??"",kindFilter];
  const read=async()=> (await db.prepare(PAGE_SQL).bind(...args).all()).results??[];
  const rows=await read();
  if(rows.some(r=>!key(r.id)||!key(r.season_id)||!pos(r.sort_time)))fail("discovery_context_changed");
  if(JSON.stringify(rows)!==JSON.stringify(await read())||g!==await generation(db,a.leagueId)||(await identity(db,a))?.membership_status!=="active")fail("discovery_context_changed");
  const page=rows.slice(0,PAGE),hasMore=rows.length>PAGE;
- return {schema:"zenith.session-discovery.v1",asOf,generation:g,sessions:page.map(project),hasMore,nextCursor:hasMore?cursorFor(a,asOf,g,page.at(-1)):null,
+ return {schema:"zenith.session-discovery.v1",asOf,generation:g,sessions:page.map(project),hasMore,nextCursor:hasMore?cursorFor(a,asOf,g,page.at(-1),kindFilter):null,
   coverage:"relevant_live_list",manualCaptureAllowed:true,automaticBindingAllowed:false,joinAuthorized:false};
 }
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});

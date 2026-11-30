@@ -1,3 +1,4 @@
+import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
 import { handleReplaySubmit } from "./replay-manual-interactions.js";
 import { getLeagueOverview } from "./league-public.js";
 import { getLeagueLabels } from "./league-config.js";
@@ -69,6 +70,7 @@ function interactionMessage(content, { ephemeral = true, components = [] } = {})
     data: {
       content,
       components,
+      allowed_mentions: { parse: [] },
       ...(ephemeral ? { flags: 64 } : {}),
     },
   });
@@ -475,13 +477,23 @@ async function handleMatchCommand(interaction, env, leagueId) {
   const actor = actorUser(interaction);
   if (!actor?.id) return interactionMessage("Discord could not identify your account.");
   const command = subcommand(interaction);
+  const db = requireDb(env);
+  if(command?.name==="upcoming"){
+    const cursor=optionValue(command,"cursor")??null;
+    try{
+      const page=await readDiscordRelevantMatches(db,{leagueId,discordUserId:String(actor.id),environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production",cursor});
+      return interactionMessage(formatDiscordRelevantMatches(page));
+    }catch(e){
+      const messages={active_player_required:"Link an active Zenith player identity first.",invalid_or_expired_discovery_cursor:"Continuation expired or invalid; run /match upcoming again.",discovery_context_changed:"Match list changed; run /match upcoming again."};
+      return interactionMessage(messages[e?.message]??"Relevant matches unavailable; try again later or use /schedule.");
+    }
+  }
   const matchId = String(optionValue(command, "match") ?? "").trim();
   if (!matchId || matchId.length > 120) return interactionMessage("A valid match ID is required.");
   const teamKey = String(optionValue(command, "team") ?? "").trim();
-  const db = requireDb(env);
   let result;
   if (command?.name === "status") {
-    result = await readMatchDayState(db, leagueId, matchId);
+    result = await readMatchDayState(db, leagueId, matchId, env.RECORDINGS_BUCKET);
   } else {
     let payload;
     if (command?.name === "checkin") {
@@ -518,19 +530,15 @@ async function handleMatchCommand(interaction, env, leagueId) {
     return interactionMessage("Match action could not be completed: " +
       String(value?.error ?? "unknown_error") + ".");
   }
-  const ncp = value.ncp;
-  return interactionMessage([
-    "**Match " + matchId + "**",
-    "Status: **" + String(value.state) + "**",
-    value.deadlineAt == null ? null : "Check-in deadline: <t:" + value.deadlineAt + ":F>",
-    "Confirmations: " + (value.confirmations ?? []).map((v) =>
-      v.teamKey + " " + v.response).join(", "),
-    ncp ? "NCP: " + ncp.penalizedTeamKey + " — **" + ncp.status + "**" : null,
-    ncp ? "Case ID: " + ncp.caseId : null,
-    ncp ? "Votes: " + (ncp.votes ?? []).map((v) =>
-      v.teamKey + " " + v.response).join(", ") : null,
-    value.outcome ? "Recorded outcome: " + value.outcome.type : null,
-  ].filter(Boolean).join("\n").slice(0, 1900));
+  // Successful writes retain their own outcome even if the canonical follow-up
+  // read is temporarily unavailable. Do not misreport a committed action as failed.
+  if(command?.name!=="status"){
+    try{
+      const refreshed=await readMatchDayState(db,leagueId,matchId,env.RECORDINGS_BUCKET);
+      if(refreshed.ok)return interactionMessage(formatDiscordMatchStatus(await refreshed.json()));
+    }catch{}
+  }
+  return interactionMessage(formatDiscordMatchStatus(value));
 }
 
 export async function handleDiscordInteraction(request, env, leagueId, ctx) {
@@ -611,6 +619,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/player show [user]` — view a registered player.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
+            "• `/match upcoming [cursor]` — find your relevant matches.",
+            "• `/match status match:<id>` — check evidence and official result status.",
             "• `/quarantine status` — privately check your recovery status.",
             "• `/quarantine verify account_id:<id>` — privately submit a recovery check.",
             "",

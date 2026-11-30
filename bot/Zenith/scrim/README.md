@@ -84,3 +84,5 @@ Real Discord, Ubisoft, Nadeo, database, and refresh-token credentials must remai
 
 ### Room report synchronization and closure
 `SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED=false` is the default. After isolated PG/D1 migration and end-to-end acceptance, an operator may enable this reporting-only worker with the existing recording coordinator configuration. It forwards immutable room journal events before the recording worker attempts closure; a durable fence prevents closure from racing pending reports. It does not enable room creation, teardown, credentials, competitive credit, or queue modules. Deploy both database schemas and the compatible Worker together before testing this flag. Do not enable in production from this PR.
+
+IC1 ownership warning: verify distinct Discord application/guild configuration and interaction transport before running discord:register; bulk replacement and incompatible player roots can erase commands. See [audit](../../../docs/discord-command-ownership.md) and IG-CLIENT-01a. Queue and check-in behavior unchanged.

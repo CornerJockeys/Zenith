@@ -1,3 +1,6 @@
+import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "../backend/api/src/discord-match-views.js";
+import {handleDiscordInteraction} from "../backend/api/src/discord-interactions.js";
+import {LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
 import {dispatchRecorderData} from "../backend/api/src/recorder-data-http.js";
 import {handleSandboxRecorder} from "../backend/api/src/testing/recorder-auth.js";
 import {readOwnedReceiptStatus,handleRecorderReceiptStatus} from "../backend/api/src/owned-receipt-status.js";
@@ -2766,4 +2769,36 @@ test("recorder data route parity: sandbox gate, device owner, no-store, methods 
  const owned=await (await call(m+"/receipts/"+saved.receiptId)).json();assert.equal(owned.receipt.sha256,saved.sha256);assert.equal(owned.receipt.claimedFranchiseKey,"@uncredited");
  await revokeOwnedRecorderDevice(env,leagueId,p.discordId,device.deviceId);
  assert.equal((await call(prefix+"sessions")).status,401);assert.equal((await send(m+"/recordings")).status,401);sql.close();
+});
+
+test("IC1 signed Discord relevant match discovery and canonical status presentation",async()=>{
+ const {sql,db,bucket,leagueId,seed,matchId}=await fixture();
+ const now=Math.floor(Date.now()/1000),p=seed.players[0];
+ sql.prepare("UPDATE matches SET status='scheduled',scheduled_start_at=?,schedule_version=1 WHERE league_id=? AND match_id=?").run(now+60,leagueId,matchId);
+ const args={leagueId,discordUserId:p.discordId,environment:"testing"};
+ const read=(cursor=null)=>readDiscordRelevantMatches(db,{...args,cursor},{now});
+ const all=await discoverPlayerSessions(db,{...args,tmidNumber:p.tmid},{now});
+ assert.equal(all.sessions.length,2);
+ const first=await read();assert.deepEqual(first.sessions.map(x=>x.sessionId),[matchId]);assert.equal(first.hasMore,false);
+ assert.ok(formatDiscordRelevantMatches(first).includes(matchId));assert.ok(!formatDiscordRelevantMatches(first).includes(seed.scrimId));
+ for(let i=0;i<11;i++)sql.prepare("INSERT INTO matches(league_id,match_id,season_id,round_key,home_team_key,away_team_key,status,scheduled_start_at,schedule_version,created_at,updated_at) VALUES(?,?,?,?,?,?,'scheduled',?,1,?,?)").run(leagueId,"ic1-"+i,seed.seasonId,"week-1",p.team,seed.players[2].team,now+120,now,now);
+ const page=await read();assert.equal(page.sessions.length,10);assert.equal(page.hasMore,true);assert.equal((await read(page.nextCursor)).sessions.length,2);
+ await assert.rejects(()=>discoverPlayerSessions(db,{...args,tmidNumber:p.tmid},{now,cursor:page.nextCursor}),/invalid_or_expired_discovery_cursor/);
+ await assert.rejects(()=>readDiscordRelevantMatches(db,{...args,discordUserId:"111111111111111111"},{now}),/active_player_required/);
+ const keys=await crypto.subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+ const hex=b=>Buffer.from(b).toString("hex"),env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket,ZENITH_COMPETITION_ENVIRONMENT:"testing",DISCORD_PUBLIC_KEY:hex(await crypto.subtle.exportKey("raw",keys.publicKey))};
+ const call=async(name,options=[],guild=LEAGUE_GUILD_ID,actor=p.discordId)=>{
+  const body=JSON.stringify({type:2,guild_id:guild,member:{user:{id:actor}},data:{name:"match",options:[{type:1,name,options}]}});
+  const timestamp=String(now),signature=hex(await crypto.subtle.sign("Ed25519",keys.privateKey,new TextEncoder().encode(timestamp+body)));
+  return (await handleDiscordInteraction(new Request("https://fixture.invalid/interactions",{method:"POST",headers:{"x-signature-ed25519":signature,"x-signature-timestamp":timestamp},body}),env,leagueId)).json();
+ };
+ const upcoming=await call("upcoming");assert.equal(upcoming.data.flags,64);assert.deepEqual(upcoming.data.allowed_mentions,{parse:[]});assert.ok(upcoming.data.content.includes(matchId));
+ assert.ok((await call("upcoming",[],"wrong-guild")).data.content.includes("league server"));
+ assert.ok((await call("upcoming",[],LEAGUE_GUILD_ID,"111111111111111111")).data.content.includes("active Zenith"));
+ const status=await call("status",[{name:"match",type:3,value:matchId}]);assert.ok(status.data.content.includes("No credited receipt"));assert.ok(status.data.content.includes("not confirmed/published"));
+ const base={matchId,homeTeamKey:p.team,awayTeamKey:seed.players[2].team,scheduleVersion:1,state:"result_published",confirmations:[],ncp:{status:"pending",reason:"PRIVATE-REASON",caseId:"case",scheduleVersion:1,penalizedTeamKey:p.team}};
+ const rendered=formatDiscordMatchStatus({...base,officialResult:{status:"resolved",sourceKind:"publication",resultRevision:2,matchOutcome:"home",adjudicated:true}});
+ assert.ok(rendered.includes("revision 2"));assert.ok(rendered.includes("Administratively adjudicated"));assert.ok(!rendered.includes("PRIVATE-REASON"));
+ assert.ok(formatDiscordMatchStatus({...base,officialResult:{status:"under_review",sourceKind:"publication",matchOutcome:"home"}}).includes("no confirmed current outcome"));
+ sql.close();
 });
