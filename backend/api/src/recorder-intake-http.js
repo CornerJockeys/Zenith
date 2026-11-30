@@ -64,7 +64,7 @@ export async function handleRecorderIntake(request,url,env,leagueId,ctx){
    if(row?.season_id!=="sandbox-weekend")return fail("session_not_found",404);
   }
   if(route[1]==="scrims"){
-   const receipt=await archiveScrimRecording(db,bucket,{leagueId,scrimId:route[2],actorTmid:actor.tmidNumber,uploadUuid,bytes});
+   const receipt=await archiveScrimRecording(db,bucket,{leagueId,scrimId:route[2],actorTmid:actor.tmidNumber,uploadUuid,bytes,source:"recorder",discordUserId:actor.discordUserId});
    return reply({status:"archived",...receipt,processing:"queued"});
   }
   const receipt=await createAuthorizedReplayReceipt(db,{leagueId,matchId:route[2],discordUserId:actor.discordUserId,franchiseKey:team,filename,source:"recorder",retryKey:uploadUuid,receivedAt});

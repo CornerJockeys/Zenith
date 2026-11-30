@@ -25,3 +25,8 @@ ID1a: standalone scrim offline inventory adds /queue status (no new root), owner
 ID1c: /queue retry added to standalone scrim offline manifest; same root and ownership, no registration. Durable events not delivery; channel routing/consumer deferred to IE.
 
 ID2a: standalone scrim offline manifest adds /queue room session:<id> (private participant context); no new root or registration. Existing ownership gate unchanged.
+
+
+### ID2b.1 checkpoint (2026-11-30)
+
+ID2a e1e9644 passed all eight CI workflows. Approved provisional Discord names: `/queue submit session file` and `/queue receipt receipt`; naming cleanup deferred to ID4. ID2b.1 adds explicit immutable scrim receipt source and Discord actor binding for new authenticated uploads, preserves historical source as unknown (no attribution backfill), and verifies stored body length/hash before archive acknowledgment. Existing receipt IDs, independent duplicate receipts, raw evidence and processing/source-acceptance rules remain unchanged. Recorder transport supplies authenticated source and actor; manual transport is not exposed until ID2b.2. Migration 0093 is source-only, not remotely applied. Regression coverage added; CI pending. IG-SCRIM-03a remains open for manual adapter, real export compatibility and live acceptance. No deployments, command registration, queue activation, provider provisioning or scoring authorization.

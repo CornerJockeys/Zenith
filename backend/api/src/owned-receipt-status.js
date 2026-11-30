@@ -14,7 +14,7 @@ const matchReceipt=(db,a)=>db.prepare(`SELECT r.submission_id AS receipt_id,r.st
  FROM match_replay_submissions r JOIN matches m ON m.league_id=r.league_id AND m.match_id=r.match_id
  LEFT JOIN match_verification_cases v ON v.league_id=m.league_id AND v.match_id=m.match_id
  WHERE r.league_id=? AND r.match_id=? AND r.submission_id=? AND r.submitting_tmid_number=? AND r.submitting_discord_id=? AND r.provenance_version=1`).bind(a.leagueId,a.sessionId,a.receiptId,a.tmidNumber,a.discordUserId).first();
-const scrimReceipt=(db,a)=>db.prepare(`SELECT r.receipt_id,r.status AS receipt_status,r.received_at,r.archived_at,r.raw_object_key,r.raw_byte_length,r.raw_sha256,
+const scrimReceipt=(db,a)=>db.prepare(`SELECT r.receipt_id,r.status AS receipt_status,r.received_at,r.archived_at,r.raw_object_key,r.raw_byte_length,r.raw_sha256,r.submission_source AS source,
  s.season_id,s.status,s.evidence_revision,s.policy,p.plan_sha256,
  COALESCE(z.revision,CASE WHEN d.scrim_id IS NOT NULL OR c.scrim_id IS NOT NULL THEN 0 END) AS review_revision,
  COALESCE(z.evidence_revision,d.evidence_revision,c.evidence_revision) AS review_evidence_revision,
@@ -25,7 +25,7 @@ const scrimReceipt=(db,a)=>db.prepare(`SELECT r.receipt_id,r.status AS receipt_s
  LEFT JOIN current_scrim_review_successors z ON z.league_id=s.league_id AND z.scrim_id=s.scrim_id
  LEFT JOIN scrim_development_reviews d ON d.league_id=s.league_id AND d.scrim_id=s.scrim_id
  LEFT JOIN scrim_scoring_reviews c ON c.league_id=s.league_id AND c.scrim_id=s.scrim_id
- WHERE r.league_id=? AND r.scrim_id=? AND r.receipt_id=? AND r.tmid_number=?`).bind(a.leagueId,a.sessionId,a.receiptId,a.tmidNumber).first();
+ WHERE r.league_id=? AND r.scrim_id=? AND r.receipt_id=? AND r.tmid_number=? AND (r.submitting_discord_id IS NULL OR r.submitting_discord_id=?)`).bind(a.leagueId,a.sessionId,a.receiptId,a.tmidNumber,a.discordUserId).first();
 function receipt(a,r){
  const recorded=r.archived_at!=null&&r.raw_object_key===rawReplayKey({leagueId:a.leagueId,seasonId:r.season_id,sessionType:a.sessionType==="matches"?"MATCH":"SCRIM",sessionId:a.sessionId,receiptId:a.receiptId})&&/^[a-f0-9]{64}$/.test(r.raw_sha256??"")&&Number.isSafeInteger(r.raw_byte_length)&&r.raw_byte_length>0&&r.raw_byte_length<=MAX_REPLAY_BYTES;
  return {receiptId:r.receipt_id,source:r.source??"recorder",receivedAt:r.received_at,archiveState:recorded?"archive_recorded":r.archived_at!=null?"archive_unconfirmed":"awaiting_archive",archivedAt:recorded?r.archived_at:null,sha256:recorded?r.raw_sha256:null,byteLength:recorded?r.raw_byte_length:null,bodyReverified:false,processingState:r.receipt_status,creditedFranchiseKey:r.credited_franchise_key??null,claimedFranchiseKey:r.submitting_franchise_key??null,timingStatus:r.timing_status??null,receiptScheduleVersion:r.receipt_schedule_version??null};

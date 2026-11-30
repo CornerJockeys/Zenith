@@ -2895,3 +2895,22 @@ test("IC4 manual baseline preserves original bytes, explicit uncredited claim an
   assert.ok(replies[0].content.includes(row.submission_id));
  }finally{globalThis.fetch=oldFetch;sql.close();}
 });
+
+ test("scrim receipt source and actor binding are immutable and stored bytes are checked",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();
+ const p=seed.players[0],other=seed.players[1];
+ const a={leagueId,scrimId:seed.scrimId,actorTmid:p.tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode("{}").buffer};
+ const legacy=await archiveScrimRecording(db,bucket,a);assert.equal(legacy.source,"unknown");
+ assert.equal((await archiveScrimRecording(db,bucket,{...a,source:"recorder",discordUserId:p.discordId})).source,"unknown");
+ const input={...a,uploadUuid:crypto.randomUUID(),source:"manual",discordUserId:p.discordId};
+ const first=await archiveScrimRecording(db,bucket,input);assert.equal(first.source,"manual");
+ assert.equal((await archiveScrimRecording(db,bucket,input)).receiptId,first.receiptId);
+ await assert.rejects(()=>archiveScrimRecording(db,bucket,{...input,source:"recorder"}),/retry_identity_conflict/);
+ await assert.rejects(()=>archiveScrimRecording(db,bucket,{...input,discordUserId:other.discordId}),/scrim_submission_not_authorized/);
+ const status=await readOwnedReceiptStatus(db,bucket,{leagueId,sessionType:"scrims",sessionId:seed.scrimId,receiptId:first.receiptId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"});assert.equal(status.receipt.source,"manual");
+ assert.throws(()=>sql.prepare("UPDATE scrim_recording_receipts SET submission_source='recorder' WHERE receipt_id=?").run(first.receiptId),/scrim_receipt_provenance_immutable/);
+ const row=sql.prepare("SELECT raw_object_key FROM scrim_recording_receipts WHERE receipt_id=?").get(first.receiptId);
+ new Uint8Array((await bucket.get(row.raw_object_key)).body)[0]^=1;
+ await assert.rejects(()=>archiveScrimRecording(db,bucket,input),/archive_evidence_conflict/);
+ sql.close();
+ });

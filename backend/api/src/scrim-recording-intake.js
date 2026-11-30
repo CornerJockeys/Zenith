@@ -5,10 +5,12 @@ import {storeDerivedSessionJson} from "./replay-derived-storage.js";
 const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmid,uploadUuid,bytes}){
+export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmid,uploadUuid,bytes,source="unknown",discordUserId=null}){
  if(!db||!bucket)throw new Error("scrim_storage_unavailable");
  if(!Number.isSafeInteger(actorTmid)||actorTmid<1||!uuid.test(uploadUuid??""))throw new Error("invalid_upload_identity");
  if(!(bytes instanceof ArrayBuffer)||!bytes.byteLength||bytes.byteLength>MAX_REPLAY_BYTES)throw new Error("invalid_replay_size");
+ if(!["unknown","recorder","manual"].includes(source)|| (source==="unknown"?discordUserId!==null:typeof discordUserId!=="string"||!/^\d{5,32}$/.test(discordUserId)))throw Error("invalid_upload_identity");
+ if(source!=="unknown"&&!await db.prepare("SELECT 1 FROM player_records WHERE league_id=? AND tmid_number=? AND discord_user_id=?").bind(leagueId,actorTmid,discordUserId).first())throw Error("scrim_submission_not_authorized");
  uploadUuid=uploadUuid.toLowerCase();
  const session=await db.prepare(`SELECT s.season_id,s.status FROM scrim_intake_sessions s JOIN scrim_intake_participants p
  ON p.league_id=s.league_id AND p.scrim_id=s.scrim_id WHERE s.league_id=? AND s.scrim_id=? AND p.tmid_number=?`)
@@ -18,22 +20,26 @@ export async function archiveScrimRecording(db,bucket,{leagueId,scrimId,actorTmi
  // Stable per-actor receipt identity: different players may independently submit identical bytes.
  const receiptId=await sha(new TextEncoder().encode(JSON.stringify([leagueId,actorTmid,uploadUuid])));
  const key=rawReplayKey({leagueId,seasonId:session.season_id,sessionType:"SCRIM",sessionId:scrimId,receiptId});
- const lookup=()=>db.prepare("SELECT scrim_id,raw_object_key,raw_sha256,raw_byte_length FROM scrim_recording_receipts WHERE league_id=? AND tmid_number=? AND upload_uuid=?").bind(leagueId,actorTmid,uploadUuid).first();
- const matches=row=>row.scrim_id===scrimId&&row.raw_object_key===key&&row.raw_sha256===hash&&Number(row.raw_byte_length)===bytes.byteLength;
+ const lookup=()=>db.prepare("SELECT scrim_id,raw_object_key,raw_sha256,raw_byte_length,submission_source,submitting_discord_id FROM scrim_recording_receipts WHERE league_id=? AND tmid_number=? AND upload_uuid=?").bind(leagueId,actorTmid,uploadUuid).first();
+ const matches=row=>(row.submission_source===source&&row.submitting_discord_id===discordUserId||row.submission_source==="unknown"&&row.submitting_discord_id===null&&source==="recorder")&&row.scrim_id===scrimId&&row.raw_object_key===key&&row.raw_sha256===hash&&Number(row.raw_byte_length)===bytes.byteLength;
  const previous=await lookup();
  if(previous&&!matches(previous))throw new Error("retry_identity_conflict");
  // Reserve receipt before object write so retries cannot change session or bytes.
  if(!previous){
- await db.prepare(`INSERT INTO scrim_recording_receipts(receipt_id,league_id,scrim_id,tmid_number,upload_uuid,raw_object_key,raw_sha256,raw_byte_length,received_at)
- VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(league_id,tmid_number,upload_uuid) DO NOTHING`)
- .bind(receiptId,leagueId,scrimId,actorTmid,uploadUuid,key,hash,bytes.byteLength,Math.floor(Date.now()/1000)).run();
+ await db.prepare(`INSERT INTO scrim_recording_receipts(receipt_id,league_id,scrim_id,tmid_number,upload_uuid,raw_object_key,raw_sha256,raw_byte_length,received_at,submission_source,submitting_discord_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(league_id,tmid_number,upload_uuid) DO NOTHING`)
+ .bind(receiptId,leagueId,scrimId,actorTmid,uploadUuid,key,hash,bytes.byteLength,Math.floor(Date.now()/1000),source,discordUserId).run();
  const saved=await lookup();if(!saved||!matches(saved))throw new Error("retry_identity_conflict");
  }
  let object=await bucket.head(key);
  if(!object){object=await bucket.put(key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),httpMetadata:{contentType:"application/json"},customMetadata:{sha256:hash,receiptId}});if(!object)object=await bucket.head(key);}
  if(!object||object.size!==bytes.byteLength||object.customMetadata?.sha256!==hash||object.customMetadata?.receiptId!==receiptId)throw new Error("archive_evidence_conflict");
+ const stored=await bucket.get(key);
+ if(!stored||stored.size!==bytes.byteLength||stored.customMetadata?.sha256!==hash||stored.customMetadata?.receiptId!==receiptId)throw Error("archive_evidence_conflict");
+ const storedBytes=await stored.arrayBuffer();
+ if(storedBytes.byteLength!==bytes.byteLength||await sha(storedBytes)!==hash)throw Error("archive_evidence_conflict");
  await db.prepare("UPDATE scrim_recording_receipts SET archived_at=? WHERE receipt_id=? AND archived_at IS NULL").bind(Math.floor(Date.now()/1000),receiptId).run();
- return {receiptId,sha256:hash,byteLength:bytes.byteLength,archived:true};
+ return {receiptId,sha256:hash,byteLength:bytes.byteLength,archived:true,source:(await lookup()).submission_source};
 }
 
 // Recover interrupted archival independently of session closure. Parse only closed sessions.
