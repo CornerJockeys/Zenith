@@ -14,7 +14,7 @@ const url=process.env.DATABASE_URL?.trim();
 const describeDb=url?describe:describe.skip;
 describeDb('registered scrim activation',()=>{
  const pool=createPool(url!);
- const sessions=new PostgresScrimRepository(pool),plans=new PostgresMatchPlanRepository(pool,true);
+ const sessions=new PostgresScrimRepository(pool),plans=new PostgresMatchPlanRepository(pool,true,true);
  const make=():ScrimSession=>({id:'plan-test',leagueId:'test',queueKey:'test',status:'checkin',participants:[1,2,3,4].map(slot=>({playerId:'TM'+slot,discordUserId:'123450'+slot,slot,checkedInAt:null})),createdAt:new Date(),startedAt:null,completedAt:null});
  const maps=[{order:1,key:'school',uid:'school',name:'School'}];
  beforeEach(async()=>{await pool.query('TRUNCATE scrim_sessions CASCADE');await pool.query('TRUNCATE room_provisioning_plans,room_execution_journal,room_assignment_delivery,room_interruption_reviews, room_teardown_attempts, room_teardown_observations');});
@@ -72,6 +72,38 @@ describeDb('registered scrim activation',()=>{
    expect(remove.filter(Boolean)).toHaveLength(1);
   } finally {await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);}
  });
+ it('commits lifecycle events with state and rolls back if outbox write fails',async()=>{
+  const queues=new PostgresQueueRepository(pool),league='id1-atomic';
+  await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);
+  await pool.query('DELETE FROM event_outbox WHERE league_id=$1',[league]);
+  try {
+   const at=new Date();
+   const e={id:'atomic-q1',leagueId:league,queueKey:'a',playerId:'TM1',discordUserId:'d1',joinedAt:at};
+   await pool.query("ALTER TABLE event_outbox ADD CONSTRAINT id1_test_outbox_failure CHECK (league_id <> 'id1-atomic') NOT VALID");
+   try{
+    await expect(queues.enqueue(e)).rejects.toThrow();
+    expect(await queues.listActive(league,'a')).toEqual([]);
+   }finally{await pool.query('ALTER TABLE event_outbox DROP CONSTRAINT id1_test_outbox_failure');}
+   await queues.enqueue(e);
+   await queues.enqueue({...e,id:'atomic-q2',playerId:'TM2',discordUserId:'d2'});
+   const s=(await sessions.formFromQueue(league,'a',2,'atomic-session',at))!;
+   await pool.query("ALTER TABLE event_outbox ADD CONSTRAINT id1_test_outbox_failure CHECK (league_id <> 'id1-atomic') NOT VALID");
+   try{
+    await expect(sessions.checkIn(s.id,'TM1',at)).rejects.toThrow();
+    expect((await sessions.get(s.id))!.participants[0]!.checkedInAt).toBeNull();
+   }finally{await pool.query('ALTER TABLE event_outbox DROP CONSTRAINT id1_test_outbox_failure');}
+   expect(await sessions.checkIn(s.id,'TM1',at)).toBe(true);
+   expect(await sessions.checkIn(s.id,'TM1',at)).toBe(false);
+   expect(await sessions.cancelCheckin(s.id,at,true)).toBe(true);
+   expect(await sessions.cancelCheckin(s.id,at,true)).toBe(false);
+   const events=await pool.query('SELECT topic,payload FROM event_outbox WHERE league_id=$1',[league]);
+   expect(events.rows.map(r=>r.topic).sort()).toEqual(['queue.joined','queue.joined','scrim.formed','scrim.checked_in','scrim.checkin_expired'].sort());
+   expect(events.rows.find(r=>r.topic==='scrim.checkin_expired')!.payload).toEqual({checkedInPlayerIds:['TM1'],missingPlayerIds:['TM2']});
+  } finally{
+   await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);
+   await pool.query('DELETE FROM event_outbox WHERE league_id=$1',[league]);
+  }
+ });
  it('persists exact selection across lost acknowledgment and requires matching registration for activation',async()=>{
   const s=await ready(),select=vi.fn(async()=>maps);
   const registerPlan=vi.fn(async (_id:string,_body:object)=>'a'.repeat(64)).mockRejectedValueOnce(Error('lost acknowledgment'));
@@ -83,6 +115,8 @@ describeDb('registered scrim activation',()=>{
   await expect(plans.activateWithPlan(s.id,prepared.assignments,[{...maps[0]!,uid:'wrong'}],prepared.policyVersion,new Date())).rejects.toThrow('not confirmed');
   expect(await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date())).toBe(true);
   expect(await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date())).toBe(false);
+  const started=await pool.query("SELECT payload FROM event_outbox WHERE topic='scrim.started' AND aggregate_id=$1 AND league_id='test'",[s.id]);
+  expect(started.rows.at(-1)?.payload).toMatchObject({playerIds:['TM1','TM2','TM3','TM4'],roomPlanId:null});
   const sync=await pool.query('SELECT registered_at,season_id,policy FROM scrim_recording_sync WHERE scrim_id=$1',[s.id]);expect(sync.rows[0]).toMatchObject({season_id:'season',policy:'development'});expect(sync.rows[0].registered_at).toBeTruthy();
   const record=await pool.query('SELECT * FROM scrim_activation_delivery WHERE scrim_id=$1',[s.id]);
   expect(record.rows[0]).toMatchObject({plan_sha256:'a'.repeat(64),confirmed_at:null});

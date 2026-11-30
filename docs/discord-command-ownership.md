@@ -21,3 +21,5 @@ Channel assignments will be administered separately from application/command own
 IC4 all three registration entry points are now offline inventory only: `node scripts/register-beta-commands.mjs --dry-run`, OPS `npm run deploy:commands -- --dry-run`, scrim `npm run discord:register -- --dry-run` from their package directories. No tokens, GET or PUT; non-dry-run fails. Worker inventory excludes match and replay from non-league guilds. Scrim scope must be independently verified. Restore a write-capable authoritative manifest only after IG-CLIENT-01a signoff; no implicit override.
 
 ID1a: standalone scrim offline inventory adds /queue status (no new root), owner-only coordinator snapshot. Registration remains blocked; IG-CLIENT-01a unchanged. No live registration.
+
+ID1c: /queue retry added to standalone scrim offline manifest; same root and ownership, no registration. Durable events not delivery; channel routing/consumer deferred to IE.

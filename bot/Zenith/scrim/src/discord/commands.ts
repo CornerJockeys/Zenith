@@ -38,6 +38,10 @@ export const commandDefinitions = [
         ),
     )
     .addSubcommand((subcommand) =>
+      subcommand.setName('retry').setDescription('Retry formation from your existing queue entry')
+        .addStringOption(option=>option.setName('queue').setDescription('Queue to retry').setRequired(true).addChoices(...queueChoices())),
+    )
+    .addSubcommand((subcommand) =>
       subcommand
         .setName('leave')
         .setDescription('Leave a scrim queue')

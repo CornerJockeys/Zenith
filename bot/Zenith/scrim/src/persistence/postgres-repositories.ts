@@ -17,8 +17,10 @@ import type {
   ScrimStatus,
 } from '../core/types.js';
 import type { DatabasePool } from './pool.js';
+import { appendLifecycleEvent } from './lifecycle-outbox.js';
 
 export class PostgresQueueRepository implements QueueRepository {
+  readonly lifecycleEventsAtomic = true;
   constructor(private readonly pool: DatabasePool) {}
 
   async enqueue(entry: QueueEntry): Promise<void> {
@@ -44,6 +46,7 @@ export class PostgresQueueRepository implements QueueRepository {
          VALUES ($1, $2, $3, $4, $5, $6)`,
         [entry.id, entry.leagueId, entry.queueKey, entry.playerId, entry.discordUserId, entry.joinedAt],
       );
+      await appendLifecycleEvent(client,entry.leagueId,'queue.joined',entry.id,{queueKey:entry.queueKey,playerId:entry.playerId,discordUserId:entry.discordUserId},entry.joinedAt);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -52,13 +55,18 @@ export class PostgresQueueRepository implements QueueRepository {
   }
 
   async remove(entryId: QueueEntryId, leftAt: Date): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE queue_entries
-       SET left_at = $2
-       WHERE id = $1 AND left_at IS NULL RETURNING id`,
-      [entryId, leftAt],
-    );
-    return result.rowCount === 1;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{league_id:string;queue_key:string;player_id:string}>(
+        `UPDATE queue_entries SET left_at = $2
+         WHERE id = $1 AND left_at IS NULL RETURNING league_id,queue_key,player_id`,[entryId,leftAt]);
+      const row=result.rows[0];
+      if(row) await appendLifecycleEvent(client,row.league_id,'queue.left',entryId,{queueKey:row.queue_key,playerId:row.player_id},leftAt);
+      await client.query('COMMIT');
+      return Boolean(row);
+    } catch(error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
   }
 
   async listActive(leagueId: LeagueId, queueKey: string): Promise<QueueEntry[]> {
@@ -89,6 +97,7 @@ export class PostgresQueueRepository implements QueueRepository {
 }
 
 export class PostgresScrimRepository implements ScrimRepository {
+  readonly lifecycleEventsAtomic = true;
   constructor(private readonly pool: DatabasePool) {}
 
   async create(session: ScrimSession): Promise<void> {
@@ -203,6 +212,7 @@ export class PostgresScrimRepository implements ScrimRepository {
         [queued.rows.map((row) => row.id), formedAt],
       );
 
+      await appendLifecycleEvent(client,leagueId,'scrim.formed',scrimId,{queueKey,playerIds},formedAt);
       await client.query('COMMIT');
 
       return {
@@ -308,15 +318,26 @@ export class PostgresScrimRepository implements ScrimRepository {
     return sessions.filter((session): session is ScrimSession => session !== null);
   }
 
-  async cancelCheckin(scrimId: ScrimId, cancelledAt: Date): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE scrim_sessions
-       SET status = 'cancelled', completed_at = COALESCE(completed_at, $2)
-       WHERE id = $1 AND status = 'checkin'
-       RETURNING id`,
-      [scrimId, cancelledAt],
-    );
-    return result.rowCount === 1;
+  async cancelCheckin(scrimId: ScrimId, cancelledAt: Date, expired = false): Promise<boolean> {
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result=await client.query<{league_id:string}>(
+        `UPDATE scrim_sessions SET status='cancelled', completed_at=COALESCE(completed_at,$2)
+         WHERE id=$1 AND status='checkin' RETURNING league_id`,[scrimId,cancelledAt]);
+      const row=result.rows[0];
+      if(row){
+        const field=await client.query<{player_id:string;checked_in_at:Date|null}>(
+          'SELECT player_id,checked_in_at FROM scrim_participants WHERE scrim_id=$1 ORDER BY slot',[scrimId]);
+        await appendLifecycleEvent(client,row.league_id,expired?'scrim.checkin_expired':'scrim.checkin_cancelled',scrimId,{
+          checkedInPlayerIds:field.rows.filter(p=>p.checked_in_at!==null).map(p=>p.player_id),
+          missingPlayerIds:field.rows.filter(p=>p.checked_in_at===null).map(p=>p.player_id),
+        },cancelledAt);
+      }
+      await client.query('COMMIT');
+      return Boolean(row);
+    } catch(error){await client.query('ROLLBACK');throw error;}
+    finally{client.release();}
   }
 
   async setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void> {
@@ -338,13 +359,14 @@ export class PostgresScrimRepository implements ScrimRepository {
     try {
       await client.query('BEGIN');
       // Same session row lock as activation and cancellation.
-      const session = await client.query("SELECT id FROM scrim_sessions WHERE id=$1 AND status='checkin' FOR UPDATE", [scrimId]);
+      const session = await client.query<{league_id:string}>("SELECT league_id FROM scrim_sessions WHERE id=$1 AND status='checkin' FOR UPDATE", [scrimId]);
       if (session.rowCount !== 1) { await client.query('COMMIT'); return false; }
       const updated = await client.query(
         `UPDATE scrim_participants SET checked_in_at = $3
          WHERE scrim_id = $1 AND player_id = $2 AND checked_in_at IS NULL RETURNING player_id`,
         [scrimId, playerId, checkedInAt],
       );
+      if(updated.rowCount===1) await appendLifecycleEvent(client,session.rows[0]!.league_id,'scrim.checked_in',scrimId,{playerId},checkedInAt);
       await client.query('COMMIT');
       return updated.rowCount === 1;
     } catch (error) {

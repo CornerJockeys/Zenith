@@ -116,7 +116,7 @@ export class InteractionHandler {
         const action = interaction.options.getSubcommand(true);
         const queueKey = interaction.options.getString('queue', true);
 
-        if (action === 'join') {
+        if (action === 'join' || action === 'retry') {
           if (
             queueKey !== TM_SCRIM_RULES.casualQueue.key
             && player.division
@@ -129,26 +129,25 @@ export class InteractionHandler {
             return;
           }
 
-          const result = await this.deps.queueService.join({
-            leagueId: TM_LEAGUE_CONFIG.league.id,
-            queueKey,
-            playerId: player.playerId,
-            discordUserId: interaction.user.id,
-          });
+          const input={leagueId:TM_LEAGUE_CONFIG.league.id,queueKey,playerId:player.playerId,discordUserId:interaction.user.id};
+          const formed=action==='retry'
+            ? await this.deps.queueService.retryFormation(input)
+            : (await this.deps.queueService.join(input)).formedScrim;
 
-          if (!result.formedScrim) {
+          if (!formed) {
             await interaction.reply({
-              content: `${player.leagueName} joined the ${queueKey} queue.`,
+              content: action==='retry' ? 'No scrim formed. Use /queue status to check your existing entry.' : `${player.leagueName} joined the ${queueKey} queue.`,
               ephemeral: true,
             });
             return;
           }
 
-          const mentions = result.formedScrim.participants
+          const mentions = formed.participants
             .map((participant) => `<@${participant.discordUserId}>`)
             .join(' ');
           await interaction.reply({
             content: `Scrim formed for ${queueKey}: ${mentions}\nUse /checkin to confirm your spot.`,
+            allowedMentions: {parse: [],users:formed.participants.map(p=>p.discordUserId)},
           });
           return;
         }

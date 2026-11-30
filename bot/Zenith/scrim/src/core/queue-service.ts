@@ -70,6 +70,9 @@ export class QueueService {
     if (deps.roomPlanFactory && !deps.roomPlanRepository) {
       throw new Error('roomPlanRepository is required when roomPlanFactory is configured');
     }
+    if (deps.matchPlanRepository?.lifecycleEventsAtomic && deps.roomPlanFactory) {
+      throw new Error('Atomic manual-room activation events cannot be used with an automatic room factory');
+    }
     if (deps.roomPlanExecutor && !deps.roomPlanFactory) {
       throw new Error('roomPlanFactory is required when roomPlanExecutor is configured');
     }
@@ -111,7 +114,7 @@ export class QueueService {
     };
 
     await this.deps.queueRepository.enqueue(entry);
-    await this.deps.outbox.publish({
+    if (!this.deps.queueRepository.lifecycleEventsAtomic) await this.deps.outbox.publish({
       id: this.newId(),
       leagueId: input.leagueId,
       topic: 'queue.joined',
@@ -124,30 +127,43 @@ export class QueueService {
       occurredAt: joinedAt,
     });
 
+    return { entry, formedScrim: await this.tryFormation(input.leagueId,input.queueKey) };
+  }
+
+  // Recovery is explicit: a queued owner can retry the existing FIFO without
+  // a second entry, new timestamp, priority change or automatic requeue.
+  async retryFormation(input: JoinQueueInput): Promise<ScrimSession | null> {
+    await this.deps.admissionCheck?.(input.leagueId,input.queueKey,[input]);
+    const active=await this.deps.queueRepository.listActive(input.leagueId,input.queueKey);
+    if(!active.some(e=>e.playerId===input.playerId&&e.discordUserId===input.discordUserId)) throw new Error('You are not currently queued with this identity.');
+    return this.tryFormation(input.leagueId,input.queueKey);
+  }
+
+  private async tryFormation(leagueId: LeagueId, queueKey: string): Promise<ScrimSession | null> {
     const formedAt = this.now();
     const formedScrim = await this.deps.scrimRepository.formFromQueue(
-      input.leagueId,
-      input.queueKey,
+      leagueId,
+      queueKey,
       TM_SCRIM_RULES.queueSize,
       this.newId(),
       formedAt,
     );
 
-    if (formedScrim) {
+    if (formedScrim && !this.deps.scrimRepository.lifecycleEventsAtomic) {
       await this.deps.outbox.publish({
         id: this.newId(),
-        leagueId: input.leagueId,
+        leagueId,
         topic: 'scrim.formed',
         aggregateId: formedScrim.id,
         payload: {
-          queueKey: input.queueKey,
+          queueKey,
           playerIds: formedScrim.participants.map((participant) => participant.playerId),
         },
         occurredAt: formedAt,
       });
     }
 
-    return { entry, formedScrim };
+    return formedScrim;
   }
 
   async leave(leagueId: LeagueId, queueKey: string, playerId: PlayerId): Promise<boolean> {
@@ -157,7 +173,7 @@ export class QueueService {
 
     const leftAt = this.now();
     if (!await this.deps.queueRepository.remove(entry.id, leftAt)) return false;
-    await this.deps.outbox.publish({
+    if (!this.deps.queueRepository.lifecycleEventsAtomic) await this.deps.outbox.publish({
       id: this.newId(),
       leagueId,
       topic: 'queue.left',
@@ -191,7 +207,7 @@ export class QueueService {
     // A previous all-ready attempt may have been deferred by an unavailable
     // admission service. Retrying check-in must be able to resume activation.
     if (!existingParticipant.checkedInAt && await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt)) {
-      await this.deps.outbox.publish({
+      if (!this.deps.scrimRepository.lifecycleEventsAtomic) await this.deps.outbox.publish({
         id: this.newId(),
         leagueId: scrim.leagueId,
         topic: 'scrim.checked_in',
@@ -271,7 +287,7 @@ export class QueueService {
           }
         }
 
-        await this.deps.outbox.publish({
+        if (!this.matchPlanRepository.lifecycleEventsAtomic) await this.deps.outbox.publish({
           id: this.newId(),
           leagueId: updated.leagueId,
           topic: 'scrim.started',
@@ -340,7 +356,7 @@ export class QueueService {
     const cancelled: ScrimSession[] = [];
 
     for (const scrim of expired) {
-      const wonCancellation = await this.deps.scrimRepository.cancelCheckin(scrim.id, cancelledAt);
+      const wonCancellation = await this.deps.scrimRepository.cancelCheckin(scrim.id, cancelledAt, true);
       if (!wonCancellation) continue;
 
       // Cancellation holds the session row; re-read the final field instead of
@@ -354,7 +370,7 @@ export class QueueService {
         .filter((participant) => participant.checkedInAt === null)
         .map((participant) => participant.playerId);
 
-      await this.deps.outbox.publish({
+      if (!this.deps.scrimRepository.lifecycleEventsAtomic) await this.deps.outbox.publish({
         id: this.newId(),
         leagueId,
         topic: 'scrim.checkin_expired',

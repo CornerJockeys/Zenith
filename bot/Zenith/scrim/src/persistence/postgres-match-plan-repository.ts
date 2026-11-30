@@ -1,8 +1,9 @@
 import type { PlannedScrimMap, MatchPlanRepository, SideAssignment } from '../core/match-plan.js';
 import type { DatabasePool } from './pool.js';
+import { appendLifecycleEvent } from './lifecycle-outbox.js';
 
 export class PostgresMatchPlanRepository implements MatchPlanRepository {
-  constructor(private readonly pool: DatabasePool,private readonly requireRegisteredPlan=false) {}
+  constructor(private readonly pool: DatabasePool,private readonly requireRegisteredPlan=false, readonly lifecycleEventsAtomic=false) {}
 
   async activateWithPlan(
     scrimId: string,
@@ -31,7 +32,7 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
           [scrimId,r.season_id,r.policy,r.registered_at]);
         if(sync.rowCount!==1)throw Error('Scrim recording context conflict.');
       }
-      const activated = await client.query(
+      const activated = await client.query<{league_id:string}>(
         `UPDATE scrim_sessions ss
          SET status = 'active', started_at = COALESCE(started_at, $2)
          WHERE ss.id = $1
@@ -40,7 +41,7 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
              SELECT 1 FROM scrim_participants sp
              WHERE sp.scrim_id = ss.id AND sp.checked_in_at IS NULL
            )
-         RETURNING ss.id`,
+         RETURNING ss.league_id`,
         [scrimId, startedAt],
       );
 
@@ -73,6 +74,12 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
           WHERE p.scrim_id=$1 AND p.plan_sha256 IS NOT NULL AND p.cancelled_at IS NULL AND s.status='active' AND s.started_at IS NOT NULL
           RETURNING scrim_id`,[scrimId]);
         if(confirmation.rowCount!==1)throw Error('Scrim activation record unavailable.');
+      }
+      if(this.lifecycleEventsAtomic){
+        const field=await client.query<{player_id:string}>('SELECT player_id FROM scrim_participants WHERE scrim_id=$1 ORDER BY slot',[scrimId]);
+        await appendLifecycleEvent(client,activated.rows[0]!.league_id,'scrim.started',scrimId,{
+          playerIds:field.rows.map(p=>p.player_id),sideAssignments:assignments,sideAssignmentPolicy:policyVersion,maps,roomPlanId:null,
+        },startedAt);
       }
       await client.query('COMMIT');
       return true;

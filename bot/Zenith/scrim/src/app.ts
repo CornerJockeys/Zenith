@@ -36,7 +36,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const queueRepository = new PostgresQueueRepository(pool);
   const scrimRepository = new PostgresScrimRepository(pool);
   const eligibilityRepository = new PostgresEligibilityRepository(pool);
-  const matchPlanRepository = new PostgresMatchPlanRepository(pool,true);
+  const matchPlanRepository = new PostgresMatchPlanRepository(pool,true,true);
   const mapHistoryRepository = new PostgresMapHistoryRepository(pool);
   const roomPlanRepository = new PostgresRoomPlanRepository(pool);
   const outbox = new PostgresEventOutbox(pool);

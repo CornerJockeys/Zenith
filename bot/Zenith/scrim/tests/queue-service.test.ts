@@ -157,6 +157,17 @@ describe('QueueService', () => {
     ).rejects.toThrow('already queued');
   });
 
+  it('retries existing queue formation without inserting or changing queue position', async () => {
+    const {service,queueRepository,outbox}=harness();
+    const input={leagueId:'MLE',queueKey:'AL',playerId:'p1',discordUserId:'d1'};
+    await service.join(input);
+    const original=await queueRepository.listActive('MLE','AL');
+    await expect(service.retryFormation({...input,discordUserId:'wrong'})).rejects.toThrow('not currently queued');
+    expect(await service.retryFormation(input)).toBeNull();
+    expect(await queueRepository.listActive('MLE','AL')).toEqual(original);
+    expect(outbox.events.filter(e=>e.topic==='queue.joined')).toHaveLength(1);
+  });
+
   it('forms a four-player scrim in FIFO order and consumes those queue entries', async () => {
     const { service, queueRepository, outbox } = harness();
 
