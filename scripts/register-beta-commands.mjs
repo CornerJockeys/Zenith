@@ -125,6 +125,27 @@ const commands = [
         options: [{type: 3, name: "match", description: "Match ID", required: true}],
       },
       {
+        type:1,name:"pick-ban",description:"View your authorized team pick/ban state and map keys.",
+        options:[{type:3,name:"match",description:"Match ID",required:true,max_length:120},{type:4,name:"page",description:"Map page (default 1)",required:false,min_value:1,max_value:4}],
+      },
+      {
+        type:1,name:"pick-ban-act",description:"Confirm an irreversible team pick or ban using current revisions.",
+        options:[
+          {type:3,name:"match",description:"Match ID",required:true,max_length:120},
+          {type:4,name:"schedule",description:"Schedule revision shown in pick-ban",required:true,min_value:1},
+          {type:4,name:"generation",description:"Generation shown in pick-ban",required:true,min_value:0},
+          {type:4,name:"revision",description:"Turn revision shown in pick-ban",required:true,min_value:0},
+          {type:3,name:"side",description:"Current turn side",required:true,choices:[{name:"Home",value:"home"},{name:"Away",value:"away"}]},
+          {type:3,name:"action",description:"Current turn action",required:true,choices:[{name:"Pick",value:"pick"},{name:"Ban",value:"ban"}]},
+          {type:3,name:"map",description:"Exact available map key",required:true,max_length:120},
+          {type:5,name:"confirm",description:"Confirm this irreversible selection",required:true},
+        ],
+      },
+      {
+        type:1,name:"room",description:"Privately check your personal match room readiness.",
+        options:[{type:3,name:"match",description:"Match ID",required:true,max_length:120}],
+      },
+      {
         type: 1, name: "checkin", description: "Confirm whether a scheduled match was played.",
         options: [
           {type: 3, name: "match", description: "Match ID", required: true},

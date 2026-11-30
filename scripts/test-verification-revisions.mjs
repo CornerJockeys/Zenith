@@ -1,3 +1,4 @@
+import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom} from "../backend/api/src/discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "../backend/api/src/discord-match-views.js";
 import {handleDiscordInteraction} from "../backend/api/src/discord-interactions.js";
 import {LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
@@ -2559,13 +2560,23 @@ test("explicit pick-ban team session separates dry run, admin and opposing team 
  await assert.rejects(()=>actMatchPickBanForTeam(db,{...actor(0),input:first},{now:now+11}),/franchise_authority_required/);
  await assert.rejects(()=>actMatchPickBanForTeam(db,{...actor(2),input:first},{now:now+11}),/franchise_authority_required/);
  assert.equal((await readMatchPickBanForTeam(db,actor(1),{now:now+11})).canAct,true);
- const x=await actMatchPickBanForTeam(db,{...actor(1),input:first},{now:now+11});assert.equal(x.event.turnIndex,0);
- assert.equal((await actMatchPickBanForTeam(db,{...actor(1),input:first},{now:now+12})).replayed,true);
+ const discordActor=i=>({...actor(i),environment:"testing"});
+ const firstDiscord={...discordActor(1),interactionId:"100000000000000001",input:first};
+ const dv=await readDiscordPickBan(db,discordActor(1),{now:now+11});
+ assert.ok(formatDiscordPickBan(matchId,dv).includes("You may act"));
+ await assert.rejects(()=>submitDiscordPickBan(db,{...firstDiscord,input:{...first,confirm:false}},{now:now+11}),/invalid_discord_pick_ban_action/);
+ await assert.rejects(()=>submitDiscordPickBan(db,{...firstDiscord,discordUserId:seed.players[2].discordId},{now:now+11}),/franchise_authority_required/);
+ await assert.rejects(()=>submitDiscordPickBan(db,{...firstDiscord,input:{...first,expectedRevision:1}},{now:now+11}),/pick_ban_draft_conflict/);
+ const x=await submitDiscordPickBan(db,firstDiscord,{now:now+11});assert.equal(x.event.turnIndex,0);
+ assert.equal((await submitDiscordPickBan(db,firstDiscord,{now:now+12})).replayed,true);
+ assert.equal(sql.prepare("SELECT request_id FROM match_pick_ban_team_actions WHERE turn_index=0").get().request_id,"discord-100000000000000001");
  await actMatchPickBanForTeam(db,{...actor(2),input:{...first,requestId:"team-second",expectedGeneration:g(),expectedRevision:1,side:"away",action:"pick",mapKey:"c"}},{now:now+13});
  const done=await readMatchPickBanForTeam(db,actor(2),{now:now+14});assert.deepEqual(done.state.orderedMapUids,["uid-c","uid-b"]);assert.equal(done.officialMapAssignment,false);
+ assert.ok(formatDiscordPickBan(matchId,done).includes("official map lock not confirmed"));
  const lockInput={confirm:true,expectedGeneration:g(),expectedScheduleVersion:2,expectedRevision:2,orderedMapUids:["uid-c","uid-b"],reason:"Synthetic completed team picks"};
  await assert.rejects(()=>lockMatchPickBanMaps(db,{...args,input:{...lockInput,orderedMapUids:["uid-b","uid-c"]}},{now:now+15}),/pick_ban_map_lock_conflict/);
  const locked=await lockMatchPickBanMaps(db,{...args,input:lockInput},{now:now+15});assert.equal(locked.status,"locked");assert.deepEqual(locked.orderedMapUids,["uid-c","uid-b"]);
+ assert.ok(formatDiscordPickBan(matchId,await readDiscordPickBan(db,discordActor(2),{now:now+16})).includes("Official map selection locked"));
  const snapshot=await resolveMatchVerificationSnapshot(db,leagueId,matchId);assert.deepEqual(snapshot.maps.orderedUids,["uid-c","uid-b"]);assert.equal(snapshot.resolution.pickBan.status,"locked");
  assert.throws(()=>sql.exec("DELETE FROM match_pick_ban_team_actions"),/pick_ban_team_immutable/);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);sql.close();
@@ -2800,5 +2811,22 @@ test("IC1 signed Discord relevant match discovery and canonical status presentat
  const rendered=formatDiscordMatchStatus({...base,officialResult:{status:"resolved",sourceKind:"publication",resultRevision:2,matchOutcome:"home",adjudicated:true}});
  assert.ok(rendered.includes("revision 2"));assert.ok(rendered.includes("Administratively adjudicated"));assert.ok(!rendered.includes("PRIVATE-REASON"));
  assert.ok(formatDiscordMatchStatus({...base,officialResult:{status:"under_review",sourceKind:"publication",matchOutcome:"home"}}).includes("no confirmed current outcome"));
+ sql.close();
+});
+
+test("IC2 room status remains private and fail-closed; map pagination bounded",async()=>{
+ const f=await fixture(),{sql,db,leagueId,seed,matchId}=f;
+ await prepareScheduled(f);
+ const a={leagueId,matchId,discordUserId:seed.players[0].discordId,environment:"testing"};
+ await assert.rejects(()=>readDiscordMatchRoom(db,a),/room_participant_required/);
+ await assert.rejects(()=>readDiscordMatchRoom(db,{...a,discordUserId:"111111111111111111"}),/active_player_required/);
+ await assert.rejects(()=>readDiscordPickBan(db,{...a,matchId:"missing"}),/match_not_available/);
+ const display=formatDiscordMatchRoom({sessionId:matchId,scopeToken:"1",assignmentRevision:3,mapIndices:[0,2],issues:["native_access_uncommissioned"],joinLink:"PRIVATE-LINK",password:"PRIVATE-PASSWORD",joinAuthorized:false});
+ assert.ok(display.includes("not granted"));assert.ok(!display.includes("PRIVATE-"));
+ const v={scheduleVersion:1,generation:1,stale:false,canAct:true,state:{status:"awaiting_turn",revision:0,nextTurn:{side:"home",action:"pick",deadline:100},picked:[],banned:[],remaining:Array.from({length:32},(_,i)=>({key:"map-"+i+"-"+"x".repeat(100)}))}};
+ for(let page=1;page<=4;page++){
+  const rendered=formatDiscordPickBan(matchId,v,page);assert.ok(rendered.length<=1900);assert.ok(rendered.includes("map-"+((page-1)*8)+"-"));assert.ok(rendered.includes("page "+page+"/4"));
+ }
+ assert.throws(()=>formatDiscordPickBan(matchId,v,5),/invalid_pick_ban_page/);
  sql.close();
 });

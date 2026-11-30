@@ -1,3 +1,4 @@
+import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError} from "./discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
 import { handleReplaySubmit } from "./replay-manual-interactions.js";
 import { getLeagueOverview } from "./league-public.js";
@@ -490,6 +491,21 @@ async function handleMatchCommand(interaction, env, leagueId) {
   }
   const matchId = String(optionValue(command, "match") ?? "").trim();
   if (!matchId || matchId.length > 120) return interactionMessage("A valid match ID is required.");
+  if(["pick-ban","pick-ban-act","room"].includes(command?.name)){
+    const args={leagueId,matchId,discordUserId:String(actor.id),environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"};
+    try{
+      if(command.name==="room")return interactionMessage(formatDiscordMatchRoom(await readDiscordMatchRoom(db,args)));
+      if(command.name==="pick-ban")return interactionMessage(formatDiscordPickBan(matchId,await readDiscordPickBan(db,args),optionValue(command,"page")??1));
+      const result=await submitDiscordPickBan(db,{...args,interactionId:interaction.id,input:{
+        confirm:optionValue(command,"confirm"),expectedGeneration:optionValue(command,"generation"),expectedScheduleVersion:optionValue(command,"schedule"),
+        expectedRevision:optionValue(command,"revision"),side:optionValue(command,"side"),action:optionValue(command,"action"),mapKey:optionValue(command,"map")
+      }});
+      // A committed action is not a failure just because a subsequent read is unavailable.
+      const message=result.replayed?"Previously recorded team action confirmed.":"Team action recorded.";
+      try{return interactionMessage(message+"\n"+formatDiscordPickBan(matchId,await readDiscordPickBan(db,args)));}
+      catch{return interactionMessage(message+" Refresh /match pick-ban for current status.");}
+    }catch(e){return interactionMessage(discordMatchControlError(e));}
+  }
   const teamKey = String(optionValue(command, "team") ?? "").trim();
   let result;
   if (command?.name === "status") {
@@ -621,6 +637,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/schedule` — view the active season schedule.",
             "• `/match upcoming [cursor]` — find your relevant matches.",
             "• `/match status match:<id>` — check evidence and official result status.",
+            "• `/match pick-ban` — view authorized team selection; `/match pick-ban-act` records a confirmed turn.",
+            "• `/match room` — privately check personal room readiness (no join credentials).",
             "• `/quarantine status` — privately check your recovery status.",
             "• `/quarantine verify account_id:<id>` — privately submit a recovery check.",
             "",
