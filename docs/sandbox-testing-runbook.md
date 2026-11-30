@@ -79,3 +79,7 @@ Test matrix: pair/revoke a synthetic device; fetch scheduled room name and compa
 ### Test execution register
 
 Before isolated tests, read [IG gap, testing and remediation register](integration-gap-register.md) for scenario IDs, prerequisites, expected behavior and findings template. Derive migration order and package version from exact current branch; historical instructions above are prior checkpoints. Record every actual run under IG with sanitized evidence and link back to P0-10 acceptance. Do not treat an old sandbox deployment or green CI as proof of current live acceptance. A4 a0b2880 passed 8/8 CI; IG established, no live runs in this checkpoint. Next IB1 development.
+
+### IB4 source-package acceptance handoff
+
+Use the current 0.0.8 testing-only source package from exact green commit (not earlier 0.0.4 package), SHA-256 verified; actual Openplanet compile first. Follow IG-REC-01/08a/10b/11b and A contract tests. Test local controls on disposable copies, compare exported JSON bytes/hash, restart after protection/pause, simulate missing/conflicting pin and lost acknowledgment, re-upload exact UUID and compare receipt. No deletion implementation in this package; retention controls are preview. Do not manually delete original evidence to simulate cleanup. Verify isolated backend version and current migration inventory before separately authorized deployment. No tests executed here.

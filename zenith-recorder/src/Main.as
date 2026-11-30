@@ -2,6 +2,9 @@
 [Setting category="Zenith Recorder" name="Enable experimental capture"]
 bool ZR_Enabled = false;
 
+[Setting category="Zenith Recorder" name="Archived retention days (0 = forever; preview only)"]
+uint ZR_RetentionDays = 30;
+
 void Main() {
     while (true) {
         yield();

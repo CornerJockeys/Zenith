@@ -2,7 +2,7 @@
 
 The player evidence recorder is a standalone Openplanet plugin, independent of `prod-plugin`. Do not copy/import legacy recorder implementations or turn the broadcast plugin into a second official intake pipeline. Existing game API calls can inform independently verified observation adapters.
 
-## Current implementation (development 0.0.7)
+## Current implementation (development 0.0.8)
 
 | Module | Responsibility |
 |---|---|
@@ -16,6 +16,7 @@ The player evidence recorder is a standalone Openplanet plugin, independent of `
 | CheckpointSpeed.as | bounded checkpoint speed estimates with provenance and freshness |
 | RecordingDelivery.as | local recovery, explicit consent, pinned bytes/hash/UUID, retry and durable receipt acknowledgement |
 | ReceiptTracking.as | one explicitly tracked owner receipt, bounded status refresh and independent official-result presentation |
+| LocalRecordingManager.as | protection/pause journal, verified exact export, original retry and retention preview |
 
 The source is wired to gameplay observation APIs but has not been compiled or accepted in live Openplanet/Trackmania. Native room/roster, warmup, finish-placement, remote telemetry and mixed-platform semantics are not commissioned. Unknown observations remain unknown; best time is not current-run time, and rank/points/polling order is not official placement. Preserve every raw round including warmups, partial and non-scoring observations. Backend owns classification, verification and result publication.
 
@@ -25,7 +26,7 @@ The development build targets the fixed isolated testing Worker. Pairing uses a 
 
 Explicitly consent to submission of the original local JSON bytes; upload to the authenticated backend, which archives private originals in R2 and records receipt/provenance in D1. A successful archive acknowledgement confirms receipt ID, SHA-256 and byte length, **not** parsing or verification. Identical hashes do not prove independent evidence. Preserve conflicting receipts and originals. Legacy Discord dump references are transitional, not the target archive. IB2 loads backend-derived match attribution options, requires explicit selection including @uncredited, and displays actual archive credit separately from claimed attribution. Historical consent and receipt files remain compatible; missing historical credit is unknown. A registered non-rostered submitter may provide uncredited evidence. Scrim intake requires registered participant scope.
 
-Manual selection and local capture remain possible when room assignment is unknown. Current upload ceiling is 5 MiB (4 MiB warning); oversized recordings remain local. Cumulative snapshots can grow rapidly. Automatic retention/deletion, protection/export/re-upload UX, large-file delivery and automatic unattended session discovery remain incomplete. IB1 adds explicit refresh/next-page and selection in the Capture window; it never arms automatically. Selected scope changes require re-selection or explicit manual fallback.
+Manual selection and local capture remain possible when room assignment is unknown. Current upload ceiling is 5 MiB (4 MiB warning); oversized recordings remain local. Cumulative snapshots can grow rapidly. IB4 adds persistent local protection/pause, exact verified export, original UUID retry/re-upload, orphan consent detection and retention-age preview (7/14/30/90 days or indefinitely, default 30). Actual deletion stays disabled pending isolated runtime acceptance; old acknowledgment age remains unknown. Large-file delivery and automatic unattended session discovery remain incomplete. IB1 adds explicit refresh/next-page and selection in the Capture window; it never arms automatically. Selected scope changes require re-selection or explicit manual fallback.
 
 ## Build and next work
 

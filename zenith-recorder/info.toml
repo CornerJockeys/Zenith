@@ -2,7 +2,7 @@
 name = "Zenith Recorder"
 author = "Zenith"
 category = "Utilities"
-version = "0.0.7"
+version = "0.0.8"
 description = "Independent Zenith Trackmania evidence recorder (development capture)"
 
 [script]
