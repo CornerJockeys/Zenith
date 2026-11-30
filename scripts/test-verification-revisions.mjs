@@ -1,3 +1,4 @@
+import {readPlayerScrimCard,projectScrimCandidate} from "../backend/api/src/scrim-player-card.js";
 import {readPlayerScrimHistory} from "../backend/api/src/scrim-player-history.js";
 import {readScrimParticipantContext} from "../backend/api/src/scrim-participant-context.js";
 import {handleReplaySubmit} from "../backend/api/src/replay-manual-interactions.js";
@@ -1797,17 +1798,25 @@ test("scrim validity revisions are prospective, scoped and frozen with new plans
  assert.equal(saved.status,"reviewed_candidate");assert.equal(saved.competitiveCreditAllowed,false);assert.deepEqual(saved.result.preview.candidate.sidePoints,{A:7,B:3});
  assert.equal((await submit(finalReview)).resultSha256,saved.resultSha256);
  assert.equal((await readScrimScoringReview(db,bucket,reviewArgs)).resultSha256,saved.resultSha256);
+ const cardScope={leagueId,scrimId:"policy-two",tmidNumber:seed.players[0].tmid,discordUserId:seed.players[0].discordId,environment:"testing"};
+ const card=await readPlayerScrimCard(db,bucket,cardScope);
+ assert.equal(card.state,"reviewed_candidate");assert.deepEqual(card.performance.sidePoints,{A:7,B:3});assert.equal(card.performance.players.find(x=>x.tmidNumber===seed.players[0].tmid).points,4);assert.equal(card.performance.maps[0].players[0].bestTimeMs,null);
+ assert.equal(card.scoringVerified,false);assert.equal(card.competitiveCreditConfirmed,false);assert.ok(!JSON.stringify(card).includes(seed.players[0].discordId));assert.ok(!JSON.stringify(card).includes("result_object_key"));
+ await assert.rejects(()=>readPlayerScrimCard(db,bucket,{...cardScope,tmidNumber:900005,discordUserId:"9900000000900005"}),/scrim_card_not_found/);
  const correction={leagueId,targetKind:"scrim",targetId:"policy-two",actorTmidNumber:900005};
  const c=await readCorrectionReview(db,correction);await recordCorrectionReview(db,bucket,{...correction,input:{confirm:true,action:"hold",expectedRevision:0,expectedGeneration:c.generation,sourceContext:c.sourceContext,reason:"Scoring re-review"}});
+ const heldCard=await readPlayerScrimCard(db,bucket,cardScope);assert.equal(heldCard.state,"under_review");assert.equal(heldCard.performance,null);
  const candidate=await previewScrimReviewSuccessor(db,bucket,{...reviewArgs,selection});assert.equal(candidate.ready,true,JSON.stringify(candidate.blockers));
  const successor=await publishScrimReviewSuccessor(db,bucket,{...reviewArgs,input:{confirm:true,attestIndependentReview:true,attestNoCredit:true,previewHash:candidate.previewHash,selection,reason:"Re-reviewed scoring"}});
  assert.equal((await readScrimScoringReview(db,bucket,reviewArgs)).resultSha256,successor.resultSha256);
+ assert.equal((await readPlayerScrimCard(db,bucket,cardScope)).reviewRevision,1);
  assert.equal((await readCorrectionReview(db,correction)).status,"not_held");
  assert.throws(()=>sql.prepare("DELETE FROM scrim_scoring_reviews WHERE scrim_id='policy-two'").run(),/scrim_scoring_review_immutable/);
  assert.throws(()=>sql.prepare("INSERT INTO scrim_accepted_results(league_id,scrim_id,result_object_key,result_sha256,verified_at) VALUES(?,?,?,?,?)").run(leagueId,"policy-two","candidate",saved.resultSha256,now),/scrim_authoritative_source_uncommissioned/);
  const blocked=await readScrimEconomyInput(db,reviewArgs);assert.equal(blocked.status,"blocked");assert.equal(blocked.result,null);assert.equal(blocked.ratingAllowed,false);assert.equal(blocked.eligibilityPointsAllowed,false);
  const late={sessionId:"policy-two",gameMode:"Teams",maps:[{uid:"school",rounds:[{isOnPodium:false,players:players.map((p,i)=>({...p,roundPoints:i===0?8:p.roundPoints}))},{isOnPodium:true,players,teamScores:[0,7,3]}]}]};
  await archiveScrimRecording(db,bucket,{leagueId,scrimId:"policy-two",actorTmid:seed.players[1].tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode(JSON.stringify(late)).buffer});await parsePendingScrimRecordings(db,bucket,leagueId);
+ const staleCard=await readPlayerScrimCard(db,bucket,cardScope);assert.equal(staleCard.state,"stale_evidence");assert.equal(staleCard.performance,null);
  const conflict=await readScrimReconciliation(db,bucket,{leagueId,scrimId:"policy-two",scoringSelection:selection});assert.ok(conflict.scoringPreview.blockers.includes("scrim_scoring_candidate_disagreement"));
  assert.equal((await readScrimScoringReview(db,bucket,reviewArgs)).status,"stale_evidence");assert.equal((await submit(finalReview)).status,"stale_evidence");
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_scoring_reviews").get().n,1);
@@ -2960,4 +2969,12 @@ test("participant history is recent-first, bounded, and independent of receipt o
  await assert.rejects(()=>readPlayerScrimHistory(db,a,{now:now+301,cursor:page.nextCursor}),/invalid_scrim_history_cursor/);
  const token="fixture-only-coordinator-secret-123456789",url=new URL("https://fixture.invalid/v1/internal/scrim-intake/participant/history");const call=(auth,body)=>handleScrimCoordinator(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+auth},body:JSON.stringify(body)}),url,{OPS_CONTROL_DB:db,SCRIM_COORDINATOR_TOKEN:token,ZENITH_COMPETITION_ENVIRONMENT:"testing"},leagueId);
  const body={tmidNumber:p.tmid,discordUserId:p.discordId,cursor:null};assert.equal((await call("bad",body)).status,401);const response=await call(token,body);assert.equal(response.status,200);assert.equal(response.headers.get("Cache-Control"),"no-store");assert.equal((await call(token,{...body,tmidNumber:q.tmid})).status,403);assert.equal((await call(token,{...body,seasonId:seed.seasonId})).status,400);sql.close();
+});
+
+test("scrim card uses explicit selected-round finish time only and preserves missing coverage",()=>{
+ const plan={participants:[{tmidNumber:1,side:"A"},{tmidNumber:2,side:"B"}],maps:[{order:1,uid:"map"}]};
+ const r=(i,t)=>({roundIndex:i,players:[{tmidNumber:1,side:"A",points:3,finished:true,dnf:false,...(t==null?{}:{finishTimeMs:t})},{tmidNumber:2,side:"B",points:1,finished:true,dnf:false,bestTime:123}]});
+ const candidate={schema:"zenith.scrim-scoring-candidate.v1",status:"calculated",findings:[],scoringVerified:false,competitiveCreditAllowed:false,sidePoints:{A:9,B:3},outcome:"A",maps:[{mapIndex:0,uid:"map",rounds:[r(0,40000),r(1,39000),r(2,null)],sidePoints:{A:9,B:3},players:[{tmidNumber:1,points:9,finishes:3,dnfs:0},{tmidNumber:2,points:3,finishes:3,dnfs:0}]}]};
+ const p=projectScrimCandidate(candidate,plan);assert.equal(p.maps[0].players[0].bestTimeMs,39000);assert.equal(p.maps[0].players[0].timingSamples,2);assert.equal(p.maps[0].players[1].bestTimeMs,null);assert.equal(p.players[0].points,9);
+ assert.throws(()=>projectScrimCandidate({...candidate,sidePoints:{A:99,B:3}},plan),/scrim_card_candidate_invalid/);
 });

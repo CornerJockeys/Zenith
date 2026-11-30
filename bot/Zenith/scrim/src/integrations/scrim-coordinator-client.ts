@@ -9,7 +9,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
@@ -35,6 +35,19 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Scrim archive not confirmed.');
     const v=await response.json() as ScrimArchiveAck;
     if(v.status!=='archived'||v.archived!==true||v.source!=='manual'||v.sessionId!==scrimId||!/^[a-f0-9]{64}$/.test(v.receiptId)||v.byteLength!==bytes.byteLength||v.sha256!==createHash('sha256').update(new Uint8Array(bytes)).digest('hex')||v.processing!=='queued')throw Error('Scrim archive acknowledgment not confirmed.');
+    return v;
+  }
+  async playerCard(scrimId:string,playerId:string,discordUserId:string):Promise<ScrimPerformanceCard>{
+    const tmidNumber=Number(playerId.slice(2));
+    if(!/^TM[1-9]\d*$/.test(playerId)||!Number.isSafeInteger(tmidNumber)||!/^[A-Za-z0-9._:-]{1,120}$/.test(scrimId)||scrimId==='.'||scrimId==='..')throw Error('Invalid card request.');
+    const response=await this.request(scrimId+'/card',{tmidNumber,discordUserId});
+    if(!response.ok)throw Error('Card unavailable.');
+    const v=await response.json() as ScrimPerformanceCard;
+    const nonnegative=(x:unknown)=>Number.isSafeInteger(x)&&Number(x)>=0;
+    if(v.schema!=='zenith.scrim-performance-card.v1'||v.sessionId!==scrimId||v.scoringVerified!==false||v.competitiveCreditConfirmed!==false||!['reviewed_candidate','not_reviewed','under_review','stale_evidence','unsupported_review','unconfirmed_result'].includes(v.state))throw Error('Card unavailable.');
+    if(v.state==='reviewed_candidate'){
+      if(!v.performance||!v.performance.sidePoints||!nonnegative(v.performance.sidePoints.A)||!nonnegative(v.performance.sidePoints.B)||!Array.isArray(v.performance.players)||v.performance.players.length>64||!Array.isArray(v.performance.maps)||v.performance.maps.length>32||!v.performance.players.some(p=>p.tmidNumber===tmidNumber&&nonnegative(p.points))||v.performance.maps.some(m=>!Number.isSafeInteger(m.mapIndex)||typeof m.uid!=='string'||!Array.isArray(m.players)||m.players.length>64||!m.players.some(p=>p.tmidNumber===tmidNumber&&nonnegative(p.points)&&(p.bestTimeMs===null||Number.isSafeInteger(p.bestTimeMs)&&p.bestTimeMs>0))))throw Error('Card unavailable.');
+    }else if(v.performance!==null)throw Error('Card unavailable.');
     return v;
   }
   async playerHistory(playerId:string,discordUserId:string,cursor:string|null):Promise<ScrimHistoryPage>{
@@ -97,3 +110,5 @@ export interface ScrimArchiveAck {status:'archived';archived:true;source:'manual
 export interface ScrimOwnedReceipt {schema:string;sessionType:string;sessionId:string;sessionStatus:string;receipt:{receiptId:string;source:string;archiveState:string;processingState:string};progress:{competitiveCreditConfirmed:false;reviewState:string}}
 
 export interface ScrimHistoryPage {schema:string;hasMore:boolean;nextCursor:string|null;sessions:{sessionId:string;queueKey:string;policy:string;createdAt:number;status:string;evidenceState:string;reviewState:string;competitiveCreditConfirmed:false}[]}
+
+export interface ScrimPerformanceCard {schema:string;sessionId:string;state:string;scoringVerified:false;competitiveCreditConfirmed:false;performance:null|{sidePoints:{A:number;B:number};players:{tmidNumber:number;side:string;points:number}[];maps:{mapIndex:number;uid:string;players:{tmidNumber:number;points:number;bestTimeMs:number|null}[]}[]}}

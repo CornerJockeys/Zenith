@@ -44,7 +44,8 @@ export async function previewScrimScoringReview(db,bucket,args){
  const preview={schema:"zenith.scrim-scoring-review-preview.v1",leagueId,scrimId,seasonId:before.season_id,queueKey:before.queue_key,policy:before.policy,actorTmidNumber,evidenceRevision:before.evidence_revision,plan:report.frozenPlan,activation:report.activation,validity:report.validityPolicy,selection,receipts:report.receipts.map(r=>({receiptId:r.receiptId,tmidNumber:r.tmidNumber,rawSha256:r.rawSha256,parsedSha256:r.parsedSha256,integrity:r.integrity})),candidate:report.scoringPreview?.result??null};
  return {reviewReady:blockers.length===0,blockers,preview,previewHash:await digest(preview),activeSuccessor,review:existing?{status:existing.evidence_revision===after?.evidence_revision?"reviewed_candidate":"stale_evidence",resultSha256:existing.result_sha256,evidenceRevision:existing.evidence_revision}:null,acceptanceReady:false,competitiveCreditAllowed:false,acceptanceBlockers:["scrim_authoritative_source_uncommissioned"]};
 }
-async function readStoredReview(db,bucket,args,row){
+// Internal integrity reader; callers must independently authorize and fence the projection.
+export async function readStoredReview(db,bucket,args,row){
  const value=await readDerivedJson(bucket,{key:row.result_object_key,sha256:row.result_sha256});
  const p=value?.preview,current=await state(db,args);
  const expectedKey=["leagues",args.leagueId,"seasons",p?.seasonId,"scrims",args.scrimId,"published","scoring-review-"+row.evidence_revision,row.result_sha256+".json"].map(encodeURIComponent).join("/");

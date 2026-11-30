@@ -4,7 +4,7 @@ import type {
 } from 'discord.js';
 import {formatScrimContext} from './scrim-context.js';
 import type {ScrimAttachment} from './scrim-attachment.js';
-import type {ScrimArchiveAck,ScrimHistoryPage,ScrimOwnedReceipt,ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
+import type {ScrimArchiveAck,ScrimHistoryPage,ScrimPerformanceCard,ScrimOwnedReceipt,ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
 import { formatPlayerSessionStatus } from './player-session-status.js';
 import type { PlayerSessionStatus } from '../persistence/player-session-status.js';
 import type { EligibilityRepository } from '../core/contracts.js';
@@ -17,6 +17,7 @@ import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 export interface InteractionHandlerDeps {
   queueService: QueueService;
   recordingGuildIds: readonly string[];
+  playerCard: (scrimId:string,playerId:string,discordId:string)=>Promise<ScrimPerformanceCard>;
   playerHistory: (playerId:string,discordId:string,cursor:string|null)=>Promise<ScrimHistoryPage>;
   submitRecording: (id:string,playerId:string,discordId:string,interactionId:string,file:ScrimAttachment)=>Promise<ScrimArchiveAck>;
   ownedReceipt: (id:string,playerId:string,discordId:string)=>Promise<ScrimOwnedReceipt>;
@@ -86,14 +87,29 @@ export class InteractionHandler {
         return;
       }
 
-      if(interaction.commandName==='queue'&&['submit','receipt','history'].includes(interaction.options.getSubcommand(true))){
+      if(interaction.commandName==='queue'&&['submit','receipt','history','card'].includes(interaction.options.getSubcommand(true))){
         await interaction.deferReply({ephemeral:true});
         const action=interaction.options.getSubcommand(true);
         try{
           if(!interaction.guildId||!this.deps.recordingGuildIds.includes(interaction.guildId)){await interaction.editReply('Use this command in a configured Zenith server.');return;}
           const owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
           if(!owner||owner.discordId!==interaction.user.id){await interaction.editReply('Your linked player identity could not be confirmed.');return;}
-          if(action==='history'){
+          if(action==='card'){
+            const v=await this.deps.playerCard(interaction.options.getString('session',true),owner.playerId,interaction.user.id);
+            const lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+v.state];
+            const tmid=Number(owner.playerId.slice(2));
+            if(v.performance){
+              lines.push('Reviewed candidate (not official)','Team A: '+v.performance.sidePoints.A+' · Team B: '+v.performance.sidePoints.B);
+              const own=v.performance.players.find(p=>p.tmidNumber===tmid);
+              if(own)lines.push('Personal score: '+own.points+' pts');
+              const time=(ms:number|null)=>ms===null?'Unavailable':Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+              const maps=v.performance.maps.slice(0,12);
+              for(const m of maps){const p=m.players.find(x=>x.tmidNumber===tmid);if(p)lines.push('Map '+(m.mapIndex+1)+': '+p.points+' pts · Best reported time: '+time(p.bestTimeMs));}
+              if(v.performance.maps.length>maps.length)lines.push('Additional maps available in the future full card view.');
+            }else lines.push('Performance statistics not currently available.');
+            lines.push('No official scoring or competitive credit confirmed.');
+            await interaction.editReply({content:lines.join('\n'),allowedMentions:{parse:[]}});
+          }else if(action==='history'){
             const page=await this.deps.playerHistory(owner.playerId,interaction.user.id,interaction.options.getString('cursor'));
             const lines=['**Your recent scrims**',...page.sessions.map(r=>'<t:'+r.createdAt+':d> · '+r.queueKey+' · '+r.status+'\nScrim: `'+r.sessionId+'`\nEvidence: '+r.evidenceState+' · Review: '+r.reviewState)];
             if(!page.sessions.length)lines.push('No registered scrims found on this page.');
@@ -108,7 +124,7 @@ export class InteractionHandler {
             const id=interaction.options.getString('receipt',true),v=await this.deps.ownedReceipt(id,owner.playerId,interaction.user.id);
             await interaction.editReply({content:['Your scrim recording receipt: '+v.receipt.receiptId,'Scrim: '+v.sessionId+' ('+v.sessionStatus+')','Source: '+v.receipt.source,'Archive: '+v.receipt.archiveState+' (body not reverified by status lookup)','Processing: '+v.receipt.processingState,'Review: '+v.progress.reviewState,'Competitive credit not confirmed.'].join('\n'),allowedMentions:{parse:[]}});
           }
-        }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':action==='history'?'History unavailable. Try /queue history without a cursor.':'Receipt unavailable to your linked identity or current scope.');}
+        }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':action==='history'?'History unavailable. Try /queue history without a cursor.':action==='card'?'Scrim card unavailable to your linked identity or current scope.':'Receipt unavailable to your linked identity or current scope.');}
         return;
       }
 
