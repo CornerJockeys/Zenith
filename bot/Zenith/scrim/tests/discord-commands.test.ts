@@ -49,5 +49,5 @@ it('history is self-scoped with optional continuation only',()=>{
 
 it('card uses an explicit session, not another player identity',()=>{
  const q=commandDefinitions.find(c=>c.name==='queue') as any;
- expect(q.options.find((o:any)=>o.name==='card').options.map((o:any)=>[o.name,o.required])).toEqual([['session',true]]);
+ expect(q.options.find((o:any)=>o.name==='card').options.map((o:any)=>[o.name,o.required])).toEqual([['session',true],['map',false]]);
 });

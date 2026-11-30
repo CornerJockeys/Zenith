@@ -44,9 +44,12 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Card unavailable.');
     const v=await response.json() as ScrimPerformanceCard;
     const nonnegative=(x:unknown)=>Number.isSafeInteger(x)&&Number(x)>=0;
-    if(v.schema!=='zenith.scrim-performance-card.v1'||v.sessionId!==scrimId||v.scoringVerified!==false||v.competitiveCreditConfirmed!==false||!['reviewed_candidate','not_reviewed','under_review','stale_evidence','unsupported_review','unconfirmed_result'].includes(v.state))throw Error('Card unavailable.');
+    if(v.schema!=='zenith.scrim-performance-card.v1'||v.sessionId!==scrimId||v.scoringVerified!==false||v.competitiveCreditConfirmed!==false||!nonnegative(v.evidenceRevision)||!(v.reviewRevision===null||nonnegative(v.reviewRevision))||!['reviewed_candidate','not_reviewed','under_review','stale_evidence','unsupported_review','unconfirmed_result'].includes(v.state))throw Error('Card unavailable.');
     if(v.state==='reviewed_candidate'){
-      if(!v.performance||!v.performance.sidePoints||!nonnegative(v.performance.sidePoints.A)||!nonnegative(v.performance.sidePoints.B)||!Array.isArray(v.performance.players)||v.performance.players.length>64||!Array.isArray(v.performance.maps)||v.performance.maps.length>32||!v.performance.players.some(p=>p.tmidNumber===tmidNumber&&nonnegative(p.points))||v.performance.maps.some(m=>!Number.isSafeInteger(m.mapIndex)||typeof m.uid!=='string'||!Array.isArray(m.players)||m.players.length>64||!m.players.some(p=>p.tmidNumber===tmidNumber&&nonnegative(p.points)&&(p.bestTimeMs===null||Number.isSafeInteger(p.bestTimeMs)&&p.bestTimeMs>0))))throw Error('Card unavailable.');
+      const p=v.performance;
+      const validPlayer=(r:ScrimCardPlayer)=>r&&nonnegative(r.tmidNumber)&&r.tmidNumber>0&&['A','B'].includes(r.side)&&nonnegative(r.points)&&nonnegative(r.finishes)&&nonnegative(r.dnfs);
+      const validScore=(r:{A:number;B:number})=>r&&nonnegative(r.A)&&nonnegative(r.B);
+      if(!p||!validScore(p.sidePoints)||!['A','B','draw'].includes(p.outcome)||!Array.isArray(p.players)||p.players.length<2||p.players.length>64||p.players.some(r=>!validPlayer(r)||typeof r.displayName!=='string'||!r.displayName||r.displayName.length>160)||new Set(p.players.map(r=>r.tmidNumber)).size!==p.players.length||!p.players.some(r=>r.tmidNumber===tmidNumber)||!Array.isArray(p.maps)||!p.maps.length||p.maps.length>32||p.maps.some((m,i)=>m.mapIndex!==i||typeof m.uid!=='string'||typeof m.mapLabel!=='string'||!m.mapLabel||m.mapLabel.length>160||!validScore(m.sidePoints)||!nonnegative(m.roundCount)||m.roundCount<1||m.roundCount>512||!Array.isArray(m.players)||m.players.length!==p.players.length||new Set(m.players.map(r=>r.tmidNumber)).size!==p.players.length||m.players.some(r=>!validPlayer(r)||!p.players.some(q=>q.tmidNumber===r.tmidNumber&&q.side===r.side)||!nonnegative(r.timingSamples)||r.timingSamples>r.finishes||!(r.bestTimeMs===null?r.timingSamples===0:Number.isSafeInteger(r.bestTimeMs)&&r.bestTimeMs>0&&r.timingSamples>0))))throw Error('Card unavailable.');
     }else if(v.performance!==null)throw Error('Card unavailable.');
     return v;
   }
@@ -111,4 +114,6 @@ export interface ScrimOwnedReceipt {schema:string;sessionType:string;sessionId:s
 
 export interface ScrimHistoryPage {schema:string;hasMore:boolean;nextCursor:string|null;sessions:{sessionId:string;queueKey:string;policy:string;createdAt:number;status:string;evidenceState:string;reviewState:string;competitiveCreditConfirmed:false}[]}
 
-export interface ScrimPerformanceCard {schema:string;sessionId:string;state:string;scoringVerified:false;competitiveCreditConfirmed:false;performance:null|{sidePoints:{A:number;B:number};players:{tmidNumber:number;side:string;points:number}[];maps:{mapIndex:number;uid:string;players:{tmidNumber:number;points:number;bestTimeMs:number|null}[]}[]}}
+export interface ScrimCardPlayer {tmidNumber:number;side:string;points:number;finishes:number;dnfs:number}
+export interface ScrimCardMapPlayer extends ScrimCardPlayer {bestTimeMs:number|null;timingSamples:number}
+export interface ScrimPerformanceCard {schema:string;sessionId:string;state:string;evidenceRevision:number;reviewRevision:number|null;scoringVerified:false;competitiveCreditConfirmed:false;performance:null|{sidePoints:{A:number;B:number};outcome:string;players:(ScrimCardPlayer&{displayName:string})[];maps:{mapIndex:number;uid:string;mapLabel:string;sidePoints:{A:number;B:number};roundCount:number;players:ScrimCardMapPlayer[]}[]}}

@@ -4,6 +4,7 @@ import {readFrozenScrimPlan} from "./scrim-frozen-plan.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
 const int=x=>Number.isSafeInteger(x)&&x>=0;
 const pos=x=>int(x)&&x>0;
+const display=(x,fallback)=>typeof x==="string"&&x.trim()?Array.from(x.replace(/[\u0000-\u001f\u007f]/g," ").trim()).slice(0,80).join("")||fallback:fallback;
 const fail=x=>{throw Error(x)};
 const bad=()=>fail("scrim_card_candidate_invalid");
 const identity=(db,a)=>db.prepare("SELECT 1 AS ok FROM player_records p JOIN scrim_intake_participants t ON t.league_id=p.league_id AND t.tmid_number=p.tmid_number WHERE p.league_id=? AND p.tmid_number=? AND p.discord_user_id=? AND t.scrim_id=?").bind(a.leagueId,a.tmidNumber,a.discordUserId,a.scrimId).first();
@@ -25,7 +26,8 @@ export function projectScrimCandidate(c,plan){
  if(c?.schema!=="zenith.scrim-scoring-candidate.v1"||c.status!=="calculated"||c.scoringVerified!==false||c.competitiveCreditAllowed!==false||!Array.isArray(c.findings)||c.findings.length||!Array.isArray(plan?.participants)||plan.participants.length<2||plan.participants.length>64||!Array.isArray(plan.maps)||!Array.isArray(c.maps)||!c.maps.length||c.maps.length>32||c.maps.length!==plan.maps.length)bad();
  const sides=new Map(plan.participants.map(p=>[p.tmidNumber,p.side]));
  if(sides.size!==plan.participants.length||[...sides].some(([id,side])=>!pos(id)||!["A","B"].includes(side)))bad();
- const totals={A:0,B:0},players=new Map([...sides].map(([tmidNumber,side])=>[tmidNumber,{tmidNumber,side,points:0,finishes:0,dnfs:0}]));
+ const names=new Map(plan.participants.map(p=>[p.tmidNumber,display(p.name,"TM"+p.tmidNumber)]));
+ const totals={A:0,B:0},players=new Map([...sides].map(([tmidNumber,side])=>[tmidNumber,{tmidNumber,displayName:names.get(tmidNumber),side,points:0,finishes:0,dnfs:0}]));
  const maps=c.maps.map((m,i)=>{
   if(m.mapIndex!==i||m.uid!==plan.maps[i]?.uid||typeof m.uid!=="string"||m.uid.length>120||!Array.isArray(m.rounds)||!m.rounds.length||m.rounds.length>512||!Array.isArray(m.players)||m.players.length!==sides.size)bad();
   const counts=new Map([...sides].map(([tmidNumber,side])=>[tmidNumber,{tmidNumber,side,points:0,finishes:0,dnfs:0,bestTimeMs:null,timingSamples:0}]));
@@ -48,7 +50,7 @@ export function projectScrimCandidate(c,plan){
   }
   if(m.sidePoints?.A!==score.A||m.sidePoints?.B!==score.B)bad();
   totals.A+=score.A;totals.B+=score.B;
-  return {mapIndex:i,uid:m.uid,sidePoints:score,roundCount:m.rounds.length,players:[...counts.values()].sort((a,b)=>a.tmidNumber-b.tmidNumber)};
+  return {mapIndex:i,uid:m.uid,mapLabel:display(plan.maps[i].key,"Map "+(i+1)),sidePoints:score,roundCount:m.rounds.length,players:[...counts.values()].sort((a,b)=>a.tmidNumber-b.tmidNumber)};
  });
  const outcome=totals.A===totals.B?"draw":totals.A>totals.B?"A":"B";
  if(!int(totals.A)||!int(totals.B)||c.sidePoints?.A!==totals.A||c.sidePoints?.B!==totals.B||c.outcome!==outcome)bad();

@@ -1,3 +1,4 @@
+import {renderScrimCardPng} from '../community-card/scrim-render.js';
 import type {
   AutocompleteInteraction,
   ChatInputCommandInteraction,
@@ -98,17 +99,21 @@ export class InteractionHandler {
             const v=await this.deps.playerCard(interaction.options.getString('session',true),owner.playerId,interaction.user.id);
             const lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+v.state];
             const tmid=Number(owner.playerId.slice(2));
+            const map=interaction.options.getInteger('map');
+            if(v.performance&&map!==null&&(map<1||map>v.performance.maps.length)){await interaction.editReply('Map occurrence unavailable. Choose 1–'+v.performance.maps.length+'.');return;}
             if(v.performance){
               lines.push('Reviewed candidate (not official)','Team A: '+v.performance.sidePoints.A+' · Team B: '+v.performance.sidePoints.B);
               const own=v.performance.players.find(p=>p.tmidNumber===tmid);
               if(own)lines.push('Personal score: '+own.points+' pts');
               const time=(ms:number|null)=>ms===null?'Unavailable':Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
-              const maps=v.performance.maps.slice(0,12);
+              const maps=map===null?v.performance.maps.slice(0,12):v.performance.maps.slice(map-1,map);
               for(const m of maps){const p=m.players.find(x=>x.tmidNumber===tmid);if(p)lines.push('Map '+(m.mapIndex+1)+': '+p.points+' pts · Best reported time: '+time(p.bestTimeMs));}
-              if(v.performance.maps.length>maps.length)lines.push('Additional maps available in the future full card view.');
+              if(map===null&&v.performance.maps.length>maps.length)lines.push('Choose a map occurrence with /queue card session map for additional detail.');
             }else lines.push('Performance statistics not currently available.');
             lines.push('No official scoring or competitive credit confirmed.');
-            await interaction.editReply({content:lines.join('\n'),allowedMentions:{parse:[]}});
+            let png:Buffer|null=null;
+            if(v.performance){try{png=await renderScrimCardPng(v,tmid,map);}catch{lines.push('Graphical card unavailable; text summary shown.');}}
+            await interaction.editReply({content:lines.join('\n'),...(png?{files:[{attachment:png,name:'zenith-scrim-'+(map===null?'overview':'map-'+map)+'.png',description:'Reviewed scrim candidate, not official scoring. Personal points and map detail in message.'}]}:{}),allowedMentions:{parse:[]}});
           }else if(action==='history'){
             const page=await this.deps.playerHistory(owner.playerId,interaction.user.id,interaction.options.getString('cursor'));
             const lines=['**Your recent scrims**',...page.sessions.map(r=>'<t:'+r.createdAt+':d> · '+r.queueKey+' · '+r.status+'\nScrim: `'+r.sessionId+'`\nEvidence: '+r.evidenceState+' · Review: '+r.reviewState)];

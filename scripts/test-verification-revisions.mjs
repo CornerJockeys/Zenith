@@ -2975,6 +2975,6 @@ test("scrim card uses explicit selected-round finish time only and preserves mis
  const plan={participants:[{tmidNumber:1,side:"A"},{tmidNumber:2,side:"B"}],maps:[{order:1,uid:"map"}]};
  const r=(i,t)=>({roundIndex:i,players:[{tmidNumber:1,side:"A",points:3,finished:true,dnf:false,...(t==null?{}:{finishTimeMs:t})},{tmidNumber:2,side:"B",points:1,finished:true,dnf:false,bestTime:123}]});
  const candidate={schema:"zenith.scrim-scoring-candidate.v1",status:"calculated",findings:[],scoringVerified:false,competitiveCreditAllowed:false,sidePoints:{A:9,B:3},outcome:"A",maps:[{mapIndex:0,uid:"map",rounds:[r(0,40000),r(1,39000),r(2,null)],sidePoints:{A:9,B:3},players:[{tmidNumber:1,points:9,finishes:3,dnfs:0},{tmidNumber:2,points:3,finishes:3,dnfs:0}]}]};
- const p=projectScrimCandidate(candidate,plan);assert.equal(p.maps[0].players[0].bestTimeMs,39000);assert.equal(p.maps[0].players[0].timingSamples,2);assert.equal(p.maps[0].players[1].bestTimeMs,null);assert.equal(p.players[0].points,9);
+ const p=projectScrimCandidate(candidate,plan);assert.equal(p.maps[0].players[0].bestTimeMs,39000);assert.equal(p.maps[0].players[0].timingSamples,2);assert.equal(p.maps[0].players[1].bestTimeMs,null);assert.equal(p.players[0].points,9);assert.equal(p.players[0].displayName,"TM1");assert.equal(p.maps[0].mapLabel,"Map 1");
  assert.throws(()=>projectScrimCandidate({...candidate,sidePoints:{A:99,B:3}},plan),/scrim_card_candidate_invalid/);
 });
