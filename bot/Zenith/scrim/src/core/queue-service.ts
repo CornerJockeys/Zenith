@@ -156,7 +156,7 @@ export class QueueService {
     if (!entry) return false;
 
     const leftAt = this.now();
-    await this.deps.queueRepository.remove(entry.id, leftAt);
+    if (!await this.deps.queueRepository.remove(entry.id, leftAt)) return false;
     await this.deps.outbox.publish({
       id: this.newId(),
       leagueId,
@@ -168,30 +168,29 @@ export class QueueService {
     return true;
   }
 
-  async checkInCurrent(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession> {
+  async checkInCurrent(leagueId: LeagueId, playerId: PlayerId, discordId?: string): Promise<ScrimSession> {
     const scrim = await this.deps.scrimRepository.findCurrentByPlayer(leagueId, playerId);
     if (!scrim) {
       throw new Error(`Player ${playerId} does not have a current scrim`);
     }
-    return this.checkIn(scrim.id, playerId);
+    return this.checkIn(scrim.id, playerId, discordId);
   }
 
-  async checkIn(scrimId: string, playerId: PlayerId): Promise<ScrimSession> {
+  async checkIn(scrimId: string, playerId: PlayerId, discordId?: string): Promise<ScrimSession> {
     const scrim = await this.deps.scrimRepository.get(scrimId);
     if (!scrim) throw new Error(`Scrim ${scrimId} was not found`);
     if (scrim.status !== 'checkin') {
       throw new Error(`Scrim ${scrimId} is not accepting check-ins`);
     }
     const existingParticipant = scrim.participants.find((participant) => participant.playerId === playerId);
-    if (!existingParticipant) {
+    if (!existingParticipant || (discordId !== undefined && existingParticipant.discordUserId !== discordId)) {
       throw new Error(`Player ${playerId} is not a participant in scrim ${scrimId}`);
     }
     await this.deps.admissionCheck?.(scrim.leagueId,scrim.queueKey,[existingParticipant]);
     const checkedInAt = this.now();
     // A previous all-ready attempt may have been deferred by an unavailable
     // admission service. Retrying check-in must be able to resume activation.
-    if (!existingParticipant.checkedInAt) {
-      await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt);
+    if (!existingParticipant.checkedInAt && await this.deps.scrimRepository.checkIn(scrimId, playerId, checkedInAt)) {
       await this.deps.outbox.publish({
         id: this.newId(),
         leagueId: scrim.leagueId,
@@ -344,10 +343,14 @@ export class QueueService {
       const wonCancellation = await this.deps.scrimRepository.cancelCheckin(scrim.id, cancelledAt);
       if (!wonCancellation) continue;
 
-      const checkedInPlayerIds = scrim.participants
+      // Cancellation holds the session row; re-read the final field instead of
+      // reporting the stale pre-sweep snapshot.
+      const final = await this.deps.scrimRepository.get(scrim.id);
+      if (!final || final.status !== 'cancelled') throw new Error('Cancelled scrim state unavailable.');
+      const checkedInPlayerIds = final.participants
         .filter((participant) => participant.checkedInAt !== null)
         .map((participant) => participant.playerId);
-      const missingPlayerIds = scrim.participants
+      const missingPlayerIds = final.participants
         .filter((participant) => participant.checkedInAt === null)
         .map((participant) => participant.playerId);
 
@@ -360,7 +363,7 @@ export class QueueService {
         occurredAt: cancelledAt,
       });
 
-      cancelled.push({ ...scrim, status: 'cancelled', completedAt: cancelledAt });
+      cancelled.push(final);
     }
 
     return cancelled;

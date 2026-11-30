@@ -8,8 +8,10 @@ import type { QueueEntry, ScrimSession, ScrimStatus } from '../src/core/types.js
 class QueueRepo implements QueueRepository {
   entries: QueueEntry[] = [];
   async enqueue(entry: QueueEntry): Promise<void> { this.entries.push(entry); }
-  async remove(entryId: string, _leftAt: Date): Promise<void> {
+  async remove(entryId: string, _leftAt: Date): Promise<boolean> {
+    const before = this.entries.length;
     this.entries = this.entries.filter((entry) => entry.id !== entryId);
+    return this.entries.length !== before;
   }
   async listActive(leagueId: string, queueKey: string): Promise<QueueEntry[]> {
     return this.entries.filter((entry) => entry.leagueId === leagueId && entry.queueKey === queueKey);
@@ -56,9 +58,11 @@ class ScrimRepo implements ScrimRepository {
     this.session.status = status;
     if (status === 'active') this.session.startedAt = at;
   }
-  async checkIn(_scrimId: string, playerId: string, checkedInAt: Date): Promise<void> {
+  async checkIn(_scrimId: string, playerId: string, checkedInAt: Date): Promise<boolean> {
     const participant = this.session?.participants.find((candidate) => candidate.playerId === playerId);
-    if (participant) participant.checkedInAt = checkedInAt;
+    if (this.session?.status !== 'checkin' || !participant || participant.checkedInAt) return false;
+    participant.checkedInAt = checkedInAt;
+    return true;
   }
 }
 

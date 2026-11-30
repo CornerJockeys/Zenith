@@ -6,7 +6,7 @@ import {RecordingIntakeSync} from '../src/integrations/recording-intake-sync.js'
 import {PostgresScrimActivation} from '../src/integrations/postgres-scrim-activation.js';
 import {readPlayerSessionStatus} from '../src/persistence/player-session-status.js';
 import {formatPlayerSessionStatus} from '../src/discord/player-session-status.js';
-import {PostgresScrimRepository} from '../src/persistence/postgres-repositories.js';
+import {PostgresQueueRepository,PostgresScrimRepository} from '../src/persistence/postgres-repositories.js';
 import {PostgresMatchPlanRepository} from '../src/persistence/postgres-match-plan-repository.js';
 import {createPool} from '../src/persistence/pool.js';
 import type {ScrimSession} from '../src/core/types.js';
@@ -39,6 +39,38 @@ describeDb('registered scrim activation',()=>{
    await sessions.cancelCheckin(s.id,new Date());
    expect((await readPlayerSessionStatus(pool,'test','TM1','1234501')).sessions).toEqual([]);
   } finally {await pool.query('DELETE FROM queue_entries WHERE id=$1',['status-test-queue']);}
+ });
+ it('serializes queue formation across queues and keeps the first check-in immutable',async()=>{
+  const queues=new PostgresQueueRepository(pool),league='id1-race';
+  await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);
+  try {
+   const at=new Date();
+   const entry=(id:string,queueKey:string,playerId:string)=>({id,leagueId:league,queueKey,playerId,discordUserId:'d-'+playerId,joinedAt:at});
+   const results=await Promise.allSettled([queues.enqueue(entry('race-a1','a','TM1')),queues.enqueue(entry('race-a1-copy','a','TM1'))]);
+   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   await queues.enqueue(entry('race-a2','a','TM2'));
+   await queues.enqueue(entry('race-b1','b','TM1'));
+   await queues.enqueue(entry('race-b2','b','TM3'));
+   const formed=await Promise.all([sessions.formFromQueue(league,'a',2,'race-session-a',at),sessions.formFromQueue(league,'b',2,'race-session-b',at)]);
+   const live=formed.filter(Boolean);
+   expect(live).toHaveLength(1);
+   const s=live[0]!;
+   const later=new Date(at.getTime()+1000);
+   const checks=await Promise.all([sessions.checkIn(s.id,'TM1',at),sessions.checkIn(s.id,'TM1',later)]);
+   expect(checks.filter(Boolean)).toHaveLength(1);
+   const first=(await sessions.get(s.id))!.participants.find(p=>p.playerId==='TM1')!.checkedInAt;
+   expect(await sessions.checkIn(s.id,'TM1',new Date(at.getTime()+2000))).toBe(false);
+   expect((await sessions.get(s.id))!.participants.find(p=>p.playerId==='TM1')!.checkedInAt).toEqual(first);
+   expect(await sessions.cancelCheckin(s.id,later)).toBe(true);
+   const other=s.participants.find(p=>p.playerId!=='TM1')!;
+   expect(await sessions.checkIn(s.id,other.playerId,later)).toBe(false);
+   expect((await sessions.get(s.id))!.participants.find(p=>p.playerId===other.playerId)!.checkedInAt).toBeNull();
+   const blockedQueue=s.queueKey==='a'?'b':'a';
+   const remaining=await queues.listActive(league,blockedQueue);
+   expect(remaining).toHaveLength(2);
+   const remove=await Promise.all([queues.remove(remaining[0]!.id,later),queues.remove(remaining[0]!.id,later)]);
+   expect(remove.filter(Boolean)).toHaveLength(1);
+  } finally {await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);}
  });
  it('persists exact selection across lost acknowledgment and requires matching registration for activation',async()=>{
   const s=await ready(),select=vi.fn(async()=>maps);

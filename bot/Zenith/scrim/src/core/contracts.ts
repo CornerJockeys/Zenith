@@ -12,7 +12,7 @@ import type {
 
 export interface QueueRepository {
   enqueue(entry: QueueEntry): Promise<void>;
-  remove(entryId: QueueEntryId, leftAt: Date): Promise<void>;
+  remove(entryId: QueueEntryId, leftAt: Date): Promise<boolean>;
   listActive(leagueId: LeagueId, queueKey: string): Promise<QueueEntry[]>;
 }
 
@@ -26,11 +26,12 @@ export interface ScrimRepository {
     formedAt: Date,
   ): Promise<ScrimSession | null>;
   get(scrimId: ScrimId): Promise<ScrimSession | null>;
+  // Return the sole check-in session; reject ambiguity rather than selecting a newest session.
   findCurrentByPlayer(leagueId: LeagueId, playerId: PlayerId): Promise<ScrimSession | null>;
   listCheckinBefore(leagueId: LeagueId, before: Date): Promise<ScrimSession[]>;
   cancelCheckin(scrimId: ScrimId, cancelledAt: Date): Promise<boolean>;
   setStatus(scrimId: ScrimId, status: ScrimStatus, at: Date): Promise<void>;
-  checkIn(scrimId: ScrimId, playerId: PlayerId, checkedInAt: Date): Promise<void>;
+  checkIn(scrimId: ScrimId, playerId: PlayerId, checkedInAt: Date): Promise<boolean>;
 }
 
 export interface EligibilityRepository {

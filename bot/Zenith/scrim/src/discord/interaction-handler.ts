@@ -181,12 +181,17 @@ export class InteractionHandler {
         const scrim = await this.deps.queueService.checkInCurrent(
           TM_LEAGUE_CONFIG.league.id,
           player.playerId,
+          interaction.user.id,
         );
 
         await interaction.reply({
           content: scrim.status === 'active'
-            ? `Checked in. All players are ready and scrim ${scrim.id} is active.`
-            : `Checked in to scrim ${scrim.id}.`,
+            ? `Checked in. All players are ready and scrim ${scrim.id} is active in the coordinator.`
+            : scrim.status === 'cancelled'
+              ? 'This scrim was cancelled before check-in could complete.'
+              : scrim.status === 'checkin' && scrim.participants.some(p => p.playerId === player.playerId && p.checkedInAt)
+                ? `Checked in to scrim ${scrim.id}.`
+                : 'Check-in could not be confirmed. Use /queue status.',
           ephemeral: true,
         });
         return;
