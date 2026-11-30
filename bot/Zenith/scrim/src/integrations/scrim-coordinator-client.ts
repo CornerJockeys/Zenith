@@ -9,7 +9,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
@@ -35,6 +35,21 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Scrim archive not confirmed.');
     const v=await response.json() as ScrimArchiveAck;
     if(v.status!=='archived'||v.archived!==true||v.source!=='manual'||v.sessionId!==scrimId||!/^[a-f0-9]{64}$/.test(v.receiptId)||v.byteLength!==bytes.byteLength||v.sha256!==createHash('sha256').update(new Uint8Array(bytes)).digest('hex')||v.processing!=='queued')throw Error('Scrim archive acknowledgment not confirmed.');
+    return v;
+  }
+  async playerEconomy(seasonId:string,division:string|null,playerId:string,discordUserId:string):Promise<PlayerEconomySummary>{
+    const tmidNumber=Number(playerId.slice(2)),key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(v);
+    if(!/^TM[1-9]\d*$/.test(playerId)||!Number.isSafeInteger(tmidNumber)||!key(seasonId)||division!==null&&!key(division))throw Error('Eligibility scope unavailable.');
+    const response=await this.request('participant/economy',{seasonId,division,tmidNumber,discordUserId});
+    if(!response.ok)throw Error('Eligibility unavailable.');
+    const v=await response.json() as PlayerEconomySummary;
+    const nullableCount=(n:unknown)=>n===null||Number.isSafeInteger(n)&&Number(n)>=0;
+    const nullableDate=(d:unknown)=>d===null||typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
+    const nullableFlag=(x:unknown)=>x===null||typeof x==='boolean';
+    if(v.schema!=='zenith.player-economy-summary.v1'||v.seasonId!==seasonId||v.division!==division||v.tmidNumber!==tmidNumber||!Number.isSafeInteger(v.asOf)||v.asOf<1||!Array.isArray(v.divisions)||v.divisions.length>32||v.divisions.some(x=>!key(x))||!['select_division','unconfigured','roster_unconfirmed','no_visible_roster','ambiguous_roster','ready'].includes(v.status)||v.automaticDecisionAllowed!==false||v.scrimSourceCommissioned!==false||v.eloVisibility!=='private'||v.liveRatingApplicationAvailable!==false||!(v.salary===null||typeof v.salary==='number'&&Number.isSafeInteger(v.salary*2)&&v.salary>=0))throw Error('Eligibility unavailable.');
+    if(v.official!==null&&(!nullableFlag(v.official.eligible)||!nullableFlag(v.official.competitiveClearance)||!nullableDate(v.official.eligibleThrough)||!nullableCount(v.official.daysRemaining)||typeof v.official.warning!=='boolean'))throw Error('Eligibility unavailable.');
+    if(v.candidate!==null){const c=v.candidate;if(!['unknown','meets_threshold','below_threshold'].includes(c.status)||![c.activePoints,c.requiredPoints,c.pointsNeeded,c.qualifyingScrims,c.pendingScrims,c.daysRemaining].every(nullableCount)||!nullableDate(c.eligibleThrough)||typeof c.warning!=='boolean'||(c.nextExpiration!==null&&(!nullableDate(c.nextExpiration.expiresDate)||!nullableCount(c.nextExpiration.points))))throw Error('Eligibility unavailable.');}
+    if(v.status!=='ready'&&(v.official!==null||v.candidate!==null))throw Error('Eligibility unavailable.');
     return v;
   }
   async playerCard(scrimId:string,playerId:string,discordUserId:string):Promise<ScrimPerformanceCard>{
@@ -117,3 +132,5 @@ export interface ScrimHistoryPage {schema:string;hasMore:boolean;nextCursor:stri
 export interface ScrimCardPlayer {tmidNumber:number;side:string;points:number;finishes:number;dnfs:number}
 export interface ScrimCardMapPlayer extends ScrimCardPlayer {bestTimeMs:number|null;timingSamples:number}
 export interface ScrimPerformanceCard {schema:string;sessionId:string;state:string;evidenceRevision:number;reviewRevision:number|null;scoringVerified:false;competitiveCreditConfirmed:false;performance:null|{sidePoints:{A:number;B:number};outcome:string;players:(ScrimCardPlayer&{displayName:string})[];maps:{mapIndex:number;uid:string;mapLabel:string;sidePoints:{A:number;B:number};roundCount:number;players:ScrimCardMapPlayer[]}[]}}
+
+export interface PlayerEconomySummary {schema:string;seasonId:string;division:string|null;tmidNumber:number;asOf:number;divisions:string[];status:string;official:null|{eligible:boolean|null;competitiveClearance:boolean|null;eligibleThrough:string|null;daysRemaining:number|null;warning:boolean};candidate:null|{status:string;activePoints:number|null;requiredPoints:number|null;pointsNeeded:number|null;qualifyingScrims:number|null;pendingScrims:number|null;eligibleThrough:string|null;daysRemaining:number|null;warning:boolean;nextExpiration:null|{expiresDate:string;points:number}};salary:number|null;automaticDecisionAllowed:false;scrimSourceCommissioned:false;eloVisibility:'private';liveRatingApplicationAvailable:false}

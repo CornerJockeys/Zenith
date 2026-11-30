@@ -51,3 +51,8 @@ it('card uses an explicit session, not another player identity',()=>{
  const q=commandDefinitions.find(c=>c.name==='queue') as any;
  expect(q.options.find((o:any)=>o.name==='card').options.map((o:any)=>[o.name,o.required])).toEqual([['session',true],['map',false]]);
 });
+
+it('eligibility accepts division selection but not another player or season',()=>{
+ const q=commandDefinitions.find(c=>c.name==='queue') as any;
+ expect(q.options.find((o:any)=>o.name==='eligibility').options.map((o:any)=>[o.name,o.required])).toEqual([['division',false]]);
+});

@@ -1,3 +1,4 @@
+import {formatPlayerEconomy} from './player-economy.js';
 import {renderScrimCardPng} from '../community-card/scrim-render.js';
 import type {
   AutocompleteInteraction,
@@ -5,7 +6,7 @@ import type {
 } from 'discord.js';
 import {formatScrimContext} from './scrim-context.js';
 import type {ScrimAttachment} from './scrim-attachment.js';
-import type {ScrimArchiveAck,ScrimHistoryPage,ScrimPerformanceCard,ScrimOwnedReceipt,ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
+import type {PlayerEconomySummary,ScrimArchiveAck,ScrimHistoryPage,ScrimPerformanceCard,ScrimOwnedReceipt,ScrimParticipantContext} from '../integrations/scrim-coordinator-client.js';
 import { formatPlayerSessionStatus } from './player-session-status.js';
 import type { PlayerSessionStatus } from '../persistence/player-session-status.js';
 import type { EligibilityRepository } from '../core/contracts.js';
@@ -18,6 +19,7 @@ import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
 export interface InteractionHandlerDeps {
   queueService: QueueService;
   recordingGuildIds: readonly string[];
+  playerEconomy: (playerId:string,discordId:string,division:string|null)=>Promise<PlayerEconomySummary>;
   playerCard: (scrimId:string,playerId:string,discordId:string)=>Promise<ScrimPerformanceCard>;
   playerHistory: (playerId:string,discordId:string,cursor:string|null)=>Promise<ScrimHistoryPage>;
   submitRecording: (id:string,playerId:string,discordId:string,interactionId:string,file:ScrimAttachment)=>Promise<ScrimArchiveAck>;
@@ -63,17 +65,12 @@ export class InteractionHandler {
       return;
     }
 
-    const eligibilityPoints = await this.deps.eligibilityRepository.getPoints(
-      TM_LEAGUE_CONFIG.league.id,
-      profile.playerId,
-    );
-
     const details = [
       `**${profile.leagueName}**`,
       profile.tmName ? `Trackmania: ${profile.tmName}` : null,
       profile.team ? `Team: ${profile.team}` : null,
       profile.division ? `Division: ${profile.division}` : null,
-      `Scrim points: ${Math.max(0, Math.trunc(eligibilityPoints))}`,
+      'For your own current eligibility and salary, use /queue eligibility.',
       '',
       'Zenith player-card presentation is not configured yet.',
     ].filter((value): value is string => value !== null);
@@ -88,14 +85,17 @@ export class InteractionHandler {
         return;
       }
 
-      if(interaction.commandName==='queue'&&['submit','receipt','history','card'].includes(interaction.options.getSubcommand(true))){
+      if(interaction.commandName==='queue'&&['submit','receipt','history','card','eligibility'].includes(interaction.options.getSubcommand(true))){
         await interaction.deferReply({ephemeral:true});
         const action=interaction.options.getSubcommand(true);
         try{
           if(!interaction.guildId||!this.deps.recordingGuildIds.includes(interaction.guildId)){await interaction.editReply('Use this command in a configured Zenith server.');return;}
           const owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
           if(!owner||owner.discordId!==interaction.user.id){await interaction.editReply('Your linked player identity could not be confirmed.');return;}
-          if(action==='card'){
+          if(action==='eligibility'){
+            const v=await this.deps.playerEconomy(owner.playerId,interaction.user.id,interaction.options.getString('division'));
+            await interaction.editReply({content:formatPlayerEconomy(v),allowedMentions:{parse:[]}});
+          }else if(action==='card'){
             const v=await this.deps.playerCard(interaction.options.getString('session',true),owner.playerId,interaction.user.id);
             const lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+v.state];
             const tmid=Number(owner.playerId.slice(2));
@@ -129,7 +129,7 @@ export class InteractionHandler {
             const id=interaction.options.getString('receipt',true),v=await this.deps.ownedReceipt(id,owner.playerId,interaction.user.id);
             await interaction.editReply({content:['Your scrim recording receipt: '+v.receipt.receiptId,'Scrim: '+v.sessionId+' ('+v.sessionStatus+')','Source: '+v.receipt.source,'Archive: '+v.receipt.archiveState+' (body not reverified by status lookup)','Processing: '+v.receipt.processingState,'Review: '+v.progress.reviewState,'Competitive credit not confirmed.'].join('\n'),allowedMentions:{parse:[]}});
           }
-        }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':action==='history'?'History unavailable. Try /queue history without a cursor.':action==='card'?'Scrim card unavailable to your linked identity or current scope.':'Receipt unavailable to your linked identity or current scope.');}
+        }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':action==='history'?'History unavailable. Try /queue history without a cursor.':action==='card'?'Scrim card unavailable to your linked identity or current scope.':action==='eligibility'?'Eligibility or salary unavailable. Check your configured season and division or try again.':'Receipt unavailable to your linked identity or current scope.');}
         return;
       }
 

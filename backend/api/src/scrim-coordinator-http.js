@@ -1,3 +1,4 @@
+import {readPlayerEconomySummary} from "./scrim-player-economy.js";
 import {readPlayerScrimCard} from "./scrim-player-card.js";
 import {readPlayerScrimHistory} from "./scrim-player-history.js";
 import {handleManualScrimUpload,readCoordinatorScrimReceipt} from "./scrim-manual-intake-http.js";
@@ -10,7 +11,7 @@ import {resolveScrimIdentity,checkScrimAdmission} from "./scrim-admission.js";
 import {registerScrimSession,closeScrimSessionWithRoomFence} from "./scrim-session-coordinator.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function handleScrimCoordinator(request,url,env,leagueId){
- const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|room-interruption-authorization|participant-context|manual-recording|receipt-status|history|card)$/);
+ const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|room-interruption-authorization|participant-context|manual-recording|receipt-status|history|card|economy)$/);
  if(!route||request.method!=="POST")return reply({error:"not_found"},404);
  const expected=env.SCRIM_COORDINATOR_TOKEN;
  if(typeof expected!=="string"||expected.length<32||!env.OPS_CONTROL_DB)return reply({error:"coordinator_unavailable"},503);
@@ -30,6 +31,11 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  if(!body||typeof body!=="object"||Array.isArray(body))throw Error();
  }catch{return reply({error:"invalid_request"},400);}
  try{
+ if(route[2]==="economy"){
+  if(route[1]!=="participant")return reply({error:"not_found"},404);
+  if(url.search||Object.keys(body).sort().join(",")!=="discordUserId,division,seasonId,tmidNumber")return reply({error:"invalid_player_economy_scope"},400);
+  return reply(await readPlayerEconomySummary(env.OPS_CONTROL_DB,{leagueId,seasonId:body.seasonId,division:body.division,tmidNumber:body.tmidNumber,discordUserId:body.discordUserId,environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"}));
+ }
  if(route[2]==="card"){
   if(url.search||Object.keys(body).sort().join(",")!=="discordUserId,tmidNumber")return reply({error:"invalid_scrim_card_scope"},400);
   return reply(await readPlayerScrimCard(env.OPS_CONTROL_DB,env.RECORDINGS_BUCKET,{leagueId,scrimId:route[1],tmidNumber:body.tmidNumber,discordUserId:body.discordUserId,environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"}));
@@ -61,6 +67,9 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null}):body.roomFence!==undefined?await closeScrimSessionWithRoomFence(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],roomFence:body.roomFence}):await closeLegacyScrimWithoutRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
  return reply({status:"ok",...result});
  }catch(e){
+ if(["invalid_player_economy_scope","invalid_eligibility_panel_scope"].includes(e.message))return reply({error:"invalid_player_economy_scope"},400);
+ if(e.message==="player_economy_not_found")return reply({error:e.message},404);
+ if(["player_economy_context_changed","eligibility_panel_context_changed"].includes(e.message))return reply({error:"player_economy_context_changed"},409);
  if(e.message==="invalid_scrim_card_scope")return reply({error:e.message},400);
  if(e.message==="scrim_card_not_found")return reply({error:e.message},404);
  if(e.message==="scrim_card_context_changed")return reply({error:e.message},409);

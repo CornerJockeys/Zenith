@@ -1,3 +1,4 @@
+import {readPlayerEconomySummary} from "../backend/api/src/scrim-player-economy.js";
 import {readPlayerScrimCard,projectScrimCandidate} from "../backend/api/src/scrim-player-card.js";
 import {readPlayerScrimHistory} from "../backend/api/src/scrim-player-history.js";
 import {readScrimParticipantContext} from "../backend/api/src/scrim-participant-context.js";
@@ -2311,6 +2312,13 @@ test("scrim point ledger is independently gated, atomic and historical",async()=
  const panelAccess={actorTmidNumber:ids[0],isAdmin:true,franchiseAssignments:[{franchiseKey:"sandbox-home"}]};
  const panel=await readEligibilityPanel(db,{...divisionScope,scope:"player",access:panelAccess,asOf:now+21});
  assert.equal(panel.groups.flatMap(g=>g.players).length,1);const panelPlayer=panel.groups[0].players[0];assert.equal(panelPlayer.candidate.qualifyingScrims,2);assert.equal(panelPlayer.salary,null);assert.equal(panelPlayer.competitiveClearance,null);assert.equal(panel.decision.automaticDecisionAllowed,false);assert.equal(panelPlayer.membershipId,undefined);
+ const economyActor={leagueId,seasonId:seed.seasonId,division:"ML",tmidNumber:ids[0],discordUserId:seed.players.find(p=>p.tmid===ids[0]).discordId,environment:"testing"};
+ const economy=await readPlayerEconomySummary(db,economyActor,{now:now+21});
+ assert.equal(economy.status,"ready");assert.equal(economy.candidate.qualifyingScrims,2);assert.equal(economy.candidate.activePoints,4);assert.equal(economy.salary,null);assert.equal(economy.eloVisibility,"private");assert.equal(economy.automaticDecisionAllowed,false);assert.equal(economy.scrimSourceCommissioned,false);assert.equal(economy.official.competitiveClearance,null);
+ assert.ok(!JSON.stringify(economy).includes(economyActor.discordUserId));assert.equal(economy.rating,undefined);
+ const econSelector=await readPlayerEconomySummary(db,{...economyActor,division:null},{now:now+21});assert.deepEqual(econSelector.divisions,["ML"]);assert.equal(econSelector.candidate,null);assert.equal(econSelector.official,null);
+ await assert.rejects(()=>readPlayerEconomySummary(db,{...economyActor,discordUserId:seed.players.find(p=>p.tmid!==ids[0]).discordId},{now:now+21}),/player_economy_not_found/);
+ await assert.rejects(()=>readPlayerEconomySummary(db,{...economyActor,seasonId:"other"},{now:now+21}),/player_economy_not_found/);
  const teamPanel=await readEligibilityPanel(db,{...divisionScope,scope:"team",access:{...panelAccess,isAdmin:false},asOf:now+21});assert.ok(teamPanel.groups.every(g=>g.franchiseKey==="sandbox-home"||g.players.every(x=>x.tmidNumber===ids[0])));
  const selector=await readEligibilityPanel(db,{leagueId,seasonId:seed.seasonId,scope:"player",access:panelAccess,asOf:now+21});assert.deepEqual(selector.divisions,["ML"]);assert.deepEqual(selector.groups,[]);
  await assert.rejects(()=>readEligibilityPanel(db,{...divisionScope,scope:"other",access:panelAccess,asOf:now+21}),/invalid_eligibility_panel_scope/);

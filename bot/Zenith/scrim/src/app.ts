@@ -62,6 +62,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     ownedReceipt:coordinator.ownedReceipt.bind(coordinator),
     playerHistory:coordinator.playerHistory.bind(coordinator),
     playerCard:coordinator.playerCard.bind(coordinator),
+    playerEconomy:(playerId,discordId,division)=>coordinator.playerEconomy(options.recordingCoordinator?.seasonId??'',division,playerId,discordId),
     readScrimContext: (id,playerId,discordId)=>coordinator.participantContext(id,playerId,discordId),
     readPlayerSessionStatus: (leagueId, playerId, discordId) => readPlayerSessionStatus(pool, leagueId, playerId, discordId),
     playerIdentityResolver,
