@@ -15,3 +15,5 @@ IC1 source direction: Worker owns official match discovery/status/check-in/NCP, 
 IC2 source-only Worker adds pick-ban, pick-ban-act and room subcommands under match. No standalone commands added. Registration remains blocked under IG-CLIENT-01a.
 
 IC3 source-only Worker adds ncp-withdraw-vote and opt-in result notices; registration/notification activation remains blocked pending commissioning and ownership review.
+
+Channel assignments will be administered separately from application/command ownership. See [channel configuration](discord-channel-configuration.md). Admin channel control does not authorize command registration or change trusted guild IDs.
