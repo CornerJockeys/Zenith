@@ -1,5 +1,8 @@
 import type {ActivityApi} from './admin';
 type Session={sessionId:string;seasonId:string;queueKey:string;status:string;createdAt:number;evidenceState:string;reviewState:string;competitiveCreditConfirmed:false};
+type Room={schema:string;sessionId:string;status:string;activationState:string;side:string|null;maps:{order:number;key:string}[];roomContextState:string;reportedRoom:{name:string;status:string}|null;joinAuthorized:false;competitiveCreditConfirmed:false};
+type ReceiptList={schema:string;sessionId:string;truncated:boolean;receipts:{receiptId:string;receivedAt:number}[]};
+type Receipt={schema:string;sessionType:string;sessionId:string;receipt:{receiptId:string;source:string;receivedAt:number;archiveState:string;sha256:string|null;byteLength:number|null;processingState:string;bodyReverified:false};progress:{reviewState:string;competitiveCreditConfirmed:false}};
 type Page={schema:string;hasMore:boolean;nextCursor:string|null;sessions:Session[]};
 type Player={tmidNumber:number;side:string;points:number;finishes:number;dnfs:number};
 type MapPlayer=Player&{bestTimeMs:number|null;timingSamples:number};
@@ -25,6 +28,43 @@ export function mountScrimHistory(section:HTMLElement,api:ActivityApi,tmid:strin
  const begin=()=>{const id=++seq;status.textContent='Loading…';content.replaceChildren();controls.replaceChildren();return id;};
  const current=(id:number)=>id===seq&&section.isConnected;
  const failed=(id:number)=>{if(!current(id))return;status.textContent='Scrim data unavailable or expired. Refresh recent scrims to try again.';content.replaceChildren();controls.replaceChildren(button('Latest scrims',()=>void load([null])));};
+ const path=(sessionId:string)=>'/api/activity/scrims/'+encodeURIComponent(sessionId);
+ const showRoom=async(sessionId:string)=>{
+  const id=begin();
+  try{
+   const v=await api<Room>(path(sessionId)+'/context');if(!current(id))return;
+   if(v.schema!=='zenith.activity-scrim-context.v1'||v.sessionId!==sessionId||v.joinAuthorized!==false||v.competitiveCreditConfirmed!==false)throw Error();
+   status.textContent='Updated.';controls.append(button('Back to history',()=>void load(trail)),button('Refresh room',()=>void showRoom(sessionId)));
+   content.append(el('h4','Scrim room context'),el('p','Session '+sessionId+' · '+label(v.status)),el('p','Activation: '+label(v.activationState)+' (not in-game start)'));
+   if(v.side)content.append(el('p','Frozen side: '+v.side+' (not native team color)'));
+   if(v.maps.length){const list=el('ol');for(const m of v.maps)list.append(el('li',m.key));content.append(el('h5','Frozen map order'),list);}
+   content.append(el('p',v.reportedRoom?'Reported room: '+v.reportedRoom.name+' · '+label(v.reportedRoom.status)+' (not verified readiness)':v.roomContextState==='reported_room_stale'?'Room report is stale or uncertain.':'No room assignment reported. Coordinate the manual room with your group.'),el('p','No room access, join authorization or competitive credit granted.'));
+  }catch{failed(id);}
+ };
+ const showReceipt=async(sessionId:string,receiptId:string)=>{
+  const id=begin();
+  try{
+   const v=await api<Receipt>(path(sessionId)+'/receipts/'+encodeURIComponent(receiptId));if(!current(id))return;
+   if(v.schema!=='zenith.owned-receipt-status.v1'||v.sessionType!=='scrims'||v.sessionId!==sessionId||v.receipt.receiptId!==receiptId||v.receipt.bodyReverified!==false||v.progress.competitiveCreditConfirmed!==false)throw Error();
+   status.textContent='Updated.';controls.append(button('My recordings',()=>void showReceipts(sessionId)),button('Refresh receipt',()=>void showReceipt(sessionId,receiptId)));
+   const r=v.receipt;content.append(el('h4','Your recording receipt'),el('p',r.receiptId),el('p','Received: '+date(r.receivedAt)+' ET · Source: '+label(r.source)),el('p','Archive: '+label(r.archiveState)),el('p','Processing: '+label(r.processingState)+' · Review: '+label(v.progress.reviewState)));
+   if(r.sha256!==null&&r.byteLength!==null)content.append(el('p','SHA-256: '+r.sha256),el('p','Bytes: '+r.byteLength));
+   content.append(el('p','Recorded archive metadata only; raw body not reverified. Keep your original recording. No competitive credit confirmed.'));
+  }catch{failed(id);}
+ };
+ const showReceipts=async(sessionId:string)=>{
+  const id=begin();
+  try{
+   const v=await api<ReceiptList>(path(sessionId)+'/receipts');if(!current(id))return;
+   if(v.schema!=='zenith.activity-scrim-receipts.v1'||v.sessionId!==sessionId||!Array.isArray(v.receipts)||v.receipts.length>10||typeof v.truncated!=='boolean')throw Error();
+   status.textContent='Updated.';controls.append(button('Back to history',()=>void load(trail)),button('Refresh recordings',()=>void showReceipts(sessionId)));
+   content.append(el('h4','My recordings'),el('p','Only your own uploads for '+sessionId+'. Other players may have uploaded evidence.'));
+   if(!v.receipts.length)content.append(el('p','No owned receipts found.'));
+   for(const r of v.receipts)content.append(button(date(r.receivedAt)+' ET · '+r.receiptId.slice(0,12)+'…',()=>void showReceipt(sessionId,r.receiptId)));
+   if(v.truncated)content.append(el('p','Showing latest ten receipts; look up an older receipt by ID below.'));
+   const form=el('form'),labelNode=el('label','Receipt ID '),input=el('input'),submit=el('button','Look up receipt');input.required=true;input.minLength=64;input.maxLength=64;input.pattern='[a-f0-9]{64}';submit.type='submit';submit.className='action secondary';labelNode.append(input);form.append(labelNode,submit);form.onsubmit=e=>{e.preventDefault();if(input.checkValidity())void showReceipt(sessionId,input.value);};content.append(form);
+  }catch{failed(id);}
+ };
  const showCard=async(sessionId:string,map:number|null)=>{
   const id=begin();
   try{
@@ -64,7 +104,7 @@ export function mountScrimHistory(section:HTMLElement,api:ActivityApi,tmid:strin
    if(trail.length>1)controls.append(button('Newer',()=>void load(trail.slice(0,-1))));
    if(page.hasMore&&page.nextCursor){const c=page.nextCursor;controls.append(button('Older',()=>void load([...trail.slice(-19),c])));}
    if(!page.sessions.length)content.append(el('p','No registered scrims found.'));
-   for(const r of page.sessions){const row=el('article');row.className='team-card';row.append(el('h4',date(r.createdAt)+' · '+r.queueKey),el('p','Season '+r.seasonId+' · '+label(r.status)),el('p','Evidence: '+label(r.evidenceState)+' · Review: '+label(r.reviewState)),button('View scrim',()=>void showCard(r.sessionId,null)));content.append(row);}
+   for(const r of page.sessions){const row=el('article');row.className='team-card';row.append(el('h4',date(r.createdAt)+' · '+r.queueKey),el('p','Season '+r.seasonId+' · '+label(r.status)),el('p','Evidence: '+label(r.evidenceState)+' · Review: '+label(r.reviewState)),button('View scrim',()=>void showCard(r.sessionId,null)),button('Room context',()=>void showRoom(r.sessionId)),button('My recordings',()=>void showReceipts(r.sessionId)));content.append(row);}
    content.append(el('p','History reflects registration, not proof of a played or credited result. Pagination may expire; use Latest to refresh.'));
   }catch{failed(id);}
  };

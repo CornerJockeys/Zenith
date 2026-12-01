@@ -40,7 +40,7 @@ User deferred larger reconciliation pagination/materialization until real data i
 
 ## Current checkpoint
 
-**Latest (2026-11-30):** IA–ID4 source CI validated (a82d641, 8/8). IE1a Activity personal history/card implemented, CI pending. Next IE1b remaining player lifecycle/receipt and match dashboard parity; see [integration handoff](integration-handoff.md). Earlier paragraphs below are historical checkpoints. All live commissioning and registration locks remain.
+**Latest:** IA–ID4 and IE1a source CI validated (59c41e0, 8/8). IE1b.1 Activity context and personal receipts implemented, CI pending. Next IE1b.2 match dashboard and current queue/check-in lifecycle bridge; see [integration handoff](integration-handoff.md). Earlier paragraphs below are historical checkpoints. All live commissioning and registration locks remain.
 
 A1–A4 CI validated (a0b2880, 8/8); IG creation validated (5d010b2, 8/8). IB1 validated (1ce279f, 8/8); IB2 validated (5980a40, 8/8); IB3 validated (7d5086f, 8/8); IB4 validated (2282666, 8/8), cleanup gap retained. IC1 validated (cb2aab4, 8/8); IC2 validated (e90df56, 8/8); IC3 validated (1a599e6, 8/8); admin Discord channel configuration added to IE. IC4 source implemented, CI pending; next verify IC4 CI then ID1 scrim lifecycle/source audit and player status. Manual-room capture acceptance does not depend on automated Nadeo room provisioning; retain parser/source and provider-specific gates. Extend existing Admin Discord area for channel routing. IG maintained in parallel. See latest checkpoint below and master roadmap for observed code/CI state. Update this section and relevant subsystem docs every development turn; record changed overall path, concrete next step, blockers, implementation/validation/commissioning distinction.
 
@@ -199,3 +199,8 @@ ID4b a82d641 passed all eight CI workflows. IE1a adds read-only Activity GET /ap
 
 
 IE1a corrective checkpoint: Match-Day CI on 85282a3 stopped at duplicate LEAGUE_GUILD_ID import in the expanded regression module. Removed duplicate import; set seeded history timestamp explicitly to avoid clock-dependent fixture ordering; added scoped scrim table styling and visible own-row highlight. No authorization or scoring changes. Corrective CI pending; IE1b follows validation.
+
+
+### IE1b.1 — Activity scrim context and personal receipts
+
+IE1a correction 59c41e0 passed all eight CI workflows. IE1b.1 adds fresh OAuth, league guild, self TMID read-only Activity context and per-session own receipt list/detail, production adapter only, sandbox remains locked. Shared participant context projected to status, activation, frozen side/maps and non-stale reported room name/status only; no provider IDs, scope hash, credentials or join authority. Latest ten owned receipt IDs ordered by received time/ID, explicit truncation and older ID lookup, no other participants' receipts. Selected receipt uses canonical owner-only status, no body revalidation or raw access. My Zenith history adds Room context and My recordings, refresh and back navigation, stale async responses ignored, old data cleared. No Activity upload, current PG queue/check-in bridge, match dashboard changes, public highlights or rating. Live guild membership and browser/mobile acceptance remain. Next IE1b.2 match dashboard and current lifecycle bridge audit after CI. No migrations, deployment, registration, queue or policy activation. CI pending.

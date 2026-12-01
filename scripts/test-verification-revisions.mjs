@@ -3002,6 +3002,15 @@ test("Activity scrim reads derive self scope from fresh OAuth and reject foreign
   assert.equal((await call("history",{env:{...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"}})).status,404);
   const response=await call("history");assert.equal(response.status,200);assert.equal(response.headers.get("Cache-Control"),"no-store");const history=await response.json();assert.ok(history.sessions.some(r=>r.sessionId===seed.scrimId));assert.ok(!JSON.stringify(history).includes(p.discordId));assert.ok(!JSON.stringify(history).includes("raw_object_key"));
   const card=await call(seed.scrimId+"/card");assert.equal(card.status,200);assert.equal((await card.json()).competitiveCreditConfirmed,false);
+  const contextResponse=await call(seed.scrimId+"/context");assert.equal(contextResponse.status,200);const context=await contextResponse.json();assert.equal(context.joinAuthorized,false);assert.equal(context.competitiveCreditConfirmed,false);assert.equal(context.scopeToken,undefined);assert.ok(!JSON.stringify(context).includes("serverLogin"));
+  const own=await archiveScrimRecording(db,bucket,{leagueId,scrimId:seed.scrimId,actorTmid:p.tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode("{}").buffer});
+  const foreign=await archiveScrimRecording(db,bucket,{leagueId,scrimId:seed.scrimId,actorTmid:q.tmid,uploadUuid:crypto.randomUUID(),bytes:new TextEncoder().encode("{}").buffer});
+  const list=await call(seed.scrimId+"/receipts");assert.equal(list.status,200);assert.deepEqual((await list.json()).receipts.map(r=>r.receiptId),[own.receiptId]);
+  const receipt=await call(seed.scrimId+"/receipts/"+own.receiptId);assert.equal(receipt.status,200);const detail=await receipt.json();assert.equal(detail.receipt.bodyReverified,false);assert.equal(detail.progress.competitiveCreditConfirmed,false);assert.equal(detail.receipt.sha256,own.sha256);
+  assert.equal((await call(seed.scrimId+"/receipts/"+foreign.receiptId)).status,404);
+  assert.equal((await call(seed.scrimId+"/receipts?tmidNumber="+q.tmid)).status,400);
+  assert.equal((await call(seed.scrimId+"/context",{method:"POST"})).status,405);
+  assert.equal((await call("not-registered/context")).status,404);
   assert.equal((await call("history",{headers:{"X-Zenith-History-Cursor":"bad"}})).status,400);
   assert.equal((await call("history",{headers:{"X-Zenith-Guild-Id":"123456789012345678"}})).status,403);
   user="999999999999999999";assert.equal((await call("history")).status,403);assert.ok(authCalls>=4);

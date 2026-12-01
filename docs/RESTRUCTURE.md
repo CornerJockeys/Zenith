@@ -315,3 +315,8 @@ ID4b a82d641 passed all eight CI workflows. IE1a adds read-only Activity GET /ap
 
 
 IE1a corrective checkpoint: Match-Day CI on 85282a3 stopped at duplicate LEAGUE_GUILD_ID import in the expanded regression module. Removed duplicate import; set seeded history timestamp explicitly to avoid clock-dependent fixture ordering; added scoped scrim table styling and visible own-row highlight. No authorization or scoring changes. Corrective CI pending; IE1b follows validation.
+
+
+### IE1b.1 — Activity scrim context and personal receipts
+
+IE1a correction 59c41e0 passed all eight CI workflows. IE1b.1 adds fresh OAuth, league guild, self TMID read-only Activity context and per-session own receipt list/detail, production adapter only, sandbox remains locked. Shared participant context projected to status, activation, frozen side/maps and non-stale reported room name/status only; no provider IDs, scope hash, credentials or join authority. Latest ten owned receipt IDs ordered by received time/ID, explicit truncation and older ID lookup, no other participants' receipts. Selected receipt uses canonical owner-only status, no body revalidation or raw access. My Zenith history adds Room context and My recordings, refresh and back navigation, stale async responses ignored, old data cleared. No Activity upload, current PG queue/check-in bridge, match dashboard changes, public highlights or rating. Live guild membership and browser/mobile acceptance remain. Next IE1b.2 match dashboard and current lifecycle bridge audit after CI. No migrations, deployment, registration, queue or policy activation. CI pending.
