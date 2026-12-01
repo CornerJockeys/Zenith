@@ -1,6 +1,6 @@
 # Zenith integration handoff — 2026-11-30
 
-Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client roadmap](client-integration-roadmap.md), [IG register](integration-gap-register.md) and relevant subsystem documents. Repo CornerJockeys/Zenith, draft PR #25, branch feature/p0-1-r2-recording-intake. Fetch actual head and eight CI workflows before continuing. Last observed validated checkpoint f71e485996684000d1d2a8af460bc87e662749c3 (IE1b.1, 8/8); IE1b.2a committed, CI pending. Earlier appended checkpoints are historical.
+Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client roadmap](client-integration-roadmap.md), [IG register](integration-gap-register.md) and relevant subsystem documents. Repo CornerJockeys/Zenith, draft PR #25, branch feature/p0-1-r2-recording-intake. Fetch actual head and eight CI workflows before continuing. Last observed validated checkpoint c16431a8c58f06bd0a46b33c6be576ebb8a83ff1 (IE1b.2a, 8/8); IE1b.2b committed, CI pending. Earlier appended checkpoints are historical.
 
 | Milestone | Status |
 |---|---|
@@ -16,15 +16,16 @@ Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client r
 | ID4b consistency | CI validated |
 | IE1a Activity history/card | CI validated |
 | IE1b.1 Activity context/receipts | CI validated |
-| IE1b.2a match personal receipts | committed; verify CI |
-| IE1b.2b live queue/check-in read bridge | next |
+| IE1b.2a match personal receipts | CI validated |
+| IE1b.2b live queue/check-in read bridge | committed; verify CI |
+| IE2 admin configuration | next |
 | IF isolated commissioning | outstanding |
 | IG | maintained every turn |
 
 ## Next concrete work
 
 1. Verify head CI; fix failures without weakening security. Reconcile divergent branch before writing.
-2. IE1b.2b design authenticated Worker-to-PG coordinator live queue/check-in read bridge. No existing bridge found. Do not expose PG or fabricate live status from D1. IE1b.2a match receipts now mounted in Matches; check CI. Keep sandbox routing locked, no direct R2 or private actor identifiers; Recorder parity remains tracked.
+2. Verify IE1b.2b CI. Loopback-only status bridge source committed; no live listener/ingress/credentials provisioned. Next IE2 admin configuration. Activity history, receipts and live read panel implemented; queue writes/direct uploads deferred. Keep sandbox routing locked, no direct R2 or private actor identifiers; Recorder parity remains tracked.
 3. IE admin: extend existing Discord channel area, validated guild/type/permissions/privacy, audited set/clear/disable/test, durable outbox and ambiguous delivery, guided controls and canonical season/map configuration. IG-CLIENT-01a: actual application/guild/token/transport ownership must be verified, one manifest per scope or separate applications. All three define incompatible player roots. Offline inventories only.
 4. IF actual isolated Openplanet compile/runtime, multiplayer/manual room, Discord latency/retry, browser/mobile, R2 readback, parser/source compatibility, corrections; provider authorization only after approval. Track each scenario in IG; CI != live acceptance.
 
@@ -54,3 +55,8 @@ IE1a correction 59c41e0 passed all eight CI workflows. IE1b.1 adds fresh OAuth, 
 ### IE1b.2a — Activity match recording receipts
 
 IE1b.1 f71e485 passed all eight CI workflows. Existing Activity Match-Day already shows bilateral confirmations, submission progress/deadline, canonical result, NCP and pick/ban. Added read-only GET /api/activity/matches/:id/receipts and /:id/receipts/:receiptId via the same fresh OAuth, configured league-guild and current linked TMID boundary as scrim views. Index is latest ten provenance-v1 receipts with exact current TMID and Discord authentication binding; unknown/inaccessible match and no owned receipts intentionally yield identical empty lists. Detail uses canonical readOwnedReceiptStatus, with archive/processing, claim/recorded credit, timing, schedule scope, verification and official result distinct. No raw evidence access, no new credit decision, no other identities. Match card My recordings section uses explicit load, refresh, older ID lookup, stale response guard, safe text DOM. No change to existing match actions. Current live scrim queue/check-in is PostgreSQL coordinator-local (readPlayerSessionStatus), not D1 recording intake. No existing Worker-to-coordinator authenticated read bridge found; do not infer queue/check-in from history, expose PG directly or add an unauthenticated listener. Track IE1b.2b transport/ownership design and implementation as remaining, including authenticated self scope, fresh identity, bounded reads, no writes or activation, deployment/isolated acceptance. No migrations, deployment, command registration, source commissioning, sandbox unlock or policy changes. CI pending.
+
+
+### IE1b.2b — read-only live queue/check-in bridge
+
+IE1b.2a c16431a passed all eight CI workflows. Add opt-in loopback-only Node HTTP listener (127.0.0.1) on scrim coordinator, dedicated 64-lowercase-hex secret separate from write/Discord credentials, fixed POST /internal/v1/player-status, strict scope, body bound, concurrency bound and transport deadlines. Uses existing resolver before/after existing readPlayerSessionStatus PG query, current TMID/Discord binding, compiled queue flag, no writes. Worker GET /api/activity/scrims/live uses existing fresh OAuth league-guild scope, derives identity server-side, fixed configured HTTPS origin with no redirects, separate secret, bounded response, nonce and freshness validation, rechecks identity, strips nonce before returning. No actor identity or raw PG data exposed to UI. My Zenith current queue/check-in panel explicit load/refresh, counts, own check-in and forming/active/submitted status, incomplete and unavailable states distinct from empty; no new mutations. Listener disabled by default, both Worker variables absent by default; TLS ingress/tunnel, isolated network, secret provisioning/rotation, actual host ownership, request rate limits at ingress, live latency and browser acceptance remain commissioning blockers. No listener started remotely, no deployment, migration, registration, queue/source activation or scoring. No sandbox unlock; do not use production credentials for testing. IE2 admin configuration next after CI. Activity direct upload and queue mutation remain deferred pending scoped design; existing Discord controls retained. CI pending.

@@ -56,6 +56,7 @@ export interface BotEnvironment {
   checkinTimeoutMinutes: number;
   recordingCoordinator?: {token:string;seasonId:string};
   roomAssignmentSyncEnabled: boolean;
+  statusBridge?: {token:string;port:number};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
@@ -65,7 +66,13 @@ export function loadBotEnvironment(): BotEnvironment {
   const sync=process.env.SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED?.trim()||'false';
   if(!['true','false'].includes(sync))throw Error('SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED must be true or false');
   if(sync==='true'&&(!token||!seasonId))throw Error('Room assignment synchronization requires recording coordinator configuration');
+  const bridge=process.env.SCRIM_STATUS_BRIDGE_ENABLED?.trim()||'false';
+  const bridgeToken=process.env.SCRIM_STATUS_BRIDGE_TOKEN?.trim()||'';
+  if(!['true','false'].includes(bridge))throw Error('Invalid status bridge switch');
+  const port=positiveInteger('SCRIM_STATUS_BRIDGE_PORT',8788);
+  if(bridge==='true'&&(!token||!seasonId||!/^[a-f0-9]{64}$/.test(bridgeToken)||bridgeToken===token||bridgeToken===process.env.DISCORD_TOKEN?.trim()||port>65535))throw Error('Invalid status bridge configuration');
   return {
+    statusBridge:bridge==='true'?{token:bridgeToken,port}:undefined,
     roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     discordToken: required('DISCORD_TOKEN'),

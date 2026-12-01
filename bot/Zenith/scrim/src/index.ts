@@ -10,6 +10,7 @@ const app = createScrimBotApp({
   checkinTimeoutMinutes: env.checkinTimeoutMinutes,
   recordingCoordinator: env.recordingCoordinator,
   roomAssignmentSyncEnabled: env.roomAssignmentSyncEnabled,
+  statusBridge:env.statusBridge,
 });
 
 const shutdown = async () => {

@@ -1,3 +1,4 @@
+import {mountLiveScrimStatus} from './live-scrim-status';
 import {mountScrimHistory} from './scrim-history';
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountLeagueAdminPanel } from './admin';
@@ -659,6 +660,7 @@ function renderView(viewId: string): void {
     wireRecorderPairing();
     wireRecorderDevices();
     if(context?.player?.tmid&&context.serverScope==='league'){
+      const live=document.createElement('section');live.className='subsection';panel.append(live);mountLiveScrimStatus(live,api);
       const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
       mountScrimHistory(scrims,api,context.player.tmid);
     }

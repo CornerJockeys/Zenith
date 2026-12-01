@@ -1,3 +1,4 @@
+import {readLiveScrimStatus} from "./activity-live-scrim-status.js";
 import {readActivityMatchReceipts} from "./activity-match-receipts.js";
 import {readOwnedReceiptStatus} from "./owned-receipt-status.js";
 import {readActivityScrimContext,readActivityScrimReceipts} from "./activity-scrim-detail.js";
@@ -10,11 +11,12 @@ const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Contro
 const fail=(error,status)=>reply({status:"error",error},status);
 // No bearer coordinator token, caller-provided identity, admin override or R2 URL.
 export async function handleActivityScrimRead(request,url,env,leagueId){
+ const live=url.pathname==="/api/activity/scrims/live";
  const history=url.pathname==="/api/activity/scrims/history";
  const card=url.pathname.match(/^\/api\/activity\/scrims\/([A-Za-z0-9._:-]{1,120})\/card$/);
  const detail=url.pathname.match(/^\/api\/activity\/scrims\/([A-Za-z0-9._:-]{1,120})\/(context|receipts)(?:\/([a-f0-9]{64}))?$/);
  const match=url.pathname.match(/^\/api\/activity\/matches\/([A-Za-z0-9._:-]{1,120})\/receipts(?:\/([A-Za-z0-9._:-]{1,120}))?$/);
- if(!history&&!card&&!detail&&!match)return null;
+ if(!live&&!history&&!card&&!detail&&!match)return null;
  if(detail&&detail[2]==="context"&&detail[3])return fail("invalid_scrim_read_scope",400);
  if((env.ZENITH_COMPETITION_ENVIRONMENT??"production")!=="production")return fail("not_found",404);
  if(request.method!=="GET")return fail("method_not_allowed",405);
@@ -28,6 +30,12 @@ export async function handleActivityScrimRead(request,url,env,leagueId){
   const identity=await requireTmidForDiscord(db,leagueId,auth.principal.userId);
   if(!identity.ok)return fail("zenith_identity_required",403);
   const scope={leagueId,tmidNumber:identity.tmidNumber,discordUserId:auth.principal.userId,environment:"production"};
+  if(live){
+   const snapshot=await readLiveScrimStatus(env,scope);
+   const fresh=await requireTmidForDiscord(db,leagueId,auth.principal.userId);
+   if(!fresh.ok||fresh.tmidNumber!==identity.tmidNumber)return fail("zenith_identity_required",403);
+   return reply(snapshot);
+  }
   if(match){
    if(!match[2])return reply(await readActivityMatchReceipts(db,{...scope,matchId:match[1]}));
    return reply(await readOwnedReceiptStatus(db,env.RECORDINGS_BUCKET,{...scope,sessionType:"matches",sessionId:match[1],receiptId:match[2]}));

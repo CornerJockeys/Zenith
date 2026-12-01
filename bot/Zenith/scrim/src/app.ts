@@ -1,3 +1,5 @@
+import {createStatusBridge} from './integrations/status-bridge.js';
+import {TM_SCRIM_RULES} from './generated/scrim-rules.generated.js';
 import { PostgresScrimActivation } from './integrations/postgres-scrim-activation.js';
 import { RecordingIntakeSync } from "./integrations/recording-intake-sync.js";
 import { RoomAssignmentSync } from "./integrations/room-assignment-sync.js";
@@ -29,6 +31,7 @@ export interface ScrimBotAppOptions {
   checkinTimeoutMinutes: number;
   recordingCoordinator?: {token:string;seasonId:string};
   roomAssignmentSyncEnabled?: boolean;
+  statusBridge?: {token:string;port:number};
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
@@ -54,6 +57,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     outbox,
   });
   const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl,options.recordingCoordinator?.token);
+  const statusBridge=options.statusBridge?createStatusBridge({...options.statusBridge,leagueId:TM_LEAGUE_CONFIG.league.id,queuesEnabled:TM_SCRIM_RULES.enabled,resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),read:(leagueId,playerId,discordId)=>readPlayerSessionStatus(pool,leagueId,playerId,discordId)}):null;
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,
@@ -135,12 +139,14 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
       checkinSweep.unref();
       if (recordingSync) { sweepRecordings(); recordingSweep=setInterval(sweepRecordings,60_000); recordingSweep.unref(); }
       await client.login(options.discordToken);
+      if(statusBridge)await statusBridge.start();
     },
     async stop() {
       if (checkinSweep) clearInterval(checkinSweep);
       checkinSweep = null;
       if(recordingSweep)clearInterval(recordingSweep);
       recordingSweep=null;
+      if(statusBridge)await statusBridge.stop();
       await recordingTask;
       client.destroy();
       await pool.end();

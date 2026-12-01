@@ -1,0 +1,37 @@
+import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';
+import {timingSafeEqual} from 'node:crypto';
+import type {ResolvedPlayerIdentity} from '../core/player-identity.js';
+import type {PlayerSessionStatus} from '../persistence/player-session-status.js';
+const key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v);
+const pos=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
+interface Options{token:string;port:number;leagueId:string;queuesEnabled:boolean;resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
+const reply=(res:ServerResponse,status:number,value:unknown)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(value));};
+export function createStatusBridge(o:Options){
+ if(!/^[a-f0-9]{64}$/.test(o.token)||!Number.isInteger(o.port)||o.port<1||o.port>65535||!key(o.leagueId))throw Error('Invalid status bridge configuration');
+ const secret=Buffer.from('Bearer '+o.token);let active=0;
+ const handle=async(req:IncomingMessage,res:ServerResponse)=>{
+  const provided=Buffer.from(req.headers.authorization??'');
+  if(provided.length!==secret.length||!timingSafeEqual(provided,secret)){reply(res,401,{error:'unauthorized'});return;}
+  if(req.url!=='/internal/v1/player-status'){reply(res,404,{error:'not_found'});return;}
+  if(req.method!=='POST'){reply(res,405,{error:'method_not_allowed'});return;}
+  if(req.headers['content-type']!=='application/json'){reply(res,415,{error:'invalid_body'});return;}
+  if(active>=8){reply(res,503,{error:'status_unavailable'});return;}
+  active++;
+  try{
+   let size=0;const chunks:Buffer[]=[];
+   for await(const chunk of req){const bytes=Buffer.from(chunk);size+=bytes.length;if(size>1024){reply(res,413,{error:'invalid_body'});return;}chunks.push(bytes);}
+   let b;try{b=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{reply(res,400,{error:'invalid_scope'});return;}
+   if(!b||Object.keys(b).sort().join(',')!=='discordUserId,leagueId,playerId,requestId'||b.leagueId!==o.leagueId||typeof b.playerId!=='string'||!/^TM[1-9]\d*$/.test(b.playerId)||!pos(Number(b.playerId.slice(2)))||typeof b.discordUserId!=='string'||!/^\d{5,32}$/.test(b.discordUserId)||typeof b.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(b.requestId)){reply(res,400,{error:'invalid_scope'});return;}
+   const owns=async()=>{const p=await o.resolve(b.discordUserId);return p?.playerId===b.playerId&&p.discordId===b.discordUserId;};
+   if(!await owns()){reply(res,403,{error:'identity_unconfirmed'});return;}
+   const snapshot=await o.read(o.leagueId,b.playerId,b.discordUserId),asOf=Math.floor(Date.now()/1000);
+   if(!await owns()){reply(res,403,{error:'identity_unconfirmed'});return;}
+   const queues=snapshot.queues.map(q=>({queueKey:q.queueKey,joinedAt:Math.floor(new Date(q.joinedAt).getTime()/1000)}));
+   const sessions=snapshot.sessions.map(s=>({id:s.id,queueKey:s.queueKey,status:s.status,checkedIn:s.checkedIn,readyCount:s.readyCount,participantCount:s.participantCount}));
+   reply(res,200,{schema:'zenith.coordinator-player-status.v1',requestId:b.requestId,asOf,queuesEnabled:o.queuesEnabled,truncated:snapshot.truncated,queues,sessions});
+  }catch{reply(res,503,{error:'status_unavailable'});}finally{active--;}
+ };
+ const server=createServer({requestTimeout:5000,headersTimeout:4000,maxHeaderSize:4096},(req,res)=>{res.setTimeout(12000,()=>res.destroy());void handle(req,res);});
+ server.maxConnections=16;server.maxRequestsPerSocket=1;
+ return {start:()=>new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(o.port,'127.0.0.1',()=>{server.removeListener('error',reject);resolve();});}),stop:()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();})};
+}

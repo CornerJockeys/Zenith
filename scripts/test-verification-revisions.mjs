@@ -3014,6 +3014,19 @@ test("Activity scrim reads derive self scope from fresh OAuth and reject foreign
   assert.equal((await call("not-registered/context")).status,404);
   assert.equal((await call("history",{headers:{"X-Zenith-History-Cursor":"bad"}})).status,400);
   assert.equal((await call("history",{headers:{"X-Zenith-Guild-Id":"123456789012345678"}})).status,403);
+  const unavailable=await call("live");assert.equal(unavailable.status,503);
+  const bridgeEnv={...env,SCRIM_STATUS_BRIDGE_ORIGIN:"https://coordinator.fixture.invalid",SCRIM_STATUS_BRIDGE_TOKEN:"a".repeat(64)};
+  globalThis.fetch=async(url,init)=>{
+   if(String(url)==="https://discord.com/api/v10/users/@me"){authCalls++;return Response.json({id:user,username:"fixture"});}
+   assert.equal(String(url),"https://coordinator.fixture.invalid/internal/v1/player-status");
+   assert.equal(init.redirect,"error");assert.equal(new Headers(init.headers).get("authorization"),"Bearer "+"a".repeat(64));
+   const b=JSON.parse(init.body);assert.equal(b.playerId,"TM"+p.tmid);assert.equal(b.discordUserId,p.discordId);
+   return Response.json({schema:"zenith.coordinator-player-status.v1",requestId:b.requestId,asOf:Math.floor(Date.now()/1000),queuesEnabled:false,truncated:false,queues:[{queueKey:"ML",joinedAt:Math.floor(Date.now()/1000)-30}],sessions:[{id:"s1",queueKey:"ML",status:"checkin",checkedIn:true,readyCount:2,participantCount:4}]});
+  };
+  const live=await call("live",{env:bridgeEnv});assert.equal(live.status,200);const liveBody=await live.json();assert.equal(liveBody.sessions[0].checkedIn,true);assert.equal(liveBody.requestId,undefined);assert.ok(!JSON.stringify(liveBody).includes(p.discordId));
+  assert.equal((await call("live?tmidNumber="+q.tmid,{env:bridgeEnv})).status,400);
+  assert.equal((await call("live",{method:"POST",env:bridgeEnv})).status,405);
+  assert.equal((await call("live",{env:{...bridgeEnv,ZENITH_COMPETITION_ENVIRONMENT:"testing"}})).status,404);
   const matchPath="matches/"+matchId+"/receipts";
   const ml=await call(matchPath);assert.equal(ml.status,200);assert.equal(ml.headers.get("Cache-Control"),"no-store");assert.deepEqual((await ml.json()).receipts.map(r=>r.receiptId),[matchOwn]);
   const mr=await call(matchPath+"/"+matchOwn);assert.equal(mr.status,200);const m=await mr.json();assert.equal(m.sessionType,"matches");assert.equal(m.receipt.bodyReverified,false);assert.equal(m.progress.officialResult,null);assert.ok(!JSON.stringify(m).includes(p.discordId));assert.ok(!JSON.stringify(m).includes("raw_object_key"));
