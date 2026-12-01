@@ -78,7 +78,9 @@ namespace GameplayCapture {
             auto app = cast<CTrackMania>(GetApp());
             if (app is null || app.Network is null || app.Network.ServerInfo is null) return "";
             auto info = cast<CTrackManiaNetworkServerInfo>(app.Network.ServerInfo);
-            return info is null ? "" : info.ServerName;
+            if (info is null) return "";
+            string serverName = info.ServerName;
+            return serverName;
         } catch { return ""; }
     }
 
@@ -259,9 +261,11 @@ namespace GameplayCapture {
     }
 
     Json::Value@ CopyIntObservations(const array<int>@ values) {
-        auto out = Json::Array();
-        if (values !is null) for (uint i = 0; i < values.Length && i < 512; i++) out.Add(values[i]);
-        return out;
+        auto observations = Json::Array();
+        if (values !is null) {
+            for (uint i = 0; i < values.Length && i < 512; i++) observations.Add(values[i]);
+        }
+        return observations;
     }
 
     // MLFeed's own source reads CSmScriptPlayer.RequestsSpectate. Read the
