@@ -89,6 +89,7 @@ export async function validateWorkerServiceChannel(env,key,id,lookup=null){
  const def=serviceDestinationDefinitions().find(d=>d.key===key&&d.consumers.includes("worker"));
  if(!def||env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||!snow(env.DISCORD_APPLICATION_ID)||typeof env.DISCORD_BOT_TOKEN!=="string"||!env.DISCORD_BOT_TOKEN.trim())fail("destination_validation_unavailable");
  const get=lookup??(async path=>{const r=await fetch("https://discord.com/api/v10"+path,{headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"error",signal:AbortSignal.timeout(7000)});if(!r.ok)fail("destination_validation_unavailable");return r.json();});
+ if(id===null){const [app,bot]=await Promise.all([get("/oauth2/applications/@me"),get("/users/@me")]);if(app?.id!==env.DISCORD_APPLICATION_ID||bot?.bot!==true||!snow(bot.id))fail("destination_application_mismatch");return {applicationId:app.id,channelId:null,guildId:def.guildId};}
  const staffRoles=key.startsWith("ticket_staff.")?TICKETING_CONFIG?.tags?.find(t=>"ticket_staff."+t.id===key)?.staffRoleIds:null;
  return validateServiceChannel({key,guildId:def.guildId,channelId:id,legacyChannelId:def.legacyChannelId,applicationId:env.DISCORD_APPLICATION_ID,staffRoles},get);
 }

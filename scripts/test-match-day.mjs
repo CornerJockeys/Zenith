@@ -374,3 +374,31 @@ assert((await readServiceProof(db,routeLeague,"ticket_transcripts",1,now+2)).sta
 assert((await readServiceProof(db,routeLeague,"ticket_transcripts",1,now+120)).state==="expired","proof never expired");
 assert((await readServiceDestination(db,routeLeague,"ticket_transcripts","ops")).state==="locked","proof activated assignment");
 console.log("- bounded scoped OPS proof requests, attestation and expiry; no route activation");
+
+  
+// IE2c.3b: audited activation consumes proof, not merely an active pointer.
+const {activateServiceDestination,readServiceActive}=await import("../backend/api/src/discord-service-destination-activation.js");
+const actEnv={...proofEnv,ZENITH_SERVICE_CHANNEL_ACTIVATION_ENABLED:"true",DISCORD_APPLICATION_ID:routeApp,DISCORD_BOT_TOKEN:"fixture"};
+// Remove deliberately corrupt direct-pointer fixture; no legitimate active revision yet.
+insert("DELETE FROM league_settings WHERE league_id=? AND setting_key=?",routeLeague,"discord.service_destination.active.ticket_transcripts");
+const svcAct={key:"ticket_transcripts",expectedActiveRevision:0,expectedDraftRevision:1,proofId:proof.proofId,confirm:true};
+const svcProofWorker=async(_env,key,id)=>({applicationId:routeApp,guildId:beforeSvc.guildId,channelId:id});
+const svcActOptions={validate:svcProofWorker,clock:()=>now+2};
+await rejects(()=>activateServiceDestination({...actEnv,ZENITH_SERVICE_CHANNEL_ACTIVATION_ENABLED:"false"},db,actor,svcAct,async()=>true,svcActOptions),"destination_validation_unavailable");
+await rejects(()=>activateServiceDestination(actEnv,db,{...actor,actorTmidNumber:11},svcAct,async()=>true,svcActOptions),"destination_proof_required");
+await rejects(()=>activateServiceDestination(actEnv,db,actor,svcAct,async()=>true,{...svcActOptions,clock:()=>now+120}),"destination_proof_required");
+await rejects(()=>activateServiceDestination(actEnv,db,actor,svcAct,async()=>false,svcActOptions),"league_admin_required");
+await rejects(()=>activateServiceDestination(actEnv,db,actor,svcAct,async()=>true,{...svcActOptions,validate:async()=>({applicationId:vx,guildId:beforeSvc.guildId,channelId:routeB})}),"destination_application_mismatch");
+assert((await readServiceActive(db,routeLeague,"ticket_transcripts")).revision===0,"failed activation changed route");
+const activatedSvc=await activateServiceDestination(actEnv,db,actor,svcAct,async()=>true,svcActOptions);
+assert(activatedSvc.activatedRevision===1&&activatedSvc.active.channelId===routeB,"activation did not select verified draft");
+const activeSvc=await readServiceDestination(db,routeLeague,"ticket_transcripts","worker");
+assert(activeSvc.state==="candidate"&&activeSvc.channelId===routeB&&activeSvc.workerApplicationId===routeApp,"activated route not available to worker");
+assert((await readServiceDestination(db,routeLeague,"ticket_transcripts","ops")).opsApplicationId===routeApp,"OPS application not pinned");
+assert((await resolveWorkerServiceDestination({...actEnv,DISCORD_APPLICATION_ID:vx},db,routeLeague,"ticket_transcripts",svcProofWorker)).state==="unavailable","worker identity change bypassed");
+await rejects(()=>activateServiceDestination(actEnv,db,actor,svcAct,async()=>true,svcActOptions),"destination_revision_conflict");
+assert(sqlite.prepare("SELECT COUNT(*) AS n FROM discord_service_destination_activations").get().n===1,"activation audit duplicated");
+const activeReadUrl=new URL("https://zenith.test/internal/v1/ops/discord-destinations/ticket_transcripts");
+assert((await handleOpsServiceDestinationRead(svcReq(svcToken,"GET",activeReadUrl),activeReadUrl,actEnv,routeLeague)).ok,"active OPS read failed");
+assert((await handleOpsServiceDestinationRead(svcReq(svcToken,"GET",activeReadUrl),activeReadUrl,{...actEnv,ZENITH_OPS_DISCORD_APPLICATION_ID:vx},routeLeague)).status===503,"changed OPS app received active route");
+console.log("- service activation atomic proof binding, authorization, expiry, application pinning and cutover lock");

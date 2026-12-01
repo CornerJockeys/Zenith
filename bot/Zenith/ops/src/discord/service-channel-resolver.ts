@@ -100,6 +100,7 @@ export class OpsServiceChannelResolver {
  }
  async resolve(guild:Guild,key:string,legacyChannelId:string,staffRoles:string[]|null=null):Promise<TextChannel|null>{
   const before=await this.config.read(key,guild.id);
+  if(before.revision>0&&before.opsApplicationId!==this.applicationId)return fail('destination_application_mismatch');
   if(before.state==='disabled')return null;
   if(before.state!=='candidate'||!snow(before.channelId))return fail('destination_validation_unavailable');
   const proof=await validateOpsServiceChannel({key,guildId:guild.id,channelId:before.channelId,legacyChannelId,applicationId:this.applicationId,staffRoles},this.lookup);
@@ -107,7 +108,7 @@ export class OpsServiceChannelResolver {
   const channel=await guild.channels.fetch(before.channelId,{force:true});
   if(channel?.type!==ChannelType.GuildText||channel.id!==before.channelId||channel.guildId!==guild.id)return fail('destination_channel_invalid');
   const after=await this.config.read(key,guild.id);
-  if(after.state!=='candidate'||after.scope!==before.scope||after.channelId!==before.channelId||after.revision!==before.revision)return fail('destination_revision_conflict');
+  if(after.state!=='candidate'||after.scope!==before.scope||after.channelId!==before.channelId||after.revision!==before.revision||after.opsApplicationId!==before.opsApplicationId)return fail('destination_revision_conflict');
   return channel;
  }
 }

@@ -1,4 +1,4 @@
-export type OpsDestination={key:string;guildId:string;revision:number;mode:'legacy'|'disabled';channelId:string|null;state:'candidate'|'disabled';scope:string};
+export type OpsDestination={key:string;guildId:string;revision:number;mode:'legacy'|'disabled'|'assigned';channelId:string|null;state:'candidate'|'disabled';scope:string;opsApplicationId:string|null};
 const snow=(x:unknown):x is string=>typeof x==='string'&&/^[1-9]\d{9,24}$/.test(x);
 export class OpsChannelConfigClient {
  private readonly origin:string;
@@ -15,7 +15,7 @@ export class OpsChannelConfigClient {
   if(!r.ok)throw Error('channel_config_unavailable');
   const raw=await r.text();if(raw.length>4096)throw Error('channel_config_unavailable');
   const d=JSON.parse(raw);
-  if(d?.schema!=='zenith.ops-discord-destination.v1'||d.key!==key||d.guildId!==guildId||!Number.isSafeInteger(d.revision)||d.revision<0||!['legacy','disabled'].includes(d.mode)||typeof d.scope!=='string'||d.scope.length>1024||!(d.state==='candidate'&&d.mode==='legacy'&&snow(d.channelId)||d.state==='disabled'&&d.channelId===null))throw Error('channel_config_unavailable');
-  return {key,guildId,revision:d.revision,mode:d.mode,state:d.state,channelId:d.channelId,scope:d.scope};
+  if(d?.schema!=='zenith.ops-discord-destination.v1'||d.key!==key||d.guildId!==guildId||!Number.isSafeInteger(d.revision)||d.revision<0||!['legacy','disabled','assigned'].includes(d.mode)||typeof d.scope!=='string'||d.scope.length>1024||(d.revision>0&&!snow(d.opsApplicationId))||!(d.state==='candidate'&&['legacy','assigned'].includes(d.mode)&&snow(d.channelId)||d.state==='disabled'&&d.channelId===null))throw Error('channel_config_unavailable');
+  return {key,guildId,revision:d.revision,mode:d.mode,state:d.state,channelId:d.channelId,scope:d.scope,opsApplicationId:d.opsApplicationId??null};
  }
 }

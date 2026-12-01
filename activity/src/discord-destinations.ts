@@ -46,19 +46,19 @@ export function mountDiscordDestinationDrafts(section:HTMLElement,api:ActivityAp
 }
 
 type ServiceProof={proofId:string;revision:number;state:string;expiresAt:number;completedAt:number|null};
-type ServiceDestination={proof?:ServiceProof|null;key:string;label:string;group:string;guildId:string;legacyChannelId:string|null;consumers:string[];requirements:string;disabledEffect:string;revision:number;mode:string;channelId:string|null;activeChannelId:string|null;activeSource:string;validationState:string;draftScopeCurrent:boolean};
+type ServiceDestination={proof?:ServiceProof|null;active:{revision:number|null;source:string;state:string;channelId:string|null;mode:string|null;scope:string|null};key:string;label:string;group:string;guildId:string;legacyChannelId:string|null;consumers:string[];requirements:string;disabledEffect:string;revision:number;mode:string;channelId:string|null;activeChannelId:string|null;activeSource:string;validationState:string;draftScopeCurrent:boolean};
 function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
  const path='/api/activity/admin/discord-service-destination-drafts',reload=el('button','Load registration and ticket destinations'),message=el('p'),content=el('div');
  reload.type='button';reload.className='action secondary';message.setAttribute('role','status');
- section.replaceChildren(el('h3','Registration & ticket channel configuration'),el('p','Prepare assignments for existing service channels. These drafts do not change routing. Request a short-lived OPS validation of a saved draft when commissioning is configured. Activation is not yet available.'),reload,message,content);
+ section.replaceChildren(el('h3','Registration & ticket channel configuration'),el('p','Prepare assignments for existing service channels. These drafts do not change routing. Request a short-lived OPS validation of a saved draft when commissioning is configured. Activate a verified draft only after commissioning has enabled activation.'),reload,message,content);
  let seq=0;
  const load=async()=>{
   const id=++seq;reload.disabled=true;content.replaceChildren();message.textContent='Loading…';
   try{
-   const v=await api<{schema:string;applied:false;proofConfigured?:boolean;destinations:ServiceDestination[]}>(path);
+   const v=await api<{schema:string;applied:false;proofConfigured?:boolean;activationConfigured?:boolean;destinations:ServiceDestination[]}>(path);
    if(id!==seq||!section.isConnected)return;
    if(v.schema!=='zenith.discord-service-destination-drafts.v1'||v.applied!==false||!Array.isArray(v.destinations))throw Error();
-   message.textContent='Existing service routes remain unchanged.';
+   message.textContent=v.activationConfigured?'Service activation enabled. Changes require a fresh proof and explicit confirmation.':'Activation locked pending commissioning.';
    let group='';
    for(const d of v.destinations){
     if(group!==d.group){group=d.group;content.append(el('h4',group));}
@@ -70,12 +70,16 @@ function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
     save.type='submit';save.className='action secondary';
     const labelMode=el('label','Draft behavior '),labelInput=el('label','Proposed channel ID '),labelConfirm=el('label','Confirm draft only (no routing change) ');
     labelMode.append(mode);labelInput.append(input);labelConfirm.append(confirm);
-    form.append(el('strong',d.label),el('p','Configured guild: '+d.guildId+' · Consumers: '+d.consumers.join(', ')),el('p','Existing route: '+(d.activeChannelId??'Not configured')+' (platform configuration)'),el('p','Draft revision '+d.revision+' · '+(d.draftScopeCurrent?'Activation locked pending validation':'Legacy scope changed — refresh draft')),el('p',d.requirements),el('p','Disabled behavior: '+d.disabledEffect),labelMode,labelInput,labelConfirm,save,status);
+    form.append(el('strong',d.label),el('p','Configured guild: '+d.guildId+' · Consumers: '+d.consumers.join(', ')),el('p','Active revision '+(d.active.revision??'Invalid')+' · '+d.active.source+' · '+(d.active.channelId??d.active.state)),el('p','Draft revision '+d.revision+' · '+(d.draftScopeCurrent?'Saved intent':'Legacy scope changed — refresh draft')),el('p',d.requirements),el('p','Disabled behavior: '+d.disabledEffect),labelMode,labelInput,labelConfirm,save,status);
     const proofButton=el('button','Request OPS validation'),proofConfirm=el('input'),proofLabel=el('label','Confirm read-only validation of saved revision '+d.revision+' ');
     proofButton.type='button';proofButton.className='action secondary';proofConfirm.type='checkbox';proofLabel.append(proofConfirm);const canProof=!!v.proofConfigured&&d.revision>0&&d.draftScopeCurrent;proofConfirm.disabled=!canProof;proofButton.disabled=true;proofConfirm.onchange=()=>{proofButton.disabled=!canProof||!proofConfirm.checked;};
     form.append(el('p','OPS proof: '+(d.proof?d.proof.state+' · revision '+d.proof.revision:'Not requested')+(!v.proofConfigured?' · commissioning not configured':'')),proofLabel,proofButton);
     proofButton.onclick=async()=>{if(!canProof||!proofConfirm.checked)return;proofButton.disabled=true;save.disabled=true;proofConfirm.checked=false;status.textContent='Requesting read-only proof…';try{await api<ServiceProof>('/api/activity/admin/discord-service-destination-proof',{method:'POST',body:JSON.stringify({key:d.key,expectedRevision:d.revision,confirm:true})});if(id===seq&&section.isConnected){await load();message.textContent='Proof requested. Refresh to check the result. No routing changed.';}}catch{if(id===seq&&section.isConnected)status.textContent='Proof request not confirmed. Refresh before retrying.';}finally{save.disabled=false;}};
-    form.onsubmit=async e=>{e.preventDefault();if(!form.checkValidity()||!confirm.checked)return;save.disabled=true;proofButton.disabled=true;proofConfirm.checked=false;status.textContent='Saving draft…';
+    const activate=el('button','Activate verified draft'),activateConfirm=el('input'),activateLabel=el('label','Confirm routing change to saved revision '+d.revision+' ');
+    activate.type='button';activate.className='action secondary';activateConfirm.type='checkbox';activateLabel.append(activateConfirm);
+    const canActivate=!!v.activationConfigured&&d.active.revision!==null&&d.revision>d.active.revision&&d.draftScopeCurrent&&d.proof?.state==='verified';activateConfirm.disabled=!canActivate;activate.disabled=true;activateConfirm.onchange=()=>{activate.disabled=!canActivate||!activateConfirm.checked;};form.append(activateLabel,activate);
+    activate.onclick=async()=>{if(!canActivate||!activateConfirm.checked||!d.proof)return;activate.disabled=true;activateConfirm.checked=false;save.disabled=true;proofButton.disabled=true;status.textContent='Validating and activating…';try{const r=await api<{activatedRevision:number}>('/api/activity/admin/discord-service-destination-activate',{method:'POST',body:JSON.stringify({key:d.key,expectedActiveRevision:d.active.revision,expectedDraftRevision:d.revision,proofId:d.proof.proofId,confirm:true})});if(r.activatedRevision!==d.revision)throw Error();if(id===seq&&section.isConnected){await load();message.textContent='Routing activated. No test or panel was published.';}}catch{if(id===seq&&section.isConnected)status.textContent='Activation not confirmed. Refresh and request a fresh proof if needed.';}finally{save.disabled=false;}};
+    form.onsubmit=async e=>{e.preventDefault();if(!form.checkValidity()||!confirm.checked)return;save.disabled=true;proofButton.disabled=true;proofConfirm.checked=false;activate.disabled=true;activateConfirm.checked=false;status.textContent='Saving draft…';
      try{const result=await api<{applied:false}>(path,{method:'PUT',body:JSON.stringify({key:d.key,mode:mode.value,channelId:mode.value==='assigned'?input.value:null,confirm:true,expectedRevision:d.revision})});if(result.applied!==false)throw Error();if(id===seq&&section.isConnected){await load();message.textContent='Draft saved. No channel assignment or delivery changed.';}}
      catch{if(id===seq&&section.isConnected)status.textContent='Draft not confirmed. Refresh before retrying.';}
      finally{save.disabled=false;confirm.checked=false;}
