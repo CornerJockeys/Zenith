@@ -34,13 +34,52 @@ export async function requestServiceAction(env,db,a,b,recheck=async()=>true,now=
  }
  if(!await recheck())fail("league_admin_required");
  const id=crypto.randomUUID();
- const result=await db.prepare(`INSERT INTO discord_service_destination_actions(action_id,league_id,destination_key,revision,route_scope,guild_id,channel_id,application_id,kind,actor_tmid_number,requested_at,expires_at,state,panel_operation,target_channel_id,target_message_id)
- SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM league_settings WHERE league_id=? AND setting_key=? AND setting_json=?)
- AND NOT EXISTS(SELECT 1 FROM discord_service_destination_actions x WHERE x.league_id=? AND (x.requested_at>? OR (x.destination_key=? AND (
- (x.state='queued' AND x.expires_at>?) OR
- (x.state IN ('claimed','uncertain') AND NOT (x.kind='panel' AND ? IN ('adopt','retire') AND (x.state='uncertain' OR x.expires_at<=?)) AND NOT EXISTS(SELECT 1 FROM discord_delivery_reconciliations r WHERE r.league_id=x.league_id AND r.source='ops_action' AND r.destination_key=x.destination_key AND r.attempt_id=x.action_id AND r.observed_state=x.state AND r.started_at=x.requested_at AND r.attempts=1 AND r.completed_at IS x.completed_at AND (r.disposition='not_found' OR (x.kind='test' AND r.disposition='message_found')))) AND NOT (x.kind='panel' AND EXISTS(SELECT 1 FROM discord_service_destination_actions y WHERE y.league_id=x.league_id AND y.destination_key=x.destination_key AND y.kind='panel' AND y.panel_operation IN ('adopt','retire') AND y.state='sent' AND y.requested_at>x.requested_at AND y.target_channel_id=COALESCE(x.target_channel_id,x.channel_id) AND y.message_id=COALESCE(x.target_message_id,(SELECT observed_message_id FROM discord_delivery_reconciliations z WHERE z.league_id=x.league_id AND z.source='ops_action' AND z.destination_key=x.destination_key AND z.attempt_id=x.action_id AND z.disposition='message_found' AND z.observed_state=x.state AND z.started_at=x.requested_at AND z.attempts=1 AND z.completed_at IS x.completed_at LIMIT 1))))) OR
- (?='panel' AND x.kind='panel' AND x.state='sent' AND COALESCE(x.panel_operation,'publish') IN ('publish','adopt') AND COALESCE(x.target_channel_id,x.channel_id)=? AND NOT EXISTS(SELECT 1 FROM discord_service_destination_actions y WHERE y.league_id=x.league_id AND y.destination_key=x.destination_key AND y.panel_operation='retire' AND y.state='sent' AND y.target_channel_id=COALESCE(x.target_channel_id,x.channel_id) AND y.message_id=x.message_id AND y.requested_at>x.requested_at))
- ))))`).bind(id,l,b.key,r.revision,r.scope,r.guildId,r.channelId,r.opsApplicationId,b.kind==="test"?"test":"panel",a.actorTmidNumber,now,now+120,lifecycle?b.kind:null,lifecycle?b.targetChannelId:null,lifecycle?b.targetMessageId:null,l,"discord.service_destination.active."+b.key,String(r.revision),l,now-60,b.key,now,b.kind,now-120,b.kind,r.channelId).run();
+ const result=await db.prepare(`WITH intent AS (
+ SELECT ? AS league_id, ? AS destination_key, ? AS requested_at, ? AS kind, ? AS channel_id, ? AS target_channel_id, ? AS target_message_id
+), prior AS (
+ SELECT x.*, COALESCE(x.target_channel_id,x.channel_id) AS original_channel,
+  COALESCE(x.target_message_id,r.observed_message_id) AS known_target,
+  r.disposition
+ FROM discord_service_destination_actions x
+ JOIN intent i ON i.league_id=x.league_id AND i.destination_key=x.destination_key
+ LEFT JOIN discord_delivery_reconciliations r ON r.league_id=x.league_id
+  AND r.source='ops_action' AND r.destination_key=x.destination_key AND r.attempt_id=x.action_id
+  AND r.observed_state=x.state AND r.started_at=x.requested_at AND r.attempts=1 AND r.completed_at IS x.completed_at
+)
+INSERT INTO discord_service_destination_actions(action_id,league_id,destination_key,revision,route_scope,guild_id,channel_id,application_id,kind,actor_tmid_number,requested_at,expires_at,state,panel_operation,target_channel_id,target_message_id)
+SELECT ?,i.league_id,i.destination_key,?,?,?,i.channel_id,?,?,?,i.requested_at,?,'queued',?,i.target_channel_id,i.target_message_id
+FROM intent i
+WHERE EXISTS(SELECT 1 FROM league_settings WHERE league_id=i.league_id AND setting_key=? AND setting_json=?)
+AND NOT EXISTS(SELECT 1 FROM discord_service_destination_actions x WHERE x.league_id=i.league_id AND x.requested_at>i.requested_at-60)
+AND NOT EXISTS(SELECT 1 FROM prior x WHERE x.state='queued' AND x.expires_at>i.requested_at)
+AND NOT EXISTS(SELECT 1 FROM prior x WHERE x.state='claimed' AND x.expires_at>i.requested_at-120)
+AND NOT EXISTS(
+ SELECT 1 FROM prior x
+ WHERE x.state IN ('claimed','uncertain')
+ AND NOT (COALESCE(x.disposition,'')='not_found' OR (x.kind='test' AND COALESCE(x.disposition,'')='message_found'))
+ AND NOT (
+  x.kind='panel' AND x.known_target IS NOT NULL AND
+  (
+   (i.kind IN ('adopt','retire') AND i.target_channel_id=x.original_channel AND i.target_message_id=x.known_target)
+   OR EXISTS(SELECT 1 FROM prior y WHERE y.kind='panel' AND y.panel_operation IN ('adopt','retire') AND y.state='sent'
+     AND y.requested_at>x.requested_at AND y.target_channel_id=x.original_channel AND y.message_id=x.known_target)
+  )
+ )
+)
+AND NOT EXISTS(
+ SELECT 1 FROM prior x
+ WHERE i.kind='panel' AND x.kind='panel' AND x.state='sent'
+ AND COALESCE(x.panel_operation,'publish') IN ('publish','adopt') AND x.original_channel=i.channel_id
+ AND NOT EXISTS(SELECT 1 FROM prior y WHERE y.panel_operation='retire' AND y.state='sent'
+  AND y.target_channel_id=x.original_channel AND y.message_id=x.message_id AND y.requested_at>x.requested_at)
+)
+AND NOT EXISTS(
+ SELECT 1 FROM prior x
+ WHERE i.kind='adopt' AND x.kind='panel' AND x.state='sent'
+ AND COALESCE(x.panel_operation,'publish') IN ('publish','adopt') AND x.original_channel=i.channel_id AND x.message_id<>i.target_message_id
+ AND NOT EXISTS(SELECT 1 FROM prior y WHERE y.panel_operation='retire' AND y.state='sent'
+  AND y.target_channel_id=x.original_channel AND y.message_id=x.message_id AND y.requested_at>x.requested_at)
+)`).bind(l,b.key,now,b.kind,r.channelId,lifecycle?b.targetChannelId:null,lifecycle?b.targetMessageId:null,id,r.revision,r.scope,r.guildId,r.opsApplicationId,b.kind==='test'?'test':'panel',a.actorTmidNumber,now+120,lifecycle?b.kind:null,'discord.service_destination.active.'+b.key,String(r.revision)).run();
  if(!result.meta?.changes)fail("destination_action_blocked");
  return {actionId:id,state:"queued"};
 }

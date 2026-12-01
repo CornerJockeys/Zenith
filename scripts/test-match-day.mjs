@@ -470,3 +470,31 @@ console.log("- immutable scoped operator findings; explicit test recovery withou
 await rejects(()=>requestServiceAction(actionEnv,db,actor,{...actionBody,kind:"adopt",targetChannelId:routeB,targetMessageId:routeA},async()=>true,now+500),"invalid_destination_activation");
 await rejects(()=>requestServiceAction(actionEnv,db,actor,{...actionBody,key:"ticket_parent",kind:"retire",targetChannelId:"not-a-channel",targetMessageId:routeA},async()=>true,now+500),"invalid_destination_activation");
 console.log("- panel lifecycle requests restricted to exact ticket purpose and message IDs");
+
+
+// Exercise the complete panel action lifecycle against the migrated schema,
+// not only invalid requests. All provider outcomes here are synthetic.
+insert("DELETE FROM league_settings WHERE league_id=? AND setting_key=?",routeLeague,"discord.service_destination.active.ticket_parent");
+await saveServiceDestinationDraft(db,actor,{key:"ticket_parent",mode:"assigned",channelId:routeA,expectedRevision:0,confirm:true});
+const panelProof=await requestServiceProof(proofEnv,db,actor,{key:"ticket_parent",expectedRevision:1,confirm:true},async()=>true,now+500);
+assert((await proofRead(proofReq(proofToken,{proofId:panelProof.proofId,applicationId:routeApp,verified:true}),now+501)).ok,"parent proof failed");
+await activateServiceDestination(actEnv,db,actor,{key:"ticket_parent",expectedActiveRevision:0,expectedDraftRevision:1,proofId:panelProof.proofId,confirm:true},async()=>true,{validate:workerProof,clock:()=>now+502});
+const panelRoute=await readServiceDestination(db,routeLeague,"ticket_parent","ops");
+const panelBase={key:"ticket_parent",expectedRevision:1,expectedScope:panelRoute.scope,confirm:true};
+const panelLife={...panelBase,targetChannelId:routeA,targetMessageId:vc};
+const adopted=await requestServiceAction(actionEnv,db,actor,{...panelLife,kind:"adopt"},async()=>true,now+510);
+const claimedAdopt=(await (await actionCall(actionToken,{operation:"claim"},now+511)).json()).action;
+assert(claimedAdopt.actionId===adopted.actionId&&claimedAdopt.kind==="adopt"&&claimedAdopt.targetMessageId===vc,"adoption claim scope wrong");
+assert((await actionCall(actionToken,{operation:"finish",actionId:adopted.actionId,state:"sent",messageId:vl},now+512)).status===409,"wrong adoption message accepted");
+assert((await actionCall(actionToken,{operation:"finish",actionId:adopted.actionId,state:"sent",messageId:vc},now+512)).ok,"adoption receipt rejected");
+await rejects(()=>requestServiceAction(actionEnv,db,actor,{...panelBase,kind:"panel"},async()=>true,now+580),"destination_action_blocked");
+await rejects(()=>requestServiceAction(actionEnv,db,actor,{...panelLife,targetMessageId:vl,kind:"adopt"},async()=>true,now+580),"destination_action_blocked");
+const panelTest=await requestServiceAction(actionEnv,db,actor,{...panelBase,kind:"test"},async()=>true,now+580);
+assert((await (await actionCall(actionToken,{operation:"claim"},now+581)).json()).action.actionId===panelTest.actionId,"test blocked by adopted panel");
+assert((await actionCall(actionToken,{operation:"finish",actionId:panelTest.actionId,state:"sent",messageId:vl},now+582)).ok,"test receipt rejected");
+const retired=await requestServiceAction(actionEnv,db,actor,{...panelLife,kind:"retire"},async()=>true,now+650);
+assert((await (await actionCall(actionToken,{operation:"claim"},now+651)).json()).action.kind==="retire","retire claim missing");
+assert((await actionCall(actionToken,{operation:"finish",actionId:retired.actionId,state:"sent",messageId:vc},now+652)).ok,"retire receipt rejected");
+const republish=await requestServiceAction(actionEnv,db,actor,{...panelBase,kind:"panel"},async()=>true,now+720);
+assert(republish.state==="queued","retired panel prevented new publication");
+console.log("- exact adopted/retired panel history, duplicate guard and independent tests");
