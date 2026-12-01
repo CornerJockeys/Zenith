@@ -426,3 +426,23 @@ assert((await actionCall(actionToken,{operation:"finish",actionId:svcAction.acti
 assert((await readServiceActions(db,routeLeague,"ticket_transcripts",now+130))[0].messageId===routeA,"action receipt absent");
 assert((await actionCall(actionToken,{operation:"finish",actionId:svcAction.actionId,state:"sent",messageId:routeA})).status===409,"terminal action changed");
 console.log("- service channel action queue, one-way claim, uncertain readback and confirmed receipt");
+
+  
+// IE2c.3c.2a: Worker independent tests and read-only cross-transport review.
+const {testWorkerServiceDestination}=await import("../backend/api/src/discord-worker-service-tests.js");
+const {readDiscordDeliveryReview}=await import("../backend/api/src/discord-delivery-review.js");
+const workerTestBody={key:"ticket_transcripts",expectedRevision:1,expectedScope:activeSvc.scope,confirm:true};
+let workerTestPosts=0;
+const workerTestOptions={resolve:async()=>({...activeSvc,state:"ready"}),clock:()=>now+200,post:async(url,init)=>{workerTestPosts++;assert(url.endsWith("/"+routeB+"/messages"),"worker test wrong channel");const body=JSON.parse(init.body);assert(body.content==="Zenith channel configuration test. No action is required."&&body.allowed_mentions.parse.length===0,"worker test payload leaked content");throw Error("lost acknowledgement");}};
+await rejects(()=>testWorkerServiceDestination(actEnv,db,actor,{...workerTestBody,expectedScope:"wrong"},async()=>true,workerTestOptions),"destination_revision_conflict");
+await rejects(()=>testWorkerServiceDestination(actEnv,db,actor,{...workerTestBody,key:"registration_log"},async()=>true,workerTestOptions),"destination_revision_conflict");
+await rejects(()=>testWorkerServiceDestination(actEnv,db,actor,workerTestBody,async()=>false,workerTestOptions),"league_admin_required");
+const lostWorkerTest=await testWorkerServiceDestination(actEnv,db,actor,workerTestBody,async()=>true,workerTestOptions);
+assert(lostWorkerTest.state==="uncertain"&&workerTestPosts===1,"lost test not retained");
+await rejects(()=>testWorkerServiceDestination(actEnv,db,actor,workerTestBody,async()=>true,{...workerTestOptions,clock:()=>now+400}),"destination_action_blocked");
+assert(workerTestPosts===1,"uncertain worker test repeated");
+const workerReview=await readDiscordDeliveryReview(db,routeLeague,now+400),reviewItem=workerReview.groups.find(x=>x.source==="worker_test").items.find(x=>x.id===lostWorkerTest.testId);
+assert(reviewItem?.reviewState==="uncertain"&&reviewItem.channelId===routeB&&reviewItem.messageId===null,"uncertain worker test missing from review");
+assert(!JSON.stringify(workerReview).includes("route_scope")&&!JSON.stringify(workerReview).includes("attempt_token"),"review leaked transport internals");
+assert((await readDiscordDeliveryReview(db,"unrelated-league",now+400)).groups.every(x=>x.items.length===0),"review crossed league scope");
+console.log("- worker service tests independent proof and durable uncertain outcome; scoped delivery review");

@@ -43,6 +43,7 @@ export function mountDiscordDestinationDrafts(section:HTMLElement,api:ActivityAp
  };
  reload.onclick=()=>void load();
  const services=el('div');section.append(services);mountServiceDestinationDrafts(services,api);
+ const review=el('div');section.append(review);mountDeliveryReview(review,api);
 }
 
 type ServiceProof={proofId:string;revision:number;state:string;expiresAt:number;completedAt:number|null};
@@ -93,6 +94,10 @@ function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
      b.onclick=async()=>{if(!allowed||!c.checked)return;b.disabled=true;c.checked=false;status.textContent='Requesting '+kind+'…';try{await api('/api/activity/admin/discord-service-destination-action',{method:'POST',body:JSON.stringify({key:d.key,kind,expectedRevision:d.active.revision,expectedScope:d.active.scope,confirm:true})});if(id===seq&&section.isConnected){await load();message.textContent='Action queued. Refresh for outcome; do not repeat an unconfirmed send.';}}catch{if(id===seq&&section.isConnected)status.textContent='Action not confirmed or blocked. Review recent attempts before retrying.';}};
      form.append(l,b);
     }
+    if(d.consumers.includes('worker')){
+     const b=el('button','Send neutral Worker test'),c=el('input'),l=el('label','Confirm Worker test to active channel '+(d.active.channelId??'unavailable')+' ');b.type='button';b.className='action secondary';c.type='checkbox';l.append(c);const allowed=!!v.activationConfigured&&d.active.state==='candidate'&&!!d.active.revision&&!!d.active.scope;c.disabled=!allowed;b.disabled=true;c.onchange=()=>{b.disabled=!allowed||!c.checked;};
+     b.onclick=async()=>{if(!allowed||!c.checked)return;b.disabled=true;c.checked=false;status.textContent='Testing Worker route…';try{const r=await api<{state:string;testId:string;messageId:string|null}>('/api/activity/admin/discord-worker-service-test',{method:'POST',body:JSON.stringify({key:d.key,expectedRevision:d.active.revision,expectedScope:d.active.scope,confirm:true})});if(id===seq&&section.isConnected)status.textContent='Worker test: '+r.state+(r.messageId?' · message '+r.messageId:'. Review before retrying.');}catch{if(id===seq&&section.isConnected)status.textContent='Worker test not confirmed. Review deliveries before retrying.';}};form.append(l,b);
+    }
     for(const attempt of d.actions??[])form.append(el('p',attempt.kind+' · '+attempt.state+' · '+attempt.channelId+(attempt.messageId?' · message '+attempt.messageId:'')+' · '+new Date(attempt.requestedAt*1000).toLocaleString()));
     content.append(form);
    }
@@ -100,4 +105,17 @@ function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
   finally{if(id===seq&&section.isConnected){reload.disabled=false;reload.textContent='Refresh registration and ticket destinations';}}
  };
  reload.onclick=()=>void load();
+}
+
+type DeliveryReviewItem={id:string;key:string;channelId:string;applicationId:string|null;state:string;reviewState:string;startedAt:number;completedAt:number|null;messageId:string|null;attempts:number;kind:string|null};
+function mountDeliveryReview(section:HTMLElement,api:ActivityApi){
+ const button=el('button','Refresh delivery review'),status=el('p'),content=el('div');button.type='button';button.className='action secondary';status.setAttribute('role','status');
+ section.replaceChildren(el('h3','Discord delivery review'),el('p','Review failed, in-progress and uncertain attempts across the operational transport and both service consumers. Unconfirmed does not mean unsent. Check the original channel before any deliberate recovery. This view never retries or changes a delivery.'),button,status,content);
+ let seq=0;
+ button.onclick=async()=>{const n=++seq;button.disabled=true;status.textContent='Loading…';content.replaceChildren();
+  try{const r=await api<{schema:string;groups:{source:string;truncated:boolean;items:DeliveryReviewItem[]}[]}>('/api/activity/admin/discord-delivery-review');if(n!==seq||!section.isConnected)return;if(r.schema!=='zenith.discord-delivery-review.v1'||!Array.isArray(r.groups))throw Error();
+   for(const g of r.groups){content.append(el('h4',g.source.replace(/_/g,' ')));if(!g.items.length)content.append(el('p','No matching attempts.'));if(g.truncated)content.append(el('p','Showing up to 50 records; more may exist.'));for(const x of g.items){const item=el('div');item.append(el('strong',x.key+' · '+x.reviewState),el('p','Channel '+x.channelId+' · '+new Date(x.startedAt*1000).toLocaleString()+' · '+x.attempts+' attempt(s)'),el('p','Reference '+x.id+(x.applicationId?' · App '+x.applicationId:'')+(x.messageId?' · Message '+x.messageId:'')+(x.reviewState!==x.state?' · Stored state '+x.state:'')));content.append(item);}}
+   status.textContent='Review loaded. No deliveries changed.';
+  }catch{if(n===seq&&section.isConnected)status.textContent='Delivery review unavailable.';}finally{if(n===seq&&section.isConnected)button.disabled=false;}
+ };
 }
