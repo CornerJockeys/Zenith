@@ -7,6 +7,7 @@ import {
 } from 'discord.js';
 import type { PlayerRegistrationDiscordConfig } from '../config/platform.js';
 import type { PlayerRecord } from '../integrations/player-registry-api.js';
+import type {OpsServiceChannelResolver} from './service-channel-resolver.js';
 
 export interface PlayerRegistrationAuditResult {
   posted: boolean;
@@ -66,6 +67,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
   constructor(
     private readonly client: Client,
     private readonly config: PlayerRegistrationDiscordConfig,
+    private readonly destinations?:OpsServiceChannelResolver,
   ) {}
 
   private guild(): Guild {
@@ -76,7 +78,8 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
     return guild;
   }
 
-  private async logChannel(guild: Guild): Promise<TextChannel> {
+  private async logChannel(guild: Guild): Promise<TextChannel|null> {
+    if(this.destinations)return this.destinations.resolve(guild,'registration_log',this.config.logChannelId);
     const channel = await guild.channels.fetch(this.config.logChannelId);
     if (!channel || !channel.isTextBased() || !('send' in channel)) {
       throw new Error(`Registration log channel ${this.config.logChannelId} is not sendable`);
@@ -103,7 +106,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
       (await this.client.guilds.fetch(this.config.managerGuildId).catch(() => null));
 
     const channel = leagueGuild
-      ? await leagueGuild.channels.fetch(this.config.logChannelId).catch(() => null)
+      ? await this.logChannel(leagueGuild).catch(() => null)
       : null;
     const role = leagueGuild
       ? await leagueGuild.roles.fetch(this.config.registeredRoleId).catch(() => null)
@@ -249,8 +252,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
 
       try {
         const channel=await this.logChannel(guild);
-        await channel.send({content,allowedMentions:member?{users:[player.discordId]}:{parse:[]}});
-        posted=true;
+        if(channel){await channel.send({content,allowedMentions:member?{users:[player.discordId]}:{parse:[]}});posted=true;}
       } catch { warning=appendWarning(warning,'Registration log delivery was not confirmed.'); }
     }
 
@@ -305,8 +307,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
     let posted=false;
     try {
       const channel=await this.logChannel(guild);
-      await channel.send({content,allowedMentions:{parse:[]}});
-      posted=true;
+      if(channel){await channel.send({content,allowedMentions:{parse:[]}});posted=true;}
     } catch { warning=appendWarning(warning,'Unregistration log delivery was not confirmed.'); }
 
     return {

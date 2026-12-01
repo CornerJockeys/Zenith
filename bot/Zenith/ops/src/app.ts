@@ -9,6 +9,8 @@ import { StaffPrefixHandler } from './discord/staff-prefix-handler.js';
 import { TicketHandler } from './discord/ticket-handler.js';
 import { PlayerRegistryApi } from './integrations/player-registry-api.js';
 import { TicketApi } from './integrations/ticket-api.js';
+import {OpsChannelConfigClient} from './integrations/channel-config-api.js';
+import {OpsServiceChannelResolver} from './discord/service-channel-resolver.js';
 
 export interface OpsBotAppOptions {
   discordToken: string;
@@ -16,6 +18,7 @@ export interface OpsBotAppOptions {
   serviceToken: string;
   playerRegistration: PlayerRegistrationDiscordConfig;
   ticketing: TicketingDiscordConfig;
+  channelRouting?:{token:string;applicationId:string};
 }
 
 async function isConfiguredPlayerManager(
@@ -45,9 +48,11 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
   });
   const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
   const ticketApi = new TicketApi(options.apiBaseUrl, options.serviceToken);
+  const destinations=options.channelRouting?new OpsServiceChannelResolver(client,new OpsChannelConfigClient(options.apiBaseUrl,options.channelRouting.token),options.channelRouting.applicationId,options.discordToken):undefined;
   const registrationAudit = new DiscordPlayerRegistrationAudit(
     client,
     options.playerRegistration,
+    destinations,
   );
   const managerCheck = (discordUserId: string) =>
     isConfiguredPlayerManager(client, options.playerRegistration, discordUserId);
@@ -59,7 +64,7 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
     isManager: managerCheck,
     registrationEvents: registrationAudit,
   });
-  const ticketHandler = new TicketHandler(client, ticketApi, options.ticketing);
+  const ticketHandler = new TicketHandler(client, ticketApi, options.ticketing,destinations);
 
   client.on('messageCreate', async (message) => {
     try {
@@ -107,6 +112,9 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
 
   client.once('clientReady', async (readyClient) => {
     console.log(`Zenith OPS bot connected as ${readyClient.user.tag}`);
+    // Configured routing requires explicit panel publication (next milestone).
+    // Startup must not silently publish a panel to a changed channel.
+    if(destinations)return;
     try {
       await ticketHandler.ensurePanel();
       console.log('Zenith ticket panel is ready.');

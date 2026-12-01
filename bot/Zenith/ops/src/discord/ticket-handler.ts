@@ -19,6 +19,7 @@ import type {
   TicketTagDiscordConfig,
 } from '../config/platform.js';
 import { TicketApi, TicketApiError, type TicketRecord } from '../integrations/ticket-api.js';
+import type {OpsServiceChannelResolver} from './service-channel-resolver.js';
 
 const OPEN_BUTTON_ID = 'zenith-ticket:open';
 const TAG_SELECT_PREFIX = 'zenith-ticket:tag:';
@@ -69,6 +70,7 @@ export class TicketHandler {
     private readonly client: Client,
     private readonly api: TicketApi,
     private readonly config: TicketingDiscordConfig,
+    private readonly destinations?:OpsServiceChannelResolver,
   ) {}
 
   async ensurePanel(): Promise<void> {
@@ -78,6 +80,7 @@ export class TicketHandler {
       (message) => message.author.id === this.client.user?.id && hasCustomId(message, OPEN_BUTTON_ID),
     );
 
+    if(this.destinations&&(await this.openChannel()).id!==channel.id)throw Error('ticket_parent_changed');
     const payload = {
       embeds: [this.panelEmbed()],
       components: [this.openButtonRow()],
@@ -198,6 +201,12 @@ export class TicketHandler {
       return;
     }
 
+    if(this.destinations){
+      await interaction.deferReply({ephemeral:true});
+      try{const channel=await this.openChannel();if(interaction.channelId!==channel.id)throw Error('ticket_parent_changed');await interaction.editReply({content:'What do you need help with?',components:[this.tagRow(interaction.user.id)]});}
+      catch{await interaction.editReply({content:'Ticket opening is unavailable or this panel is outdated.',components:[]});}
+      return;
+    }
     await interaction.reply({
       content: 'What do you need help with?',
       components: [this.tagRow(interaction.user.id)],
@@ -215,7 +224,7 @@ export class TicketHandler {
 
   private async openChannel(): Promise<TextChannel> {
     const guild = await this.guild();
-    const channel = await guild.channels.fetch(this.config.openChannelId);
+    const channel = this.destinations?await this.destinations.resolve(guild,'ticket_parent',this.config.openChannelId):await guild.channels.fetch(this.config.openChannelId);
     if (!channel || channel.type !== ChannelType.GuildText) {
       throw new Error(`Ticket open channel ${this.config.openChannelId} must be a text channel`);
     }
@@ -224,7 +233,7 @@ export class TicketHandler {
 
   private async transcriptChannel(): Promise<TextChannel> {
     const guild = await this.guild();
-    const channel = await guild.channels.fetch(this.config.transcriptChannelId);
+    const channel = this.destinations?await this.destinations.resolve(guild,'ticket_transcripts',this.config.transcriptChannelId):await guild.channels.fetch(this.config.transcriptChannelId);
     if (!channel || channel.type !== ChannelType.GuildText) {
       throw new Error(
         `Ticket transcript channel ${this.config.transcriptChannelId} must be a text channel`,
@@ -234,6 +243,10 @@ export class TicketHandler {
   }
 
   private async staffChannel(tag: TicketTagDiscordConfig): Promise<TextChannel | null> {
+    if(this.destinations){
+      try{return await this.destinations.resolve(await this.staffGuild(),'ticket_staff.'+tag.id,tag.staffChannelId,tag.staffRoleIds);}
+      catch{console.error('Ticket staff destination unavailable');return null;}
+    }
     const guild = await this.guild();
     const channel = await guild.channels.fetch(tag.staffChannelId).catch(() => null);
     return channel?.type === ChannelType.GuildText ? channel : null;
@@ -282,15 +295,17 @@ export class TicketHandler {
         );
       }
 
+      const channel=await this.openChannel();
+      if(this.destinations&&(interaction.guildId!==this.config.guildId||interaction.channelId!==channel.id))throw Error('ticket_parent_changed');
       ticket = await this.api.create({
         actorDiscordId: interaction.user.id,
         guildId: this.config.guildId,
         openerDiscordId: interaction.user.id,
         tag: tag.id,
-        parentChannelId: this.config.openChannelId,
+        parentChannelId: channel.id,
       });
 
-      const channel = await this.openChannel();
+      if(this.destinations&&(await this.openChannel()).id!==channel.id)throw Error('ticket_parent_changed');
       const thread = await channel.threads.create({
         name: `ticket-${ticket.ticketNumber}-${safeThreadNamePart(interaction.user.username)}`,
         type: ChannelType.PrivateThread,
@@ -348,8 +363,8 @@ export class TicketHandler {
             'Use this channel for internal discussion; send the player-facing response in the private ticket.',
           ].join('\n'),
           allowedMentions: { parse: [] },
-        }).catch((error) => {
-          console.error('Ticket staff-channel notification failed', error);
+        }).catch(() => {
+          console.error('Ticket staff-channel notification failed');
         });
       }
 
