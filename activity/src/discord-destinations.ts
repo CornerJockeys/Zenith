@@ -42,4 +42,43 @@ export function mountDiscordDestinationDrafts(section:HTMLElement,api:ActivityAp
   finally{if(id===seq&&section.isConnected){reload.disabled=false;reload.textContent='Refresh destination drafts';}}
  };
  reload.onclick=()=>void load();
+ const services=el('div');section.append(services);mountServiceDestinationDrafts(services,api);
+}
+
+type ServiceDestination={key:string;label:string;group:string;guildId:string;legacyChannelId:string|null;consumers:string[];requirements:string;disabledEffect:string;revision:number;mode:string;channelId:string|null;activeChannelId:string|null;activeSource:string;validationState:string;draftScopeCurrent:boolean};
+function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
+ const path='/api/activity/admin/discord-service-destination-drafts',reload=el('button','Load registration and ticket destinations'),message=el('p'),content=el('div');
+ reload.type='button';reload.className='action secondary';message.setAttribute('role','status');
+ section.replaceChildren(el('h3','Registration & ticket channel configuration'),el('p','Prepare assignments for existing service channels. These drafts are not permission-validated or active. Changes require Worker/OPS ownership and privacy validation before activation becomes available.'),reload,message,content);
+ let seq=0;
+ const load=async()=>{
+  const id=++seq;reload.disabled=true;content.replaceChildren();message.textContent='Loading…';
+  try{
+   const v=await api<{schema:string;applied:false;destinations:ServiceDestination[]}>(path);
+   if(id!==seq||!section.isConnected)return;
+   if(v.schema!=='zenith.discord-service-destination-drafts.v1'||v.applied!==false||!Array.isArray(v.destinations))throw Error();
+   message.textContent='Existing service routes remain unchanged.';
+   let group='';
+   for(const d of v.destinations){
+    if(group!==d.group){group=d.group;content.append(el('h4',group));}
+    const form=el('form'),mode=el('select'),input=el('input'),confirm=el('input'),save=el('button','Save unvalidated draft'),status=el('p');
+    form.className='schedule-form';status.setAttribute('role','status');
+    for(const [value,label] of [['legacy','Retain existing route'],['disabled','Disable when activated'],['assigned','Assign channel']]){const option=el('option',label);option.value=value;mode.append(option);}
+    mode.value=d.mode;input.type='text';input.inputMode='numeric';input.maxLength=25;input.pattern='[1-9][0-9]{9,24}';input.value=d.channelId??'';confirm.type='checkbox';confirm.required=true;
+    const update=()=>{input.disabled=mode.value!=='assigned';input.required=!input.disabled;confirm.checked=false;};mode.onchange=update;update();
+    save.type='submit';save.className='action secondary';
+    const labelMode=el('label','Draft behavior '),labelInput=el('label','Proposed channel ID '),labelConfirm=el('label','Confirm draft only (no routing change) ');
+    labelMode.append(mode);labelInput.append(input);labelConfirm.append(confirm);
+    form.append(el('strong',d.label),el('p','Configured guild: '+d.guildId+' · Consumers: '+d.consumers.join(', ')),el('p','Existing route: '+(d.activeChannelId??'Not configured')+' (platform configuration)'),el('p','Draft revision '+d.revision+' · '+(d.draftScopeCurrent?'Activation locked pending validation':'Legacy scope changed — refresh draft')),el('p',d.requirements),el('p','Disabled behavior: '+d.disabledEffect),labelMode,labelInput,labelConfirm,save,status);
+    form.onsubmit=async e=>{e.preventDefault();if(!form.checkValidity()||!confirm.checked)return;save.disabled=true;status.textContent='Saving draft…';
+     try{const result=await api<{applied:false}>(path,{method:'PUT',body:JSON.stringify({key:d.key,mode:mode.value,channelId:mode.value==='assigned'?input.value:null,confirm:true,expectedRevision:d.revision})});if(result.applied!==false)throw Error();if(id===seq&&section.isConnected){await load();message.textContent='Draft saved. No channel assignment or delivery changed.';}}
+     catch{if(id===seq&&section.isConnected)status.textContent='Draft not confirmed. Refresh before retrying.';}
+     finally{save.disabled=false;confirm.checked=false;}
+    };
+    content.append(form);
+   }
+  }catch{if(id===seq&&section.isConnected)message.textContent='Service destination drafts unavailable. Existing routing unchanged.';}
+  finally{if(id===seq&&section.isConnected){reload.disabled=false;reload.textContent='Refresh registration and ticket destinations';}}
+ };
+ reload.onclick=()=>void load();
 }

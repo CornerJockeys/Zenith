@@ -264,3 +264,22 @@ assert(testPosts===1,"test rate limit failed");
 await rejects(()=>testActiveDestination(deliveryEnv,db,actor,{...testBody,expectedRouteScope:"stale"},async()=>true,{...testOptions,now:now+61}),"destination_revision_conflict");
 assert(testPosts===1,"stale test posted");
 console.log("- active destination CAS, audit atomicity, authority, test scope and rate limit");
+
+  
+// IE2c.1: purpose-scoped legacy destination inventory and staged intent.
+const {serviceDestinationDefinitions,readServiceDestinationDrafts,saveServiceDestinationDraft}=await import("../backend/api/src/discord-service-destination-drafts.js");
+const svc=serviceDestinationDefinitions();
+assert(svc.some(x=>x.key==="registration_log")&&svc.some(x=>x.key==="ticket_parent")&&svc.some(x=>x.key==="ticket_transcripts")&&svc.some(x=>x.key==="ticket_staff.admissions"),"legacy destination coverage missing");
+assert(!svc.some(x=>x.key.includes("replay")||x.key.includes("scrim")),"invented unused destination");
+const svcBody={key:"ticket_transcripts",mode:"assigned",channelId:routeB,expectedRevision:0,confirm:true};
+const beforeSvc=(await readServiceDestinationDrafts(db,routeLeague)).destinations.find(x=>x.key===svcBody.key);
+const savedSvc=await saveServiceDestinationDraft(db,actor,svcBody);
+assert(savedSvc.revision===1&&savedSvc.channelId===routeB&&savedSvc.activeChannelId===beforeSvc.activeChannelId&&savedSvc.validationState==="ownership_and_privacy_pending","staged service draft changed active route or claimed validation");
+await rejects(()=>saveServiceDestinationDraft(db,actor,svcBody),"destination_revision_conflict");
+await rejects(()=>saveServiceDestinationDraft(db,actor,{...svcBody,expectedRevision:1},async()=>false),"league_admin_required");
+await rejects(()=>saveServiceDestinationDraft(db,actor,{...svcBody,key:"ticket_staff.unknown"}),"invalid_destination_draft");
+await rejects(()=>saveServiceDestinationDraft(db,actor,{...svcBody,channelId:123}),"invalid_destination_draft");
+const otherSvc=(await readServiceDestinationDrafts(db,"other-league")).destinations.find(x=>x.key===svcBody.key);
+assert(otherSvc.revision===0,"service draft crossed league scope");
+assert(sqlite.prepare("SELECT COUNT(*) AS n FROM discord_service_destination_drafts").get().n===1,"rejected service draft wrote audit");
+console.log("- service destination registry and immutable staged intents");
