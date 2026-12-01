@@ -283,3 +283,26 @@ const otherSvc=(await readServiceDestinationDrafts(db,"other-league")).destinati
 assert(otherSvc.revision===0,"service draft crossed league scope");
 assert(sqlite.prepare("SELECT COUNT(*) AS n FROM discord_service_destination_drafts").get().n===1,"rejected service draft wrote audit");
 console.log("- service destination registry and immutable staged intents");
+
+  
+// IE2c.2a: shared read contract, exact purpose and credential scope.
+const {readServiceDestination,handleOpsServiceDestinationRead}=await import("../backend/api/src/discord-service-destination-routing.js");
+const legacySvc=await readServiceDestination(db,routeLeague,"ticket_transcripts","ops");
+assert(legacySvc.revision===0&&legacySvc.channelId===beforeSvc.activeChannelId,"service draft leaked into effective routing");
+assert((await readServiceDestination(db,routeLeague,"registration_log","worker")).state==="unavailable","unsupported consumer admitted");
+setting("discord.service_destination.active.ticket_transcripts",1);
+assert((await readServiceDestination(db,routeLeague,"ticket_transcripts","ops")).state==="locked","unvalidated assignment allowed");
+setting("discord.service_destination.active.ticket_transcripts",99);
+assert((await readServiceDestination(db,routeLeague,"ticket_transcripts","ops")).state==="unavailable","invalid pointer fell back");
+setting("discord.service_destination.active.ticket_transcripts",1);
+const svcToken="a".repeat(64),svcEnv={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_OPS_CHANNEL_CONFIG_TOKEN:svcToken,OPS_CONTROL_DB:db};
+const svcUrl=new URL("https://zenith.test/internal/v1/ops/discord-destinations/ticket_parent");
+const svcReq=(token,method="GET",url=svcUrl)=>new Request(url,{method,headers:{Authorization:"Bearer "+token}});
+const svcRead=(req,env=svcEnv,url=svcUrl)=>handleOpsServiceDestinationRead(req,url,env,routeLeague);
+assert((await svcRead(svcReq("b".repeat(64)))).status===401,"wrong credential admitted");
+assert((await svcRead(svcReq(svcToken),{...svcEnv,ZENITH_COMPETITION_ENVIRONMENT:"testing"})).status===404,"sandbox service read exposed");
+assert((await svcRead(svcReq(svcToken),{...svcEnv,ZENITH_OPS_CHANNEL_CONFIG_TOKEN:""})).status===404,"unconfigured endpoint exposed");
+assert((await svcRead(svcReq(svcToken,"POST"))).status===405,"service write admitted");
+const svcResponse=await svcRead(svcReq(svcToken));
+assert(svcResponse.ok&&svcResponse.headers.get("Cache-Control")==="no-store"&&(await svcResponse.json()).key==="ticket_parent","service read failed");
+console.log("- scoped OPS service route reads, unvalidated assignment lock and authentication");

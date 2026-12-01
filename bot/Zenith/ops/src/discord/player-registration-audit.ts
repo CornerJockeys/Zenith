@@ -197,7 +197,6 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
     announce: boolean,
   ): Promise<PlayerRegistrationAuditResult> {
     const guild = this.guild();
-    const channel = await this.logChannel(guild);
     const member = await this.member(guild, player.discordId);
     let roleUpdated = false;
     let nicknameUpdated = false;
@@ -230,6 +229,7 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
       warning = 'Player is not currently in the league server, so no Discord role or nickname was updated.';
     }
 
+    let posted = false;
     if (announce) {
       const playerLine = member
         ? `<@${player.discordId}>`
@@ -247,16 +247,15 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
           : 'Registration role assigned and Discord nickname synced to the Trackmania name.',
       ].join('\n');
 
-      await channel.send({
-        content,
-        allowedMentions: member
-          ? { users: [player.discordId] }
-          : { parse: [] },
-      });
+      try {
+        const channel=await this.logChannel(guild);
+        await channel.send({content,allowedMentions:member?{users:[player.discordId]}:{parse:[]}});
+        posted=true;
+      } catch { warning=appendWarning(warning,'Registration log delivery was not confirmed.'); }
     }
 
     return {
-      posted: announce,
+      posted,
       memberPresent: Boolean(member),
       roleUpdated,
       nicknameUpdated,
@@ -269,7 +268,6 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
     actorDiscordId: string,
   ): Promise<PlayerRegistrationAuditResult> {
     const guild = this.guild();
-    const channel = await this.logChannel(guild);
     const member = await this.member(guild, player.discordId);
     let roleUpdated = false;
     let warning = '';
@@ -304,13 +302,15 @@ export class DiscordPlayerRegistrationAudit implements PlayerRegistrationEvents 
       ...(warning ? [`Note: ${warning}`] : []),
     ].join('\n');
 
-    await channel.send({
-      content,
-      allowedMentions: { parse: [] },
-    });
+    let posted=false;
+    try {
+      const channel=await this.logChannel(guild);
+      await channel.send({content,allowedMentions:{parse:[]}});
+      posted=true;
+    } catch { warning=appendWarning(warning,'Unregistration log delivery was not confirmed.'); }
 
     return {
-      posted: true,
+      posted,
       memberPresent: Boolean(member),
       roleUpdated,
       nicknameUpdated: false,

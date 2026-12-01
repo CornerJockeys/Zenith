@@ -20,6 +20,7 @@ import { recoverPendingMatchReceipts } from "./replay-recovery.js";
 import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
 import { handlePlayerRecordRequest } from "./player-records.js";
+import {handleOpsServiceDestinationRead} from "./discord-service-destination-routing.js";
 import { handleTicketRecordRequest } from "./ticket-records.js";
 import { handleDiscordInteraction } from "./discord-interactions.js";
 import { handleActivityApi } from "./activity-http.js";
@@ -178,6 +179,9 @@ export default {
         return jsonError("activity_unavailable", 503);
       }
     }
+
+    const opsDestination=await handleOpsServiceDestinationRead(request,url,env,ACTIVE_LEAGUE_ID);
+    if(opsDestination)return opsDestination;
 
     if (url.pathname === "/v1/tickets" || url.pathname.startsWith("/v1/tickets/")) {
       try {
