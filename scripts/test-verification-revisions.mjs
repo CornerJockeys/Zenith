@@ -1,5 +1,4 @@
 import {handleActivityScrimRead} from "../backend/api/src/activity-scrim-read.js";
-import {LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
 import {readPlayerEconomySummary} from "../backend/api/src/scrim-player-economy.js";
 import {readPlayerScrimCard,projectScrimCandidate} from "../backend/api/src/scrim-player-card.js";
 import {readPlayerScrimHistory} from "../backend/api/src/scrim-player-history.js";
@@ -2992,6 +2991,7 @@ test("scrim card uses explicit selected-round finish time only and preserves mis
 
 test("Activity scrim reads derive self scope from fresh OAuth and reject foreign or sandbox routes",async()=>{
  const {sql,db,bucket,leagueId,seed}=await fixture();const p=seed.players[0],q=seed.players[2];
+ sql.prepare("UPDATE scrim_intake_sessions SET created_at=? WHERE league_id=? AND scrim_id=?").run(Math.floor(Date.now()/1000)-10,leagueId,seed.scrimId);
  const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket};const oldFetch=globalThis.fetch;let user=p.discordId,authCalls=0;
  const call=(path,options={})=>{const url=new URL("https://fixture.invalid/api/activity/scrims/"+path);return handleActivityScrimRead(new Request(url,{method:options.method??"GET",headers:{Authorization:"Bearer fixture-activity-token","X-Zenith-Guild-Id":LEAGUE_GUILD_ID,...options.headers}}),url,options.env??env,leagueId);};
  try{

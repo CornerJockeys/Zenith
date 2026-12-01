@@ -863,3 +863,9 @@ button[aria-busy="true"] {
   .admin-tab-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-tab-nav button { width: 100%; }
 }
+
+/* My Zenith scrim detail tables: keep the narrow Activity layout scrollable. */
+#view-panel .scrim-own-row { background: rgba(100, 160, 220, .18); font-weight: 600; }
+#view-panel .scrim-own-row td:first-child { border-inline-start: 3px solid #79c8ff; }
+#view-panel table:has(.scrim-own-row) { border-collapse: collapse; width: 100%; margin-block: .5rem 1rem; }
+#view-panel table:has(.scrim-own-row) th, #view-panel table:has(.scrim-own-row) td { text-align: left; padding: .45rem .6rem; white-space: nowrap; border-bottom: 1px solid rgba(128,128,128,.25); }
