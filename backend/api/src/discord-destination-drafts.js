@@ -3,6 +3,7 @@ import {LEAGUE_GUILD_ID} from "./discord-platform.js";
 import {hasLeagueAdminAuthority} from "./staff-access.js";
 import {requireTmidForDiscord} from "./player-identity.js";
 import {getLeagueSetting} from "./league-config.js";
+import {readActiveDestination,activateDestination,testActiveDestination} from "./discord-destination-activation.js";
 const definitions=Object.freeze({scheduling:"Scheduling",match_day:"Match-day / check-in",recordings:"Recording reminders",results:"Match results / corrections",ncp:"NCP notices"});
 const snow=x=>typeof x==="string"&&/^[1-9]\d{9,24}$/.test(x);
 const fail=x=>{throw Error(x);};
@@ -13,7 +14,7 @@ const current=(db,l,k)=>db.prepare("SELECT * FROM discord_destination_drafts WHE
 const legacy=async(db,l)=>{const v=await getLeagueSetting(db,l,"discord.channel.scheduling");return snow(v)?v:null;};
 const dto=(key,row)=>({key,label:definitions[key],revision:row?.revision??0,mode:row?.mode??"inherit",channelId:row?.channel_id??null,channelName:row?.channel_name??null,validatedAt:row?.recorded_at??null});
 export async function readDestinationDrafts(db,leagueId){
- const rows=await Promise.all(Object.keys(definitions).map(async k=>dto(k,await current(db,leagueId,k))));
+ const rows=await Promise.all(Object.keys(definitions).map(async k=>({...dto(k,await current(db,leagueId,k)),active:await readActiveDestination(db,leagueId,k)})));
  return {schema:"zenith.discord-destination-drafts.v1",guildId:LEAGUE_GUILD_ID,legacySchedulingChannelId:await legacy(db,leagueId),applied:false,destinations:rows};
 }
 // Validate the exact Worker bot and effective channel permissions. Restricted
@@ -54,9 +55,10 @@ export async function saveDestinationDraft(db,a,b,validate,recheck=async()=>true
  return dto(b.key,{revision,mode:b.mode,channel_id:b.channelId,channel_name:v?.channelName??null,recorded_at:now});
 }
 export async function handleDiscordDestinationDrafts(request,url,env,leagueId){
- if(url.pathname!=="/api/activity/admin/discord-destination-drafts")return null;
+ const action=url.pathname==="/api/activity/admin/discord-destination-drafts"?"draft":url.pathname==="/api/activity/admin/discord-destination-activate"?"activate":url.pathname==="/api/activity/admin/discord-destination-test"?"test":null;
+ if(!action)return null;
  if((env.ZENITH_COMPETITION_ENVIRONMENT??"production")!=="production")return err("not_found",404);
- if(!["GET","PUT"].includes(request.method))return err("method_not_allowed",405);
+ if(!(action==="draft"?["GET","PUT"]:["POST"]).includes(request.method))return err("method_not_allowed",405);
  if(url.search)return err("invalid_destination_draft",400);
  try{
   const auth=await authenticateActivityRequest(request,env,{requireFresh:true});if(!auth.ok)return auth.response;
@@ -67,12 +69,16 @@ export async function handleDiscordDestinationDrafts(request,url,env,leagueId){
   const text=await request.text();if(text.length>2048)return err("invalid_destination_draft",400);
   let body;try{body=JSON.parse(text);}catch{return err("invalid_destination_draft",400);}
   const recheck=async()=>{const p=await requireTmidForDiscord(db,leagueId,id);return p.ok&&p.tmidNumber===identity.tmidNumber&&await hasLeagueAdminAuthority(db,leagueId,id);};
+  const actor={leagueId,actorTmidNumber:identity.tmidNumber};
+  if(action==="activate")return reply(await activateDestination(db,actor,body,id=>validateOperationalChannel(env,id),recheck));
+  if(action==="test")return reply(await testActiveDestination(env,db,actor,body,recheck));
   return reply({applied:false,destination:await saveDestinationDraft(db,{leagueId,actorTmidNumber:identity.tmidNumber},body,id=>validateOperationalChannel(env,id),recheck)});
  }catch(e){
   const code=e?.message;
   if(code==="league_admin_required")return err(code,403);
   if(code==="destination_revision_conflict")return err(code,409);
-  if(["invalid_destination_draft","destination_channel_invalid","destination_application_mismatch","destination_permissions_missing"].includes(code))return err(code,400);
+  if(code==="destination_test_rate_limited")return err(code,429);
+  if(["invalid_destination_draft","invalid_destination_activation","destination_channel_invalid","destination_application_mismatch","destination_permissions_missing"].includes(code))return err(code,400);
   return err("destination_validation_unavailable",503);
  }
 }

@@ -231,3 +231,36 @@ assert((await deliver("disabled",okPost,"recordings")).state==="skipped"&&posts=
 const row=sqlite.prepare("SELECT * FROM discord_operational_deliveries WHERE state='sent' AND message_id=?").all("100000000000000093");
 assert(row.length===2&&row.every(x=>x.channel_id===routeB),"delivery audit missing");
 console.log("- operational transport: confirmed IDs, ambiguous sends, route changes and explicit skips");
+
+  
+// IE2b.2b: actual SQLite trigger CAS and explicit test send (mock only).
+const {readActiveDestination,activateDestination,testActiveDestination}=await import("../backend/api/src/discord-destination-activation.js");
+const actor={leagueId:routeLeague,actorTmidNumber:10};
+const actBody=async(key,revision)=>{const a=await readActiveDestination(db,routeLeague,key);return {key,confirm:true,expectedActiveRevision:a.revision,expectedDraftRevision:revision,expectedConfigScope:a.configScope};};
+const validator=async()=>({applicationId:routeApp});
+const rejects=async(fn,code)=>{let caught;try{await fn();}catch(e){caught=e;}assert(caught?.message===code,"expected "+code+" got "+caught?.message);};
+draft("match_day",1,"assigned",routeB,routeApp);
+const firstActivation=await actBody("match_day",1);
+assert((await activateDestination(db,actor,firstActivation,validator)).activatedRevision===1,"activation failed");
+assert((await read("match_day")).channelId===routeB,"activation did not apply canonical pointer");
+await rejects(()=>activateDestination(db,actor,firstActivation,validator),"destination_revision_conflict");
+draft("match_day",2,"disabled");
+const staleActivation=await actBody("match_day",2);
+draft("match_day",3,"inherit");
+await rejects(()=>activateDestination(db,actor,staleActivation,validator),"destination_revision_conflict");
+const revoked=await actBody("match_day",3);
+await rejects(()=>activateDestination(db,actor,revoked,validator,async()=>false),"league_admin_required");
+await rejects(()=>activateDestination(db,actor,revoked,async()=>{setting("discord.channel.scheduling",routeB);return {applicationId:routeApp};}),"destination_revision_conflict");
+assert(sqlite.prepare("SELECT COUNT(*) AS n FROM discord_destination_activations").get().n===1,"failed activation left audit");
+assert((await read("match_day")).channelId===routeB,"failed activation changed pointer");
+setting("discord.channel.scheduling",routeA);
+const testView=await readActiveDestination(db,routeLeague,"match_day");
+const testBody={key:"match_day",confirm:true,expectedConfigScope:testView.configScope,expectedRouteScope:testView.routeScope};
+let testPosts=0;
+const testOptions={resolve:routeResolver,post:async(url,init)=>{testPosts++;assert(JSON.parse(init.body).content==="Zenith channel configuration test. No action is required.","unsafe test content");return okPost(url,init);},now};
+assert((await testActiveDestination(deliveryEnv,db,actor,testBody,async()=>true,testOptions)).state==="sent"&&testPosts===1,"test send failed");
+await rejects(()=>testActiveDestination(deliveryEnv,db,actor,testBody,async()=>true,testOptions),"destination_test_rate_limited");
+assert(testPosts===1,"test rate limit failed");
+await rejects(()=>testActiveDestination(deliveryEnv,db,actor,{...testBody,expectedRouteScope:"stale"},async()=>true,{...testOptions,now:now+61}),"destination_revision_conflict");
+assert(testPosts===1,"stale test posted");
+console.log("- active destination CAS, audit atomicity, authority, test scope and rate limit");

@@ -1,5 +1,4 @@
-// Shared operational route resolution; active pointers are not exposed as an
-// activation API until the controlled IE2b activation step.
+// Shared operational route resolution; audited activation writes canonical pointers.
 import {getLeagueSettings} from "./league-config.js";
 import {validateOperationalChannel} from "./discord-destination-drafts.js";
 

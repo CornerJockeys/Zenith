@@ -250,7 +250,7 @@ function mapAssignmentCard(assignment: SeasonMap): string {
 
 function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
   return Object.entries(config.settingDefinitions)
-    .filter(([, definition]) => definition.serverScope === 'league')
+    .filter(([key, definition]) => definition.serverScope === 'league' && key !== 'discord.channel.scheduling')
     .map(([key, definition]) => {
     const value = config.settings[key] ?? definition.defaultValue ?? '';
     return `

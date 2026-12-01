@@ -271,6 +271,7 @@ export async function upsertLeagueSetting(
     return jsonError("unknown_setting_key", 404);
   }
 
+  if(key==="discord.channel.scheduling")return jsonError("use_discord_destination_admin",409);
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
