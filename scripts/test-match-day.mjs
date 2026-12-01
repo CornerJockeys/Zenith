@@ -306,3 +306,47 @@ assert((await svcRead(svcReq(svcToken,"POST"))).status===405,"service write admi
 const svcResponse=await svcRead(svcReq(svcToken));
 assert(svcResponse.ok&&svcResponse.headers.get("Cache-Control")==="no-store"&&(await svcResponse.json()).key==="ticket_parent","service read failed");
 console.log("- scoped OPS service route reads, unvalidated assignment lock and authentication");
+
+  
+// IE2c.2b.1: purpose-specific permission and privacy proof, mock Discord only.
+const {validateServiceChannel}=await import("../backend/api/src/discord-service-channel-validation.js");
+const {resolveWorkerServiceDestination}=await import("../backend/api/src/discord-service-destination-routing.js");
+const vg="100000000000000101",vb="100000000000000102",vr="100000000000000103",vx="100000000000000104",vc="100000000000000105",vl="100000000000000106";
+const view=1n<<10n,send=1n<<11n,embed=1n<<14n,attach=1n<<15n,history=1n<<16n,manage=1n<<34n,privateThread=1n<<36n,threadSend=1n<<38n;
+let rolePerm=view|send|embed|attach|history|manage|privateThread|threadSend;
+const restrictedRows=[{id:vg,type:0,allow:"0",deny:String(view)},{id:vr,type:0,allow:String(view),deny:"0"}];
+let targetRows=restrictedRows,baselineRows=restrictedRows,targetGuild=vg,actualApp=routeApp;
+const look=async path=>{
+ if(path==="/oauth2/applications/@me")return {id:actualApp};
+ if(path==="/users/@me")return {id:vb,bot:true};
+ if(path==="/channels/"+vc)return {id:vc,guild_id:targetGuild,type:0,name:"fixture",permission_overwrites:targetRows};
+ if(path==="/channels/"+vl)return {id:vl,guild_id:vg,type:0,name:"legacy",permission_overwrites:baselineRows};
+ if(path==="/guilds/"+vg+"/members/"+vb)return {user:{id:vb},roles:[vr]};
+ if(path==="/guilds/"+vg+"/roles")return [{id:vg,permissions:String(view)},{id:vr,permissions:String(rolePerm)},{id:vx,permissions:String(view)}];
+ throw Error("unexpected lookup "+path);
+};
+const vinput={key:"ticket_transcripts",guildId:vg,channelId:vc,legacyChannelId:vl,applicationId:routeApp};
+assert((await validateServiceChannel(vinput,look)).privacy==="restricted_baseline","restricted proof failed");
+rolePerm&=~attach;
+await rejects(()=>validateServiceChannel(vinput,look),"destination_permissions_missing");
+rolePerm|=attach;
+targetRows=[{id:vr,type:0,allow:String(view),deny:"0"}];
+await rejects(()=>validateServiceChannel(vinput,look),"destination_privacy_unconfirmed");
+targetRows=[...restrictedRows,{id:vx,type:0,allow:String(view),deny:"0"}];
+await rejects(()=>validateServiceChannel(vinput,look),"destination_privacy_unconfirmed");
+await rejects(()=>validateServiceChannel({...vinput,key:"ticket_staff.admissions",staffRoles:[vr]},look),"destination_privacy_unconfirmed");
+targetRows=restrictedRows;targetGuild=vx;
+await rejects(()=>validateServiceChannel(vinput,look),"destination_channel_invalid");
+targetGuild=vg;actualApp=vx;
+await rejects(()=>validateServiceChannel(vinput,look),"destination_application_mismatch");
+actualApp=routeApp;rolePerm&=~privateThread;
+await rejects(()=>validateServiceChannel({...vinput,key:"ticket_parent"},look),"destination_permissions_missing");
+rolePerm|=privateThread;
+assert((await validateServiceChannel({...vinput,key:"ticket_parent"},look)).channelId===vc,"parent proof failed");
+const workerEnv={ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_SERVICE_CHANNEL_ROUTING_ENABLED:"true",DISCORD_APPLICATION_ID:routeApp};
+const parentRoute=await readServiceDestination(db,routeLeague,"ticket_parent","worker");
+const workerProof=async(_env,key,id)=>({applicationId:routeApp,channelId:id,guildId:parentRoute.guildId});
+assert((await resolveWorkerServiceDestination({...workerEnv,ZENITH_SERVICE_CHANNEL_ROUTING_ENABLED:"false"},db,routeLeague,"ticket_parent",workerProof)).state==="unavailable","uncommissioned worker route exposed");
+assert((await resolveWorkerServiceDestination(workerEnv,db,routeLeague,"ticket_parent",workerProof)).state==="ready","worker route failed");
+assert((await resolveWorkerServiceDestination(workerEnv,db,routeLeague,"ticket_parent",async()=>{setting("discord.service_destination.active.ticket_parent",999);return workerProof(workerEnv,"ticket_parent",parentRoute.channelId);})).state==="unavailable","worker route mutation bypassed");
+console.log("- service channel purpose permissions, audience proof, application and route generation");

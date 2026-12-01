@@ -1,4 +1,5 @@
 import {serviceDestinationDefinitions} from "./discord-service-destination-drafts.js";
+import {validateWorkerServiceChannel} from "./discord-service-channel-validation.js";
 const snow=x=>typeof x==="string"&&/^[1-9]\d{9,24}$/.test(x);
 const unavailable=()=>({state:"unavailable",channelId:null});
 const secret=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x);
@@ -41,4 +42,20 @@ export async function handleOpsServiceDestinationRead(request,url,env,leagueId){
  const route=await readServiceDestination(env.OPS_CONTROL_DB,leagueId,key,"ops");
  if(route.state==="unavailable"||route.state==="locked")return reply({error:"destination_unavailable"},503);
  return reply({schema:"zenith.ops-discord-destination.v1",...route});
+}
+
+// Opt-in commissioning only. The old path is unchanged unless the flag is
+// deliberately enabled; once enabled there is no stale/static fallback.
+export async function resolveWorkerServiceDestination(env,db,leagueId,key,validate=validateWorkerServiceChannel){
+ if(env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||env?.ZENITH_SERVICE_CHANNEL_ROUTING_ENABLED!=="true")return unavailable();
+ const before=await readServiceDestination(db,leagueId,key,"worker");
+ if(before.state==="disabled")return before;
+ if(before.state!=="candidate")return unavailable();
+ try{
+  const proof=await validate(env,key,before.channelId);
+  if(proof?.applicationId!==env.DISCORD_APPLICATION_ID||proof?.channelId!==before.channelId||proof?.guildId!==before.guildId)return unavailable();
+  const after=await readServiceDestination(db,leagueId,key,"worker");
+  if(after.state!=="candidate"||after.scope!==before.scope)return unavailable();
+  return {...after,state:"ready"};
+ }catch{return unavailable();}
 }

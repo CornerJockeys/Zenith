@@ -1,5 +1,6 @@
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
 import { TICKETING_CONFIG } from "./discord-platform.js";
+import {resolveWorkerServiceDestination} from "./discord-service-destination-routing.js";
 import { handleTicketRecordRequest } from "./ticket-records.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
@@ -19,6 +20,15 @@ function requireConfig() {
     throw new Error("ticketing_not_configured");
   }
   return config;
+}
+
+const configuredRouting=env=>env?.ZENITH_SERVICE_CHANNEL_ROUTING_ENABLED==="true";
+async function ticketDestination(env,leagueId,key,legacyId){
+ if(!configuredRouting(env))return legacyId;
+ const route=await resolveWorkerServiceDestination(env,env.OPS_CONTROL_DB,leagueId,key);
+ if(route.state==="ready")return route.channelId;
+ if(route.state==="disabled"&&key.startsWith("ticket_staff."))return null;
+ throw Error("ticket_destination_unavailable");
 }
 
 function actorUser(interaction) {
@@ -55,6 +65,8 @@ async function discordFetch(env, path, init = {}) {
   const response = await fetch(`${DISCORD_API_BASE}${path}`, {
     ...init,
     headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
   });
   return response;
 }
@@ -381,6 +393,8 @@ export async function createTicketFromSelection(
   let threadId = null;
 
   try {
+    const parentId=await ticketDestination(env,leagueId,"ticket_parent",config.openChannelId);
+    if(configuredRouting(env)&&(String(interaction.guild_id??"")!==String(config.guildId)||String(interaction.channel_id??"")!==parentId))throw Error("ticket_parent_changed");
     const staffIds = await staffMemberIds(
       env.OPS_CONTROL_DB,
       leagueId,
@@ -400,7 +414,7 @@ export async function createTicketFromSelection(
         guildId: String(config.guildId),
         openerDiscordId: String(actor.id),
         tag: String(tag.id),
-        parentChannelId: String(config.openChannelId),
+        parentChannelId: String(parentId),
       },
     );
 
@@ -422,9 +436,10 @@ export async function createTicketFromSelection(
 
     ticket = created.body.ticket;
 
+    if(configuredRouting(env)&&await ticketDestination(env,leagueId,"ticket_parent",config.openChannelId)!==parentId)throw Error("ticket_parent_changed");
     const thread = await discordJson(
       env,
-      `/channels/${config.openChannelId}/threads`,
+      `/channels/${parentId}/threads`,
       {
         method: "POST",
         body: JSON.stringify({
@@ -512,8 +527,10 @@ export async function createTicketFromSelection(
       }),
     });
 
-    if (tag.staffChannelId) {
-      await discordJson(env, `/channels/${tag.staffChannelId}/messages`, {
+    let staffDestination=null;
+    try{staffDestination=await ticketDestination(env,leagueId,"ticket_staff."+tag.id,tag.staffChannelId);}catch{console.error("Ticket staff destination unavailable");}
+    if (staffDestination) {
+      await discordJson(env, `/channels/${staffDestination}/messages`, {
         method: "POST",
         body: JSON.stringify({
           content: [
@@ -525,8 +542,8 @@ export async function createTicketFromSelection(
           ].join("\n"),
           allowed_mentions: { parse: [] },
         }),
-      }).catch((error) => {
-        console.error("Ticket staff-channel notification failed", error);
+      }).catch(() => {
+        console.error("Ticket staff-channel notification failed");
       });
     }
 
@@ -739,9 +756,10 @@ export async function closeTicketFromButton(
     }
 
     const transcript = await collectTranscript(env, ticket, String(tag.label));
+    const transcriptChannelId=await ticketDestination(env,leagueId,"ticket_transcripts",config.transcriptChannelId);
     const saved = await postTranscript(
       env,
-      config,
+      {...config,transcriptChannelId},
       ticket,
       tag,
       String(actor.id),
@@ -755,7 +773,7 @@ export async function closeTicketFromButton(
       `/v1/tickets/${ticketNumber}/close`,
       "POST",
       {
-        transcriptChannelId: String(config.transcriptChannelId),
+        transcriptChannelId: String(transcriptChannelId),
         transcriptMessageId: saved.messageId,
         transcriptUrl: saved.url,
       },
