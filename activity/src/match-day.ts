@@ -1,3 +1,4 @@
+import {mountMatchReceipts} from './match-receipts';
 import { runButtonAction, showActionMessage } from './ui-actions';
 
 type MatchDayState = {
@@ -140,6 +141,8 @@ export function installMatchDayControls(panel: HTMLElement, api: ActivityApi): v
     const details = section.querySelector<HTMLElement>('[data-match-day-body]');
     const matchId = section.dataset.matchId;
     if (!trigger || !details || !matchId) return;
+    const receipts=document.createElement("section");receipts.className="subsection";section.append(receipts);
+    mountMatchReceipts(receipts,api,matchId);
 
     const load = async (): Promise<void> => {
       const info = await api<MatchDayState>(

@@ -2990,10 +2990,11 @@ test("scrim card uses explicit selected-round finish time only and preserves mis
 
 
 test("Activity scrim reads derive self scope from fresh OAuth and reject foreign or sandbox routes",async()=>{
- const {sql,db,bucket,leagueId,seed}=await fixture();const p=seed.players[0],q=seed.players[2];
+ const {sql,db,bucket,leagueId,seed,matchId,submit}=await fixture();const p=seed.players[0],q=seed.players[2];
  sql.prepare("UPDATE scrim_intake_sessions SET created_at=? WHERE league_id=? AND scrim_id=?").run(Math.floor(Date.now()/1000)-10,leagueId,seed.scrimId);
+ const matchOwn=await submit(0),matchForeign=await submit(2);
  const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket};const oldFetch=globalThis.fetch;let user=p.discordId,authCalls=0;
- const call=(path,options={})=>{const url=new URL("https://fixture.invalid/api/activity/scrims/"+path);return handleActivityScrimRead(new Request(url,{method:options.method??"GET",headers:{Authorization:"Bearer fixture-activity-token","X-Zenith-Guild-Id":LEAGUE_GUILD_ID,...options.headers}}),url,options.env??env,leagueId);};
+ const call=(path,options={})=>{const url=new URL("https://fixture.invalid/api/activity/"+(path.startsWith("matches/")?path:"scrims/"+path));return handleActivityScrimRead(new Request(url,{method:options.method??"GET",headers:{Authorization:"Bearer fixture-activity-token","X-Zenith-Guild-Id":LEAGUE_GUILD_ID,...options.headers}}),url,options.env??env,leagueId);};
  try{
   globalThis.fetch=async(url)=>{assert.equal(String(url),"https://discord.com/api/v10/users/@me");authCalls++;return Response.json({id:user,username:"fixture"});};
   assert.equal((await call("history",{headers:{Authorization:""}})).status,401);
@@ -3013,6 +3014,15 @@ test("Activity scrim reads derive self scope from fresh OAuth and reject foreign
   assert.equal((await call("not-registered/context")).status,404);
   assert.equal((await call("history",{headers:{"X-Zenith-History-Cursor":"bad"}})).status,400);
   assert.equal((await call("history",{headers:{"X-Zenith-Guild-Id":"123456789012345678"}})).status,403);
+  const matchPath="matches/"+matchId+"/receipts";
+  const ml=await call(matchPath);assert.equal(ml.status,200);assert.equal(ml.headers.get("Cache-Control"),"no-store");assert.deepEqual((await ml.json()).receipts.map(r=>r.receiptId),[matchOwn]);
+  const mr=await call(matchPath+"/"+matchOwn);assert.equal(mr.status,200);const m=await mr.json();assert.equal(m.sessionType,"matches");assert.equal(m.receipt.bodyReverified,false);assert.equal(m.progress.officialResult,null);assert.ok(!JSON.stringify(m).includes(p.discordId));assert.ok(!JSON.stringify(m).includes("raw_object_key"));
+  assert.equal((await call(matchPath+"/"+matchForeign)).status,404);
+  assert.equal((await call(matchPath+"?tmidNumber="+q.tmid)).status,400);
+  assert.equal((await call(matchPath,{method:"POST"})).status,405);
+  assert.equal((await call(matchPath,{env:{...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"}})).status,404);
+  assert.deepEqual((await (await call("matches/not-registered/receipts")).json()).receipts,[]);
+  user=q.discordId;assert.equal((await call(matchPath+"/"+matchOwn)).status,404);assert.deepEqual((await (await call(matchPath)).json()).receipts.map(r=>r.receiptId),[matchForeign]);
   user="999999999999999999";assert.equal((await call("history")).status,403);assert.ok(authCalls>=4);
  }finally{globalThis.fetch=oldFetch;sql.close();}
 });
