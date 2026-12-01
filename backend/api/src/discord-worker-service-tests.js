@@ -14,7 +14,7 @@ export async function testWorkerServiceDestination(env,db,a,b,recheck=async()=>t
  const id=crypto.randomUUID(),now=clock();
  const claim=await db.prepare(`INSERT INTO discord_worker_service_tests(test_id,league_id,destination_key,revision,route_scope,guild_id,channel_id,application_id,actor_tmid_number,requested_at,state)
  SELECT ?,?,?,?,?,?,?,?,?,?,'sending' WHERE EXISTS(SELECT 1 FROM league_settings WHERE league_id=? AND setting_key=? AND setting_json=?)
- AND NOT EXISTS(SELECT 1 FROM discord_worker_service_tests WHERE league_id=? AND (requested_at>? OR (destination_key=? AND state IN ('sending','uncertain'))))`).bind(id,l,k,r.revision,r.scope,r.guildId,r.channelId,r.workerApplicationId,a.actorTmidNumber,now,l,"discord.service_destination.active."+k,String(r.revision),l,now-60,k).run();
+ AND NOT EXISTS(SELECT 1 FROM discord_worker_service_tests x WHERE x.league_id=? AND (x.requested_at>? OR (x.destination_key=? AND x.state IN ('sending','uncertain') AND NOT EXISTS(SELECT 1 FROM discord_delivery_reconciliations r WHERE r.league_id=x.league_id AND r.source='worker_test' AND r.destination_key=x.destination_key AND r.attempt_id=x.test_id AND r.observed_state=x.state AND r.started_at=x.requested_at AND r.attempts=1 AND r.completed_at IS x.completed_at AND r.disposition IN ('message_found','not_found')))))`).bind(id,l,k,r.revision,r.scope,r.guildId,r.channelId,r.workerApplicationId,a.actorTmidNumber,now,l,"discord.service_destination.active."+k,String(r.revision),l,now-60,k).run();
  if(!claim.meta?.changes)fail("destination_action_blocked");
  let state="skipped",messageId=null;
  try{

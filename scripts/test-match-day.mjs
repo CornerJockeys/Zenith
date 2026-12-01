@@ -446,3 +446,21 @@ assert(reviewItem?.reviewState==="uncertain"&&reviewItem.channelId===routeB&&rev
 assert(!JSON.stringify(workerReview).includes("route_scope")&&!JSON.stringify(workerReview).includes("attempt_token"),"review leaked transport internals");
 assert((await readDiscordDeliveryReview(db,"unrelated-league",now+400)).groups.every(x=>x.items.length===0),"review crossed league scope");
 console.log("- worker service tests independent proof and durable uncertain outcome; scoped delivery review");
+
+  
+// IE2c.3c.2b.1: immutable human review, original receipts preserved.
+const {reconcileDiscordDelivery}=await import("../backend/api/src/discord-delivery-review.js");
+const recBody={source:"worker_test",key:reviewItem.key,attemptId:reviewItem.id,state:reviewItem.state,startedAt:reviewItem.startedAt,completedAt:reviewItem.completedAt,attempts:reviewItem.attempts,channelId:reviewItem.channelId,disposition:"not_found",observedMessageId:null,confirm:true};
+await rejects(()=>reconcileDiscordDelivery(db,actor,{...recBody,channelId:routeA},async()=>true,now+401),"destination_revision_conflict");
+await rejects(()=>reconcileDiscordDelivery(db,actor,recBody,async()=>false,now+401),"league_admin_required");
+await rejects(()=>reconcileDiscordDelivery(db,{...actor,leagueId:"unrelated-league"},recBody,async()=>true,now+401),"destination_revision_conflict");
+const reviewed=await reconcileDiscordDelivery(db,actor,recBody,async()=>true,now+401);
+assert(reviewed.deliveryChanged===false&&reviewed.transportState==="uncertain","operator finding changed receipt");
+await rejects(()=>reconcileDiscordDelivery(db,actor,recBody,async()=>true,now+402),"destination_revision_conflict");
+const reviewedItem=(await readDiscordDeliveryReview(db,routeLeague,now+402)).groups.find(x=>x.source==="worker_test").items.find(x=>x.id===lostWorkerTest.testId);
+assert(reviewedItem.state==="uncertain"&&reviewedItem.reconciliation.disposition==="not_found"&&!reviewedItem.canReconcile,"review state not separate");
+assert(workerTestPosts===1,"review automatically retried");
+const deliberate=await testWorkerServiceDestination(actEnv,db,actor,workerTestBody,async()=>true,{...workerTestOptions,clock:()=>now+403,post:async()=>{workerTestPosts++;return Response.json({id:routeA,channel_id:routeB});}});
+assert(deliberate.state==="sent"&&workerTestPosts===2&&deliberate.testId!==lostWorkerTest.testId,"explicit new test not allowed after review");
+assert(sqlite.prepare("SELECT state FROM discord_worker_service_tests WHERE test_id=?").get(lostWorkerTest.testId).state==="uncertain","historical transport overwritten");
+console.log("- immutable scoped operator findings; explicit test recovery without replay");

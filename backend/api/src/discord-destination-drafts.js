@@ -8,7 +8,7 @@ import {requestServiceProof,readServiceProof,proofConfigured} from "./discord-se
 import {serviceActivationConfigured,readServiceActive,activateServiceDestination} from "./discord-service-destination-activation.js";
 import {serviceActionsConfigured,readServiceActions,requestServiceAction} from "./discord-service-destination-actions.js";
 import {testWorkerServiceDestination} from "./discord-worker-service-tests.js";
-import {readDiscordDeliveryReview} from "./discord-delivery-review.js";
+import {readDiscordDeliveryReview,reconcileDiscordDelivery} from "./discord-delivery-review.js";
 import {readActiveDestination,activateDestination,testActiveDestination} from "./discord-destination-activation.js";
 const definitions=Object.freeze({scheduling:"Scheduling",match_day:"Match-day / check-in",recordings:"Recording reminders",results:"Match results / corrections",ncp:"NCP notices"});
 const snow=x=>typeof x==="string"&&/^[1-9]\d{9,24}$/.test(x);
@@ -61,7 +61,7 @@ export async function saveDestinationDraft(db,a,b,validate,recheck=async()=>true
  return dto(b.key,{revision,mode:b.mode,channel_id:b.channelId,channel_name:v?.channelName??null,recorded_at:now});
 }
 export async function handleDiscordDestinationDrafts(request,url,env,leagueId){
- const action=url.pathname==="/api/activity/admin/discord-destination-drafts"?"draft":url.pathname==="/api/activity/admin/discord-destination-activate"?"activate":url.pathname==="/api/activity/admin/discord-destination-test"?"test":url.pathname==="/api/activity/admin/discord-service-destination-drafts"?"service":url.pathname==="/api/activity/admin/discord-service-destination-proof"?"service-proof":url.pathname==="/api/activity/admin/discord-service-destination-activate"?"service-activate":url.pathname==="/api/activity/admin/discord-service-destination-action"?"service-action":url.pathname==="/api/activity/admin/discord-worker-service-test"?"worker-test":url.pathname==="/api/activity/admin/discord-delivery-review"?"delivery-review":null;
+ const action=url.pathname==="/api/activity/admin/discord-destination-drafts"?"draft":url.pathname==="/api/activity/admin/discord-destination-activate"?"activate":url.pathname==="/api/activity/admin/discord-destination-test"?"test":url.pathname==="/api/activity/admin/discord-service-destination-drafts"?"service":url.pathname==="/api/activity/admin/discord-service-destination-proof"?"service-proof":url.pathname==="/api/activity/admin/discord-service-destination-activate"?"service-activate":url.pathname==="/api/activity/admin/discord-service-destination-action"?"service-action":url.pathname==="/api/activity/admin/discord-worker-service-test"?"worker-test":url.pathname==="/api/activity/admin/discord-delivery-review"?"delivery-review":url.pathname==="/api/activity/admin/discord-delivery-reconcile"?"delivery-reconcile":null;
  if(!action)return null;
  if((env.ZENITH_COMPETITION_ENVIRONMENT??"production")!=="production")return err("not_found",404);
  if(!(action==="delivery-review"?["GET"]:["draft","service"].includes(action)?["GET","PUT"]:["POST"]).includes(request.method))return err("method_not_allowed",405);
@@ -83,6 +83,7 @@ export async function handleDiscordDestinationDrafts(request,url,env,leagueId){
   const actor={leagueId,actorTmidNumber:identity.tmidNumber};
   if(action==="service")return reply({applied:false,destination:await saveServiceDestinationDraft(db,actor,body,recheck)});
   if(action==="service-proof")return reply(await requestServiceProof(env,db,actor,body,recheck));
+  if(action==="delivery-reconcile")return reply(await reconcileDiscordDelivery(db,actor,body,recheck));
   if(action==="worker-test")return reply(await testWorkerServiceDestination(env,db,actor,body,recheck));
   if(action==="service-action")return reply(await requestServiceAction(env,db,actor,body,recheck));
   if(action==="service-activate")return reply(await activateServiceDestination(env,db,actor,body,recheck));
