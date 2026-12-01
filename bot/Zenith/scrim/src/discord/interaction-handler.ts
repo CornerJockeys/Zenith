@@ -1,3 +1,4 @@
+import {isConfiguredScrimGuild,formatScrimState} from './scrim-presentation.js';
 import {formatPlayerEconomy} from './player-economy.js';
 import {ScrimNavigation,showScrimView,isScrimNavigationId,type ScrimView} from './scrim-navigation.js';
 import type {
@@ -39,7 +40,7 @@ export class InteractionHandler {
   async handleButton(interaction:ButtonInteraction):Promise<void>{
     if(!isScrimNavigationId(interaction.customId))return;
     const guildId=interaction.guildId;
-    if(!guildId||!this.deps.recordingGuildIds.includes(guildId)){await interaction.reply({content:'Use this control in a configured Zenith server.',ephemeral:true});return;}
+    if(!guildId||!isConfiguredScrimGuild(guildId,this.deps.recordingGuildIds)){await interaction.reply({content:'Use this control in a configured Zenith server.',ephemeral:true});return;}
     await interaction.deferUpdate();
     let owner;
     try{owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);}catch{}
@@ -53,6 +54,7 @@ export class InteractionHandler {
 
   async handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
     if (interaction.commandName !== 'player') return;
+    if(!isConfiguredScrimGuild(interaction.guildId,this.deps.recordingGuildIds)){await interaction.respond([]);return;}
 
     try {
       const focused = interaction.options.getFocused();
@@ -66,8 +68,8 @@ export class InteractionHandler {
           value: player.leagueName.slice(0, 100),
         })),
       );
-    } catch (error) {
-      console.error('Player autocomplete failed:', error);
+    } catch {
+      console.error('Player autocomplete unavailable');
       await interaction.respond([]);
     }
   }
@@ -92,11 +94,13 @@ export class InteractionHandler {
       'Zenith player-card presentation is not configured yet.',
     ].filter((value): value is string => value !== null);
 
-    await interaction.editReply(details.join('\n'));
+    await interaction.editReply({content:details.join('\n'),allowedMentions:{parse:[]}});
   }
 
   async handle(interaction: ChatInputCommandInteraction): Promise<void> {
     try {
+      if(!['queue','checkin','player'].includes(interaction.commandName))return;
+      if(!isConfiguredScrimGuild(interaction.guildId,this.deps.recordingGuildIds)){await interaction.reply({content:'Use this command in a configured Zenith server.',ephemeral:true});return;}
       if (interaction.commandName === 'player') {
         await this.handlePlayer(interaction);
         return;
@@ -106,7 +110,6 @@ export class InteractionHandler {
         await interaction.deferReply({ephemeral:true});
         const action=interaction.options.getSubcommand(true);
         try{
-          if(!interaction.guildId||!this.deps.recordingGuildIds.includes(interaction.guildId)){await interaction.editReply('Use this command in a configured Zenith server.');return;}
           const owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
           if(!owner||owner.discordId!==interaction.user.id){await interaction.editReply('Your linked player identity could not be confirmed.');return;}
           if(action==='eligibility'){
@@ -124,7 +127,7 @@ export class InteractionHandler {
             await interaction.editReply({content:['Original scrim recording archived.','Receipt: `'+v.receiptId+'`','SHA-256: '+v.sha256,'Bytes: '+v.byteLength,'Processing queued; archival does not establish competitive credit. Keep the original file. Use /queue receipt.'].join('\n'),allowedMentions:{parse:[]}});
           }else{
             const id=interaction.options.getString('receipt',true),v=await this.deps.ownedReceipt(id,owner.playerId,interaction.user.id);
-            await interaction.editReply({content:['Your scrim recording receipt: '+v.receipt.receiptId,'Scrim: '+v.sessionId+' ('+v.sessionStatus+')','Source: '+v.receipt.source,'Archive: '+v.receipt.archiveState+' (body not reverified by status lookup)','Processing: '+v.receipt.processingState,'Review: '+v.progress.reviewState,'Competitive credit not confirmed.'].join('\n'),allowedMentions:{parse:[]}});
+            await interaction.editReply({content:['Your scrim recording receipt: '+v.receipt.receiptId,'Scrim: '+v.sessionId+' ('+formatScrimState(v.sessionStatus)+')','Source: '+formatScrimState(v.receipt.source),'Archive: '+formatScrimState(v.receipt.archiveState)+' (body not reverified by status lookup)','Processing: '+formatScrimState(v.receipt.processingState),'Review: '+formatScrimState(v.progress.reviewState),'Competitive credit not confirmed.'].join('\n'),allowedMentions:{parse:[]}});
           }
         }catch{await interaction.editReply(action==='submit'?'Recording upload not confirmed. Check the scrim ID and JSON attachment (maximum 5 MiB), keep the original file and contact staff or retry.':action==='history'?'History unavailable. Try /queue history without a cursor.':action==='card'?'Scrim card unavailable to your linked identity or current scope.':action==='eligibility'?'Eligibility or salary unavailable. Check your configured season and division or try again.':'Receipt unavailable to your linked identity or current scope.');}
         return;
@@ -161,7 +164,7 @@ export class InteractionHandler {
       }
 
       const player = await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
-      if (!player) {
+      if (!player||player.discordId!==interaction.user.id) {
         await interaction.reply({
           content: 'I could not find a Zenith Trackmania profile linked to your Discord account.',
           ephemeral: true,
@@ -260,11 +263,11 @@ export class InteractionHandler {
         });
         return;
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unexpected error';
-      console.error(`Discord command ${interaction.commandName} failed:`, error);
+    } catch {
+      const message = 'The Zenith command could not be confirmed. Use /queue status to check the current state or contact staff.';
+      console.error('Zenith scrim command unavailable');
       if (interaction.deferred) {
-        await interaction.editReply({ content: message, files: [] });
+        await interaction.editReply({ content: message, components:[], attachments:[], allowedMentions:{parse:[]} });
       } else if (interaction.replied) {
         await interaction.followUp({ content: message, ephemeral: true });
       } else {

@@ -1,0 +1,35 @@
+# Zenith integration handoff — 2026-11-30
+
+Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client roadmap](client-integration-roadmap.md), [IG register](integration-gap-register.md) and relevant subsystem documents. Repo CornerJockeys/Zenith, draft PR #25, branch feature/p0-1-r2-recording-intake. Fetch actual head and eight CI workflows before continuing. Last observed validated checkpoint 9bcc2d6891842788242f54cfe1d00ec9646beb48 (ID4a, 8/8); ID4b implemented with this handoff, CI pending. Earlier appended checkpoints are historical.
+
+| Milestone | Status |
+|---|---|
+| IA shared contracts | CI validated |
+| IB Recorder | CI validated; 0.0.9 categorized local folders (917cadf), live acceptance open |
+| IC Discord match ops | CI validated, registration locked |
+| ID1 lifecycle | CI validated, durable outbox, no automatic rooms |
+| ID2 room/recording intake | CI validated (9361fd3) |
+| ID3a history | CI validated (ab18da4) |
+| ID3b statistics and cards | CI validated (e41373a) |
+| ID3c economy read | CI validated (2e14164) |
+| ID4a navigation | CI validated (9bcc2d6) |
+| ID4b consistency | committed with handoff; verify CI |
+| IE Activity/admin | next |
+| IF isolated commissioning | outstanding |
+| IG | maintained every turn |
+
+## Next concrete work
+
+1. Verify head CI; fix failures without weakening security. Reconcile divergent branch before writing.
+2. IE1 audit Activity routes/controllers, reuse participant-scoped history/card and eligibility services. Existing My Zenith and scrim UI first; explicit authorized scope and sandbox route policy, no direct R2 or private actor identifiers. Recorder parity remains tracked.
+3. IE admin: extend existing Discord channel area, validated guild/type/permissions/privacy, audited set/clear/disable/test, durable outbox and ambiguous delivery, guided controls and canonical season/map configuration. IG-CLIENT-01a: actual application/guild/token/transport ownership must be verified, one manifest per scope or separate applications. All three define incompatible player roots. Offline inventories only.
+4. IF actual isolated Openplanet compile/runtime, multiplayer/manual room, Discord latency/retry, browser/mobile, R2 readback, parser/source compatibility, corrections; provider authorization only after approval. Track each scenario in IG; CI != live acceptance.
+
+## Preserve user decisions
+
+- Update living design docs and IG EVERY development turn, including additions/removals, deferrals, validation, blockers, current checkpoint and next action. Routine commits allowed; no merge/deploy/remote migration/command registration/queue or provider activation/official scoring unless separately authorized.
+- Preserve original raw evidence, warmups and every submission receipt even identical hashes. Private R2 raw/derived, D1 metadata. TMID authoritative, new scrim receipt username snapshot, no Discord ID in new receipt/log/plugin metadata. Discord ID retained for backend authentication; existing legacy contracts need privacy audit. Recorder local Matches/Scrims/Unassigned, stable UUID sidecars and legacy discovery; no automatic relocation/deletion.
+- /queue history latest three registered sessions, pagination buttons, /queue card overview/map. Current reviewed candidate only, not official. Future saved player-card highlights show personal score and best times, not full scrim card. Future league-relative 0–100 performance metric shelved; no formula, weights or economic linkage adopted. ELO hidden, salary separate, scrim eligibility preview not official, unknown != zero.
+- Real source acceptance, warmup/round normalization IG-MATCH-04a, native whitelist, provider provisioning, economic award and official verification remain gated. Migrations through 0094 committed, remote application not verified. Never infer league rules from MLE or synthetic fixtures.
+
+Continue in normal chat/GitHub (not Work). Read this file, actual PR head and CI; no need to recreate prior discussion.

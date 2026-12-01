@@ -9,7 +9,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(path.split('/').some(part=>part==='.'||part==='..')||!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});

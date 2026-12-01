@@ -21,7 +21,7 @@ function queueChoices(): Array<{ name: string; value: string }> {
 export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('queue')
-    .setDescription('Join, leave or view your scrim queue status')
+    .setDescription('Zenith scrim queues, room context, recordings, history and eligibility')
     .addSubcommand(subcommand=>subcommand.setName('submit').setDescription('Submit your scrim JSON recording')
       .addStringOption(option=>option.setName('session').setDescription('Scrim ID').setRequired(true).setMaxLength(120))
       .addAttachmentOption(option=>option.setName('file').setDescription('Original JSON recording (max 5 MiB)').setRequired(true)))
@@ -72,7 +72,7 @@ export const commandDefinitions = [
     .setDescription('Check in to your current scrim'),
   new SlashCommandBuilder()
     .setName('player')
-    .setDescription('View a league player eligibility card')
+    .setDescription('View a registered player text profile')
     .addStringOption((option) =>
       option
         .setName('name')

@@ -1,3 +1,4 @@
+import {formatScrimState,boundedScrimMessage} from './scrim-presentation.js';
 import {randomUUID} from 'node:crypto';
 import {ActionRowBuilder,ButtonBuilder,ButtonStyle,type ButtonInteraction,type ChatInputCommandInteraction} from 'discord.js';
 import {renderScrimCardPng} from '../community-card/scrim-render.js';
@@ -65,7 +66,7 @@ export async function showScrimView(interaction:ChatInputCommandInteraction|Butt
  let lines:string[],targets:NavTarget[],png:Buffer|null=null;
  if(view.kind==='history'){
   const page=await deps.playerHistory(scope.playerId,discordId,view.history.at(-1)??null);
-  lines=['**Your recent scrims**',...page.sessions.map((r,i)=>(i+1)+'. <t:'+r.createdAt+':d> · '+r.queueKey+' · '+r.status+'\nScrim: `'+r.sessionId+'`\nEvidence: '+r.evidenceState+' · Review: '+r.reviewState)];
+  lines=['**Your recent scrims**',...page.sessions.map((r,i)=>(i+1)+'. <t:'+r.createdAt+':d> · '+r.queueKey+' · '+formatScrimState(r.status)+'\nScrim: `'+r.sessionId+'`\nEvidence: '+formatScrimState(r.evidenceState)+' · Review: '+formatScrimState(r.reviewState))];
   if(!page.sessions.length)lines.push('No registered scrims found on this page.');
   lines.push('Registration and evidence status do not establish played results or competitive credit. Controls expire after five minutes; /queue history starts again.');
   targets=historyTargets(page,view.history);
@@ -73,10 +74,11 @@ export async function showScrimView(interaction:ChatInputCommandInteraction|Butt
   const v=await deps.playerCard(view.sessionId,scope.playerId,discordId);
   const actor=Number(scope.playerId.slice(2)),map=view.map;
   if(v.performance&&map!==null&&(map<1||map>v.performance.maps.length))throw Error('Map occurrence unavailable.');
-  lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+v.state];
+  lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+formatScrimState(v.state)];
   if(v.performance){
-   lines.push('Reviewed candidate (not official)','Team A: '+v.performance.sidePoints.A+' · Team B: '+v.performance.sidePoints.B);
-   const own=v.performance.players.find(p=>p.tmidNumber===actor);if(own)lines.push('Personal score: '+own.points+' pts');
+   const selected=map===null?null:v.performance.maps[map-1],totals=selected?.sidePoints??v.performance.sidePoints;
+   lines.push('Reviewed candidate (not official)',(selected?'Map '+map+' — ':'')+'Team A: '+totals.A+' · Team B: '+totals.B);
+   const own=(selected?.players??v.performance.players).find(p=>p.tmidNumber===actor);if(own)lines.push((selected?'Personal map score: ':'Personal scrim score: ')+own.points+' pts');
    const maps=map===null?v.performance.maps.slice(0,12):v.performance.maps.slice(map-1,map);
    for(const m of maps){const p=m.players.find(x=>x.tmidNumber===actor);if(p)lines.push('Map '+(m.mapIndex+1)+': '+p.points+' pts · Best reported time: '+time(p.bestTimeMs));}
    if(map===null&&v.performance.maps.length>maps.length)lines.push('Open a map card for additional detail.');
@@ -87,5 +89,5 @@ export async function showScrimView(interaction:ChatInputCommandInteraction|Butt
  }
  const rows=components(nav,scope,targets,expiry);
  if(!rows.length&&targets.length)lines.push('Controls expired. Use /queue history or /queue card again.');
- await interaction.editReply({content:lines.join('\n\n').slice(0,1900),components:rows,attachments:[],...(png?{files:[{attachment:png,name:'zenith-scrim-'+(view.kind==='card'&&view.map!==null?'map-'+view.map:'overview')+'.png',description:'Reviewed scrim candidate, not official scoring.'}]}:{}),allowedMentions:{parse:[]}});
+ await interaction.editReply({content:boundedScrimMessage(lines,'No official scoring or competitive credit confirmed.'),components:rows,attachments:[],...(png?{files:[{attachment:png,name:'zenith-scrim-'+(view.kind==='card'&&view.map!==null?'map-'+view.map:'overview')+'.png',description:'Reviewed scrim candidate, not official scoring.'}]}:{}),allowedMentions:{parse:[]}});
 }

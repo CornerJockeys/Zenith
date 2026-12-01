@@ -1,6 +1,6 @@
 import type { PlayerSessionStatus } from '../persistence/player-session-status.js';
 
-const safe = (value: string) => value.replace(/[^a-zA-Z0-9_.:-]/g, '?').slice(0, 64);
+const safe = (value: string) => value.replace(/[^a-zA-Z0-9_.:-]/g, '?').slice(0, 120);
 export function formatPlayerSessionStatus(snapshot: PlayerSessionStatus, queuesEnabled: boolean): string {
   const lines = ['**Your scrim status**', 'Coordinator snapshot — not a room, recording or result confirmation.'];
   if (!queuesEnabled) lines.push('Queue actions are currently disabled.');
