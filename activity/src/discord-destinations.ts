@@ -120,6 +120,6 @@ function mountDeliveryReview(section:HTMLElement,api:ActivityApi){
     content.append(item);}}
    status.textContent='Review loaded. No deliveries changed.';
   }catch{if(n===seq&&section.isConnected)status.textContent='Delivery review unavailable.';}finally{if(n===seq&&section.isConnected)button.disabled=false;}
- } };
+ };
  button.onclick=()=>void load();
 }
