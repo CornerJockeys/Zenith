@@ -5,15 +5,28 @@ bool ZR_Enabled = false;
 [Setting category="Zenith Recorder" name="Archived retention days (0 = forever; preview only)"]
 uint ZR_RetentionDays = 30;
 
+dictionary tickFailures;
+void ReportTickFailure(const string &in task) {
+    if (tickFailures.Exists(task)) return;
+    tickFailures.Set(task, true);
+    warn("Zenith Recorder tick failed: " + task);
+}
+
 void Main() {
     while (true) {
         yield();
-        RecorderPairing::Tick();
-        SessionDiscovery::Tick();
-        RecordingDelivery::Tick();
-        ReceiptTracking::Tick();
-        CaptureJournal::Tick();
+        // Keep observational capture independent of optional account/delivery work.
         GameplayCapture::Tick();
+        try { CaptureJournal::Tick(); tickFailures.Delete("journal"); }
+        catch { ReportTickFailure("journal"); }
+        try { RecorderPairing::Tick(); tickFailures.Delete("pairing"); }
+        catch { ReportTickFailure("pairing"); }
+        try { SessionDiscovery::Tick(); tickFailures.Delete("discovery"); }
+        catch { ReportTickFailure("discovery"); }
+        try { RecordingDelivery::Tick(); tickFailures.Delete("delivery"); }
+        catch { ReportTickFailure("delivery"); }
+        try { ReceiptTracking::Tick(); tickFailures.Delete("receipt"); }
+        catch { ReportTickFailure("receipt"); }
     }
 }
 

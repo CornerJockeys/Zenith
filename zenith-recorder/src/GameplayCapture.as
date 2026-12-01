@@ -14,6 +14,8 @@ namespace GameplayCapture {
     uint64 missingSince = 0;
     bool feedMissing = false;
     int lastSequence = -1;
+    uint pollCount = 0;
+    bool mapIdentityMissing = false;
     dictionary lastPlayerSnapshots;
     dictionary lastPlayerSnapshotAt;
     const uint64 PlayerHeartbeatMs = 15000;
@@ -162,6 +164,8 @@ namespace GameplayCapture {
         mapOccurrence = 0;
         lastFinishSaveAt = 0;
         nextPoll = 0;
+        pollCount = 0;
+        mapIdentityMissing = false;
         armed = true;
         status = "Armed; awaiting gameplay observations";
         return true;
@@ -590,6 +594,7 @@ namespace GameplayCapture {
         if (!ZR_Enabled) { Stop("capture_disabled"); return; }
         if (Time::Now < nextPoll) return;
         nextPoll = Time::Now + 25;
+        pollCount++;
         auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
         string login = ObservedServerLogin();
         if (login.Length > 0 && login != currentServer) { Stop("observed_server_changed"); return; }
@@ -609,8 +614,26 @@ namespace GameplayCapture {
         if (missingSince != 0) { LogState("observation_resumed", "playground_available"); missingSince = 0; }
         // PROD uses the canonical MapInfo.MapUid, which matches the race-feed map key.
         auto app = cast<CTrackMania>(GetApp());
-        string uid = app !is null && app.RootMap !is null && app.RootMap.MapInfo !is null ? app.RootMap.MapInfo.MapUid : pg.Map.IdName;
-        if (uid.Length == 0) return;
+        string uid = "";
+        if (app !is null && app.RootMap !is null && app.RootMap.MapInfo !is null)
+            uid = app.RootMap.MapInfo.MapUid;
+        // The canonical object may exist before its UID is populated.
+        if (uid.Length == 0) uid = pg.Map.IdName;
+        if (uid.Length == 0) {
+            if (!mapIdentityMissing) {
+                LogState("observation_gap", "map_identity_unavailable");
+                RaceEvents::EndRound("map_identity_unavailable", true);
+                ResetPlayers();
+                lastSequence = -1;
+                mapIdentityMissing = true;
+            }
+            status = "Capture waiting - map identity unavailable";
+            return;
+        }
+        if (mapIdentityMissing) {
+            LogState("observation_resumed", "map_identity_available");
+            mapIdentityMissing = false;
+        }
         auto seq = pg.GameTerminals[0].UISequence_Current;
         int phase = int(seq);
         if (uid != currentMap) {
@@ -715,9 +738,16 @@ namespace GameplayCapture {
             }
             if (armed && UI::Button("Stop and save")) Stop("operator_stop");
             if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
+            UI::Text("Capture polls: " + tostring(pollCount));
             UI::Text("Events: " + tostring(CaptureJournal::records.Length));
             UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));
             UI::Text("Latest checkpoint: " + tostring(CaptureJournal::lastSavedBytes) + " bytes");
+            UI::TextWrapped("Recording folder: ZenithRecorder/" + CaptureJournal::captureFolder);
+            if (CaptureJournal::fileName.Length > 0) {
+                UI::TextWrapped("Last saved: " + CaptureJournal::fileName);
+                if (UI::Button("Copy saved recording path")) IO::SetClipboard(IO::FromStorageFolder(CaptureJournal::fileName));
+            }
+            if (CaptureJournal::finalized && currentMap.Length == 0) UI::TextWrapped("WARNING: recording closed without observing a map; do not treat as gameplay evidence.");
             UI::Text("Total checkpoint bytes written: " + tostring(CaptureJournal::totalWrittenBytes));
             if (CaptureJournal::lastSavedBytes >= RecordingDelivery::UploadWarning) UI::TextWrapped("Recording is approaching or exceeds the 5 MiB upload limit. All evidence stays local; no truncation.");
             UI::Text("Finish observations: " + tostring(finishObservations));

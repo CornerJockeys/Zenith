@@ -55,6 +55,8 @@ namespace RaceEvents {
         if (active) EndRound(reason, true);
         auto data = Context();
         data["reason"] = reason;
+        data["capturePollCount"] = GameplayCapture::pollCount;
+        data["mapIdentityMissing"] = GameplayCapture::mapIdentityMissing;
         CaptureJournal::Append("session_observation_end", data);
         CaptureJournal::Close();
     }
