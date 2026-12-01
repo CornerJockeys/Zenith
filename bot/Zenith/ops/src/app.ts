@@ -11,6 +11,7 @@ import { PlayerRegistryApi } from './integrations/player-registry-api.js';
 import { TicketApi } from './integrations/ticket-api.js';
 import {OpsChannelConfigClient} from './integrations/channel-config-api.js';
 import {OpsServiceChannelResolver} from './discord/service-channel-resolver.js';
+import {OpsChannelProofClient} from './integrations/channel-proof-api.js';
 
 export interface OpsBotAppOptions {
   discordToken: string;
@@ -18,7 +19,7 @@ export interface OpsBotAppOptions {
   serviceToken: string;
   playerRegistration: PlayerRegistrationDiscordConfig;
   ticketing: TicketingDiscordConfig;
-  channelRouting?:{token:string;applicationId:string};
+  channelRouting?:{token:string;applicationId:string;proofToken?:string};
 }
 
 async function isConfiguredPlayerManager(
@@ -49,6 +50,9 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
   const playerRegistry = new PlayerRegistryApi(options.apiBaseUrl, options.serviceToken);
   const ticketApi = new TicketApi(options.apiBaseUrl, options.serviceToken);
   const destinations=options.channelRouting?new OpsServiceChannelResolver(client,new OpsChannelConfigClient(options.apiBaseUrl,options.channelRouting.token),options.channelRouting.applicationId,options.discordToken):undefined;
+  const proofClient=destinations&&options.channelRouting?.proofToken?new OpsChannelProofClient(options.apiBaseUrl,options.channelRouting.proofToken,options.channelRouting.applicationId,options.playerRegistration,options.ticketing,destinations):undefined;
+  let proofTimer:ReturnType<typeof setInterval>|undefined,proofBusy=false;
+  const pollProof=async()=>{if(!proofClient||proofBusy||!client.isReady())return;proofBusy=true;try{await proofClient.pollOnce();}catch{/* unavailable: never retry a send or expose secrets */}finally{proofBusy=false;}};
   const registrationAudit = new DiscordPlayerRegistrationAudit(
     client,
     options.playerRegistration,
@@ -114,7 +118,7 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
     console.log(`Zenith OPS bot connected as ${readyClient.user.tag}`);
     // Configured routing requires explicit panel publication (next milestone).
     // Startup must not silently publish a panel to a changed channel.
-    if(destinations)return;
+    if(destinations){if(proofClient){proofTimer=setInterval(()=>void pollProof(),10000);void pollProof();}return;}
     try {
       await ticketHandler.ensurePanel();
       console.log('Zenith ticket panel is ready.');
@@ -128,6 +132,7 @@ export function createOpsBotApp(options: OpsBotAppOptions) {
       await client.login(options.discordToken);
     },
     async stop() {
+      if(proofTimer)clearInterval(proofTimer);
       client.destroy();
     },
   };

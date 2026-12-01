@@ -21,6 +21,7 @@ import baseWorker from "./index.js";
 import { ACTIVE_LEAGUE_ID } from "./league-data.js";
 import { handlePlayerRecordRequest } from "./player-records.js";
 import {handleOpsServiceDestinationRead} from "./discord-service-destination-routing.js";
+import {handleOpsChannelProof} from "./discord-service-destination-proofs.js";
 import { handleTicketRecordRequest } from "./ticket-records.js";
 import { handleDiscordInteraction } from "./discord-interactions.js";
 import { handleActivityApi } from "./activity-http.js";
@@ -180,6 +181,8 @@ export default {
       }
     }
 
+    const opsProof=await handleOpsChannelProof(request,url,env,ACTIVE_LEAGUE_ID);
+    if(opsProof)return opsProof;
     const opsDestination=await handleOpsServiceDestinationRead(request,url,env,ACTIVE_LEAGUE_ID);
     if(opsDestination)return opsDestination;
 

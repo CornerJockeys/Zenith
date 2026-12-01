@@ -350,3 +350,27 @@ assert((await resolveWorkerServiceDestination({...workerEnv,ZENITH_SERVICE_CHANN
 assert((await resolveWorkerServiceDestination(workerEnv,db,routeLeague,"ticket_parent",workerProof)).state==="ready","worker route failed");
 assert((await resolveWorkerServiceDestination(workerEnv,db,routeLeague,"ticket_parent",async()=>{setting("discord.service_destination.active.ticket_parent",999);return workerProof(workerEnv,"ticket_parent",parentRoute.channelId);})).state==="unavailable","worker route mutation bypassed");
 console.log("- service channel purpose permissions, audience proof, application and route generation");
+
+  
+// IE2c.3a: exact, short-lived OPS proof challenges, no activation.
+const {requestServiceProof,readServiceProof,handleOpsChannelProof}=await import("../backend/api/src/discord-service-destination-proofs.js");
+const proofToken="c".repeat(64),proofEnv={...svcEnv,ZENITH_SERVICE_CHANNEL_ROUTING_ENABLED:"true",ZENITH_OPS_CHANNEL_PROOF_TOKEN:proofToken,ZENITH_OPS_DISCORD_APPLICATION_ID:routeApp};
+const proofBody={key:"ticket_transcripts",expectedRevision:1,confirm:true};
+await rejects(()=>requestServiceProof({...proofEnv,ZENITH_OPS_CHANNEL_PROOF_TOKEN:svcToken},db,actor,proofBody),"destination_validation_unavailable");
+const proof=await requestServiceProof(proofEnv,db,actor,proofBody,async()=>true,now);
+await rejects(()=>requestServiceProof(proofEnv,db,actor,proofBody,async()=>true,now),"destination_test_rate_limited");
+const proofUrl=new URL("https://zenith.test/internal/v1/ops/discord-destination-proofs");
+const proofReq=(token,body)=>new Request(proofUrl,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token},...(body?{body:JSON.stringify(body)}:{})});
+const proofRead=(req,t=now)=>handleOpsChannelProof(req,proofUrl,proofEnv,routeLeague,t);
+assert((await proofRead(proofReq(svcToken))).status===401,"read credential can attest");
+const challenge=(await (await proofRead(proofReq(proofToken))).json()).challenge;
+assert(challenge.proofId===proof.proofId&&challenge.channelId===routeB&&challenge.revision===1,"wrong proof target");
+const attest={proofId:proof.proofId,applicationId:routeApp,verified:true};
+assert((await proofRead(proofReq(proofToken,{...attest,applicationId:vx}))).status===400,"wrong app can attest");
+assert((await proofRead(proofReq(proofToken,attest),now+120)).status===409,"expired proof accepted");
+assert((await proofRead(proofReq(proofToken,attest),now+1)).ok,"proof completion failed");
+assert((await proofRead(proofReq(proofToken,attest),now+2)).status===409,"proof replay accepted");
+assert((await readServiceProof(db,routeLeague,"ticket_transcripts",1,now+2)).state==="verified","proof state not persisted");
+assert((await readServiceProof(db,routeLeague,"ticket_transcripts",1,now+120)).state==="expired","proof never expired");
+assert((await readServiceDestination(db,routeLeague,"ticket_transcripts","ops")).state==="locked","proof activated assignment");
+console.log("- bounded scoped OPS proof requests, attestation and expiry; no route activation");

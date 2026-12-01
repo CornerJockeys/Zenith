@@ -89,6 +89,15 @@ export class OpsServiceChannelResolver {
    if(!r.ok)return fail('destination_validation_unavailable');return r.json();
   });
  }
+ async prove(key:string,guildId:string,channelId:string|null,legacyChannelId:string,staffRoles:string[]|null=null):Promise<void>{
+  if(channelId===null){
+   const [app,bot]=await Promise.all([this.lookup('/oauth2/applications/@me'),this.lookup('/users/@me')]);
+   if(app?.id!==this.applicationId||bot?.bot!==true||!snow(bot.id)||bot.id!==this.client.user?.id)return fail('destination_application_mismatch');
+   return;
+  }
+  const proof=await validateOpsServiceChannel({key,guildId,channelId,legacyChannelId,applicationId:this.applicationId,staffRoles},this.lookup);
+  if(proof.botId!==this.client.user?.id)return fail('destination_application_mismatch');
+ }
  async resolve(guild:Guild,key:string,legacyChannelId:string,staffRoles:string[]|null=null):Promise<TextChannel|null>{
   const before=await this.config.read(key,guild.id);
   if(before.state==='disabled')return null;
