@@ -1,6 +1,6 @@
 # Zenith integration handoff — 2026-11-30
 
-Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client roadmap](client-integration-roadmap.md), [IG register](integration-gap-register.md) and relevant subsystem documents. Repo CornerJockeys/Zenith, draft PR #25, branch feature/p0-1-r2-recording-intake. Fetch actual head and eight CI workflows before continuing. Last observed validated checkpoint c16431a8c58f06bd0a46b33c6be576ebb8a83ff1 (IE1b.2a, 8/8); IE1b.2b committed, CI pending. Earlier appended checkpoints are historical.
+Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client roadmap](client-integration-roadmap.md), [IG register](integration-gap-register.md) and relevant subsystem documents. Repo CornerJockeys/Zenith, draft PR #25, branch feature/p0-1-r2-recording-intake. Fetch actual head and eight CI workflows before continuing. Last observed validated checkpoint afda1f4d03ad851a7733614cfdb5c54e077f79b7 (IE1b.2b, 8/8); IE2a staged Discord destination configuration committed, CI pending. Earlier appended checkpoints are historical.
 
 | Milestone | Status |
 |---|---|
@@ -17,15 +17,16 @@ Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client r
 | IE1a Activity history/card | CI validated |
 | IE1b.1 Activity context/receipts | CI validated |
 | IE1b.2a match personal receipts | CI validated |
-| IE1b.2b live queue/check-in read bridge | committed; verify CI |
-| IE2 admin configuration | next |
+| IE1b.2b live queue/check-in read bridge | CI validated |
+| IE2a staged Discord destination editor | committed; verify CI |
+| IE2b active routing and test controls | next |
 | IF isolated commissioning | outstanding |
 | IG | maintained every turn |
 
 ## Next concrete work
 
 1. Verify head CI; fix failures without weakening security. Reconcile divergent branch before writing.
-2. Verify IE1b.2b CI. Loopback-only status bridge source committed; no live listener/ingress/credentials provisioned. Next IE2 admin configuration. Activity history, receipts and live read panel implemented; queue writes/direct uploads deferred. Keep sandbox routing locked, no direct R2 or private actor identifiers; Recorder parity remains tracked.
+2. Verify IE2a CI. Loopback-only status bridge source validated; no live listener/ingress/credentials provisioned. Next IE2b validated active routing and explicit test controls. Activity history, receipts and live read panel implemented; queue writes/direct uploads deferred. Keep sandbox routing locked, no direct R2 or private actor identifiers; Recorder parity remains tracked.
 3. IE admin: extend existing Discord channel area, validated guild/type/permissions/privacy, audited set/clear/disable/test, durable outbox and ambiguous delivery, guided controls and canonical season/map configuration. IG-CLIENT-01a: actual application/guild/token/transport ownership must be verified, one manifest per scope or separate applications. All three define incompatible player roots. Offline inventories only.
 4. IF actual isolated Openplanet compile/runtime, multiplayer/manual room, Discord latency/retry, browser/mobile, R2 readback, parser/source compatibility, corrections; provider authorization only after approval. Track each scenario in IG; CI != live acceptance.
 
@@ -63,3 +64,8 @@ IE1b.2a c16431a passed all eight CI workflows. Add opt-in loopback-only Node HTT
 
 
 IE1b.2b transport coverage follow-up: local-only ephemeral port in test harness (runtime env still requires positive configured port), actual loopback HTTP tests for missing/wrong token, method, mismatched league/identity, revoked identity after read and sanitized success. No external ingress or production listener started. CI pending.
+
+
+### IE2a — staged operational Discord destination configuration
+
+IE1b.2b afda1f4 passed all eight CI workflows; predecessor 0725365 had seven passes and one cancellation superseded by green head. IE2a extends existing Admin → Discord with a staged editor for five actual Worker routes: scheduling, match-day/check-in, recording reminders, result/correction notices and NCP. All currently inherit existing discord.channel.scheduling. No automatic route change: migration 0095 creates append-only destination draft revisions, not a second active configuration store. Explicit inherit/disabled/assigned choices, confirmation, expected revision CAS, audit actor TMID/time and legacy baseline; assignment validates exact snowflake, configured league guild, ordinary guild text channel, current Worker bot application identity/membership and effective VIEW_CHANNEL/SEND_MESSAGES permissions including role/member overwrites. Draft validation is point-in-time, not delivery authority or proof of live guild membership of admin. Staff/private registration/ticket/transcript routes and standalone scrim dynamic routing remain unmodified pending ownership/privacy validation. No live Discord API requests executed by development, test sends, changes to legacy scheduling setting, notification activation or consumer changes. Current legacy setting remains visible/editable through existing API until next controlled migration; staged editor clearly labels no effect. IE2b will wire validated active routing through existing backend config with revalidation, disable/inherit semantics, no unsafe fallback, outbox delivery audit and explicit test control. IG-CLIENT-01a actual application ownership, IG-CLIENT-04a delivery/privacy and IF live acceptance remain open. No remote migrations, deployment, command registration or scoring changes. CI pending.

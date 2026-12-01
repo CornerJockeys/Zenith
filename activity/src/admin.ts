@@ -1,3 +1,4 @@
+import {mountDiscordDestinationDrafts} from './discord-destinations';
 import {mountCorrectionAdmin} from './correction-admin';
 import {mountCompetitionControls} from './competition-controls';
 import {mountScrimEconomyAdmin} from './scrim-economy-admin';
@@ -607,6 +608,9 @@ export function mountLeagueAdminPanel(
       const discordSettings = sections.find(section =>
         section.querySelector('h3')?.textContent?.includes('Discord mappings'));
       if (discordSettings) {
+        const destinations=document.createElement('section');
+        destinations.className='admin-section';destinations.dataset.adminArea='discord';panel.append(destinations);
+        mountDiscordDestinationDrafts(destinations,api);
         const verificationSettings = document.createElement('section');
         verificationSettings.className = 'admin-section';
         verificationSettings.dataset.adminArea = 'competition';

@@ -1,3 +1,4 @@
+import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "./player-room-access.js";
@@ -713,6 +714,8 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
+  if(destinationDrafts)return destinationDrafts;
   const scrimRead=await handleActivityScrimRead(request,url,env,leagueId);
   if(scrimRead)return scrimRead;
   if (url.pathname === "/api/activity/token") {

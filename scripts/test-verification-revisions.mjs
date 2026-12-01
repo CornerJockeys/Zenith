@@ -1,3 +1,4 @@
+import {readDestinationDrafts,saveDestinationDraft,validateOperationalChannel} from "../backend/api/src/discord-destination-drafts.js";
 import {handleActivityScrimRead} from "../backend/api/src/activity-scrim-read.js";
 import {readPlayerEconomySummary} from "../backend/api/src/scrim-player-economy.js";
 import {readPlayerScrimCard,projectScrimCandidate} from "../backend/api/src/scrim-player-card.js";
@@ -3038,4 +3039,23 @@ test("Activity scrim reads derive self scope from fresh OAuth and reject foreign
   user=q.discordId;assert.equal((await call(matchPath+"/"+matchOwn)).status,404);assert.deepEqual((await (await call(matchPath)).json()).receipts.map(r=>r.receiptId),[matchForeign]);
   user="999999999999999999";assert.equal((await call("history")).status,403);assert.ok(authCalls>=4);
  }finally{globalThis.fetch=oldFetch;sql.close();}
+});
+
+
+test("destination drafts are revision-fenced, audited and never alter legacy routing",async()=>{
+ const {sql,db,leagueId,seed}=await fixture();const actor=seed.players[0].tmid,channel="123456789012345678";
+ const a={leagueId,actorTmidNumber:actor};const before=await readDestinationDrafts(db,leagueId);assert.equal(before.destinations.length,5);assert.ok(before.destinations.every(d=>d.revision===0&&d.mode==="inherit"));
+ const validated=async id=>{assert.equal(id,channel);return {channelName:"operations",applicationId:"234567890123456789"};};
+ const saved=await saveDestinationDraft(db,a,{key:"recordings",mode:"assigned",channelId:channel,expectedRevision:0,confirm:true},validated);assert.equal(saved.revision,1);assert.equal(saved.channelId,channel);
+ await assert.rejects(()=>saveDestinationDraft(db,a,{key:"recordings",mode:"disabled",channelId:null,expectedRevision:0,confirm:true},validated),/destination_revision_conflict/);
+ await assert.rejects(()=>saveDestinationDraft(db,a,{key:"recordings",mode:"assigned",channelId:123,expectedRevision:1,confirm:true},validated),/invalid_destination_draft/);
+ await assert.rejects(()=>saveDestinationDraft(db,a,{key:"ticket_transcripts",mode:"assigned",channelId:channel,expectedRevision:0,confirm:true},validated),/invalid_destination_draft/);
+ const disabled=await saveDestinationDraft(db,a,{key:"recordings",mode:"disabled",channelId:null,expectedRevision:1,confirm:true},validated);assert.equal(disabled.revision,2);assert.equal(disabled.mode,"disabled");
+ const after=await readDestinationDrafts(db,leagueId);assert.equal(after.legacySchedulingChannelId,before.legacySchedulingChannelId);assert.equal(after.applied,false);assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM discord_destination_drafts WHERE league_id=?").get(leagueId).n,2);assert.throws(()=>sql.prepare("DELETE FROM discord_destination_drafts").run(),/destination_draft_immutable/);sql.close();
+});
+
+test("operational destination validation requires matching guild, bot application, membership and effective permissions",async()=>{
+ const id="123456789012345678",app="234567890123456789",bot="345678901234567890",role="456789012345678901";let guild=LEAGUE_GUILD_ID,type=0,denied=false,actualApp=app;
+ const lookup=async path=>{if(path==="/oauth2/applications/@me")return {id:actualApp};if(path==="/users/@me")return {id:bot,bot:true};if(path==="/channels/"+id)return {id,guild_id:guild,type,name:"ops",permission_overwrites:denied?[{id:bot,type:1,allow:"0",deny:"2048"}]:[]};if(path==="/guilds/"+LEAGUE_GUILD_ID+"/members/"+bot)return {user:{id:bot},roles:[role]};if(path==="/guilds/"+LEAGUE_GUILD_ID+"/roles")return [{id:LEAGUE_GUILD_ID,permissions:"1024"},{id:role,permissions:"2048"}];throw Error("unexpected path");};
+ const env={DISCORD_APPLICATION_ID:app,DISCORD_BOT_TOKEN:"fixture-only"};assert.equal((await validateOperationalChannel(env,id,lookup)).channelName,"ops");denied=true;await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_permissions_missing/);denied=false;type=2;await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_channel_invalid/);type=0;guild="567890123456789012";await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_channel_invalid/);guild=LEAGUE_GUILD_ID;actualApp=bot;await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_application_mismatch/);
 });
