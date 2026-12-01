@@ -15,6 +15,8 @@ namespace GameplayCapture {
     bool feedMissing = false;
     int lastSequence = -1;
     dictionary lastPlayerSnapshots;
+    dictionary lastPlayerSnapshotAt;
+    const uint64 PlayerHeartbeatMs = 15000;
     dictionary presentPlayers;
     dictionary lastWaypointSignatures;
     string lastTeamSnapshot = "";
@@ -46,6 +48,7 @@ namespace GameplayCapture {
 
     void ResetPlayers() {
         lastPlayerSnapshots.DeleteAll();
+        lastPlayerSnapshotAt.DeleteAll();
         presentPlayers.DeleteAll();
         lastWaypointSignatures.DeleteAll();
         lastTeamSnapshot = "";
@@ -356,7 +359,6 @@ namespace GameplayCapture {
             else d["reportedFinishTimeMs"] = Json::Value();
             d["reportedRaceRank"] = int(p.RaceRank);
             d["reportedRespawnRank"] = int(p.RaceRespawnRank);
-            d["theoreticalRaceTimeMs"] = p.TheoreticalRaceTime;
             d["totalRespawnLossMs"] = int(p.TimeLostToRespawns);
             d["teamNumber"] = p.TeamNum;
             d["spawned"] = p.IsSpawned;
@@ -390,12 +392,20 @@ namespace GameplayCapture {
             d["finishCandidate"] = feed.CPsToFinish > 0 && p.CpCount >= int(feed.CPsToFinish) && times.Length > 0;
             d["finishPosition"] = Json::Value();
             d["phase"] = phase;
+            // The theoretical clock advances continuously, including after finish.
+            // Compare material state, but preserve the clock in every emitted observation.
             string serialized = Json::Write(d);
             string previous;
+            uint64 previousAt = 0;
+            uint64 now = Time::Now;
             bool known = lastPlayerSnapshots.Get(key, previous);
-            if (!known || previous != serialized || boundary || !presentPlayers.Exists(key)) {
+            bool timed = lastPlayerSnapshotAt.Get(key, previousAt);
+            if (!known || previous != serialized || boundary || !presentPlayers.Exists(key) ||
+                !timed || now - previousAt >= PlayerHeartbeatMs) {
+                d["theoreticalRaceTimeMs"] = p.TheoreticalRaceTime;
                 CaptureJournal::Append("player_observation", d);
                 lastPlayerSnapshots.Set(key, serialized);
+                lastPlayerSnapshotAt.Set(key, now);
             }
             presentPlayers.Set(key, true);
             string attempt = tostring(p.StartTime) + ":" + tostring(p.SpawnIndex);
@@ -450,6 +460,7 @@ namespace GameplayCapture {
                 if (finishByIdentity.Get(keys[i], finishId)) d["lastFinishEvidenceId"] = finishId;
                 CaptureJournal::Append("player_not_observed", d);
                 presentPlayers.Delete(keys[i]);
+                lastPlayerSnapshotAt.Delete(keys[i]);
                 rosterObservations.Delete(keys[i]);
                 spectateRequests.Delete(keys[i]);
                 spectateRequestSampleAt.Delete(keys[i]);

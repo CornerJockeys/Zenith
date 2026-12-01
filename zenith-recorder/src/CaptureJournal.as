@@ -1,9 +1,11 @@
-// Immutable local checkpoint files: a failed write cannot overwrite a prior checkpoint.
+// Rolling verified local checkpoints: write a new candidate before retiring a superseded snapshot.
 // Capture is independent of authentication, transport and official round classification.
 namespace CaptureJournal {
     Json::Value@ records = Json::Array();
     string sessionId = "";
     string fileName = "";
+    string savedHash = "";
+    bool cleanupWarning = false;
     string captureKey = "";
     string captureFolder = "Unassigned";
     uint nextSequence = 0;
@@ -41,6 +43,8 @@ namespace CaptureJournal {
             captureKey = prefix + "-" + tostring(++suffix);
         }
         fileName = "";
+        savedHash = "";
+        cleanupWarning = false;
         recordingId = "";
         try {
             RecordingFolders::Ensure("ZenithRecorder",captureFolder);
@@ -48,6 +52,33 @@ namespace CaptureJournal {
         recordingId = RecordingDelivery::NewId(captureKey);
         Flush();
         return true;
+    }
+
+    // Only the previous verified snapshot produced by this live capture is eligible.
+    // Never scan/delete legacy evidence, failed candidates, or consent-pinned bytes.
+    bool RetirePrevious(const string &in prior, const string &in priorHash, uint priorCount, Json::Value@ successor) {
+        if (prior.Length == 0) return true;
+        if (prior == fileName || priorHash.Length != 64) return false;
+        try {
+            string sidecar = IO::FromStorageFolder("ZenithRecorder/" + recordingId);
+            if (IO::FileExists(sidecar + "-consent.json") || IO::FileExists(sidecar + "-receipt.json")) return false;
+            string path = IO::FromStorageFolder(prior);
+            if (!IO::FileExists(path)) return true;
+            string body = RecordingDelivery::Read(path);
+            if (Crypto::Sha256(body).ToLower() != priorHash) return false;
+            auto previous = Json::FromFile(path);
+            if (string(previous["recordingId"]) != recordingId ||
+                string(previous["captureKey"]) != captureKey ||
+                bool(previous["complete"]) ||
+                uint(previous["eventCount"]) != priorCount ||
+                previous["events"].Length != priorCount ||
+                successor["events"].Length < priorCount ||
+                !RecordingDelivery::Compatible(previous, successor)) return false;
+            IO::Delete(path);
+            return !IO::FileExists(path);
+        } catch {
+            return false;
+        }
     }
 
     bool Flush(bool closing = false) {
@@ -81,15 +112,22 @@ namespace CaptureJournal {
             }
             string verifiedBody = RecordingDelivery::Read(path);
             if (verifiedBody.Length == 0) throw("checkpoint bytes unavailable");
+            string prior = fileName;
+            string priorHash = savedHash;
+            uint priorCount = persistedCount;
+            string digest = Crypto::Sha256(verifiedBody).ToLower();
             lastSavedBytes = verifiedBody.Length;
             totalWrittenBytes += lastSavedBytes;
             fileName = candidate;
+            savedHash = digest;
             persistedCount = records.Length;
             diskError = false;
             finalized = closing;
             status = closing ? "Final recording saved" : "Checkpoint saved";
             if (lastSavedBytes > RecordingDelivery::UploadLimit) status += " - exceeds upload limit; retained locally";
             else if (lastSavedBytes >= RecordingDelivery::UploadWarning) status += " - approaching upload limit";
+            if (!RetirePrevious(prior, priorHash, priorCount, check)) cleanupWarning = true;
+            if (cleanupWarning) status += " - superseded snapshot retained for review";
             return true;
         } catch {
             diskError = true;

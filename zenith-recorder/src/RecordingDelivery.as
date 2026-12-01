@@ -455,7 +455,7 @@ namespace RecordingDelivery {
                         UI::TextWrapped("Submit original recording bytes to "+item.mode+" / "+item.target+" as "+RecorderPairing::playerTmid+"?");
                         if(UI::Button("Confirm submission"))Confirm(item);
                     }else UI::TextWrapped("Recording remains local until valid destination, linked account and required attribution are selected.");
-                    if(!busy&&UI::Button("Keep locally"))Decline(item);
+                    if(!busy&&UI::Button("Do not upload"))Decline(item);
                 }
                 UI::PopID();
             }
