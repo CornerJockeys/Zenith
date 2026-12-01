@@ -19,3 +19,26 @@ For each check record date, environment, build SHA, tester, expected/observed ou
 - Repository configuration declares testing-only TEST_CONTROL_DB and TEST_RECORDINGS_BUCKET, while production declares OPS_CONTROL_DB and RECORDINGS_BUCKET. Existing sandbox runbook records operator-reported commissioning at 76592d6 (deployment version 8345ccd6-ba1e-4a21-b37f-69a11d1c3469); do not infer current deployed SHA, secret inventory, resource health or schema state from that report.
 - **Isolation boundary:** existing testing Worker intentionally routes only sandbox endpoints. Production Activity OAuth, Discord channel proof/action and real Discord delivery are not exposed there. Validate those contracts with injected fixtures first; separate explicitly approved isolated Discord app/guild/Activity commissioning design is required for live acceptance. Do not bypass production-only guards by pointing production mode at test resources.
 - **Next approval:** isolated testing-only migration inventory, backup/restore and dry-run, then testing deployment; never production. Use the runbook and record operator-visible evidence. Openplanet game/runtime and actual Discord application/channel ownership require operator participation; no credentials should be pasted into chat.
+
+## IF1 — source acceptance and operator handoff (2026-11-30 Central)
+**Source baseline accepted:** 21c67a048c4ed079ea0737791c086168cc71d6bf, all eight PR workflows successful (Match-Day 46582184145, OPS 46582183973, packaging 46582184029). IE source implementation closed at this SHA; live gates remain open. Recorder manifest 0.0.9, sandbox-only source package artifact zenith-recorder-testing (15454859338, not expired at inspection), [packaging run](https://github.com/CornerJockeys/Zenith/actions/runs/46582184029). Artifact is not a compiled plugin; actual game testing required.
+
+User authorized proceeding with isolated commissioning, not production. Existing deployment workflow runs only on main and targets zenith-prod/default Worker, so it is not usable for this task. No Cloudflare account connector/authorized shell available in current chat; remote migration list, backups and deployment cannot be inspected here. A read-only attempt at sandbox health URL was inaccessible from this client, which is not evidence of outage. Current live state remains unknown.
+
+### Operator preflight (read-only remote operations)
+Use a clean separate checkout/worktree of accepted SHA, Node 24 and authorized local Wrangler session. Do not expose tokens. From repository root:
+```powershell
+git rev-parse HEAD
+git status --short
+npm install --prefix activity
+npm run --prefix activity build
+Set-Location backend/api
+npx wrangler@4.125.0 d1 migrations list zenith-test --env testing --remote
+npx wrangler@4.125.0 secret list --env testing
+npx wrangler@4.125.0 deploy --env testing --dry-run
+Invoke-RestMethod 'https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health'
+```
+Confirm exact test Worker name, TEST_CONTROL_DB (zenith-test), TEST_RECORDINGS_BUCKET (zenith-test-recordings), testing mode, no cron/routes, preview URLs disabled, only test credentials. Return sanitized pending migration list, dry-run bindings and health status; secret names only, never values. Health is configuration-only and does not attest deployed SHA. Verify test database recovery point/backup and restore plan via authorized Cloudflare tooling before any mutation. Do not apply or deploy on discrepancy. No production secret synchronization or workflow dispatch. After preflight evidence is reviewed, use only the explicit testing environment and database for migration/application and deployment as authorized; record migration inventory and deployed version. No live run claimed.
+
+### IF next boundary
+The sandbox remains isolated from Discord/Activity production endpoints. Live Discord/Activity acceptance must use a separately approved isolated application/guild/transport topology; no switching testing Worker to production mode. Continue IG evidence register for recorder runtime, independent receipts and privacy/ownership tests. No new source feature scope planned.
