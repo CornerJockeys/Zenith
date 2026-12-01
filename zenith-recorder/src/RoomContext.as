@@ -75,6 +75,15 @@ namespace RoomContext {
             return string(number);
         } catch { return ""; }
     }
+    void AdoptAutomatic(Json::Value@ value, const string &in kind, const string &in id) {
+        Clear();
+        @snapshot = value;
+        mode = kind; target = id;
+        owner = RecorderPairing::playerTmid; ownerGeneration = RecorderPairing::generation;
+        ownerDevice = RecorderPairing::deviceId; ownerAccount = RecorderPairing::accountId;
+        fetchedAt = Time::Now;
+        status = "Automatically selected reported room context (evidence only)";
+    }
     void Fetch() {
         if (busy || GameplayCapture::armed || !RecorderPairing::IsLinked() ||
             !RecordingDelivery::Key(GameplayCapture::sessionLabel)) return;

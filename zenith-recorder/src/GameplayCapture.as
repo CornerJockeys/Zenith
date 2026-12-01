@@ -98,13 +98,14 @@ namespace GameplayCapture {
 
     void Stop(const string &in reason) {
         armed = false;
+        if (reason == "operator_stop") InstanceValidation::SuppressVisit();
         if (CaptureJournal::sessionId.Length > 0 && !CaptureJournal::closingRequested)
             RaceEvents::Stop(reason);
         ResetPlayers();
         status = CaptureJournal::closingRequested ? "Finalizing - disk retry pending" : "Capture stopped; inspect recordings";
     }
 
-    bool Arm() {
+    bool Arm(const string &in trigger = "manual") {
         if (!ZR_Enabled || armed || CaptureJournal::sessionId.Length > 0) return false;
         string login = ObservedServerLogin();
         auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
@@ -123,6 +124,9 @@ namespace GameplayCapture {
         string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
         if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered", bound ? sessionMode : "")) return false;
         auto context = Json::Object();
+        context["captureTrigger"] = trigger;
+        context["recorderVersion"] = InstanceValidation::Version;
+        context["instanceValidation"] = InstanceValidation::EvidenceState(login);
         context["sessionType"] = sessionMode;
         context["requestedSessionId"] = sessionLabel;
         context["backendContextAvailable"] = bound;
@@ -707,6 +711,7 @@ namespace GameplayCapture {
             UI::Text("Server login: " + ObservedServerLogin());
             UI::TextWrapped("Observed room name: " + ObservedServerName());
             UI::Text("Storage: " + CaptureJournal::status);
+            InstanceValidation::Draw();
             if (!armed && CaptureJournal::sessionId.Length == 0) {
                 SessionDiscovery::Draw();
                 if (RoomContext::discovered && !RoomContext::busy && UI::Button("Use manual capture instead")) {

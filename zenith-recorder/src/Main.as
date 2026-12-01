@@ -2,6 +2,12 @@
 [Setting category="Zenith Recorder" name="Enable experimental capture"]
 bool ZR_Enabled = false;
 
+[Setting category="Zenith Recorder" name="Automatically record approved rooms"]
+bool ZR_AutoArm = false;
+
+[Setting category="Zenith Recorder" name="Local approved server logins (comma-separated, exact)"]
+string ZR_AutoRoomLogins = "";
+
 [Setting category="Zenith Recorder" name="Archived retention days (0 = forever; preview only)"]
 uint ZR_RetentionDays = 30;
 
@@ -21,6 +27,8 @@ void Main() {
         catch { ReportTickFailure("journal"); }
         try { RecorderPairing::Tick(); tickFailures.Delete("pairing"); }
         catch { ReportTickFailure("pairing"); }
+        try { InstanceValidation::Tick(); tickFailures.Delete("instance"); }
+        catch { ReportTickFailure("instance"); }
         try { SessionDiscovery::Tick(); tickFailures.Delete("discovery"); }
         catch { ReportTickFailure("discovery"); }
         try { RecordingDelivery::Tick(); tickFailures.Delete("delivery"); }

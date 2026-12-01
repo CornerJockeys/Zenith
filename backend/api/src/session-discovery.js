@@ -18,7 +18,7 @@ const cursorFor=(a,asOf,g,row,kindFilter)=>btoa(JSON.stringify({v:1,...(kindFilt
 // One statement per page. Re-evaluate all actor scope constraints on every read.
 // Cursor is not authority; this is a live discovery list, not a verification case.
 const PAGE_SQL=`
-WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kind_filter) AS (VALUES(?,?,?,?,?,?,?,?,?)),
+WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kind_filter,room_login) AS (VALUES(?,?,?,?,?,?,?,?,?,?)),
  candidates AS (
  SELECT 'matches' AS kind,m.match_id AS id,m.season_id,m.status,m.scheduled_start_at AS sort_time,
  m.schedule_version,CAST(m.schedule_version AS TEXT) AS scope_token,m.round_key,m.division,m.home_team_key,m.away_team_key,
@@ -42,6 +42,12 @@ WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kin
  ), page AS (
  SELECT c.* FROM candidates c CROSS JOIN args a
  WHERE (a.kind_filter IS NULL OR c.kind=a.kind_filter) AND (c.sort_time,c.kind,c.id)>(a.after_time,a.after_kind,a.after_id)
+ AND (a.room_login IS NULL OR (
+   ((c.kind='matches' AND c.status='scheduled') OR (c.kind='scrims' AND c.status='collecting'))
+   AND EXISTS(SELECT 1 FROM current_session_room_assignments rr
+    WHERE rr.league_id=a.league AND rr.session_kind=CASE c.kind WHEN 'matches' THEN 'match' ELSE 'scrim' END
+     AND rr.session_id=c.id AND rr.season_id=c.season_id AND rr.scope_token=c.scope_token
+     AND rr.state='reported_ready' AND rr.server_login=a.room_login COLLATE BINARY)))
  ORDER BY c.sort_time,c.kind,c.id LIMIT 11
  )
  SELECT p.*,r.revision AS room_revision,r.scope_token AS room_scope,r.season_id AS room_season,
@@ -59,12 +65,13 @@ function project(r){
   expectedRoom:r.room_revision==null?null:{assignmentRevision:r.room_revision,status:stale||r.room_state==="uncertain"?"failed":ready?"ready":r.room_state,stale,authority:"reported_only",roomName:stale?null:r.room_name,serverLogin:ready?r.server_login:null,provider:stale?null:r.provider,activityId:ready?r.activity_id:null,internalRoomId:ready?r.internal_room_id:null},
   joinAuthorized:false,automaticBindingAllowed:false};
 }
-export async function discoverPlayerSessions(db,a,{now=Math.floor(Date.now()/1000),cursor=null,kindFilter=null}={}){
+export async function discoverPlayerSessions(db,a,{now=Math.floor(Date.now()/1000),cursor=null,kindFilter=null,roomLogin=null}={}){
+ if(roomLogin!==null&&(cursor!==null||typeof roomLogin!=="string"||! /^[A-Za-z0-9_-]{1,120}$/.test(roomLogin)))fail("invalid_discovery_scope");
  if(![null,"matches","scrims"].includes(kindFilter)||!key(a.leagueId)||!pos(a.tmidNumber)||typeof a.discordUserId!=="string"||!/^\d{5,32}$/.test(a.discordUserId)||!["testing","production"].includes(a.environment)||!pos(now))fail("invalid_discovery_scope");
  if((await identity(db,a))?.membership_status!=="active")fail("active_player_required");
  const c=parseCursor(cursor,a,now,kindFilter),asOf=c?.asOf??now,g=await generation(db,a.leagueId);
  if(c&&c.generation!==g)fail("discovery_context_changed");
- const args=[a.leagueId,a.tmidNumber,asOf,now,Number(a.environment==="testing"),c?.time??0,c?.kind??"",c?.id??"",kindFilter];
+ const args=[a.leagueId,a.tmidNumber,asOf,now,Number(a.environment==="testing"),c?.time??0,c?.kind??"",c?.id??"",kindFilter,roomLogin];
  const read=async()=> (await db.prepare(PAGE_SQL).bind(...args).all()).results??[];
  const rows=await read();
  if(rows.some(r=>!key(r.id)||!key(r.season_id)||!pos(r.sort_time)))fail("discovery_context_changed");

@@ -1,3 +1,4 @@
+import {handleRecorderInstance} from "../backend/api/src/recorder-instance-http.js";
 import {handleRecorderIntake,readRecordingBytes} from "../backend/api/src/recorder-intake-http.js";
 import {MAX_REPLAY_BYTES} from "../backend/api/src/replay-r2-archive.js";
 import {recorderAuthLimit,pruneRecorderAuthLimits} from "../backend/api/src/recorder-auth-limits.js";
@@ -142,4 +143,24 @@ test("recording body is bounded even without content-length",async()=>{
  await assert.rejects(readRecordingBytes(make("")),/attachment_empty/);
  await assert.rejects(readRecordingBytes(make(new Uint8Array(MAX_REPLAY_BYTES+1))),/attachment_too_large/);
  assert.equal((await readRecordingBytes(make("é"))).byteLength,2);
+});
+
+
+test("instance validation is device-bound, versioned, and distinct from admission",async()=>{
+ const {env}=fixture(),p=await pair(env);
+ const url=new URL("https://fixture.invalid/v1/recorder/instance");
+ const call=(version="0.0.13",account=null,bearer=p.capability,id="a".repeat(64))=>{
+  const headers={Authorization:"Bearer "+bearer,"X-Zenith-Recorder-Version":version,"X-Zenith-Recorder-Instance":id};
+  if(account)headers["X-Zenith-Observed-Account"]=account;
+  return handleRecorderInstance(new Request(url,{headers}),url,env,"z");
+ };
+ const v=await (await call()).json();
+ assert.equal(v.deviceAuthorized,true);assert.equal(v.compatible,true);assert.equal(v.accountMatch,"unknown");assert.equal(v.autoCaptureAllowed,false);assert.equal(v.joinAuthorized,false);
+ const mismatch=await (await call("0.0.13","account-b")).json();assert.equal(mismatch.accountMatch,"mismatch");assert.equal(mismatch.context,null);
+ const match=await (await call("0.0.13","account-a")).json();assert.equal(match.accountMatch,"matches");assert.equal(match.autoCaptureAllowed,false);
+ assert.equal((await (await call("0.0.12")).json()).compatible,false);
+ assert.equal((await call("0.0.13",null,p.capability,"bad")).status,400);
+ assert.equal((await call("0.0.13",null,"invalid")).status,401);
+ await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
+ assert.equal((await call()).status,401);
 });
