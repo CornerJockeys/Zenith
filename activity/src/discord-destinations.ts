@@ -46,7 +46,8 @@ export function mountDiscordDestinationDrafts(section:HTMLElement,api:ActivityAp
 }
 
 type ServiceProof={proofId:string;revision:number;state:string;expiresAt:number;completedAt:number|null};
-type ServiceDestination={proof?:ServiceProof|null;active:{revision:number|null;source:string;state:string;channelId:string|null;mode:string|null;scope:string|null};key:string;label:string;group:string;guildId:string;legacyChannelId:string|null;consumers:string[];requirements:string;disabledEffect:string;revision:number;mode:string;channelId:string|null;activeChannelId:string|null;activeSource:string;validationState:string;draftScopeCurrent:boolean};
+type ServiceAction={actionId:string;kind:string;state:string;channelId:string;messageId:string|null;requestedAt:number};
+type ServiceDestination={actions?:ServiceAction[];proof?:ServiceProof|null;active:{revision:number|null;source:string;state:string;channelId:string|null;mode:string|null;scope:string|null};key:string;label:string;group:string;guildId:string;legacyChannelId:string|null;consumers:string[];requirements:string;disabledEffect:string;revision:number;mode:string;channelId:string|null;activeChannelId:string|null;activeSource:string;validationState:string;draftScopeCurrent:boolean};
 function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
  const path='/api/activity/admin/discord-service-destination-drafts',reload=el('button','Load registration and ticket destinations'),message=el('p'),content=el('div');
  reload.type='button';reload.className='action secondary';message.setAttribute('role','status');
@@ -55,7 +56,7 @@ function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
  const load=async()=>{
   const id=++seq;reload.disabled=true;content.replaceChildren();message.textContent='Loading…';
   try{
-   const v=await api<{schema:string;applied:false;proofConfigured?:boolean;activationConfigured?:boolean;destinations:ServiceDestination[]}>(path);
+   const v=await api<{schema:string;applied:false;proofConfigured?:boolean;activationConfigured?:boolean;actionsConfigured?:boolean;destinations:ServiceDestination[]}>(path);
    if(id!==seq||!section.isConnected)return;
    if(v.schema!=='zenith.discord-service-destination-drafts.v1'||v.applied!==false||!Array.isArray(v.destinations))throw Error();
    message.textContent=v.activationConfigured?'Service activation enabled. Changes require a fresh proof and explicit confirmation.':'Activation locked pending commissioning.';
@@ -84,6 +85,15 @@ function mountServiceDestinationDrafts(section:HTMLElement,api:ActivityApi){
      catch{if(id===seq&&section.isConnected)status.textContent='Draft not confirmed. Refresh before retrying.';}
      finally{save.disabled=false;confirm.checked=false;}
     };
+    for(const kind of (d.key==='ticket_parent'?['test','panel']:['test'])){
+     const b=el('button',kind==='test'?'Send neutral OPS test':'Publish ticket opening panel'),c=el('input'),l=el('label','Confirm '+kind+' to active channel '+(d.active.channelId??'unavailable')+' ');
+     b.type='button';b.className='action secondary';c.type='checkbox';l.append(c);
+     const allowed=!!v.actionsConfigured&&d.active.state==='candidate'&&!!d.active.revision&&!!d.active.scope;
+     c.disabled=!allowed;b.disabled=true;c.onchange=()=>{b.disabled=!allowed||!c.checked;};
+     b.onclick=async()=>{if(!allowed||!c.checked)return;b.disabled=true;c.checked=false;status.textContent='Requesting '+kind+'…';try{await api('/api/activity/admin/discord-service-destination-action',{method:'POST',body:JSON.stringify({key:d.key,kind,expectedRevision:d.active.revision,expectedScope:d.active.scope,confirm:true})});if(id===seq&&section.isConnected){await load();message.textContent='Action queued. Refresh for outcome; do not repeat an unconfirmed send.';}}catch{if(id===seq&&section.isConnected)status.textContent='Action not confirmed or blocked. Review recent attempts before retrying.';}};
+     form.append(l,b);
+    }
+    for(const attempt of d.actions??[])form.append(el('p',attempt.kind+' · '+attempt.state+' · '+attempt.channelId+(attempt.messageId?' · message '+attempt.messageId:'')+' · '+new Date(attempt.requestedAt*1000).toLocaleString()));
     content.append(form);
    }
   }catch{if(id===seq&&section.isConnected)message.textContent='Service destination drafts unavailable. Existing routing unchanged.';}

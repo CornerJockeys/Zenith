@@ -402,3 +402,27 @@ const activeReadUrl=new URL("https://zenith.test/internal/v1/ops/discord-destina
 assert((await handleOpsServiceDestinationRead(svcReq(svcToken,"GET",activeReadUrl),activeReadUrl,actEnv,routeLeague)).ok,"active OPS read failed");
 assert((await handleOpsServiceDestinationRead(svcReq(svcToken,"GET",activeReadUrl),activeReadUrl,{...actEnv,ZENITH_OPS_DISCORD_APPLICATION_ID:vx},routeLeague)).status===503,"changed OPS app received active route");
 console.log("- service activation atomic proof binding, authorization, expiry, application pinning and cutover lock");
+
+  
+// IE2c.3c.1: durable one-way action claims, exact active scope, no retry.
+const {requestServiceAction,handleOpsServiceAction,readServiceActions}=await import("../backend/api/src/discord-service-destination-actions.js");
+const actionToken="d".repeat(64),actionEnv={...actEnv,ZENITH_OPS_CHANNEL_ACTION_TOKEN:actionToken};
+const actionBody={key:"ticket_transcripts",kind:"test",expectedRevision:1,expectedScope:activeSvc.scope,confirm:true};
+await rejects(()=>requestServiceAction(actionEnv,db,actor,{...actionBody,expectedScope:"stale"},async()=>true,now+3),"destination_revision_conflict");
+await rejects(()=>requestServiceAction(actionEnv,db,actor,{...actionBody,kind:"panel"},async()=>true,now+3),"invalid_destination_activation");
+const svcAction=await requestServiceAction(actionEnv,db,actor,actionBody,async()=>true,now+3);
+await rejects(()=>requestServiceAction(actionEnv,db,actor,actionBody,async()=>true,now+4),"destination_action_blocked");
+const actionUrl=new URL("https://zenith.test/internal/v1/ops/discord-destination-actions");
+const actionCall=(token,b,t=now+4,allowed=true)=>handleOpsServiceAction(new Request(actionUrl,{method:"POST",headers:{Authorization:"Bearer "+token},body:JSON.stringify({...b,applicationId:routeApp})}),actionUrl,actionEnv,routeLeague,{clock:()=>t,authorized:async()=>allowed});
+assert((await actionCall(proofToken,{operation:"claim"})).status===401,"proof token can claim sends");
+const claimAction=(await (await actionCall(actionToken,{operation:"claim"})).json()).action;
+assert(claimAction.actionId===svcAction.actionId&&claimAction.channelId===routeB,"action scope mismatch");
+assert((await (await actionCall(actionToken,{operation:"claim"})).json()).action===null,"claimed action replayed");
+assert((await actionCall(actionToken,{operation:"authorize",actionId:svcAction.actionId},now+5,false)).status===409,"revoked actor allowed");
+assert((await actionCall(actionToken,{operation:"authorize",actionId:svcAction.actionId})).ok,"claimed route authorization failed");
+assert((await readServiceActions(db,routeLeague,"ticket_transcripts",now+124))[0].state==="uncertain","lost action not visible");
+await rejects(()=>requestServiceAction(actionEnv,db,actor,actionBody,async()=>true,now+130),"destination_action_blocked");
+assert((await actionCall(actionToken,{operation:"finish",actionId:svcAction.actionId,state:"sent",messageId:routeA})).ok,"action receipt rejected");
+assert((await readServiceActions(db,routeLeague,"ticket_transcripts",now+130))[0].messageId===routeA,"action receipt absent");
+assert((await actionCall(actionToken,{operation:"finish",actionId:svcAction.actionId,state:"sent",messageId:routeA})).status===409,"terminal action changed");
+console.log("- service channel action queue, one-way claim, uncertain readback and confirmed receipt");

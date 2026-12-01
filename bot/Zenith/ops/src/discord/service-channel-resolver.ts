@@ -98,8 +98,9 @@ export class OpsServiceChannelResolver {
   const proof=await validateOpsServiceChannel({key,guildId,channelId,legacyChannelId,applicationId:this.applicationId,staffRoles},this.lookup);
   if(proof.botId!==this.client.user?.id)return fail('destination_application_mismatch');
  }
- async resolve(guild:Guild,key:string,legacyChannelId:string,staffRoles:string[]|null=null):Promise<TextChannel|null>{
+ async resolve(guild:Guild,key:string,legacyChannelId:string,staffRoles:string[]|null=null,expected?:{revision:number;scope:string}):Promise<TextChannel|null>{
   const before=await this.config.read(key,guild.id);
+  if(expected&&(before.revision!==expected.revision||before.scope!==expected.scope))return fail('destination_revision_conflict');
   if(before.revision>0&&before.opsApplicationId!==this.applicationId)return fail('destination_application_mismatch');
   if(before.state==='disabled')return null;
   if(before.state!=='candidate'||!snow(before.channelId))return fail('destination_validation_unavailable');
