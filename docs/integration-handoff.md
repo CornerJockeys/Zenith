@@ -19,14 +19,15 @@ Start here after chat rollover. Read [RESTRUCTURE.md](RESTRUCTURE.md), [client r
 | IE1b.2a match personal receipts | CI validated |
 | IE1b.2b live queue/check-in read bridge | CI validated |
 | IE2a staged Discord destination editor | CI validated (e02524f) |
-| IE2b active routing and test controls | next |
+| IE2b.1 active route resolver | committed; CI pending |
+| IE2b.2 activation, consumers and test controls | next |
 | IF isolated commissioning | outstanding |
 | IG | maintained every turn |
 
 ## Next concrete work
 
 1. Verify head CI; fix failures without weakening security. Reconcile divergent branch before writing.
-2. IE2a CI verified; proceed to IE2b. Loopback-only status bridge source validated; no live listener/ingress/credentials provisioned. Next IE2b validated active routing and explicit test controls. Activity history, receipts and live read panel implemented; queue writes/direct uploads deferred. Keep sandbox routing locked, no direct R2 or private actor identifiers; Recorder parity remains tracked.
+2. IE2a CI verified; IE2b.1 resolver committed, verify CI before IE2b.2. Loopback-only status bridge source validated; no live listener/ingress/credentials provisioned. Next IE2b validated active routing and explicit test controls. Activity history, receipts and live read panel implemented; queue writes/direct uploads deferred. Keep sandbox routing locked, no direct R2 or private actor identifiers; Recorder parity remains tracked.
 3. IE admin: extend existing Discord channel area, validated guild/type/permissions/privacy, audited set/clear/disable/test, durable outbox and ambiguous delivery, guided controls and canonical season/map configuration. IG-CLIENT-01a: actual application/guild/token/transport ownership must be verified, one manifest per scope or separate applications. All three define incompatible player roots. Offline inventories only.
 4. IF actual isolated Openplanet compile/runtime, multiplayer/manual room, Discord latency/retry, browser/mobile, R2 readback, parser/source compatibility, corrections; provider authorization only after approval. Track each scenario in IG; CI != live acceptance.
 
@@ -73,3 +74,7 @@ IE1b.2b afda1f4 passed all eight CI workflows; predecessor 0725365 had seven pas
 ### IE2a validated — rollover checkpoint (2026-11-30)
 
 Observed draft PR #25 code checkpoint e02524f3f463df903dc860482b5877aec08592f2 on feature/p0-1-r2-recording-intake: all eight PR workflows completed successfully. IE2a staged destination editor is CI validated, not commissioned. Reviewed IG; IG-CLIENT-04a active routing, test controls and isolated delivery remain open, and IG-CLIENT-01a application/command ownership remains a registration blocker. Next IE2b: validated active routing, explicit test controls, revalidation, safe disable/inherit semantics, audit/outbox reconciliation; preserve sandbox lock and unresolved private/staff routes. Migration 0095 committed, remote application unverified. No runtime changes, live tests, remote migrations, deployment, merge, command registration, notification/queue/provider activation or policy changes in this rollover audit.
+
+### IE2b.1 — read-only active destination resolution foundation (2026-11-30)
+
+IE2a e02524f passed all eight CI workflows. Previous rollover handoff commit ac4e275 reconciled as actual branch head. User reaffirmed mandatory documentation for everything done: design, handoff and IG updated every development turn, including fixes, decisions, deferrals, failed attempts and observed validation; implementation is not done without its documentation. Introduced an unwired shared operational route resolver for the five Worker destinations using internal league_settings revision pointers to immutable 0095 draft rows; no implicit latest-draft activation. Missing pointer inherits, scheduling inherits legacy, other categories inherit effective scheduling (including disable); explicit assigned routes independent; malformed/missing revisions, invalid legacy, mismatched app and failed permission validation fail closed. Re-read route generation after live validation, no stale fallback; race between final read and external POST cannot be eliminated by this helper. Full migrated fixture tests cover staging isolation, explicit revision selection, disabled inheritance, cross-league and sandbox scope, invalid/missing pointers, application mismatch, validation error and route change during validation. Tests written, CI pending; no local execution claimed. No activation API or UI changes, runtime consumers remain unchanged, no new migration, remote writes beyond branch commits, deployment, registration, send, queue/provider or scoring activation. Next IE2b.2 atomic audited activation into canonical league_settings with draft/active CAS and Activity controls only when consumer wiring is ready; wire five actual consumers with revalidation and outbox delivery audit, ambiguity/no replay and explicit neutral test controls; keep private/staff routes and sandbox locked. IG-CLIENT-04a and IG-CLIENT-01a remain open, no live acceptance.

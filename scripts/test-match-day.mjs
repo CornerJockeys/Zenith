@@ -165,3 +165,45 @@ const retried=await processDueMatchCheckins({},db,"Zenith",now+60,async payload=
 assert(retried.sent===1&&delivered.length===1&&delivered[0].outstandingTeamKeys.join(",")==="away","retry did not target outstanding team");
 assert((await processDueMatchCheckins({},db,"Zenith",now+120,async()=>({posted:true}))).sent===0,"sent check-in repeated");
 console.log("- check-in retry and outstanding confirmation recovery: verified");
+  
+// IE2b.1: full-schema read-only route resolution. Direct fixture writes simulate
+// future activation; runtime activation and live delivery are not yet exposed.
+const {readOperationalDestination,resolveOperationalDestination}=await import("../backend/api/src/discord-operational-routing.js");
+const routeLeague="Zenith";
+const routeApp="100000000000000090",routeA="100000000000000091",routeB="100000000000000092";
+const setting=(key,value)=>insert("INSERT INTO league_settings(league_id,setting_key,setting_json,updated_by_tmid_number,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json=excluded.setting_json",routeLeague,key,JSON.stringify(value),10,now);
+const draft=(key,rev,mode,channel=null,app=null)=>insert("INSERT INTO discord_destination_drafts(league_id,destination_key,revision,mode,channel_id,channel_name,application_id,legacy_channel_id,actor_tmid_number,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?)",routeLeague,key,rev,mode,channel,channel?"test-channel":null,app,routeA,10,now);
+const active=(key,revision)=>setting("discord.destination.active."+key,revision);
+const read=key=>readOperationalDestination(db,routeLeague,key);
+const env={DISCORD_APPLICATION_ID:routeApp};
+let routeCalls=0;
+const resolve=key=>resolveOperationalDestination(env,db,routeLeague,key,async(_env,id)=>{routeCalls++;assert(id===routeA||id===routeB,"unexpected channel validation");return {applicationId:routeApp};});
+setting("discord.channel.scheduling",routeA);
+draft("recordings",1,"assigned",routeB,routeApp);
+assert((await read("recordings")).channelId===routeA,"staged draft was activated implicitly");
+active("recordings",1);
+assert((await resolve("recordings")).channelId===routeB,"selected route did not resolve");
+draft("recordings",2,"disabled");
+assert((await read("recordings")).channelId===routeB,"new draft silently replaced active revision");
+active("recordings",2);
+assert((await resolve("recordings")).reason==="destination_disabled"&&routeCalls===1,"disabled route attempted validation or fallback");
+draft("scheduling",1,"assigned",routeB,routeApp);
+active("scheduling",1);
+assert((await resolve("match_day")).channelId===routeB,"inherited scheduling route not resolved");
+draft("scheduling",2,"disabled");active("scheduling",2);
+assert((await read("ncp")).reason==="destination_disabled","disabled scheduling inherited legacy");
+active("results",99);
+assert((await read("results")).state==="unavailable","missing revision fell back");
+active("results",null);
+assert((await read("results")).state==="unavailable","malformed pointer fell back");
+draft("results",1,"assigned",routeB,"100000000000000099");active("results",1);
+assert((await resolve("results")).state==="unavailable"&&routeCalls===2,"wrong application validated");
+draft("results",2,"inherit");active("results",2);
+draft("scheduling",3,"inherit");active("scheduling",3);
+assert((await resolve("results")).channelId===routeA,"legacy inheritance did not restore");
+assert((await resolveOperationalDestination({...env,ZENITH_COMPETITION_ENVIRONMENT:"sandbox"},db,routeLeague,"results",async()=>{throw Error("sandbox validation");})).state==="unavailable","sandbox route opened");
+assert((await resolveOperationalDestination(env,db,routeLeague,"results",async()=>{throw Error("permission denied");})).state==="unavailable","validation failure fell back");
+assert((await resolveOperationalDestination(env,db,routeLeague,"results",async()=>{setting("discord.channel.scheduling",routeB);return {applicationId:routeApp};})).state==="unavailable","route changed during validation");
+assert((await read("staff")).state==="unavailable","unsupported route accepted");
+assert((await readOperationalDestination(db,"another-league","results")).reason==="notification_not_configured","league scope crossed");
+console.log("- operational destination resolution: staged isolation, active inheritance, disable, scope, permission and generation checks");
