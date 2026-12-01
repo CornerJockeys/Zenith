@@ -41,9 +41,9 @@ export async function deliverScheduleNotices(env,db,leagueId,{now=Math.floor(Dat
      payload.acceptedByTmidNumbers=(votes.results??[]).map(v=>Number(v.tmid_number));
      payload.administratorAssisted=(votes.results??[]).some(v=>v.authority==="administrator");
     }
-    const notice=send?await send(row.kind,payload):await handlers[row.kind]({...env,SCHEDULE_OUTBOX_DELIVERY:true},db,leagueId,payload);
+    const notice=send?await send(row.kind,payload):await handlers[row.kind]({...env,SCHEDULE_OUTBOX_DELIVERY:true,OPERATIONAL_DELIVERY_KEY:row.event_id},db,leagueId,payload);
     if(notice?.posted)state="sent";
-    else if(notice?.skipped){state="skipped";error="notification_not_configured";}
+    else if(notice?.skipped){state="skipped";error=notice.error??"notification_not_configured";}
     else error="delivery_failed";
    }
   }catch{error="delivery_failed";}

@@ -1,16 +1,4 @@
-import { getLeagueSetting } from "./league-config.js";
-
-const DISCORD_API_BASE = "https://discord.com/api/v10";
-
-async function schedulingChannelId(db, leagueId) {
-  const value = await getLeagueSetting(
-    db,
-    leagueId,
-    "discord.channel.scheduling",
-  );
-  const channelId = String(value ?? "").trim();
-  return /^\d{10,25}$/.test(channelId) ? channelId : "";
-}
+import {deliverOperationalMessage} from "./discord-operational-delivery.js";
 
 async function getMatchDisplay(db, leagueId, matchId) {
   const row = await db
@@ -44,94 +32,8 @@ async function getMatchDisplay(db, leagueId, matchId) {
   };
 }
 
-async function createNotificationFailure(
-  db,
-  leagueId,
-  matchId,
-  message,
-) {
-  const now = Math.floor(Date.now() / 1000);
-  const itemId = `schedule-notify:${matchId}:${now}`;
-
-  await db
-    .prepare(
-      `INSERT INTO staff_inbox_items (
-        item_id, league_id, category, owner_department, minimum_position,
-        urgency, status, entity_type, entity_id, title, summary,
-        created_at, updated_at
-      ) VALUES (?, ?, 'system', 'dev', 'member',
-                'high', 'open', 'match', ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      itemId,
-      leagueId,
-      matchId,
-      "Discord scheduling notification failed",
-      String(message).slice(0, 700),
-      now,
-      now,
-    )
-    .run();
-}
-
-async function postSchedulingMessage(
-  env,
-  db,
-  leagueId,
-  matchId,
-  content,
-) {
-  const channelId = await schedulingChannelId(db, leagueId);
-  if (!channelId) {
-    return { posted: false, skipped: true };
-  }
-
-  const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
-  if (!token) {
-    if(!env?.SCHEDULE_OUTBOX_DELIVERY)await createNotificationFailure(
-      db,
-      leagueId,
-      matchId,
-      "DISCORD_BOT_TOKEN is not configured.",
-    );
-    return { posted: false, skipped: false };
-  }
-
-  try {
-    const response = await fetch(
-      `${DISCORD_API_BASE}/channels/${channelId}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bot ${token}`,
-          "Content-Type": "application/json",
-        },
-        signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({
-          content,
-          allowed_mentions: { parse: [] },
-        }),
-      },
-    );
-
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(
-        `Discord API returned ${response.status}: ${body.slice(0, 300)}`,
-      );
-    }
-
-    return { posted: true, skipped: false };
-  } catch (error) {
-    console.error("Scheduling Discord notification failed", error);
-    if(!env?.SCHEDULE_OUTBOX_DELIVERY)await createNotificationFailure(
-      db,
-      leagueId,
-      matchId,
-      error instanceof Error ? error.message : String(error),
-    );
-    return { posted: false, skipped: false };
-  }
+async function postSchedulingMessage(env,db,leagueId,matchId,content,key="scheduling",eventKey=env?.OPERATIONAL_DELIVERY_KEY) {
+ return deliverOperationalMessage(env,db,leagueId,key,eventKey,content);
 }
 
 function matchHeading(match) {
@@ -172,7 +74,7 @@ export async function notifyScheduleProposal(
       "### Match time proposed",
       matchHeading(match),
       `Time: <t:${Number(proposedStartAt)}:F>`,
-      `Proposed by: ${proposer} (TM${Number(proposedByTmidNumber)})`,
+      `Proposed by: ${proposer}`,
       `Proposal: ${proposalId}`,
       "Open the Zenith Activity → Matches to accept or reject this time.",
     ].join("\n"),
@@ -202,7 +104,6 @@ export async function notifyScheduleRejected(
       "### Match time rejected",
       matchHeading(match),
       `Time: <t:${Number(proposedStartAt)}:F>`,
-      `Rejected by: TM${Number(rejectedByTmidNumber)}`,
       `Proposal: ${proposalId}`,
     ].join("\n"),
   );
@@ -242,7 +143,6 @@ export async function notifyScheduleCommitted(
       "### Match scheduled",
       matchHeading(match),
       `Official time: <t:${Number(scheduledStartAt)}:F>`,
-      acceptedBy ? `Accepted by: ${acceptedBy}` : null,
       administratorAssisted ? "Administrator-assisted approval." : null,
       proposalId ? `Proposal: ${proposalId}` : null,
     ]
@@ -275,8 +175,7 @@ export async function notifyScheduleOverride(
       cancelled ? "### Match cancelled by league staff" : "### Match time set by league staff",
       matchHeading(match),
       cancelled ? "The fixture has been cancelled. No automatic penalty has been applied." : `Official time: <t:${Number(scheduledStartAt)}:F>`,
-      `Set by: TM${Number(actorTmidNumber)}`,
-      `Reason: ${String(reason).slice(0, 500)}`,
+      "Contact league staff for details.",
     ].join("\n"),
   );
 }
@@ -293,7 +192,7 @@ export async function notifyMatchCheckinDue(env, db, leagueId, { matchId, dueAt,
       (outstandingTeamKeys.length ? "Awaiting confirmation from: "+outstandingTeamKeys.join(", ")+". " : "Both teams: ")+"Open Zenith Activity → Matches to confirm whether this match was played.",
       "If a team cannot field its roster, either team can request an NCP; both franchises must agree before it is processed.",
       "If played, submit your own independent recording. No NCP is automatic.",
-    ].join("\n")
+    ].join("\n"),"match_day"
   );
 }
 
@@ -307,7 +206,7 @@ export async function notifyNcpRequested(env, db, leagueId, { matchId, caseId, p
     "Case: " + caseId,
     "No penalty has been applied. Both franchises must explicitly agree.",
     "Use /match ncp-respond or Zenith Activity → Matches.",
-  ].join("\n"));
+  ].join("\n"),"ncp",JSON.stringify(["requested",matchId,caseId]));
 }
 
 export async function notifyNcpDecision(env, db, leagueId, { matchId, caseId, status }) {
@@ -320,7 +219,7 @@ export async function notifyNcpDecision(env, db, leagueId, { matchId, caseId, st
     status === "processed"
       ? "Both teams agreed. The NCP outcome is recorded for future standings/usage processing."
       : "The NCP was not accepted. No penalty was applied.",
-  ].join("\n"));
+  ].join("\n"),"ncp",JSON.stringify(["decision",matchId,caseId,status]));
 }
 
 export async function notifySchedulePostponed(env,db,leagueId,{matchId,startsAt,endsAt,deadlineAt}){
@@ -345,16 +244,12 @@ export async function notifyMatchSubmissionMissing(env,db,leagueId,{matchId,team
   deadlineAt==null?"Completion time is not yet established; submission timing is undetermined.":"Submission deadline: <t:"+Number(deadlineAt)+":F>.",
   "Submit your recording via Zenith Recorder or /replay submit. Keep the original file until the archive is confirmed.",
   "No automatic penalty has been applied."
- ].join("\n"));
+ ].join("\n"),"recordings");
 }
 
 // Separate result transport: never log response bodies, credentials or staff
 // reasons. A possibly accepted POST is not safe to blindly repeat.
 export async function notifyMatchResultLifecycle(env,db,leagueId,{matchId,noticeKey,status,sourceKind,resultRevision,correctionRevision,matchOutcome,adjudicated}){
- const channelId=await schedulingChannelId(db,leagueId);
- if(!channelId)return {state:"skipped",error:"notification_not_configured"};
- const token=String(env?.DISCORD_BOT_TOKEN??"").trim();
- if(!token)return {state:"retry",error:"notification_not_configured"};
  const match=await getMatchDisplay(db,leagueId,matchId);
  if(!match)return {state:"skipped",error:"match_not_found"};
  const safe=x=>String(x??"").replace(/[\r\n\u0000-\u001f\u007f]/g," ").replace(/[@<>`*_~|\\]/g,"").slice(0,120);
@@ -364,13 +259,5 @@ export async function notifyMatchResultLifecycle(env,db,leagueId,{matchId,notice
  if(status==="resolved")lines.push("Official outcome: "+winner+(sourceKind==="ncp"?" (NCP)":"")+(adjudicated?" · administratively adjudicated":""));
  else lines.push("No confirmed current outcome. Original history retained; no automatic reschedule or accounting reversal.");
  lines.push("Result revision: "+resultRevision+" · Correction revision: "+correctionRevision,"Check /match status or Zenith Activity for current state.");
- const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([leagueId,noticeKey])));
- const nonce=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("").slice(0,24);
- try{
-  const response=await fetch(DISCORD_API_BASE+"/channels/"+channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+token,"Content-Type":"application/json"},signal:AbortSignal.timeout(10000),body:JSON.stringify({content:lines.join("\n"),allowed_mentions:{parse:[]},nonce,enforce_nonce:true})});
-  if(response.ok)return {state:"sent"};
-  if(response.status===429)return {state:"retry",error:"rate_limited"};
-  if(response.status>=400&&response.status<500)return {state:"failed",error:"discord_rejected"};
-  return {state:"uncertain",error:"delivery_unconfirmed"};
- }catch{return {state:"uncertain",error:"delivery_unconfirmed"};}
+ return deliverOperationalMessage(env,db,leagueId,"results",noticeKey,lines.join("\n"));
 }

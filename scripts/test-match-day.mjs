@@ -207,3 +207,27 @@ assert((await resolveOperationalDestination(env,db,routeLeague,"results",async()
 assert((await read("staff")).state==="unavailable","unsupported route accepted");
 assert((await readOperationalDestination(db,"another-league","results")).reason==="notification_not_configured","league scope crossed");
 console.log("- operational destination resolution: staged isolation, active inheritance, disable, scope, permission and generation checks");
+  
+// IE2b.2a: mock Discord transport, actual fully migrated D1 fixture.
+const {deliverOperationalMessage}=await import("../backend/api/src/discord-operational-delivery.js");
+const deliveryEnv={...env,DISCORD_BOT_TOKEN:"fixture-only"};
+const routeResolver=async(_env,_db,_league,key)=>{
+ const x=await read(key);return x.state==="candidate"?{...x,state:"ready",applicationId:routeApp}:x;
+};
+let posts=0;
+const deliver=(event,post,key="results")=>deliverOperationalMessage(deliveryEnv,db,routeLeague,key,event,"Neutral fixture",{resolve:routeResolver,post});
+const okPost=async(url,init)=>{posts++;const payload=JSON.parse(init.body);assert(url.endsWith("/"+routeB+"/messages")&&payload.allowed_mentions.parse.length===0&&payload.enforce_nonce===true,"unsafe delivery");return Response.json({id:"100000000000000093",channel_id:routeB});};
+assert((await deliver("sent",okPost)).state==="sent","confirmed send failed");
+assert((await deliver("sent",okPost)).state==="sent"&&posts===1,"confirmed delivery repeated");
+assert((await deliver("uncertain",async()=>{posts++;throw Error("lost acknowledgement");})).state==="uncertain","lost ack not uncertain");
+assert((await deliver("uncertain",okPost)).state==="uncertain"&&posts===2,"ambiguous send repeated");
+assert((await deliver("rate",async()=>new Response("",{status:429}))).state==="retry","429 not retryable");
+assert((await deliver("rate",okPost)).state==="sent"&&posts===3,"definitive rate limit not retried");
+assert((await deliver("bad_ack",async()=>Response.json({id:"100000000000000093",channel_id:routeA}))).state==="uncertain","wrong-channel acknowledgement accepted");
+assert((await deliver("change",async()=>new Response("",{status:429}))).state==="retry","rate fixture failed");
+setting("discord.channel.scheduling",routeA);
+assert((await deliver("change",okPost)).state==="skipped"&&posts===3,"retried to changed route");
+assert((await deliver("disabled",okPost,"recordings")).state==="skipped"&&posts===3,"disabled route posted");
+const row=sqlite.prepare("SELECT * FROM discord_operational_deliveries WHERE state='sent' AND message_id=?").all("100000000000000093");
+assert(row.length===2&&row.every(x=>x.channel_id===routeB),"delivery audit missing");
+console.log("- operational transport: confirmed IDs, ambiguous sends, route changes and explicit skips");

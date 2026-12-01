@@ -1,5 +1,5 @@
-// IE2b.1: read-only operational routing contract. Not wired to delivery or
-// exposed as an activation API until the controlled IE2b activation step.
+// Shared operational route resolution; active pointers are not exposed as an
+// activation API until the controlled IE2b activation step.
 import {getLeagueSettings} from "./league-config.js";
 import {validateOperationalChannel} from "./discord-destination-drafts.js";
 

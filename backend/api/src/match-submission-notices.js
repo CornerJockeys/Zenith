@@ -57,9 +57,9 @@ export async function processSubmissionNotices(env,db,leagueId,{now=Math.floor(D
    if(!current){state="skipped";error="superseded_or_not_missing";}
    else{
     const payload={matchId:row.match_id,teamKey:row.team_key,kind:row.kind,scheduleVersion:row.schedule_version,deadlineAt:current.deadline_at??null};
-    const notice=send?await send(payload):await notifyMatchSubmissionMissing({...env,SCHEDULE_OUTBOX_DELIVERY:true},db,leagueId,payload);
+    const notice=send?await send(payload):await notifyMatchSubmissionMissing({...env,SCHEDULE_OUTBOX_DELIVERY:true,OPERATIONAL_DELIVERY_KEY:JSON.stringify(keys(row))},db,leagueId,payload);
     if(notice?.posted)state="sent";
-    else if(notice?.skipped){state="skipped";error="notification_not_configured";}
+    else if(notice?.skipped){state="skipped";error=notice.error??"notification_not_configured";}
     else error="delivery_failed";
    }
   }catch{error="delivery_failed";}

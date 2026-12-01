@@ -301,7 +301,7 @@ export async function processDueMatchCheckins(env, db, leagueId, now = Math.floo
     if(!outstanding.length)delivery="skipped";
     else{
      const payload={matchId:p.match_id,dueAt:Number(p.due_at),graceMinutes:(Number(p.due_at)-Number(m.scheduled_start_at))/60,outstandingTeamKeys:outstanding};
-     const notice=send?await send(payload):await notifyMatchCheckinDue({...env,SCHEDULE_OUTBOX_DELIVERY:true},db,leagueId,payload);
+     const notice=send?await send(payload):await notifyMatchCheckinDue({...env,SCHEDULE_OUTBOX_DELIVERY:true,OPERATIONAL_DELIVERY_KEY:JSON.stringify([p.match_id,p.schedule_version])},db,leagueId,payload);
      delivery=notice?.posted?"sent":notice?.skipped?"skipped":"failed";
     }
    }
