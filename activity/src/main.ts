@@ -1,3 +1,4 @@
+import {mountScrimHistory} from './scrim-history';
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountLeagueAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
@@ -657,6 +658,10 @@ function renderView(viewId: string): void {
     wireBootstrapAdmin();
     wireRecorderPairing();
     wireRecorderDevices();
+    if(context?.player?.tmid&&context.serverScope==='league'){
+      const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
+      mountScrimHistory(scrims,api,context.player.tmid);
+    }
     if (context?.player?.tmid && context.activeSeason) {
       const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);
       mountEligibilityPanel(eligibility,api,context.activeSeason.seasonId,'player');

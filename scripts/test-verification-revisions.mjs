@@ -1,3 +1,5 @@
+import {handleActivityScrimRead} from "../backend/api/src/activity-scrim-read.js";
+import {LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
 import {readPlayerEconomySummary} from "../backend/api/src/scrim-player-economy.js";
 import {readPlayerScrimCard,projectScrimCandidate} from "../backend/api/src/scrim-player-card.js";
 import {readPlayerScrimHistory} from "../backend/api/src/scrim-player-history.js";
@@ -2985,4 +2987,23 @@ test("scrim card uses explicit selected-round finish time only and preserves mis
  const candidate={schema:"zenith.scrim-scoring-candidate.v1",status:"calculated",findings:[],scoringVerified:false,competitiveCreditAllowed:false,sidePoints:{A:9,B:3},outcome:"A",maps:[{mapIndex:0,uid:"map",rounds:[r(0,40000),r(1,39000),r(2,null)],sidePoints:{A:9,B:3},players:[{tmidNumber:1,points:9,finishes:3,dnfs:0},{tmidNumber:2,points:3,finishes:3,dnfs:0}]}]};
  const p=projectScrimCandidate(candidate,plan);assert.equal(p.maps[0].players[0].bestTimeMs,39000);assert.equal(p.maps[0].players[0].timingSamples,2);assert.equal(p.maps[0].players[1].bestTimeMs,null);assert.equal(p.players[0].points,9);assert.equal(p.players[0].displayName,"TM1");assert.equal(p.maps[0].mapLabel,"Map 1");
  assert.throws(()=>projectScrimCandidate({...candidate,sidePoints:{A:99,B:3}},plan),/scrim_card_candidate_invalid/);
+});
+
+
+test("Activity scrim reads derive self scope from fresh OAuth and reject foreign or sandbox routes",async()=>{
+ const {sql,db,bucket,leagueId,seed}=await fixture();const p=seed.players[0],q=seed.players[2];
+ const env={OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket};const oldFetch=globalThis.fetch;let user=p.discordId,authCalls=0;
+ const call=(path,options={})=>{const url=new URL("https://fixture.invalid/api/activity/scrims/"+path);return handleActivityScrimRead(new Request(url,{method:options.method??"GET",headers:{Authorization:"Bearer fixture-activity-token","X-Zenith-Guild-Id":LEAGUE_GUILD_ID,...options.headers}}),url,options.env??env,leagueId);};
+ try{
+  globalThis.fetch=async(url)=>{assert.equal(String(url),"https://discord.com/api/v10/users/@me");authCalls++;return Response.json({id:user,username:"fixture"});};
+  assert.equal((await call("history",{headers:{Authorization:""}})).status,401);
+  assert.equal((await call("history?tmidNumber="+q.tmid)).status,400);
+  assert.equal((await call("history",{method:"POST"})).status,405);
+  assert.equal((await call("history",{env:{...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"}})).status,404);
+  const response=await call("history");assert.equal(response.status,200);assert.equal(response.headers.get("Cache-Control"),"no-store");const history=await response.json();assert.ok(history.sessions.some(r=>r.sessionId===seed.scrimId));assert.ok(!JSON.stringify(history).includes(p.discordId));assert.ok(!JSON.stringify(history).includes("raw_object_key"));
+  const card=await call(seed.scrimId+"/card");assert.equal(card.status,200);assert.equal((await card.json()).competitiveCreditConfirmed,false);
+  assert.equal((await call("history",{headers:{"X-Zenith-History-Cursor":"bad"}})).status,400);
+  assert.equal((await call("history",{headers:{"X-Zenith-Guild-Id":"123456789012345678"}})).status,403);
+  user="999999999999999999";assert.equal((await call("history")).status,403);assert.ok(authCalls>=4);
+ }finally{globalThis.fetch=oldFetch;sql.close();}
 });

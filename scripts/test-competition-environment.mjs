@@ -42,7 +42,7 @@ test("sandbox routes remain locked until separately commissioned",async()=>{
  assert.equal((await call("/v1/recorder/pairings",env,"POST")).status,503);
  const enabled={...env,TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(64)};
  assert.equal((await (await call("/v1/sandbox/health",enabled)).json()).commissioned,true);
- for(const path of ["/interactions","/api/activity/token","/v1/auth/sessions","/v1/internal/scrim-intake/register","/v1/players"]){
+ for(const path of ["/interactions","/api/activity/token","/api/activity/scrims/history","/api/activity/scrims/example/card","/v1/auth/sessions","/v1/internal/scrim-intake/register","/v1/players"]){
   assert.equal((await call(path,enabled,"POST")).status,404);
  }
  assert.equal((await call("/v1/sandbox/players/12345/recorder/approve",enabled,"POST",{Authorization:"Bearer production-token"})).status,401);
