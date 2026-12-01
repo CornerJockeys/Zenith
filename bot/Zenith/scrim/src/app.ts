@@ -92,6 +92,10 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
       await interactionHandler.handleAutocomplete(interaction);
       return;
     }
+    if (interaction.isButton()) {
+      await interactionHandler.handleButton(interaction);
+      return;
+    }
     if (interaction.isChatInputCommand()) {
       await interactionHandler.handle(interaction);
     }

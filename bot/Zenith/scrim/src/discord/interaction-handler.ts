@@ -1,7 +1,8 @@
 import {formatPlayerEconomy} from './player-economy.js';
-import {renderScrimCardPng} from '../community-card/scrim-render.js';
+import {ScrimNavigation,showScrimView,isScrimNavigationId,type ScrimView} from './scrim-navigation.js';
 import type {
   AutocompleteInteraction,
+  ButtonInteraction,
   ChatInputCommandInteraction,
 } from 'discord.js';
 import {formatScrimContext} from './scrim-context.js';
@@ -32,7 +33,23 @@ export interface InteractionHandlerDeps {
 }
 
 export class InteractionHandler {
+  private readonly navigation=new ScrimNavigation();
   constructor(private readonly deps: InteractionHandlerDeps) {}
+
+  async handleButton(interaction:ButtonInteraction):Promise<void>{
+    if(!isScrimNavigationId(interaction.customId))return;
+    const guildId=interaction.guildId;
+    if(!guildId||!this.deps.recordingGuildIds.includes(guildId)){await interaction.reply({content:'Use this control in a configured Zenith server.',ephemeral:true});return;}
+    await interaction.deferUpdate();
+    let owner;
+    try{owner=await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);}catch{}
+    if(!owner||owner.discordId!==interaction.user.id){await interaction.followUp({content:'Your linked player identity could not be confirmed.',ephemeral:true});return;}
+    const scope={guildId,messageId:interaction.message.id,playerId:owner.playerId};
+    const target=this.navigation.take(interaction.customId,scope);
+    if(!target){await interaction.followUp({content:'This control expired or is no longer current. Use /queue history or /queue card again.',ephemeral:true});return;}
+    try{await showScrimView(interaction,this.deps,this.navigation,scope,interaction.user.id,target.view,target.expiresAt);}
+    catch{await interaction.editReply({content:'This scrim view is no longer available. Use /queue history or /queue card again.',components:[],attachments:[],allowedMentions:{parse:[]}});}
+  }
 
   async handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
     if (interaction.commandName !== 'player') return;
@@ -95,32 +112,12 @@ export class InteractionHandler {
           if(action==='eligibility'){
             const v=await this.deps.playerEconomy(owner.playerId,interaction.user.id,interaction.options.getString('division'));
             await interaction.editReply({content:formatPlayerEconomy(v),allowedMentions:{parse:[]}});
-          }else if(action==='card'){
-            const v=await this.deps.playerCard(interaction.options.getString('session',true),owner.playerId,interaction.user.id);
-            const lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+v.state];
-            const tmid=Number(owner.playerId.slice(2));
-            const map=interaction.options.getInteger('map');
-            if(v.performance&&map!==null&&(map<1||map>v.performance.maps.length)){await interaction.editReply('Map occurrence unavailable. Choose 1–'+v.performance.maps.length+'.');return;}
-            if(v.performance){
-              lines.push('Reviewed candidate (not official)','Team A: '+v.performance.sidePoints.A+' · Team B: '+v.performance.sidePoints.B);
-              const own=v.performance.players.find(p=>p.tmidNumber===tmid);
-              if(own)lines.push('Personal score: '+own.points+' pts');
-              const time=(ms:number|null)=>ms===null?'Unavailable':Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
-              const maps=map===null?v.performance.maps.slice(0,12):v.performance.maps.slice(map-1,map);
-              for(const m of maps){const p=m.players.find(x=>x.tmidNumber===tmid);if(p)lines.push('Map '+(m.mapIndex+1)+': '+p.points+' pts · Best reported time: '+time(p.bestTimeMs));}
-              if(map===null&&v.performance.maps.length>maps.length)lines.push('Choose a map occurrence with /queue card session map for additional detail.');
-            }else lines.push('Performance statistics not currently available.');
-            lines.push('No official scoring or competitive credit confirmed.');
-            let png:Buffer|null=null;
-            if(v.performance){try{png=await renderScrimCardPng(v,tmid,map);}catch{lines.push('Graphical card unavailable; text summary shown.');}}
-            await interaction.editReply({content:lines.join('\n'),...(png?{files:[{attachment:png,name:'zenith-scrim-'+(map===null?'overview':'map-'+map)+'.png',description:'Reviewed scrim candidate, not official scoring. Personal points and map detail in message.'}]}:{}),allowedMentions:{parse:[]}});
-          }else if(action==='history'){
-            const page=await this.deps.playerHistory(owner.playerId,interaction.user.id,interaction.options.getString('cursor'));
-            const lines=['**Your recent scrims**',...page.sessions.map(r=>'<t:'+r.createdAt+':d> · '+r.queueKey+' · '+r.status+'\nScrim: `'+r.sessionId+'`\nEvidence: '+r.evidenceState+' · Review: '+r.reviewState)];
-            if(!page.sessions.length)lines.push('No registered scrims found on this page.');
-            if(page.nextCursor)lines.push('Older scrims: use /queue history cursor with this code (expires after 5 minutes):\n`'+page.nextCursor+'`');
-            lines.push('Registration and evidence status do not establish played results or competitive credit.');
-            await interaction.editReply({content:lines.join('\n\n'),allowedMentions:{parse:[]}});
+          }else if(action==='card'||action==='history'){
+            const view:ScrimView=action==='card'
+              ?{kind:'card',sessionId:interaction.options.getString('session',true),map:interaction.options.getInteger('map'),history:[null]}
+              :{kind:'history',history:[interaction.options.getString('cursor')]};
+            const message=await interaction.fetchReply();
+            await showScrimView(interaction,this.deps,this.navigation,{guildId:interaction.guildId!,messageId:message.id,playerId:owner.playerId},interaction.user.id,view);
           }else if(action==='submit'){
             const id=interaction.options.getString('session',true),file=interaction.options.getAttachment('file',true);
             const v=await this.deps.submitRecording(id,owner.playerId,interaction.user.id,interaction.id,file);
