@@ -19,7 +19,7 @@ async function authorized(request,secret){
 export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
  const isolated=isolatedTestBindings(raw);
  const signing=String(raw.TEST_RECORDER_SIGNING_SECRET??"").trim(),operator=String(raw.TEST_RECORDER_OPERATOR_TOKEN??"").trim();
- const commissioned=signing.length>=32&&operator.length>=32&&signing!==operator&&raw.TEST_RECORDER_ENABLED==="true";
+ const commissioned=signing.length>=32&&operator.length>=16&&signing!==operator&&raw.TEST_RECORDER_ENABLED==="true";
  if(url.pathname==="/v1/sandbox/health"&&request.method==="GET")return reply({status:"ok",environment:"testing",commissioned});
  if(!commissioned)return reply({error:"sandbox_not_commissioned"},503);
  const env={...isolated,TM_OPS_SESSION_SIGNING_SECRET:signing};

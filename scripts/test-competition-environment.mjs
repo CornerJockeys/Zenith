@@ -42,6 +42,19 @@ test("sandbox routes remain locked until separately commissioned",async()=>{
  assert.equal((await call("/v1/recorder/pairings",env,"POST")).status,503);
  const enabled={...env,TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(64)};
  assert.equal((await (await call("/v1/sandbox/health",enabled)).json()).commissioned,true);
+ const shortOperator={...enabled,TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(16)};
+ assert.equal((await (await call("/v1/sandbox/health",shortOperator)).json()).commissioned,true);
+ assert.equal((await call("/v1/sandbox/fixtures/seed",shortOperator,"POST",{Authorization:"Bearer "+"b".repeat(16)})).status,400);
+ assert.equal((await call("/v1/sandbox/fixtures/seed",shortOperator,"POST",{Authorization:"Bearer "+"b".repeat(15)})).status,401);
+ for(const invalid of [
+  {...shortOperator,TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(15)},
+  {...shortOperator,TEST_RECORDER_SIGNING_SECRET:"a".repeat(31)},
+  {...shortOperator,TEST_RECORDER_OPERATOR_TOKEN:""},
+  {...shortOperator,TEST_RECORDER_ENABLED:"false"}
+ ]){
+  assert.equal((await (await call("/v1/sandbox/health",invalid)).json()).commissioned,false);
+  assert.equal((await call("/v1/recorder/pairings",invalid,"POST")).status,503);
+ }
  for(const path of ["/interactions","/api/activity/token","/api/activity/scrims/history","/api/activity/scrims/live","/api/activity/scrims/example/card","/api/activity/scrims/example/context","/api/activity/scrims/example/receipts","/api/activity/matches/example/receipts","/v1/auth/sessions","/v1/internal/scrim-intake/register","/v1/players"]){
   assert.equal((await call(path,enabled,"POST")).status,404);
  }
@@ -59,8 +72,8 @@ test("sandbox fixtures and repeat runs use actual migrated schema and preserve p
  const dir=new URL("../backend/api/migrations/",import.meta.url);
  for(const file of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())sql.exec(readFileSync(new URL(file,dir),"utf8"));
  const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},async batch(stmts){sql.exec("BEGIN");try{const out=[];for(const s of stmts)out.push(await s.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
- const raw={...sandbox,TEST_CONTROL_DB:db,TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(64)};
- const call=(path,auth=true,confirm=true)=>{const url=new URL("https://fixture.invalid"+path);return handleSandboxRecorder(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+(auth?"b":"a").repeat(64),"X-Zenith-Confirm":String(confirm)}}),url,raw,"Zenith");};
+ const raw={...sandbox,TEST_CONTROL_DB:db,TEST_RECORDER_ENABLED:"true",TEST_RECORDER_SIGNING_SECRET:"a".repeat(64),TEST_RECORDER_OPERATOR_TOKEN:"b".repeat(16)};
+ const call=(path,auth=true,confirm=true)=>{const url=new URL("https://fixture.invalid"+path);return handleSandboxRecorder(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+(auth?raw.TEST_RECORDER_OPERATOR_TOKEN:raw.TEST_RECORDER_SIGNING_SECRET),"X-Zenith-Confirm":String(confirm)}}),url,raw,"Zenith");};
  assert.equal((await call("/v1/sandbox/fixtures/seed",false)).status,401);
  assert.equal((await call("/v1/sandbox/fixtures/seed",true,false)).status,400);
  const first=await call("/v1/sandbox/fixtures/seed");assert.equal(first.status,200);
