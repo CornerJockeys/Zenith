@@ -464,3 +464,9 @@ const deliberate=await testWorkerServiceDestination(actEnv,db,actor,workerTestBo
 assert(deliberate.state==="sent"&&workerTestPosts===2&&deliberate.testId!==lostWorkerTest.testId,"explicit new test not allowed after review");
 assert(sqlite.prepare("SELECT state FROM discord_worker_service_tests WHERE test_id=?").get(lostWorkerTest.testId).state==="uncertain","historical transport overwritten");
 console.log("- immutable scoped operator findings; explicit test recovery without replay");
+
+  
+// IE2c.3c.2b.2: lifecycle actions cannot target unrelated service purposes.
+await rejects(()=>requestServiceAction(actionEnv,db,actor,{...actionBody,kind:"adopt",targetChannelId:routeB,targetMessageId:routeA},async()=>true,now+500),"invalid_destination_activation");
+await rejects(()=>requestServiceAction(actionEnv,db,actor,{...actionBody,key:"ticket_parent",kind:"retire",targetChannelId:"not-a-channel",targetMessageId:routeA},async()=>true,now+500),"invalid_destination_activation");
+console.log("- panel lifecycle requests restricted to exact ticket purpose and message IDs");

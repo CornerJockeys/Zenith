@@ -22,3 +22,29 @@ describe('OPS channel action execution',()=>{
   expect(resolve.mock.calls[0][4]).toEqual({revision:1,scope:'fixture'});
  });
 });
+
+describe('exact historical panel lifecycle',()=>{
+ it('adopts without a provider write, retires only the opening control, rejects unrelated author',async()=>{
+  const mid='100000000000000104',bot='100000000000000105';
+  for(const kind of ['adopt','retire','wrong-author']){
+   const writes:string[]=[];
+   const panel={id:mid,channel_id:ch,author:{id:kind==='wrong-author'?app:bot,bot:true},embeds:[{title:'Zenith Support'}],components:[{type:1,components:[{type:2,custom_id:'zenith-ticket:open'}]}]};
+   const transport=vi.fn(async(url:unknown,init?:RequestInit)=>{
+    const path=String(url);
+    if(path.endsWith('/discord-destination-actions')){
+     const body=JSON.parse(String(init?.body));
+     if(body.operation==='claim')return Response.json({schema:'zenith.ops-channel-action.v1',action:{...a,key:'ticket_parent',kind:kind==='wrong-author'?'retire':kind,targetChannelId:ch,targetMessageId:mid}});
+     if(body.operation==='authorize')return Response.json({authorized:true});
+     expect(body.state).toBe(kind==='wrong-author'?'skipped':'sent');expect(body.messageId).toBe(kind==='wrong-author'?null:mid);return Response.json({state:body.state});
+    }
+    if(path.endsWith('/channels/'+ch))return Response.json({id:ch,guild_id:g,type:0});
+    if(init?.method==='PATCH'){writes.push(path);expect(JSON.parse(String(init.body))).toEqual({components:[],allowed_mentions:{parse:[]}});return Response.json({...panel,components:[]});}
+    return Response.json(panel);
+   });
+   const client={user:{id:bot},guilds:{fetch:async()=>({id:g})}} as unknown as Client;
+   const resolve=vi.fn(async()=>({id:ch})) as any;
+   await new OpsChannelActionClient('https://fixture.test',token,app,client,registration,ticketing,{resolve},'fixture',transport as typeof fetch).pollOnce(()=>10);
+   expect(writes.length).toBe(kind==='retire'?1:0);
+  }
+ });
+});
