@@ -39,14 +39,14 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
       const data=await readPanelJson(r);
       if(await authorized()){
        if(r.ok&&data.environment==="testing"){
-        if(action==="register"&&data.status==="registered"&&/^TM[1-9]\\d*$/.test(data.tmid))content="Test identity linked: "+data.tmid+" — "+safePlayerText(data.tmName);
+        if(action==="register"&&data.status==="registered"&&/^TM[1-9]\d*$/.test(data.tmid))content="Test identity linked: "+data.tmid+" — "+safePlayerText(data.tmName);
         if(action==="pair"&&data.status==="approved")content="Test recorder pairing approved. Complete pairing in the plugin.";
         if(action==="validate")content=formatDiscordRecorderValidation(data);
        }else if(["invalid_tmio_link","tmio_player_not_found","tmio_unavailable","tm_account_already_registered","discord_already_registered","registered_player_required","pairing_not_available"].includes(data.error))content="Testing action rejected: "+data.error+".";
       }else content="Testing access revoked. Any already accepted sandbox action may have completed.";
      }else content="Testing panel access denied.";
     }catch{}
-    try{await fetcher("https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",redirect:"error",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated sandbox**\\n"+content,allowed_mentions:{parse:[]}})});}catch{}
+    try{await fetcher("https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",redirect:"error",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated sandbox**\n"+content,allowed_mentions:{parse:[]}})});}catch{}
    })());
    return Response.json({type:5,data:{flags:64}});
   }
