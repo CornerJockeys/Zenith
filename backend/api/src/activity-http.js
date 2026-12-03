@@ -1577,7 +1577,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       settingKey,
     );
 
-    if (response.ok && settingKey.startsWith("discord.role.")) {
+    if (response.ok && settingKey.startsWith("discord.role.") && settingKey !== "discord.role.testing") {
       const nextValue = await getLeagueSetting(
         db,
         leagueId,

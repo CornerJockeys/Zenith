@@ -112,7 +112,7 @@ test("testing panel uses active league admin in staff guild and fixed read-only 
  const revoked=await (await handleDiscordTestingPanel(i,env,"Zenith",async()=>{sql.exec("UPDATE league_admins SET status='inactive'");return Response.json({status:"ok",environment:"testing",commissioned:true});})).json();
  assert.match(revoked.data.content,/denied/);
  const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
- for(const g of manifest.guilds)assert.equal(g.commands.some(c=>c.name==="testing"),g.guildId===STAFF_GUILD_ID);
+ for(const g of manifest.guilds)assert.equal(g.commands.some(c=>c.name==="testing"),[STAFF_GUILD_ID,LEAGUE_GUILD_ID].includes(g.guildId));
 });
 
 test("testing panel defers scoped operations, forwards only self identity, and keeps Discord token at ingress",async()=>{
@@ -131,4 +131,30 @@ test("testing panel defers scoped operations, forwards only self identity, and k
  assert.doesNotMatch(JSON.stringify(calls[0]),/fixture_token/);
  assert.match(calls[1][0],/fixture_token\/messages\/@original$/);
  assert.match(JSON.parse(calls[1][1].body).content,/isolated sandbox.*\n.*validated/);
+});
+
+test("delegated league tester role grants only current self-scoped sandbox access",async()=>{
+ const {handleDiscordTestingPanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const {upsertLeagueSetting}=await import("../backend/api/src/league-config.js");
+ const {sql,env}=setup();
+ sql.exec("CREATE TABLE league_settings(league_id TEXT,setting_key TEXT,setting_json TEXT,updated_by_tmid_number INTEGER,updated_at INTEGER,PRIMARY KEY(league_id,setting_key))");
+ const role="100000000000000099",tester="100000000000000090";
+ const set=async value=>upsertLeagueSetting(new Request("https://fixture.invalid",{method:"PUT",body:JSON.stringify({value})}),env.OPS_CONTROL_DB,"Zenith",7,"discord.role.testing");
+ assert.equal((await set(role)).status,200);
+ Object.assign(env,{ZENITH_COMPETITION_ENVIRONMENT:"production",TEST_PANEL_ENABLED:"true",TEST_PANEL_SERVICE_SECRET:"a".repeat(64)});
+ const i={type:2,application_id:DISCORD_APPLICATION_ID,guild_id:LEAGUE_GUILD_ID,token:"fixture_token",member:{user:{id:tester,username:"Test player"},roles:[role]},data:{name:"testing",options:[{type:1,name:"validate"}]}};
+ let liveRoles=[role],calls=[];const tasks=[],ctx={waitUntil:p=>tasks.push(p)};
+ const fetcher=async(url,init)=>{
+  calls.push([url,init]);
+  if(url.includes("/guilds/"))return Response.json({user:{id:tester},roles:liveRoles});
+  if(url.includes("workers.dev"))return Response.json({environment:"testing",state:"not_registered"});
+  return new Response(null,{status:204});
+ };
+ assert.deepEqual(await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json(),{type:5,data:{flags:64}});
+ await Promise.all(tasks);
+ const sent=calls.find(([u])=>u.includes("workers.dev"));assert.equal(JSON.parse(sent[1].body).actor,tester);assert.equal(sent[1].headers.Authorization,"Bearer "+"a".repeat(64));assert.doesNotMatch(JSON.stringify(sent),/fixture-token/);
+ liveRoles=[];calls=[];assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);assert.equal(calls.length,1);
+ liveRoles=[role];calls=[];await set("");assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);assert.equal(calls.length,0);
+ await set(LEAGUE_GUILD_ID);assert.match((await (await handleDiscordTestingPanel({...i,member:{...i.member,roles:[LEAGUE_GUILD_ID]}},env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);
+ await set(role);assert.match((await (await handleDiscordTestingPanel({...i,data:{name:"testing",options:[{type:1,name:"reset"}]}},env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);
 });

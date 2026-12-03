@@ -1,7 +1,8 @@
+import {getLeagueSetting} from "./league-config.js";
 import {readPanelJson} from "./testing/panel-http.js";
 import {formatDiscordRecorderValidation} from "./discord-recorder-validation.js";
 import {safePlayerText} from "./discord-player-identity.js";
-import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID} from "./discord-platform.js";
+import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID,LEAGUE_GUILD_ID} from "./discord-platform.js";
 import {hasLeagueAdminAuthority} from "./staff-access.js";
 import {getPlayerIdentityByDiscord} from "./player-identity.js";
 
@@ -11,7 +12,7 @@ const unavailable=()=>reply("**Zenith Testing — unavailable**\nSandbox readine
 export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher=fetch,ctx){
  const actor=interaction?.member?.user?.id;
  if(interaction?.type!==2||interaction?.data?.name!=="testing"||interaction?.application_id!==DISCORD_APPLICATION_ID||
- !STAFF_GUILD_ID||interaction.guild_id!==STAFF_GUILD_ID||typeof actor!=="string"||!/^\d{5,32}$/.test(actor)||
+ !interaction.guild_id||![STAFF_GUILD_ID,LEAGUE_GUILD_ID].filter(Boolean).includes(interaction.guild_id)||typeof actor!=="string"||!/^\d{5,32}$/.test(actor)||
  interaction.member.user.bot===true)return reply("Testing panel access denied.");
  if(env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET||env.TEST_PANEL_ENABLED!=="true"||!env.OPS_CONTROL_DB)return unavailable();
  const options=interaction.data.options??[];
@@ -20,7 +21,21 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
  if(!Array.isArray(options)||options.length>1|| (options.length&&command?.type!==1)||!Array.isArray(args)||
  !["health","register","pair","validate"].includes(action)||
  (["health","validate"].includes(action)?args.length!==0:args.length!==1||args[0]?.type!==3||args[0]?.name!==(action==="pair"?"code":"tmio")||typeof args[0]?.value!=="string"))return reply("Testing panel access denied.");
- const authorized=async()=> (await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,actor))?.membershipStatus==="active"&&await hasLeagueAdminAuthority(env.OPS_CONTROL_DB,leagueId,actor);
+ const authorized=async()=>{
+  const db=env.OPS_CONTROL_DB;
+  if(interaction.guild_id===STAFF_GUILD_ID&&(await getPlayerIdentityByDiscord(db,leagueId,actor))?.membershipStatus==="active"&&await hasLeagueAdminAuthority(db,leagueId,actor))return true;
+  if(interaction.guild_id!==LEAGUE_GUILD_ID||!LEAGUE_GUILD_ID||!/^\d{17,20}$/.test(actor))return false;
+  const role=await getLeagueSetting(db,leagueId,"discord.role.testing");
+  const token=String(env.DISCORD_BOT_TOKEN??"").trim();
+  if(typeof role!=="string"||!/^\d{17,20}$/.test(role)||role===LEAGUE_GUILD_ID||!token)return false;
+  if(!Array.isArray(interaction.member.roles)||!interaction.member.roles.includes(role))return false;
+  try{
+   const r=await fetcher("https://discord.com/api/v10/guilds/"+LEAGUE_GUILD_ID+"/members/"+actor,{method:"GET",redirect:"error",signal:AbortSignal.timeout(750),headers:{Authorization:"Bot "+token}});
+   if(!r.ok)return false;
+   const member=await readPanelJson(r,32768);
+   return member?.user?.id===actor&&member.user.bot!==true&&member.pending!==true&&Array.isArray(member.roles)&&member.roles.includes(role)&&await getLeagueSetting(db,leagueId,"discord.role.testing")===role;
+  }catch{return false;}
+ };
  try{
   if(!await authorized())return reply("Testing panel access denied.");
   if(action!=="health"){
