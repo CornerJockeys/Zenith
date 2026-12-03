@@ -87,3 +87,30 @@ test("profile franchise and division require matching current membership and eff
  sql.exec("UPDATE season_roster_memberships SET status='ended'");
  assert.equal((await readDiscordPlayerRoster(db,"Zenith","TM7",10)).state,"unrostered");
 });
+
+test("testing panel uses active league admin in staff guild and fixed read-only sandbox destination",async()=>{
+ const {handleDiscordTestingPanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
+ const {sql,env}=setup();
+ sql.exec("CREATE TABLE league_admins(league_id TEXT,tmid_number INTEGER,status TEXT); INSERT INTO league_admins VALUES('Zenith',7,'active'); UPDATE player_records SET membership_status='active' WHERE league_id='Zenith'");
+ Object.assign(env,{ZENITH_COMPETITION_ENVIRONMENT:"production",TEST_PANEL_ENABLED:"true"});
+ const i={type:2,application_id:DISCORD_APPLICATION_ID,guild_id:STAFF_GUILD_ID,member:{user:{id:actor}},data:{name:"testing"}};
+ let calls=0;
+ const fetcher=async(url,init)=>{calls++;assert.equal(url,"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health");assert.equal(init.method,"GET");assert.equal(init.redirect,"error");assert.deepEqual(init.headers,{Accept:"application/json"});return Response.json({status:"ok",environment:"testing",commissioned:true});};
+ for(const bad of [{...i,guild_id:other},{...i,application_id:other},{...i,member:{user:{id:other}}},{...i,data:{name:"testing",options:[{name:"url",value:"https://evil.test"}]}}]){
+  assert.match((await (await handleDiscordTestingPanel(bad,env,"Zenith",fetcher)).json()).data.content,/denied/);
+ }
+ assert.equal(calls,0);
+ assert.match((await (await handleDiscordTestingPanel(i,{...env,TEST_PANEL_ENABLED:"false"},"Zenith",fetcher)).json()).data.content,/unavailable/);
+ assert.equal(calls,0);
+ const good=await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher)).json();
+ assert.equal(good.data.flags,64);assert.deepEqual(good.data.allowed_mentions,{parse:[]});assert.match(good.data.content,/configuration: commissioned/);assert.equal(calls,1);
+ const wrong=await (await handleDiscordTestingPanel(i,env,"Zenith",async()=>Response.json({status:"ok",environment:"production",commissioned:true}))).json();
+ assert.match(wrong.data.content,/unavailable/);
+ const oversized=await (await handleDiscordTestingPanel(i,env,"Zenith",async()=>new Response("x".repeat(1025)))).json();
+ assert.match(oversized.data.content,/unavailable/);
+ const revoked=await (await handleDiscordTestingPanel(i,env,"Zenith",async()=>{sql.exec("UPDATE league_admins SET status='inactive'");return Response.json({status:"ok",environment:"testing",commissioned:true});})).json();
+ assert.match(revoked.data.content,/denied/);
+ const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
+ for(const g of manifest.guilds)assert.equal(g.commands.some(c=>c.name==="testing"),g.guildId===STAFF_GUILD_ID);
+});
