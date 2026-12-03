@@ -11,6 +11,7 @@ on:
       - "scripts/test-match-day.mjs"
       - "scripts/inspect-discord-ownership.mjs"
       - "scripts/test-discord-ownership.mjs"
+      - "scripts/test-discord-player-identity.mjs"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
       - "scripts/test-match-submission-processing.mjs"
@@ -51,7 +52,7 @@ jobs:
           node scripts/register-beta-commands.mjs --dry-run > /tmp/zenith-command-inventory.json
           if node scripts/register-beta-commands.mjs; then echo "Registration must remain blocked"; exit 1; fi
       - name: Test Discord read-only ownership inventory
-        run: node --test scripts/test-discord-ownership.mjs
+        run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema

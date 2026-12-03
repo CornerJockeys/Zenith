@@ -14,6 +14,7 @@ import {
   ticketOpenResponse,
 } from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
+import {lookupDiscordPlayer,safePlayerText,playerInteractionScope,deferDiscordNickname} from "./discord-player-identity.js";
 import {
   readMatchDayState, recordMatchConfirmation, initiateNcp, respondToNcp,
 } from "./match-day.js";
@@ -109,23 +110,6 @@ function requireDb(env) {
   return db;
 }
 
-async function safePlayerByDiscord(db, leagueId, discordUserId) {
-  const row = await db
-    .prepare(
-      `SELECT tmid_number, tm_name
-       FROM player_records
-       WHERE league_id = ? AND discord_user_id = ?`,
-    )
-    .bind(leagueId, discordUserId)
-    .first();
-
-  if (!row) return null;
-  return {
-    tmid: `TM${Number(row.tmid_number)}`,
-    tmName: String(row.tm_name),
-  };
-}
-
 function friendlyRegistrationError(code) {
   switch (code) {
     case "invalid_tmio_link":
@@ -146,7 +130,7 @@ function friendlyRegistrationError(code) {
   }
 }
 
-async function handlePlayerCommand(interaction, env, leagueId) {
+async function handlePlayerCommand(interaction, env, leagueId, ctx) {
   const actor = actorUser(interaction);
   if (!actor?.id) return interactionMessage("Discord could not identify your account.");
 
@@ -154,15 +138,12 @@ async function handlePlayerCommand(interaction, env, leagueId) {
   if (!command) return interactionMessage("Choose a player action.");
 
   if (command.name === "show") {
-    const targetId = String(optionValue(command, "user") ?? actor.id);
-    const player = await safePlayerByDiscord(requireDb(env), leagueId, targetId);
-    if (!player) {
-      return interactionMessage("That Discord account does not have a Zenith player identity yet.");
-    }
-
-    return interactionMessage(
-      `**${player.tmid}**\nTrackmania: **${player.tmName}**`,
-    );
+    if (!playerInteractionScope(interaction)) return interactionMessage("Use this command in a configured Zenith server.");
+    const player=await lookupDiscordPlayer(requireDb(env),leagueId,String(actor.id),{user:optionValue(command,"user"),tmid:optionValue(command,"tmid")});
+    return interactionMessage(player.error??`**${player.tmid}**\nTrackmania: **${safePlayerText(player.tmName)}**`);
+  }
+  if (command.name === "nickname") {
+    return deferDiscordNickname(interaction,env,leagueId,actor,displayName(actor),ctx);
   }
 
   if (command.name === "register") {
@@ -636,7 +617,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
           [
             "**Zenith Commands**",
             "• `/player register tmio:<link>` — link your Trackmania identity.",
-            "• `/player show [user]` — view a registered player.",
+            "• `/player show [user or tmid]` — view a registered player.",
+            "• `/player nickname` — refresh your Trackmania name and league nickname.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
             "• `/match upcoming [cursor]` — find your relevant matches.",
@@ -653,7 +635,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
           ].join("\n"),
         );
       case "player":
-        return handlePlayerCommand(interaction, env, leagueId);
+        return handlePlayerCommand(interaction, env, leagueId, ctx);
       case "quarantine":
         return handleQuarantineCommand(interaction, env, leagueId);
       case "team":
