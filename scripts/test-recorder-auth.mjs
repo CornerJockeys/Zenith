@@ -201,3 +201,32 @@ test("Discord self-check is recent, owner-bound and revocation-aware",async()=>{
  sql.prepare("UPDATE player_records SET membership_status='active',tm_account_id='changed' WHERE league_id='z' AND tmid_number=1").run();
  assert.equal((await state()).state,"no_device");
 });
+
+test("scoped sandbox panel registers active test identity without Discord effects, pairs and validates",async()=>{
+ const {handleSandboxPanel}=await import("../backend/api/src/testing/panel-http.js");
+ const {sql,env}=fixture();
+ sql.exec("ALTER TABLE player_records ADD COLUMN created_by_discord_user_id TEXT; CREATE TABLE player_tmid_sequences(league_id TEXT PRIMARY KEY,next_tmid_number INTEGER); INSERT INTO player_tmid_sequences VALUES('z',3)");
+ const actor="100000000000000077",account="77777777-7777-4777-8777-777777777777",secret="a".repeat(64);
+ env.ZENITH_COMPETITION_ENVIRONMENT="testing";env.RECORDINGS_BUCKET={};
+ const raw={ZENITH_COMPETITION_ENVIRONMENT:"testing",TEST_CONTROL_DB:env.OPS_CONTROL_DB,TEST_RECORDINGS_BUCKET:env.RECORDINGS_BUCKET,TEST_PANEL_ENABLED:"true",TEST_PANEL_SERVICE_SECRET:secret,TEST_RECORDER_OPERATOR_TOKEN:"operator",TEST_RECORDER_SIGNING_SECRET:env.TM_OPS_SESSION_SIGNING_SECRET};
+ const url=new URL("https://fixture.invalid/v1/sandbox/panel");
+ let fetches=0;
+ const fetcher=async(u,init)=>{fetches++;assert.equal(u,"https://trackmania.io/api/player/"+account);assert.equal(init.redirect,"error");return Response.json({accountid:account,displayname:"TestDriver"});};
+ const call=(b,token=secret,config=raw,scope=env)=>handleSandboxPanel(new Request(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({actor,issuedAt:Math.floor(Date.now()/1000),...b})}),url,config,scope,"z",fetcher);
+ const register={action:"register",name:"Test player",tmio:"https://trackmania.io/#/player/"+account};
+ assert.equal((await call(register,"b".repeat(64))).status,401);
+ assert.equal((await call(register,secret,{...raw,OPS_CONTROL_DB:env.OPS_CONTROL_DB})).status,503);
+ assert.equal((await call({...register,discordId:"23456"})).status,400);
+ assert.equal((await call({...register,issuedAt:1})).status,400);
+ assert.equal(fetches,0);
+ const r=await call(register);assert.equal(r.status,201);assert.deepEqual(await r.json(),{environment:"testing",status:"registered",tmid:"TM3",tmName:"TestDriver"});
+ assert.equal(sql.prepare("SELECT membership_status FROM player_records WHERE tmid_number=3").get().membership_status,"active");
+ assert.equal((await call(register)).status,200);assert.equal(fetches,2);
+ assert.deepEqual(await (await call({action:"validate"})).json(),{environment:"testing",state:"no_device"});
+ const challenge=await (await createRecorderPairing(env,"z")).json();
+ assert.equal((await call({action:"pair",code:challenge.userCode,actor:"100000000000000078"})).status,403);
+ assert.deepEqual(await (await call({action:"pair",code:challenge.userCode})).json(),{environment:"testing",status:"approved"});
+ const redeemed=await redeemRecorderPairing(req(challenge.secret),env,"z",challenge.pairingId);assert.equal(redeemed.status,200);
+ assert.deepEqual(await (await call({action:"validate"})).json(),{environment:"testing",state:"not_seen"});
+ assert.equal((await call({action:"pair",code:challenge.userCode})).status,409);
+});

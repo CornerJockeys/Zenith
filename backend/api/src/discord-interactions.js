@@ -651,7 +651,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
           ].join("\n"),
         );
       case "testing":
-        return handleDiscordTestingPanel(interaction,env,leagueId);
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Testing interaction expired.");
+        return handleDiscordTestingPanel(interaction,env,leagueId,fetch,ctx);
       case "player":
         return handlePlayerCommand(interaction, env, leagueId, ctx);
       case "recorder":

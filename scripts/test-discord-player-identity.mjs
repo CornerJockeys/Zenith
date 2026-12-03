@@ -114,3 +114,21 @@ test("testing panel uses active league admin in staff guild and fixed read-only 
  const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
  for(const g of manifest.guilds)assert.equal(g.commands.some(c=>c.name==="testing"),g.guildId===STAFF_GUILD_ID);
 });
+
+test("testing panel defers scoped operations, forwards only self identity, and keeps Discord token at ingress",async()=>{
+ const {handleDiscordTestingPanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
+ const {sql,env}=setup();
+ sql.exec("CREATE TABLE league_admins(league_id TEXT,tmid_number INTEGER,status TEXT); INSERT INTO league_admins VALUES('Zenith',7,'active'); UPDATE player_records SET membership_status='active' WHERE league_id='Zenith'");
+ Object.assign(env,{ZENITH_COMPETITION_ENVIRONMENT:"production",TEST_PANEL_ENABLED:"true",TEST_PANEL_SERVICE_SECRET:"a".repeat(64)});
+ const i={type:2,application_id:DISCORD_APPLICATION_ID,guild_id:STAFF_GUILD_ID,token:"fixture_token",member:{user:{id:actor,username:"Test player"}},data:{name:"testing",options:[{type:1,name:"validate"}]}};
+ const tasks=[],calls=[],ctx={waitUntil:p=>tasks.push(p)};
+ const fetcher=async(url,init)=>{calls.push([url,init]);if(url.includes("workers.dev"))return Response.json({environment:"testing",state:"validated"});return new Response(null,{status:204});};
+ assert.deepEqual(await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json(),{type:5,data:{flags:64}});
+ await Promise.all(tasks);
+ assert.equal(calls.length,2);assert.equal(calls[0][0],"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/panel");
+ const b=JSON.parse(calls[0][1].body);assert.equal(b.actor,actor);assert.equal(b.action,"validate");assert.deepEqual(Object.keys(b).sort(),["action","actor","issuedAt"]);
+ assert.doesNotMatch(JSON.stringify(calls[0]),/fixture_token/);
+ assert.match(calls[1][0],/fixture_token\/messages\/@original$/);
+ assert.match(JSON.parse(calls[1][1].body).content,/isolated sandbox.*\n.*validated/);
+});

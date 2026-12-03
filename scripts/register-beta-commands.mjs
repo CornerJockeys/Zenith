@@ -207,5 +207,5 @@ if(process.argv.length!==3||process.argv[2]!=="--dry-run"){
 }
 const leagueGuildId=String(platform?.discord?.leagueGuildId??"");
 const staffGuildId=String(platform?.discord?.staffGuildId??platform?.discord?.ticketing?.staffGuildId??platform?.discord?.playerRegistration?.managerGuildId??"");
-const testingCommand={name:"testing",description:"Open the private Zenith testing panel.",type:1};
+const testingCommand={name:"testing",description:"Private Zenith testing tools.",type:1,options:[{type:1,name:"health",description:"Check sandbox configuration."},{type:1,name:"register",description:"Link your test player identity.",options:[{type:3,name:"tmio",description:"Trackmania.io profile link",required:true,max_length:300}]},{type:1,name:"pair",description:"Approve your test recorder pairing.",options:[{type:3,name:"code",description:"Recorder pairing code",required:true,min_length:16,max_length:16}]},{type:1,name:"validate",description:"Check your test recorder."}]};
 console.log(JSON.stringify({mode:"offline_inventory",owner:"worker",applicationId,guilds:guildIds.map(guildId=>({guildId,commands:[...(guildId===leagueGuildId?commands:commands.filter(c=>!["match","replay"].includes(c.name))),...(guildId===staffGuildId?[testingCommand]:[])]})),globalCommands:[{name:"launch",description:"Launch the Zenith league app.",type:4,handler:2}]},null,2));

@@ -429,7 +429,7 @@ export async function registerPlayer(
         )
         .run();
 
-      if (activateMembership) {
+      if (activateMembership && env?.ZENITH_COMPETITION_ENVIRONMENT !== "testing") {
         await syncLeagueMemberRole(
           env,
           db,
@@ -512,7 +512,7 @@ export async function registerPlayer(
     await advanceTmidSequencePast(db, leagueId, requestedTmidNumber);
   }
 
-  if (activateMembership) {
+  if (activateMembership && env?.ZENITH_COMPETITION_ENVIRONMENT !== "testing") {
     await syncLeagueMemberRole(
       env,
       db,
