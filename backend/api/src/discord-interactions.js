@@ -1,3 +1,4 @@
+import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
 import { handleReplaySubmit } from "./replay-manual-interactions.js";
@@ -649,6 +650,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "Only use the official Zenith application for identity or recovery actions.",
           ].join("\n"),
         );
+      case "testing":
+        return handleDiscordTestingPanel(interaction,env,leagueId);
       case "player":
         return handlePlayerCommand(interaction, env, leagueId, ctx);
       case "recorder":
