@@ -54,7 +54,7 @@ const commands = [
             description: "Discord user; omit to show yourself.",
             required: false,
           },
-          {type:3,name:"tmid",description:"Zenith TMID, for example TM12; choose user or TMID",required:false,max_length:24},
+          {type:3,name:"tmid",description:"Search Trackmania name or TMID; choose user or TMID",required:false,max_length:100,autocomplete:true},
         ],
       },
       {type:1,name:"nickname",description:"Refresh your own Trackmania name and league Discord nickname."},

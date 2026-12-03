@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {lookupDiscordPlayer,refreshDiscordNickname,deferDiscordNickname,playerInteractionScope} from "../backend/api/src/discord-player-identity.js";
 import {DISCORD_APPLICATION_ID,LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
+import {searchDiscordPlayers,discordPlayerAutocomplete,readDiscordPlayerRoster,formatDiscordPlayerRoster} from "../backend/api/src/discord-player-profile.js";
 import {execFileSync} from "node:child_process";
 const actor="100000000000000077",other="100000000000000078",account="77777777-7777-4777-8777-777777777777";
 function setup(){
@@ -11,7 +12,7 @@ function setup(){
  const insert=sql.prepare("INSERT INTO player_records VALUES(?,?,?,?,?,?,?,?,?,?)");
  insert.run("Zenith",7,actor,"old name","OldDriver",account,"https://trackmania.io/#/player/"+account,"inactive",1,1);
  insert.run("Other",7,actor,"other name","OtherLeague",account,"https://trackmania.io/#/player/"+account,"active",1,1);
- const db={prepare(q){return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})}}}}};
+ const db={prepare(q){return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})}}}}};
  return {sql,env:{OPS_CONTROL_DB:db,DISCORD_BOT_TOKEN:"fixture-token"}};
 }
 test("private identity projection and exclusive lookup selector",async()=>{
@@ -53,5 +54,36 @@ test("private deferred nickname reply and scope rejection",async()=>{
 });
 test("offline Worker manifest keeps registration/show and adds self nickname",()=>{
  const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
- for(const guild of manifest.guilds){const player=guild.commands.find(x=>x.name==="player");assert.deepEqual(player.options.map(x=>x.name),["register","show","nickname"]);assert.deepEqual(player.options[1].options.map(x=>x.name),["user","tmid"]);assert.equal(player.options[2].options,undefined);}
+ for(const guild of manifest.guilds){const player=guild.commands.find(x=>x.name==="player");assert.deepEqual(player.options.map(x=>x.name),["register","show","nickname"]);assert.deepEqual(player.options[1].options.map(x=>x.name),["user","tmid"]);assert.equal(player.options[1].options[1].autocomplete,true);assert.equal(player.options[2].options,undefined);}
+});
+
+test("profile search uses active league names and returns stable public TMIDs",async()=>{
+ const {sql,env}=setup();
+ sql.prepare("UPDATE player_records SET membership_status='active' WHERE league_id='Zenith'").run();
+ assert.deepEqual(await searchDiscordPlayers(env.OPS_CONTROL_DB,"Zenith","driver"),[{name:"TM7 · OldDriver",value:"TM7"}]);
+ for(const q of ["other","old name","%","_","",account])assert.deepEqual(await searchDiscordPlayers(env.OPS_CONTROL_DB,"Zenith",q),[]);
+ const interaction={application_id:DISCORD_APPLICATION_ID,guild_id:LEAGUE_GUILD_ID,member:{user:{id:actor}},data:{name:"player",options:[{type:1,name:"show",options:[{type:3,name:"tmid",focused:true,value:"TM7"}]}]}};
+ assert.deepEqual(await (await discordPlayerAutocomplete(interaction,env,"Zenith")).json(),{type:8,data:{choices:[{name:"TM7 · OldDriver",value:"TM7"}]}});
+ for(const invalid of [{...interaction,guild_id:other},{...interaction,data:{...interaction.data,name:"queue"}}])assert.deepEqual(await (await discordPlayerAutocomplete(invalid,env,"Zenith")).json(),{type:8,data:{choices:[]}});
+ sql.prepare("UPDATE player_records SET membership_status='inactive' WHERE league_id='Zenith'").run();
+ assert.deepEqual(await searchDiscordPlayers(env.OPS_CONTROL_DB,"Zenith","TM7"),[]);
+});
+test("profile franchise and division require matching current membership and effective revision",async()=>{
+ const {sql,env}=setup(),db=env.OPS_CONTROL_DB;
+ sql.exec("CREATE TABLE seasons(league_id TEXT,season_id TEXT,status TEXT); CREATE TABLE season_roster_memberships(league_id TEXT,season_id TEXT,tmid_number INTEGER,membership_id TEXT,franchise_key TEXT,status TEXT); CREATE TABLE franchises(league_id TEXT,franchise_key TEXT,display_name TEXT,status TEXT); CREATE TABLE season_competition_policies(league_id TEXT,season_id TEXT,revision INTEGER,effective_at INTEGER,policy_json TEXT); CREATE TABLE season_division_rosters(league_id TEXT,season_id TEXT,revision INTEGER,effective_at INTEGER,policy_revision INTEGER,roster_json TEXT)");
+ sql.exec("INSERT INTO seasons VALUES('Zenith','s1','active'); INSERT INTO franchises VALUES('Zenith','a','Alpine','active')");
+ assert.deepEqual(await readDiscordPlayerRoster(db,"Zenith","TM7",10),{state:"unknown"});
+ sql.exec("UPDATE player_records SET membership_status='active' WHERE league_id='Zenith'");
+ assert.deepEqual(await readDiscordPlayerRoster(db,"Zenith","TM7",10),{state:"unrostered"});
+ sql.exec("INSERT INTO season_roster_memberships VALUES('Zenith','s1',7,'m1','a','active')");
+ assert.deepEqual(await readDiscordPlayerRoster(db,"Zenith","TM7",10),{state:"rostered",franchise:"Alpine",division:null});
+ sql.prepare("INSERT INTO season_competition_policies VALUES('Zenith','s1',1,1,?)").run(JSON.stringify({divisions:["ML"]}));
+ sql.prepare("INSERT INTO season_division_rosters VALUES('Zenith','s1',1,1,1,?)").run(JSON.stringify({groups:[{franchiseKey:"a",division:"ML",players:[{membershipId:"m1",tmidNumber:7,accountId:account}]}]}));
+ const roster=await readDiscordPlayerRoster(db,"Zenith","TM7",10);
+ assert.deepEqual(roster,{state:"rostered",franchise:"Alpine",division:"ML"});
+ assert.match(formatDiscordPlayerRoster(roster),/Alpine.*\nDivision: \*\*ML\*\*/);
+ sql.exec("UPDATE season_division_rosters SET policy_revision=2");
+ assert.equal((await readDiscordPlayerRoster(db,"Zenith","TM7",10)).division,null);
+ sql.exec("UPDATE season_roster_memberships SET status='ended'");
+ assert.equal((await readDiscordPlayerRoster(db,"Zenith","TM7",10)).state,"unrostered");
 });

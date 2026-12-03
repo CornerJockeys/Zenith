@@ -14,6 +14,7 @@ import {
   ticketOpenResponse,
 } from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
+import {discordPlayerAutocomplete,readDiscordPlayerRoster,formatDiscordPlayerRoster} from "./discord-player-profile.js";
 import {lookupDiscordPlayer,safePlayerText,playerInteractionScope,deferDiscordNickname} from "./discord-player-identity.js";
 import {
   readMatchDayState, recordMatchConfirmation, initiateNcp, respondToNcp,
@@ -140,7 +141,10 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
   if (command.name === "show") {
     if (!playerInteractionScope(interaction)) return interactionMessage("Use this command in a configured Zenith server.");
     const player=await lookupDiscordPlayer(requireDb(env),leagueId,String(actor.id),{user:optionValue(command,"user"),tmid:optionValue(command,"tmid")});
-    return interactionMessage(player.error??`**${player.tmid}**\nTrackmania: **${safePlayerText(player.tmName)}**`);
+    if(player.error)return interactionMessage(player.error);
+    let roster={state:"unknown"};
+    try{roster=await readDiscordPlayerRoster(requireDb(env),leagueId,player.tmid);}catch{}
+    return interactionMessage(`**${player.tmid}**\nTrackmania: **${safePlayerText(player.tmName)}**`+formatDiscordPlayerRoster(roster));
   }
   if (command.name === "nickname") {
     return deferDiscordNickname(interaction,env,leagueId,actor,displayName(actor),ctx);
@@ -559,6 +563,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
     return interactionPong();
   }
 
+  if(interaction?.type===4)return discordPlayerAutocomplete(interaction,env,leagueId);
+
   try {
     if (interaction?.type === 3) {
       const ticketControl = ticketComponentKind(interaction?.data?.custom_id);
@@ -617,7 +623,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
           [
             "**Zenith Commands**",
             "• `/player register tmio:<link>` — link your Trackmania identity.",
-            "• `/player show [user or tmid]` — view a registered player.",
+            "• `/player show [user or tmid]` — search by Trackmania name or TMID and view a player profile.",
             "• `/player nickname` — refresh your Trackmania name and league nickname.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
