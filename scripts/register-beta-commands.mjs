@@ -206,4 +206,6 @@ if(process.argv.length!==3||process.argv[2]!=="--dry-run"){
  process.exit(1);
 }
 const leagueGuildId=String(platform?.discord?.leagueGuildId??"");
-console.log(JSON.stringify({mode:"offline_inventory",owner:"worker",applicationId,guilds:guildIds.map(guildId=>({guildId,commands:guildId===leagueGuildId?commands:commands.filter(c=>!["match","replay"].includes(c.name))})),globalCommands:[{name:"launch",description:"Launch the Zenith league app.",type:4,handler:2}]},null,2));
+const staffGuildId=String(platform?.discord?.staffGuildId??platform?.discord?.ticketing?.staffGuildId??platform?.discord?.playerRegistration?.managerGuildId??"");
+const testingCommand={name:"testing",description:"Open the private Zenith testing panel.",type:1};
+console.log(JSON.stringify({mode:"offline_inventory",owner:"worker",applicationId,guilds:guildIds.map(guildId=>({guildId,commands:[...(guildId===leagueGuildId?commands:commands.filter(c=>!["match","replay"].includes(c.name))),...(guildId===staffGuildId?[testingCommand]:[])]})),globalCommands:[{name:"launch",description:"Launch the Zenith league app.",type:4,handler:2}]},null,2));
