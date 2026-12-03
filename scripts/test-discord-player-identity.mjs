@@ -54,7 +54,7 @@ test("private deferred nickname reply and scope rejection",async()=>{
 });
 test("offline Worker manifest keeps registration/show and adds self nickname",()=>{
  const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
- for(const guild of manifest.guilds){const player=guild.commands.find(x=>x.name==="player");assert.deepEqual(player.options.map(x=>x.name),["register","show","nickname"]);assert.deepEqual(player.options[1].options.map(x=>x.name),["user","tmid"]);assert.equal(player.options[1].options[1].autocomplete,true);assert.equal(player.options[2].options,undefined);}
+ for(const guild of manifest.guilds){const rec=guild.commands.find(x=>x.name==="recorder");assert.deepEqual(rec.options.map(x=>x.name),["validate"]);const player=guild.commands.find(x=>x.name==="player");assert.deepEqual(player.options.map(x=>x.name),["register","show","nickname"]);assert.deepEqual(player.options[1].options.map(x=>x.name),["user","tmid"]);assert.equal(player.options[1].options[1].autocomplete,true);assert.equal(player.options[2].options,undefined);}
 });
 
 test("profile search uses active league names and returns stable public TMIDs",async()=>{

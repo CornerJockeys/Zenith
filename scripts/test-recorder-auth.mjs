@@ -1,4 +1,5 @@
 import {handleRecorderInstance} from "../backend/api/src/recorder-instance-http.js";
+import {readDiscordRecorderValidation,formatDiscordRecorderValidation} from "../backend/api/src/discord-recorder-validation.js";
 import {handleRecorderIntake,readRecordingBytes} from "../backend/api/src/recorder-intake-http.js";
 import {MAX_REPLAY_BYTES} from "../backend/api/src/replay-r2-archive.js";
 import {recorderAuthLimit,pruneRecorderAuthLimits} from "../backend/api/src/recorder-auth-limits.js";
@@ -11,7 +12,7 @@ import {authorizeCapabilityRequest,handleCapabilitySessionRequest} from "../back
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE player_records(league_id TEXT,tmid_number INTEGER,discord_user_id TEXT,discord_name TEXT,tm_name TEXT,tm_account_id TEXT,tmio_url TEXT,membership_status TEXT,created_at INTEGER,updated_at INTEGER,PRIMARY KEY(league_id,tmid_number)); INSERT INTO player_records VALUES('z',1,'12345','a','a','account-a','','active',1,1),('z',2,'23456','b','b','account-b','','active',1,1);");
- for(const name of ["0018_recorder_pairing.sql","0019_recorder_devices.sql","0020_recorder_auth_limits.sql"])sql.exec(readFileSync(new URL("../backend/api/migrations/"+name,import.meta.url),"utf8"));
+ for(const name of ["0018_recorder_pairing.sql","0019_recorder_devices.sql","0020_recorder_auth_limits.sql","0105_recorder_instance_validation.sql"])sql.exec(readFileSync(new URL("../backend/api/migrations/"+name,import.meta.url),"utf8"));
  const db={prepare(query){return {bind(...args){return {async first(){return sql.prepare(query).get(...args)??null;},async all(){return {results:sql.prepare(query).all(...args)};},async run(){return {meta:sql.prepare(query).run(...args)};}};}};},
  async batch(statements){sql.exec("BEGIN");try{const results=[];for(const s of statements)results.push(await s.run());sql.exec("COMMIT");return results;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  return {sql,env:{OPS_CONTROL_DB:db,TM_OPS_SESSION_SIGNING_SECRET:"test-only-signing-secret-not-for-production",TM_OPS_SESSION_ISSUER_TOKEN:"test-only-issuer"}};
@@ -163,4 +164,40 @@ test("instance validation is device-bound, versioned, and distinct from admissio
  assert.equal((await call("0.0.13",null,"invalid")).status,401);
  await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
  assert.equal((await call()).status,401);
+});
+
+test("Discord self-check is recent, owner-bound and revocation-aware",async()=>{
+ const {sql,env}=fixture(),p=await pair(env),db=env.OPS_CONTROL_DB;
+ const url=new URL("https://fixture.invalid/v1/recorder/instance");
+ const send=(version,account,token=p.capability)=>handleRecorderInstance(new Request(url,{headers:{
+  Authorization:"Bearer "+token,"X-Zenith-Recorder-Version":version,"X-Zenith-Recorder-Instance":"b".repeat(64),
+  ...(account?{"X-Zenith-Observed-Account":account}:{})
+ }}),url,env,"z");
+ const state=()=>readDiscordRecorderValidation(db,"z","12345");
+ assert.equal((await state()).state,"not_seen");
+ assert.equal((await readDiscordRecorderValidation(db,"z","23456")).state,"no_device");
+ assert.equal((await readDiscordRecorderValidation(db,"other","12345")).state,"not_registered");
+ assert.equal((await send("0.0.13",null)).status,200);
+ assert.equal((await state()).state,"account_unknown");
+ assert.equal((await send("0.0.13","account-b")).status,200);
+ assert.equal((await state()).state,"account_mismatch");
+ assert.equal((await send("0.0.12","account-a")).status,200);
+ assert.equal((await state()).state,"incompatible");
+ assert.equal((await send("0.0.13","account-a")).status,200);
+ assert.equal((await state()).state,"validated");
+ assert.doesNotMatch(formatDiscordRecorderValidation(await state()),/account-a|12345|deviceId|credential/);
+ const seen=sql.prepare("SELECT instance_checked_at AS n FROM recorder_devices").get().n;
+ assert.equal((await readDiscordRecorderValidation(db,"z","12345",seen+31)).state,"stale");
+ assert.equal((await readDiscordRecorderValidation(db,"z","12345",seen-1)).state,"stale");
+ assert.equal((await send("0.0.13","account-a","invalid")).status,401);
+ assert.equal((await state()).state,"validated");
+ await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
+ assert.equal((await state()).state,"no_device");
+ assert.equal((await send("0.0.13","account-a")).status,401);
+ sql.prepare("UPDATE recorder_devices SET revoked_at=NULL").run();
+ sql.prepare("UPDATE player_records SET membership_status='inactive' WHERE league_id='z' AND tmid_number=1").run();
+ assert.equal((await state()).state,"not_active");
+ assert.equal((await send("0.0.13","account-a")).status,403);
+ sql.prepare("UPDATE player_records SET membership_status='active',tm_account_id='changed' WHERE league_id='z' AND tmid_number=1").run();
+ assert.equal((await state()).state,"no_device");
 });

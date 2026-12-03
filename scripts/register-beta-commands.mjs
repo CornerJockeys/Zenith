@@ -61,6 +61,10 @@ const commands = [
     ],
   },
   {
+    name: "recorder", description: "Check your linked Zenith Recorder.", type:1,
+    options:[{type:1,name:"validate",description:"Privately check a recent authenticated recorder instance."}],
+  },
+  {
     name: "quarantine",
     description: "Zenith quarantine recovery tools.",
     type: 1,

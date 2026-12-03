@@ -64,7 +64,8 @@ namespace InstanceValidation {
         if (busy || !RecorderPairing::IsLinked()) return;
         busy=true;
         bool optIn=ZR_Enabled&&ZR_AutoArm;
-        string login=optIn?GameplayCapture::ObservedServerLogin():"", account=optIn?LocalAccount():"";
+        // Discord self-check does not require local automatic capture opt-in.
+        string login=optIn?GameplayCapture::ObservedServerLogin():"", account=LocalAccount();
         if (!ValidIdentifier(login)) login="";
         uint generation=RecorderPairing::generation;
         string device=RecorderPairing::deviceId, owner=RecorderPairing::playerTmid;
@@ -84,7 +85,7 @@ namespace InstanceValidation {
             auto v=Json::Parse(req.String());
             string state=SessionDiscovery::Text(v["accountMatch"]);
             if (!RecorderPairing::IsLinked()||generation!=RecorderPairing::generation||device!=RecorderPairing::deviceId||owner!=RecorderPairing::playerTmid||
-                optIn!=(ZR_Enabled&&ZR_AutoArm)||(optIn&&(login!=GameplayCapture::ObservedServerLogin()||account!=LocalAccount()))||
+                optIn!=(ZR_Enabled&&ZR_AutoArm)||account!=LocalAccount()||(optIn&&login!=GameplayCapture::ObservedServerLogin())||
                 SessionDiscovery::Text(v["schema"])!="zenith.recorder-instance.v1"||SessionDiscovery::Text(v["instanceId"])!=instanceId||
                 SessionDiscovery::Text(v["version"])!=Version||SessionDiscovery::Text(v["observedRoom"])!=login||Json::Write(v["deviceAuthorized"])!="true"||
                 Json::Write(v["joinAuthorized"])!="false"||Json::Write(v["competitiveCreditConfirmed"])!="false"||
@@ -122,7 +123,7 @@ namespace InstanceValidation {
             if (login!=visit) {visit=login;visitSince=Time::Now;suppressed=false;nextCheck=0;ClearValidation();}
         }
         if (!RecorderPairing::IsLinked()) {ClearValidation();status="Link recorder to validate instance";}
-        else if (!busy&&Time::Now>=nextCheck&&!GameplayCapture::armed&&CaptureJournal::sessionId.Length==0) startnew(Validate);
+        else if (!busy&&Time::Now>=nextCheck) startnew(Validate); // Also check while recording.
         if (!optIn||login.Length==0||suppressed||GameplayCapture::armed||CaptureJournal::sessionId.Length>0||
             RoomContext::busy||SessionDiscovery::busy||Time::Now-visitSince<2000) return;
         auto pg=cast<CSmArenaClient>(GetApp().CurrentPlayground);

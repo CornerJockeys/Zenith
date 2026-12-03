@@ -2,7 +2,9 @@ import {authorizeCapabilityRequest} from "./capability-sessions.js";
 import {discoverPlayerSessions} from "./session-discovery.js";
 import {readScrimParticipantContext} from "./scrim-participant-context.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
-const version="0.0.13";
+export const RECORDER_INSTANCE_VERSION="0.0.13";
+export const RECORDER_INSTANCE_TTL_SECONDS=30;
+const version=RECORDER_INSTANCE_VERSION;
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(v);
 const ready=(room,login)=>room?.status==="ready"&&room.stale===false&&room.serverLogin===login&&Number.isSafeInteger(room.assignmentRevision)&&room.assignmentRevision>0;
 export async function resolveRecorderRoom(db,a,login){
@@ -45,6 +47,10 @@ export async function handleRecorderInstance(request,url,env,leagueId){
   const fresh=await authorizeCapabilityRequest(request,env,leagueId,"submission.upload");
   if(!fresh.ok)return fresh.response;
   if(fresh.session.deviceId!==auth.session.deviceId||fresh.session.actor.tmAccountId!==actor.tmAccountId||!await active())return reply({error:"instance_context_changed"},409);
+  // Persist only the latest authenticated observation, never raw account, room or instance ID.
+  const seenAt=Math.floor(Date.now()/1000);
+  const saved=await db.prepare("UPDATE recorder_devices SET instance_checked_at=?,instance_version=?,instance_account_match=? WHERE league_id=? AND device_id=? AND discord_user_id=? AND tmid_number=? AND tm_account_id=? AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM player_records p WHERE p.league_id=recorder_devices.league_id AND p.tmid_number=recorder_devices.tmid_number AND p.discord_user_id=recorder_devices.discord_user_id AND p.tm_account_id=recorder_devices.tm_account_id AND p.membership_status='active')").bind(seenAt,v,accountMatch,leagueId,auth.session.deviceId,a.discordUserId,a.tmidNumber,actor.tmAccountId).run();
+  if(Number(saved.meta?.changes??0)!==1)return reply({error:"instance_context_changed"},409);
   return reply({schema:"zenith.recorder-instance.v1",instanceId:id,version:v,compatible,deviceAuthorized:true,accountMatch,observedRoom:login,context,autoCaptureAllowed:context!==null,joinAuthorized:false,competitiveCreditConfirmed:false,validForSeconds:30});
  }catch{return reply({error:"instance_unavailable"},503);}
 }

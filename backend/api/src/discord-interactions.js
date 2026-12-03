@@ -14,6 +14,7 @@ import {
   ticketOpenResponse,
 } from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
+import {readDiscordRecorderValidation,formatDiscordRecorderValidation} from "./discord-recorder-validation.js";
 import {discordPlayerAutocomplete,readDiscordPlayerRoster,formatDiscordPlayerRoster} from "./discord-player-profile.js";
 import {lookupDiscordPlayer,safePlayerText,playerInteractionScope,deferDiscordNickname} from "./discord-player-identity.js";
 import {
@@ -196,6 +197,13 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
   return interactionMessage("That player action is not supported yet.");
 }
 
+async function handleRecorderCommand(interaction,env,leagueId){
+ if(!playerInteractionScope(interaction))return interactionMessage("Use this command in a configured Zenith server.");
+ if(subcommand(interaction)?.name!=="validate")return interactionMessage("That recorder action is not supported.");
+ const actor=actorUser(interaction);
+ if(!actor?.id)return interactionMessage("Discord could not identify your account.");
+ return interactionMessage(formatDiscordRecorderValidation(await readDiscordRecorderValidation(requireDb(env),leagueId,String(actor.id))));
+}
 
 async function readLeagueOverview(env, leagueId) {
   const response = await getLeagueOverview(
@@ -625,6 +633,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/player register tmio:<link>` — link your Trackmania identity.",
             "• `/player show [user or tmid]` — search by Trackmania name or TMID and view a player profile.",
             "• `/player nickname` — refresh your Trackmania name and league nickname.",
+            "• `/recorder validate` — privately check your linked recorder.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
             "• `/match upcoming [cursor]` — find your relevant matches.",
@@ -642,6 +651,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
         );
       case "player":
         return handlePlayerCommand(interaction, env, leagueId, ctx);
+      case "recorder":
+        return handleRecorderCommand(interaction,env,leagueId);
       case "quarantine":
         return handleQuarantineCommand(interaction, env, leagueId);
       case "team":
