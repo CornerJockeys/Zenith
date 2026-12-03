@@ -1,3 +1,4 @@
+import {fetchWithoutRedirect} from "./testing/no-redirect-fetch.js";
 import {getLeagueSetting} from "./league-config.js";
 import {readPanelJson} from "./testing/panel-http.js";
 import {formatDiscordRecorderValidation} from "./discord-recorder-validation.js";
@@ -30,7 +31,7 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
   if(typeof role!=="string"||!/^\d{17,20}$/.test(role)||role===LEAGUE_GUILD_ID||!token)return false;
   if(!Array.isArray(interaction.member.roles)||!interaction.member.roles.includes(role))return false;
   try{
-   const r=await fetcher("https://discord.com/api/v10/guilds/"+LEAGUE_GUILD_ID+"/members/"+actor,{method:"GET",redirect:"error",signal:AbortSignal.timeout(750),headers:{Authorization:"Bot "+token}});
+   const r=await fetchWithoutRedirect(fetcher,"https://discord.com/api/v10/guilds/"+LEAGUE_GUILD_ID+"/members/"+actor,{method:"GET",signal:AbortSignal.timeout(750),headers:{Authorization:"Bot "+token}});
    if(!r.ok)return false;
    const member=await readPanelJson(r,32768);
    return member?.user?.id===actor&&member.user.bot!==true&&member.pending!==true&&Array.isArray(member.roles)&&member.roles.includes(role)&&await getLeagueSetting(db,leagueId,"discord.role.testing")===role;
@@ -50,7 +51,7 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
     try{
      if(await authorized()){
       const payload={actor,issuedAt:Math.floor(Date.now()/1000),action,...(action==="register"?{name,tmio:value}:action==="pair"?{code:value}:{})};
-      const r=await fetcher(healthUrl.replace(/health$/,"panel"),{method:"POST",redirect:"error",signal:AbortSignal.timeout(12000),headers:{"Content-Type":"application/json",Authorization:"Bearer "+secret},body:JSON.stringify(payload)});
+      const r=await fetchWithoutRedirect(fetcher,healthUrl.replace(/health$/,"panel"),{method:"POST",signal:AbortSignal.timeout(12000),headers:{"Content-Type":"application/json",Authorization:"Bearer "+secret},body:JSON.stringify(payload)});
       const data=await readPanelJson(r);
       if(await authorized()){
        if(r.ok&&data.environment==="testing"){
@@ -61,11 +62,11 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
       }else content="Testing access revoked. Any already accepted sandbox action may have completed.";
      }else content="Testing panel access denied.";
     }catch{}
-    try{await fetcher("https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",redirect:"error",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated sandbox**\n"+content,allowed_mentions:{parse:[]}})});}catch{}
+    try{await fetchWithoutRedirect(fetcher,"https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated sandbox**\n"+content,allowed_mentions:{parse:[]}})});}catch{}
    })());
    return Response.json({type:5,data:{flags:64}});
   }
-  const response=await fetcher(healthUrl,{method:"GET",redirect:"error",signal:AbortSignal.timeout(1000),headers:{Accept:"application/json"}});
+  const response=await fetchWithoutRedirect(fetcher,healthUrl,{method:"GET",signal:AbortSignal.timeout(1000),headers:{Accept:"application/json"}});
   if(!response.ok)return unavailable();
   const length=response.headers.get("content-length");
   if(length!==null&&(!/^\d+$/.test(length)||Number(length)>1024))return unavailable();

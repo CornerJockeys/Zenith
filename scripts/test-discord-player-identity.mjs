@@ -96,7 +96,7 @@ test("testing panel uses active league admin in staff guild and fixed read-only 
  Object.assign(env,{ZENITH_COMPETITION_ENVIRONMENT:"production",TEST_PANEL_ENABLED:"true"});
  const i={type:2,application_id:DISCORD_APPLICATION_ID,guild_id:STAFF_GUILD_ID,member:{user:{id:actor}},data:{name:"testing"}};
  let calls=0;
- const fetcher=async(url,init)=>{calls++;assert.equal(url,"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health");assert.equal(init.method,"GET");assert.equal(init.redirect,"error");assert.deepEqual(init.headers,{Accept:"application/json"});return Response.json({status:"ok",environment:"testing",commissioned:true});};
+ const fetcher=async(url,init)=>{calls++;assert.equal(url,"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health");assert.equal(init.method,"GET");assert.equal(init.redirect,"manual");assert.deepEqual(init.headers,{Accept:"application/json"});return Response.json({status:"ok",environment:"testing",commissioned:true});};
  for(const bad of [{...i,guild_id:other},{...i,application_id:other},{...i,member:{user:{id:other}}},{...i,data:{name:"testing",options:[{name:"url",value:"https://evil.test"}]}}]){
   assert.match((await (await handleDiscordTestingPanel(bad,env,"Zenith",fetcher)).json()).data.content,/denied/);
  }

@@ -211,7 +211,7 @@ test("scoped sandbox panel registers active test identity without Discord effect
  const raw={ZENITH_COMPETITION_ENVIRONMENT:"testing",TEST_CONTROL_DB:env.OPS_CONTROL_DB,TEST_RECORDINGS_BUCKET:env.RECORDINGS_BUCKET,TEST_PANEL_ENABLED:"true",TEST_PANEL_SERVICE_SECRET:secret,TEST_RECORDER_OPERATOR_TOKEN:"operator",TEST_RECORDER_SIGNING_SECRET:env.TM_OPS_SESSION_SIGNING_SECRET};
  const url=new URL("https://fixture.invalid/v1/sandbox/panel");
  let fetches=0;
- const fetcher=async(u,init)=>{fetches++;assert.equal(u,"https://trackmania.io/api/player/"+account);assert.equal(init.redirect,"error");return Response.json({accountid:account,displayname:"TestDriver"});};
+ const fetcher=async(u,init)=>{fetches++;assert.equal(u,"https://trackmania.io/api/player/"+account);assert.equal(init.redirect,"manual");return Response.json({accountid:account,displayname:"TestDriver"});};
  const call=(b,token=secret,config=raw,scope=env)=>handleSandboxPanel(new Request(url,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({actor,issuedAt:Math.floor(Date.now()/1000),...b})}),url,config,scope,"z",fetcher);
  const register={action:"register",name:"Test player",tmio:"https://trackmania.io/#/player/"+account};
  assert.equal((await call(register,"b".repeat(64))).status,401);
@@ -230,3 +230,12 @@ test("scoped sandbox panel registers active test identity without Discord effect
  assert.deepEqual(await (await call({action:"validate"})).json(),{environment:"testing",state:"not_seen"});
  assert.equal((await call({action:"pair",code:challenge.userCode})).status,409);
 });
+
+ test("testing fetch rejects redirects without forwarding credentials",async()=>{
+ const {fetchWithoutRedirect}=await import("../backend/api/src/testing/no-redirect-fetch.js");
+ for(const status of [301,302,303,307,308]){
+  let calls=0;
+  await assert.rejects(fetchWithoutRedirect(async(url,init)=>{calls++;assert.equal(url,"https://fixture.invalid");assert.equal(init.redirect,"manual");return new Response(null,{status,headers:{Location:"https://other.invalid"}});},"https://fixture.invalid",{headers:{Authorization:"Bearer fixture"}}),/upstream_redirect_rejected/);
+  assert.equal(calls,1);
+ }
+ });
