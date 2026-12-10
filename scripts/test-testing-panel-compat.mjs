@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {handleDiscordTestingPanel} from "../backend/api/src/discord-testing-panel.js";
+import {handleDiscordTestingPanel as handlePanel} from "../backend/api/src/discord-testing-panel.js";
+const handleDiscordTestingPanel=(i,e,l,f,ctx)=>handlePanel(i,{...e,TEST_PANEL_SANDBOX:{fetch:f}},l,f,ctx);
 import {handleDiscordInteraction} from "../backend/api/src/discord-interactions.js";
 import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID,LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
 import {upsertLeagueSetting} from "../backend/api/src/league-config.js";
@@ -70,4 +71,31 @@ test("failure diagnostics distinguish stages without logging sensitive data",asy
   assert.ok(logs.some(x=>x.includes('"stage":"signed_member_role_missing"')));
   assert.doesNotMatch(logs.join("\\n"),/fixture-secret-body|fixture-bot|fixture_interaction|1000000000000000/);
  }finally{console.warn=original;}
+});
+
+test("sandbox transport is binding-only, missing binding fails closed",async()=>{
+ const {env}=setup(), i=interaction();
+ let publicCalls=0,boundCalls=0;
+ const publicFetch=async()=>{publicCalls++;throw Error("unexpected public fetch");};
+ const missing=await (await handlePanel(i,env,"Zenith",publicFetch)).json();
+ assert.match(missing.data.content,/unavailable/);
+ assert.equal(publicCalls,0);
+ const bound={...env,TEST_PANEL_SANDBOX:{fetch:async(url,init)=>{
+  boundCalls++;assert.equal(url,"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health");
+  assert.equal(init.method,"GET");assert.equal(init.redirect,"manual");return health();
+ }}};
+ assert.match((await (await handlePanel(i,bound,"Zenith",publicFetch)).json()).data.content,/commissioned/);
+ assert.equal(boundCalls,1);assert.equal(publicCalls,0);
+ const tasks=[];let sandboxCalls=0,discordCalls=0;
+ const scoped={...env,TEST_PANEL_SANDBOX:{fetch:async(url,init)=>{
+  sandboxCalls++;assert.equal(url,"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/panel");
+  assert.equal(init.headers.Authorization,"Bearer "+"a".repeat(64));
+  assert.doesNotMatch(JSON.stringify(init),/fixture-bot|fixture_interaction/);
+  return Response.json({environment:"testing",state:"validated"});
+ }}};
+ const deferred=await (await handlePanel(interaction("validate"),scoped,"Zenith",async(url,init)=>{
+  discordCalls++;assert.match(url,/^https:\/\/discord\.com\/api\/v10\/webhooks\//);
+  assert.doesNotMatch(JSON.stringify(init),/a{64}/);return new Response(null,{status:204});
+ },{waitUntil:p=>tasks.push(p)})).json();
+ assert.equal(deferred.type,5);await Promise.all(tasks);assert.equal(sandboxCalls,1);assert.equal(discordCalls,1);
 });
