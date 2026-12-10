@@ -131,6 +131,14 @@ test("testing panel defers scoped operations, forwards only self identity, and k
  assert.doesNotMatch(JSON.stringify(calls[0]),/fixture_token/);
  assert.match(calls[1][0],/fixture_token\/messages\/@original$/);
  assert.match(JSON.parse(calls[1][1].body).content,/isolated sandbox.*\n.*validated/);
+ calls.length=0;tasks.length=0;
+ const pair={...i,data:{name:"testing",options:[{type:1,name:"pair",options:[{type:3,name:"code",value:"0123-4567-89AB-CDEF"}]}]}};
+ assert.equal((await (await handleDiscordTestingPanel(pair,env,"Zenith",fetcher,ctx)).json()).type,5);
+ await Promise.all(tasks);
+ assert.equal(JSON.parse(calls[0][1].body).code,"0123456789ABCDEF");
+ const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
+ for(const g of manifest.guilds){const c=g.commands.find(c=>c.name==="testing");if(c)assert.equal(c.options.find(o=>o.name==="pair").options[0].max_length,19);}
+
 });
 
 test("delegated league tester role grants only current self-scoped sandbox access",async()=>{

@@ -1,6 +1,6 @@
 import {fetchWithoutRedirect} from "./no-redirect-fetch.js";
 import {registerPlayer} from "../player-records.js";
-import {approveRecorderPairing} from "../recorder-pairing.js";
+import {approveRecorderPairing,normalizeRecorderPairingCode} from "../recorder-pairing.js";
 import {readDiscordRecorderValidation} from "../discord-recorder-validation.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const validSecret=s=>typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);
@@ -33,10 +33,11 @@ export async function handleSandboxPanel(request,url,raw,env,leagueId,fetcher=fe
  try{
   if(b.action==="validate")return reply({environment:"testing",state:(await readDiscordRecorderValidation(env.OPS_CONTROL_DB,leagueId,b.actor)).state});
   if(b.action==="pair"){
-   if(typeof b.code!=="string"||! /^[0-9A-F]{16}$/.test(b.code))return reply({error:"invalid_pairing_code"},400);
+   const code=normalizeRecorderPairingCode(b.code);
+   if(!code)return reply({error:"invalid_pairing_code"},400);
    const player=await env.OPS_CONTROL_DB.prepare("SELECT membership_status FROM player_records WHERE league_id=? AND discord_user_id=?").bind(leagueId,b.actor).first();
    if(player?.membership_status!=="active")return reply({error:"registered_player_required"},403);
-   const r=await approveRecorderPairing(env,leagueId,b.actor,b.code);
+   const r=await approveRecorderPairing(env,leagueId,b.actor,code);
    return r.ok?reply({environment:"testing",status:"approved"}):reply({error:"pairing_not_available"},r.status);
   }
   if(typeof b.name!=="string"||!b.name.trim()||b.name.length>100||typeof b.tmio!=="string"||b.tmio.length>300)return reply({error:"invalid_request"},400);

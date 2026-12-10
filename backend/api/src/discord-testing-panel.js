@@ -1,3 +1,4 @@
+import {normalizeRecorderPairingCode} from "./recorder-pairing.js";
 import {fetchWithoutRedirect} from "./testing/no-redirect-fetch.js";
 import {getLeagueSetting} from "./league-config.js";
 import {readPanelJson} from "./testing/panel-http.js";
@@ -43,14 +44,14 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
    const secret=env.TEST_PANEL_SERVICE_SECRET,token=interaction.token;
    if(typeof secret!=="string"||! /^[0-9a-f]{64}$/.test(secret)||!ctx?.waitUntil||typeof token!=="string"||! /^[A-Za-z0-9._-]{1,512}$/.test(token))return unavailable();
    const value=args[0]?.value;
-   if(action==="register"&&(!value||value.length>300)||action==="pair"&&! /^[0-9A-F]{16}$/.test(value))return reply("Invalid testing input.");
+   if(action==="register"&&(!value||value.length>300)||action==="pair"&&!normalizeRecorderPairingCode(value))return reply("Invalid testing input.");
    const name=String(interaction.member.user.global_name||interaction.member.user.username||"").trim();
    if(action==="register"&&(!name||name.length>100))return reply("Discord display name unavailable.");
    ctx.waitUntil((async()=>{
     let content="Testing action could not be confirmed. Check the current state before retrying.";
     try{
      if(await authorized()){
-      const payload={actor,issuedAt:Math.floor(Date.now()/1000),action,...(action==="register"?{name,tmio:value}:action==="pair"?{code:value}:{})};
+      const payload={actor,issuedAt:Math.floor(Date.now()/1000),action,...(action==="register"?{name,tmio:value}:action==="pair"?{code:normalizeRecorderPairingCode(value)}:{})};
       const r=await fetchWithoutRedirect(fetcher,healthUrl.replace(/health$/,"panel"),{method:"POST",signal:AbortSignal.timeout(12000),headers:{"Content-Type":"application/json",Authorization:"Bearer "+secret},body:JSON.stringify(payload)});
       const data=await readPanelJson(r);
       if(await authorized()){

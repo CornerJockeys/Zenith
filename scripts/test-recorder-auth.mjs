@@ -225,7 +225,9 @@ test("scoped sandbox panel registers active test identity without Discord effect
  assert.deepEqual(await (await call({action:"validate"})).json(),{environment:"testing",state:"no_device"});
  const challenge=await (await createRecorderPairing(env,"z")).json();
  assert.equal((await call({action:"pair",code:challenge.userCode,actor:"100000000000000078"})).status,403);
- assert.deepEqual(await (await call({action:"pair",code:challenge.userCode})).json(),{environment:"testing",status:"approved"});
+ const displayed=challenge.userCode.match(/.{4}/g).join("-");
+ assert.equal((await call({action:"pair",code:displayed+"-"})).status,400);
+ assert.deepEqual(await (await call({action:"pair",code:displayed})).json(),{environment:"testing",status:"approved"});
  const redeemed=await redeemRecorderPairing(req(challenge.secret),env,"z",challenge.pairingId);assert.equal(redeemed.status,200);
  assert.deepEqual(await (await call({action:"validate"})).json(),{environment:"testing",state:"not_seen"});
  assert.equal((await call({action:"pair",code:challenge.userCode})).status,409);
@@ -239,3 +241,9 @@ test("scoped sandbox panel registers active test identity without Discord effect
   assert.equal(calls,1);
  }
  });
+
+test("pairing code normalization accepts only canonical or displayed hexadecimal format",async()=>{
+ const {normalizeRecorderPairingCode}=await import("../backend/api/src/recorder-pairing.js");
+ for(const code of ["0123456789ABCDEF","0123-4567-89ab-cdef"])assert.equal(normalizeRecorderPairingCode(code),"0123456789ABCDEF");
+ for(const code of [null,123,"0123--4567-89AB-CDEF","0123 4567 89AB CDEF","0123-4567-89AB-CDEG","0123456789ABCDE","0123456789ABCDEF\n"])assert.equal(normalizeRecorderPairingCode(code),null);
+});

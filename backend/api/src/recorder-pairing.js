@@ -13,9 +13,16 @@ export async function createRecorderPairing(env,leagueId){
  if(Number(inserted.meta?.changes??0)!==1)return reply({error:"pairing_capacity_reached"},429);
  return reply({pairingId,secret,userCode,expiresAt:t+300,pollIntervalSeconds:5});
 }
+// Accept the recorder's displayed code or its canonical wire representation.
+export function normalizeRecorderPairingCode(value){
+ if(typeof value!=="string"||![16,19].includes(value.length))return null;
+ if(!/^(?:[0-9a-f]{16}|[0-9a-f]{4}(?:-[0-9a-f]{4}){3})$/i.test(value))return null;
+ return value.replaceAll("-","").toUpperCase();
+}
 export async function approveRecorderPairing(env,leagueId,discordUserId,userCode){
  const db=env.OPS_CONTROL_DB,t=now();
- if(typeof userCode!=="string"||! /^[0-9A-F]{16}$/.test(userCode))return reply({error:"invalid_pairing_code"},400);
+ userCode=normalizeRecorderPairingCode(userCode);
+ if(!userCode)return reply({error:"invalid_pairing_code"},400);
  const player=await db.prepare("SELECT tmid_number,tm_account_id FROM player_records WHERE league_id=? AND discord_user_id=?").bind(leagueId,discordUserId).first();
  if(!player?.tm_account_id)return reply({error:"registered_player_required"},403);
  const saved=await db.prepare("UPDATE recorder_pairings SET approved_discord_id=?,approved_at=? WHERE league_id=? AND user_code=? AND expires_at>? AND approved_at IS NULL AND consumed_at IS NULL").bind(discordUserId,t,leagueId,userCode,t).run();
