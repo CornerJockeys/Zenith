@@ -45,6 +45,8 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
  };
  try{
   if(!await authorized())return denied("initial_authorization_rejected");
+  if(typeof env.TEST_PANEL_SANDBOX?.fetch!=="function")return failed("sandbox_binding_missing");
+  const sandboxFetch=(url,init)=>env.TEST_PANEL_SANDBOX.fetch(url,init);
   if(action!=="health"){
    const secret=env.TEST_PANEL_SERVICE_SECRET,token=interaction.token;
    if(typeof secret!=="string"||! /^[0-9a-f]{64}$/.test(secret)||!ctx?.waitUntil||typeof token!=="string"||! /^[A-Za-z0-9._-]{1,512}$/.test(token))return unavailable();
@@ -57,7 +59,7 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
     try{
      if(await authorized()){
       const payload={actor,issuedAt:Math.floor(Date.now()/1000),action,...(action==="register"?{name,tmio:value}:action==="pair"?{code:normalizeRecorderPairingCode(value)}:{})};
-      const r=await fetchWithoutRedirect(fetcher,healthUrl.replace(/health$/,"panel"),{method:"POST",signal:AbortSignal.timeout(12000),headers:{"Content-Type":"application/json",Authorization:"Bearer "+secret},body:JSON.stringify(payload)});
+      const r=await fetchWithoutRedirect(sandboxFetch,healthUrl.replace(/health$/,"panel"),{method:"POST",signal:AbortSignal.timeout(12000),headers:{"Content-Type":"application/json",Authorization:"Bearer "+secret},body:JSON.stringify(payload)});
       const data=await readPanelJson(r);
       if(await authorized()){
        if(r.ok&&data.environment==="testing"){
@@ -74,7 +76,7 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
   }
   const started=performance.now(),signal=AbortSignal.timeout(1000);
   let response;
-  try{response=await fetchWithoutRedirect(fetcher,healthUrl,{method:"GET",signal,headers:{Accept:"application/json"}});}catch(error){return failed("health_"+failureKind(error,signal),undefined,performance.now()-started);}
+  try{response=await fetchWithoutRedirect(sandboxFetch,healthUrl,{method:"GET",signal,headers:{Accept:"application/json"}});}catch(error){return failed("health_"+failureKind(error,signal),undefined,performance.now()-started);}
   if(!response.ok)return failed("health_http_rejected",response.status,performance.now()-started);
   const length=response.headers.get("content-length");
   if(length!==null&&(!/^\d+$/.test(length)||Number(length)>1024))return failed("health_length_rejected");
