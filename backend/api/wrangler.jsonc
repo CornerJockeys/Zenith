@@ -22,6 +22,8 @@
     }
   ],
   "vars": {
+    "ZENITH_COMPETITION_ENVIRONMENT": "production",
+    "TEST_PANEL_ENABLED": "false",
     "DISCORD_APPLICATION_ID": "1551850500184612884",
     "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
     "TM_RUNTIME_REPOSITORY_REPO": "Zenith",

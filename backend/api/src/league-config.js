@@ -25,6 +25,7 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
     type: "discord_channel_id",
     defaultValue: "",
   },
+  "discord.role.testing": { serverScope: "league", label: "Testing role ID", type: "discord_role_id", defaultValue: "" },
   "discord.role.quarantine": {
     serverScope: "league",
     label: "Quarantine role ID",

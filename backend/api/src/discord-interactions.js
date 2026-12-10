@@ -1,3 +1,4 @@
+import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
 import { handleReplaySubmit } from "./replay-manual-interactions.js";
 import { getLeagueOverview } from "./league-public.js";
 import { getLeagueLabels } from "./league-config.js";
@@ -603,6 +604,9 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
     }
 
     switch (interaction?.data?.name) {
+      case "testing":
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Testing interaction expired.");
+        return handleDiscordTestingPanel(interaction,env,leagueId,fetch,ctx);
       case "help":
         return interactionMessage(
           [
