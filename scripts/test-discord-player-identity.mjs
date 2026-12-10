@@ -89,7 +89,8 @@ test("profile franchise and division require matching current membership and eff
 });
 
 test("testing panel uses active league admin in staff guild and fixed read-only sandbox destination",async()=>{
- const {handleDiscordTestingPanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const {handleDiscordTestingPanel:handlePanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const handleDiscordTestingPanel=(i,e,l,f,ctx)=>handlePanel(i,{...e,TEST_PANEL_SANDBOX:{fetch:f}},l,f,ctx);
  const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
  const {sql,env}=setup();
  sql.exec("CREATE TABLE league_admins(league_id TEXT,tmid_number INTEGER,status TEXT); INSERT INTO league_admins VALUES('Zenith',7,'active'); UPDATE player_records SET membership_status='active' WHERE league_id='Zenith'");
@@ -116,7 +117,8 @@ test("testing panel uses active league admin in staff guild and fixed read-only 
 });
 
 test("testing panel defers scoped operations, forwards only self identity, and keeps Discord token at ingress",async()=>{
- const {handleDiscordTestingPanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const {handleDiscordTestingPanel:handlePanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const handleDiscordTestingPanel=(i,e,l,f,ctx)=>handlePanel(i,{...e,TEST_PANEL_SANDBOX:{fetch:f}},l,f,ctx);
  const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
  const {sql,env}=setup();
  sql.exec("CREATE TABLE league_admins(league_id TEXT,tmid_number INTEGER,status TEXT); INSERT INTO league_admins VALUES('Zenith',7,'active'); UPDATE player_records SET membership_status='active' WHERE league_id='Zenith'");
@@ -142,7 +144,8 @@ test("testing panel defers scoped operations, forwards only self identity, and k
 });
 
 test("delegated league tester role grants only current self-scoped sandbox access",async()=>{
- const {handleDiscordTestingPanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const {handleDiscordTestingPanel:handlePanel}=await import("../backend/api/src/discord-testing-panel.js");
+ const handleDiscordTestingPanel=(i,e,l,f,ctx)=>handlePanel(i,{...e,TEST_PANEL_SANDBOX:{fetch:f}},l,f,ctx);
  const {upsertLeagueSetting}=await import("../backend/api/src/league-config.js");
  const {sql,env}=setup();
  sql.exec("CREATE TABLE league_settings(league_id TEXT,setting_key TEXT,setting_json TEXT,updated_by_tmid_number INTEGER,updated_at INTEGER,PRIMARY KEY(league_id,setting_key))");
