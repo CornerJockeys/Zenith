@@ -27,6 +27,9 @@
       "bucket_name": "zenith-recordings"
     }
   ],
+  "services": [
+    { "binding": "TEST_PANEL_SANDBOX", "service": "zenith-api-test" }
+  ],
   "vars": {
     "DISCORD_APPLICATION_ID": "1551850500184612884",
     "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
