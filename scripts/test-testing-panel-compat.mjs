@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {handleDiscordTestingPanel} from "../backend/api/src/discord-testing-panel.js";
+import {handleDiscordInteraction} from "../backend/api/src/discord-interactions.js";
+import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID,LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
+import {upsertLeagueSetting} from "../backend/api/src/league-config.js";
+const actor="100000000000000077",tester="100000000000000090",role="100000000000000099";
+function setup(){
+ const sql=new DatabaseSync(":memory:");
+ for(const f of ["0001_ops_control.sql","0002_player_registry.sql","0003_ticketing.sql","0004_beta_operations.sql"])sql.exec(readFileSync(new URL("../backend/api/migrations/"+f,import.meta.url),"utf8"));
+ sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,created_by_discord_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").run("Zenith",7,actor,"Tester","Driver","https://trackmania.io/fixture","77777777-7777-4777-8777-777777777777",actor,1,1);
+ sql.exec("INSERT INTO league_admins(league_id,tmid_number,granted_by_tmid_number,granted_at,updated_at) VALUES('Zenith',7,7,1,1)");
+ const db={prepare(q){return {bind(...a){return {first:async()=>sql.prepare(q).get(...a)??null,all:async()=>({results:sql.prepare(q).all(...a)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...a).changes)}})}}}}};
+ return {sql,env:{OPS_CONTROL_DB:db,DISCORD_BOT_TOKEN:"fixture-bot",ZENITH_COMPETITION_ENVIRONMENT:"production",TEST_PANEL_ENABLED:"true",TEST_PANEL_SERVICE_SECRET:"a".repeat(64)}};
+}
+function interaction(action="health",args=[]){return {type:2,application_id:DISCORD_APPLICATION_ID,guild_id:STAFF_GUILD_ID,token:"fixture_interaction",member:{user:{id:actor,username:"Fixture"}},data:{name:"testing",options:[{type:1,name:action,options:args}]}};}
+const health=()=>Response.json({status:"ok",environment:"testing",commissioned:true});
+test("main-era schema: admin health, deny wrong actor/app/guild, disabled and mixed bindings, reject redirects",async()=>{
+ const {sql,env}=setup(),i=interaction();let calls=0;
+ const fetcher=async(url,init)=>{calls++;assert.equal(url,"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/health");assert.equal(init.method,"GET");assert.equal(init.redirect,"manual");return health();};
+ for(const bad of [{...i,application_id:tester},{...i,guild_id:tester},{...i,member:{user:{id:tester}}},interaction("reset")])assert.match((await (await handleDiscordTestingPanel(bad,env,"Zenith",fetcher)).json()).data.content,/denied/);
+ for(const e of [{...env,TEST_PANEL_ENABLED:"false"},{...env,TEST_CONTROL_DB:{}},{...env,TEST_RECORDINGS_BUCKET:{}}])assert.match((await (await handleDiscordTestingPanel(i,e,"Zenith",fetcher)).json()).data.content,/unavailable/);
+ assert.equal(calls,0);
+ const good=await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher)).json();assert.equal(good.data.flags,64);assert.match(good.data.content,/commissioned/);
+ assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",async()=>new Response(null,{status:302,headers:{Location:"https://invalid.test"}}))).json()).data.content,/unavailable/);
+ assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",async()=>Response.json({status:"ok",environment:"production",commissioned:true}))).json()).data.content,/unavailable/);
+ sql.exec("UPDATE league_admins SET status='revoked'");assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher)).json()).data.content,/denied/);
+});
+test("scoped actions use sandbox only, private response, canonical pairing input",async()=>{
+ const {env}=setup();let calls=[],tasks=[];const ctx={waitUntil:p=>tasks.push(p)};
+ const fetcher=async(url,init)=>{calls.push([url,init]);if(url.includes("workers.dev")){const b=JSON.parse(init.body);return Response.json({environment:"testing",...(b.action==="pair"?{status:"approved"}:b.action==="register"?{status:"registered",tmid:"TM7",tmName:"Fixture"}:{state:"validated"})});}return new Response(null,{status:204});};
+ for(const i of [interaction("validate"),interaction("pair",[{type:3,name:"code",value:"0123-4567-89AB-CDEF"}]),interaction("register",[{type:3,name:"tmio",value:"https://trackmania.io/fixture"}])]){
+ calls=[];tasks=[];assert.equal((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json()).type,5);await Promise.all(tasks);assert.equal(calls.length,2);assert.equal(calls[0][0],"https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/panel");const b=JSON.parse(calls[0][1].body);assert.equal(b.actor,actor);assert.equal(b.action,i.data.options[0].name);assert.doesNotMatch(JSON.stringify(calls[0]),/fixture_interaction|fixture-bot/);if(b.action==="pair")assert.equal(b.code,"0123456789ABCDEF");assert.match(calls[1][0],/fixture_interaction\/messages\/@original$/);assert.match(JSON.parse(calls[1][1].body).content,/isolated sandbox/);
+ }
+});
+test("delegated role on existing settings schema, removal fails closed",async()=>{
+ const {env}=setup();const set=value=>upsertLeagueSetting(new Request("https://fixture.invalid",{method:"PUT",body:JSON.stringify({value})}),env.OPS_CONTROL_DB,"Zenith",7,"discord.role.testing");
+ assert.equal((await set(role)).status,200);const i={...interaction("validate"),guild_id:LEAGUE_GUILD_ID,member:{user:{id:tester},roles:[role]}};
+ let liveRoles=[role],calls=[],tasks=[];const ctx={waitUntil:p=>tasks.push(p)};
+ const fetcher=async(url,init)=>{calls.push([url,init]);if(url.includes("/guilds/"))return Response.json({user:{id:tester},roles:liveRoles});if(url.includes("workers.dev"))return Response.json({environment:"testing",state:"not_registered"});return new Response(null,{status:204});};
+ assert.equal((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json()).type,5);await Promise.all(tasks);assert.equal(JSON.parse(calls.find(([u])=>u.includes("workers.dev"))[1].body).actor,tester);
+ liveRoles=[];calls=[];assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);assert.equal(calls.length,1);
+ await set("");calls=[];assert.match((await (await handleDiscordTestingPanel(i,env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);assert.equal(calls.length,0);
+});
+test("real signed ingress rejects missing signature and expired testing command; preserves ping",async()=>{
+ const {env}=setup();const k=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]);env.DISCORD_PUBLIC_KEY=Buffer.from(await crypto.subtle.exportKey("raw",k.publicKey)).toString("hex");
+ const request=async(i,t)=>{const body=JSON.stringify(i),sig=Buffer.from(await crypto.subtle.sign("Ed25519",k.privateKey,new TextEncoder().encode(t+body))).toString("hex");return new Request("https://fixture.invalid/interactions",{method:"POST",body,headers:{"x-signature-ed25519":sig,"x-signature-timestamp":t}});};
+ const now=String(Math.floor(Date.now()/1000));assert.equal((await handleDiscordInteraction(new Request("https://fixture.invalid/interactions",{method:"POST",body:"{}"}),env,"Zenith")).status,401);
+ assert.match((await (await handleDiscordInteraction(await request(interaction(),String(Number(now)-301)),env,"Zenith")).json()).data.content,/expired/);
+ assert.equal((await (await handleDiscordInteraction(await request({type:1},now),env,"Zenith")).json()).type,1);
+ assert.match((await (await handleDiscordInteraction(await request(interaction(),now),{...env,TEST_PANEL_ENABLED:"false"},"Zenith")).json()).data.content,/unavailable/);
+});
