@@ -21,6 +21,9 @@
       "migrations_dir": "migrations"
     }
   ],
+  "services": [
+    { "binding": "TEST_PANEL_SANDBOX", "service": "zenith-api-test" }
+  ],
   "vars": {
     "ZENITH_COMPETITION_ENVIRONMENT": "production",
     "TEST_PANEL_ENABLED": "false",
