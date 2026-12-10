@@ -52,3 +52,22 @@ test("real signed ingress rejects missing signature and expired testing command;
  assert.equal((await (await handleDiscordInteraction(await request({type:1},now),env,"Zenith")).json()).type,1);
  assert.match((await (await handleDiscordInteraction(await request(interaction(),now),{...env,TEST_PANEL_ENABLED:"false"},"Zenith")).json()).data.content,/unavailable/);
 });
+
+test("failure diagnostics distinguish stages without logging sensitive data",async()=>{
+ const {env}=setup(), logs=[];
+ const original=console.warn;console.warn=(...args)=>logs.push(args.join(" "));
+ try{
+  const staff=interaction();
+  assert.match((await (await handleDiscordTestingPanel(staff,env,"Zenith",async()=>new Response("fixture-secret-body",{status:403}))).json()).data.content,/unavailable/);
+  assert.ok(logs.some(x=>x.includes('"stage":"health_http_rejected"')&&x.includes('"status":403')));
+  assert.match((await (await handleDiscordTestingPanel(staff,env,"Zenith",async()=>{throw Error("fixture-secret-body")})).json()).data.content,/unavailable/);
+  assert.ok(logs.some(x=>x.includes('"stage":"health_exception"')));
+  const league={...staff,guild_id:LEAGUE_GUILD_ID,member:{user:{id:tester},roles:[role]}};
+  await upsertLeagueSetting(new Request("https://fixture.invalid",{method:"PUT",body:JSON.stringify({value:role})}),env.OPS_CONTROL_DB,"Zenith",7,"discord.role.testing");
+  assert.match((await (await handleDiscordTestingPanel(league,env,"Zenith",async()=>new Response("fixture-secret-body",{status:401}))).json()).data.content,/denied/);
+  assert.ok(logs.some(x=>x.includes('"stage":"member_http_rejected"')&&x.includes('"status":401')));
+  assert.match((await (await handleDiscordTestingPanel({...league,member:{...league.member,roles:[]}},env,"Zenith",async()=>{throw Error("must not fetch")})).json()).data.content,/denied/);
+  assert.ok(logs.some(x=>x.includes('"stage":"signed_member_role_missing"')));
+  assert.doesNotMatch(logs.join("\\n"),/fixture-secret-body|fixture-bot|fixture_interaction|1000000000000000/);
+ }finally{console.warn=original;}
+});
