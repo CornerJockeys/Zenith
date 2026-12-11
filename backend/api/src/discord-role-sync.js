@@ -275,29 +275,32 @@ async function activeFranchiseStaffCount(
   return Number(row?.count ?? 0);
 }
 
-export async function syncLeagueMemberRole(
-  env,
-  db,
-  leagueId,
-  tmidNumber,
-  add,
-) {
-  const roleId = await mappedRoleId(
-    db,
-    leagueId,
-    "discord.role.league_member",
-  );
-  return syncRole({
-    env,
-    db,
-    leagueId,
-    guildId: LEAGUE_GUILD_ID,
-    tmidNumber,
-    roleId,
-    add,
-    entityType: "player",
-    entityId: `TM${tmidNumber}`,
-  });
+// Community membership belongs exclusively to the rules bot.
+// Retain the compatibility export for existing player-registry callers.
+export async function syncLeagueMemberRole() {
+  return { changed: false, skipped: true, externallyManaged: true };
+}
+
+// Fresh authoritative guild lookup; no OAuth cache or client-supplied roles.
+export async function checkCommunityMembership(env, db, leagueId, discordUserId, fetchImpl = fetch) {
+  const roleId = await mappedRoleId(db, leagueId, "discord.role.league_member");
+  const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
+  if (!roleId || !token || !/^\d{10,25}$/.test(String(discordUserId))) {
+    return { ok: false, member: false, error: "membership_verification_unavailable" };
+  }
+  try {
+    const response = await fetchImpl(
+      `${DISCORD_API_BASE}/guilds/${LEAGUE_GUILD_ID}/members/${discordUserId}`,
+      { headers: { Authorization: `Bot ${token}` } },
+    );
+    if (response.status === 404) return { ok: true, member: false };
+    if (!response.ok) return { ok: false, member: false, error: "membership_verification_unavailable" };
+    const member = await response.json();
+    if (!Array.isArray(member?.roles)) return { ok: false, member: false, error: "membership_verification_unavailable" };
+    return { ok: true, member: member.pending !== true && member.roles.map(String).includes(roleId) };
+  } catch {
+    return { ok: false, member: false, error: "membership_verification_unavailable" };
+  }
 }
 
 export async function syncLeagueAdminRole(
@@ -584,11 +587,7 @@ async function targetTmidsForRoleSetting(
   let values = [leagueId];
 
   if (settingKey === "discord.role.league_member") {
-    sql = `
-      SELECT DISTINCT tmid_number
-      FROM player_records
-      WHERE league_id = ?
-        AND membership_status = 'active'`;
+    return [];
   } else if (settingKey === "discord.role.league_admin") {
     sql = `
       SELECT DISTINCT tmid_number
@@ -656,6 +655,9 @@ export async function reconcileRoleMappingChange(
   previousRoleId,
   nextRoleId,
 ) {
+  if (settingKey === "discord.role.league_member") {
+    return { targets: 0, removed: 0, added: 0, failures: 0 };
+  }
   const previous = normalizeRoleId(previousRoleId);
   const next = normalizeRoleId(nextRoleId);
   if (previous === next) {
@@ -786,7 +788,6 @@ export async function reconcileDepartmentRoleChange(
 }
 
 const LEAGUE_ROLE_SETTINGS = Object.freeze([
-  "discord.role.league_member",
   "discord.role.franchise.gm",
   "discord.role.franchise.agm",
   "discord.role.franchise.captain",
