@@ -115,6 +115,7 @@ import {
   upsertStaffDepartment,
 } from "./staff-admin.js";
 import {
+  checkCommunityMembership,
   reconcileAllDiscordRoles,
   reconcileLeagueDiscordRoles,
   reconcileRoleMappingChange,
@@ -845,6 +846,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const db = requireDb(env);
     if (request.method === "GET") {
       return getMyApplication(db, leagueId, auth.principal.userId);
+    }
+    if (request.method === "PUT" || request.method === "POST") {
+      const membership = await checkCommunityMembership(env, db, leagueId, auth.principal.userId);
+      if (!membership.ok) return jsonError("membership_verification_unavailable", 503);
+      if (!membership.member) return jsonError("community_member_role_required", 403);
     }
     if (request.method === "PUT") {
       return saveApplicationDraft(
@@ -1577,7 +1583,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       settingKey,
     );
 
-    if (response.ok && settingKey.startsWith("discord.role.") && settingKey !== "discord.role.testing") {
+    if (response.ok && settingKey.startsWith("discord.role.") && settingKey !== "discord.role.testing" && settingKey !== "discord.role.league_member") {
       const nextValue = await getLeagueSetting(
         db,
         leagueId,
