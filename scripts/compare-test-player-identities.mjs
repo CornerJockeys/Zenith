@@ -5,23 +5,23 @@ import { fileURLToPath } from 'node:url';
 const cwd = fileURLToPath(new URL('../backend/api/', import.meta.url));
 const league = 'Zenith';
 const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
-function query(test, sql) {
+function queryBatch(test, statements) {
   const args = ['--yes','wrangler@4.125.0','d1','execute',test?'zenith-test':'zenith-prod',
-    ...(test?['--env','testing']:[]),'--remote','--json','--command',sql];
+    ...(test?['--env','testing']:[]),'--remote','--json','--command',statements.join(';\n')];
   let out;
-  try { out = execFileSync('npx',args,{cwd,encoding:'utf8',maxBuffer:32*1024*1024,stdio:['ignore','pipe','pipe']}); }
+  try { out = execFileSync('npx',args,{cwd,encoding:'utf8',timeout:120000,maxBuffer:32*1024*1024,stdio:['ignore','pipe','pipe']}); }
   catch (error) {
-    // Do not echo raw Wrangler output: even read-only results contain identity links.
     const diagnostic = String(error?.stderr ?? '') + '\n' + String(error?.stdout ?? '');
-    const known = ['not authorized','no such table','no such function','near "','syntax error','SQLITE_ERROR','SQLITE_AUTH','authentication','permission','rate limit','timed out'].find(value => diagnostic.toLowerCase().includes(value.toLowerCase()));
+    const known = ['not authorized','no such table','no such function','syntax error','SQLITE_ERROR','SQLITE_AUTH','authentication','permission','rate limit','timed out'].find(value => diagnostic.toLowerCase().includes(value.toLowerCase()));
     throw new Error('Read-only D1 query failed for '+(test?'testing':'production')+
-      (known ? '; diagnostic: '+known : '')+'; Wrangler exit '+(error?.status ?? 'unknown'));
+      (known ? '; diagnostic: '+known : '')+'; Wrangler exit '+(error?.status ?? error?.code ?? 'unknown'));
   }
   const results = JSON.parse(out);
-  if (!Array.isArray(results) || results.length!==1 || results[0].success!==true || !Array.isArray(results[0].results))
-    throw new Error('Unexpected Wrangler result; no comparison generated.');
-  return results[0].results;
+  if (!Array.isArray(results) || results.length!==statements.length || results.some(r=>r.success!==true || !Array.isArray(r.results)))
+    throw new Error('Unexpected Wrangler batch result; inspection incomplete.');
+  return results.map(r=>r.results);
 }
+function query(test,sql){return queryBatch(test,[sql])[0];}
 const sql = "SELECT tmid_number,discord_user_id,lower(tm_account_id) AS tm_account_id,membership_status FROM player_records WHERE league_id='Zenith' ORDER BY tmid_number";
 const prod=query(false,sql), test=query(true,sql);
 const map = (rows,k)=>new Map(rows.map(row=>[String(row[k]),row]));
@@ -43,29 +43,57 @@ report.referenceInspection={status:affected.length?'not_requested':'not_needed',
 if(affected.length && process.argv.includes('--references')) {
   const ident = s => '"' + String(s).replaceAll('"','""') + '"';
   try {
+    console.error('Inspecting testing schema…');
     const tables=query(true,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name");
     report.referenceInspection.status='complete';
-    for(const {name} of tables) {
-      try {
-        const refs=query(true,`PRAGMA foreign_key_list(${quote(name)})`).filter(f=>f.table==='player_records' && f.to==='tmid_number');
-        if(!refs.length) continue;
-        const columns=query(true,`PRAGMA table_info(${quote(name)})`);
-        for(const ref of refs) {
-          const table_name=name,column_name=ref.from;
-          if(!columns.some(c=>c.name==='league_id')) {
-            report.directReferenceCounts.push({table_name,column_name,unscoped:true});
-            report.referenceInspection.status='partial';
-            continue;
-          }
-          const col=ident(column_name);
-          const counts=query(true,`SELECT ${col} AS tmid,COUNT(*) AS count FROM ${ident(name)} WHERE league_id=${quote(league)} AND ${col} IN (${affected.join(',')}) GROUP BY ${col}`);
-          for(const c of counts) report.directReferenceCounts.push({table_name,column_name,...c});
-        }
-      } catch(error) {
+    const candidates=[];
+    const batchSize=20;
+    for(let i=0;i<tables.length;i+=batchSize){
+      const chunk=tables.slice(i,i+batchSize);
+      console.error('Foreign keys: '+Math.min(i+chunk.length,tables.length)+' / '+tables.length+' tables');
+      try{
+        const rows=queryBatch(true,chunk.map(({name})=>`PRAGMA foreign_key_list(${quote(name)})`));
+        rows.forEach((refs,index)=>refs.filter(f=>f.table==='player_records' && f.to==='tmid_number').forEach(f=>candidates.push({table_name:chunk[index].name,column_name:f.from})));
+      }catch(error){
         report.referenceInspection.status='partial';
-        report.referenceInspection.failedTables.push({table:name,error:error.message});
+        report.referenceInspection.failedTables.push(...chunk.map(({name})=>({table:name,error:error.message})));
       }
     }
+    const names=[...new Set(candidates.map(c=>c.table_name))];
+    const scoped=new Set();
+    for(let i=0;i<names.length;i+=batchSize){
+      const chunk=names.slice(i,i+batchSize);
+      console.error('Column scope: '+Math.min(i+chunk.length,names.length)+' / '+names.length+' tables');
+      try{
+        const rows=queryBatch(true,chunk.map(name=>`PRAGMA table_info(${quote(name)})`));
+        rows.forEach((columns,index)=>{
+          if(columns.some(c=>c.name==='league_id')) scoped.add(chunk[index]);
+          else {
+            report.referenceInspection.status='partial';
+            report.directReferenceCounts.push(...candidates.filter(c=>c.table_name===chunk[index]).map(c=>({...c,unscoped:true})));
+          }
+        });
+      }catch(error){
+        report.referenceInspection.status='partial';
+        report.referenceInspection.failedTables.push(...chunk.map(name=>({table:name,error:error.message})));
+      }
+    }
+    const targets=candidates.filter(c=>scoped.has(c.table_name));
+    for(let i=0;i<targets.length;i+=batchSize){
+      const chunk=targets.slice(i,i+batchSize);
+      console.error('Reference counts: '+Math.min(i+chunk.length,targets.length)+' / '+targets.length+' columns');
+      try{
+        const rows=queryBatch(true,chunk.map(({table_name,column_name})=>{
+          const col=ident(column_name);
+          return `SELECT ${col} AS tmid,COUNT(*) AS count FROM ${ident(table_name)} WHERE league_id=${quote(league)} AND ${col} IN (${affected.join(',')}) GROUP BY ${col}`;
+        }));
+        rows.forEach((counts,index)=>counts.forEach(c=>report.directReferenceCounts.push({...chunk[index],...c})));
+      }catch(error){
+        report.referenceInspection.status='partial';
+        report.referenceInspection.failedTables.push(...chunk.map(c=>({table:c.table_name,error:error.message})));
+      }
+    }
+
   } catch(error) {
     report.referenceInspection.status='unavailable';
     report.referenceInspection.error=error.message;
