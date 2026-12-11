@@ -159,7 +159,7 @@ function applicationForm(
           Save draft
         </button>
         <button type="submit" class="action primary">
-          Submit application
+          Submit registration
         </button>
       </div>
 
@@ -172,8 +172,8 @@ function statusMarkup(application: ApplicationRecord): string {
   if (application.status === 'accepted') {
     return `
       <div class="status-card success">
-        <h3>Application accepted</h3>
-        <p>Your Zenith application has been accepted. Register with your approved Trackmania account using /player register before pairing your Recorder.</p>
+        <h3>Registration approved</h3>
+        <p>Your season registration has been approved. You may pair your Recorder using your registered identity.</p>
         ${application.acceptedTmid
           ? `<p>Zenith ID: <strong>${escapeHtml(application.acceptedTmid)}</strong></p>`
           : ''}
@@ -269,11 +269,26 @@ export function mountApplicationPanel(
   panel: HTMLElement,
   api: ActivityApi,
 ): void {
+  let selectedSeason = '';
+  let generation = 0;
   const load = async (): Promise<void> => {
-    panel.innerHTML = '<h2>Apply</h2><p>Loading your application…</p>';
+    const current = ++generation;
+    panel.innerHTML = '<h2>Season Registration</h2><p>Loading registration…</p>';
 
     try {
-      const response = await api<ApplicationResponse>('/api/activity/application');
+      const available = await api<{ membership: {ok:boolean; member:boolean}; seasons: {seasonId:string;name:string;status:string;registrationWindow:string}[] }>('/api/activity/registration/seasons');
+      if (current !== generation) return;
+      if (!available.membership.ok || !available.membership.member) {
+        panel.innerHTML = '<h2>Season Registration</h2><p>' + (available.membership.ok ? 'Accept the server rules to receive Member before registering.' : 'Discord membership could not be verified. Please try again.') + '</p>';
+        return;
+      }
+      const seasons = available.seasons;
+      if (!seasons.length) { panel.innerHTML = '<h2>Season Registration</h2><p>No seasons available.</p>'; return; }
+      if (!seasons.some(s => s.seasonId === selectedSeason)) selectedSeason = (seasons.find(s => s.registrationWindow === 'open') ?? seasons[0]).seasonId;
+      const season = seasons.find(s => s.seasonId === selectedSeason)!;
+      const endpoint = '/api/activity/application?seasonId=' + encodeURIComponent(selectedSeason);
+      const response = await api<ApplicationResponse>(endpoint);
+      if (current !== generation) return;
       const application = response.application;
       const editable =
         !application ||
@@ -282,15 +297,17 @@ export function mountApplicationPanel(
         application.status === 'withdrawn';
 
       panel.innerHTML = `
-        <h2>Apply</h2>
-        ${editable
+        <h2>Season Registration</h2>
+        <label>Season <select id="registration-season">${seasons.map(s => `<option value="${escapeHtml(s.seasonId)}" ${s.seasonId === selectedSeason ? 'selected' : ''}>${escapeHtml(s.name)} — ${escapeHtml(s.registrationWindow.replaceAll('_',' '))}</option>`).join('')}</select></label>
+        ${editable && season.registrationWindow !== 'open' ? '<p>Registration is not open for this season.</p>' : editable
           ? applicationForm(
               application?.status === 'withdrawn' ? null : application,
               response.questions,
             )
-          : statusMarkup(application)}
+          : application ? statusMarkup(application) : '<p>No registration submitted.</p>'}
       `;
 
+      panel.querySelector<HTMLSelectElement>('#registration-season')?.addEventListener('change', event => { selectedSeason = (event.currentTarget as HTMLSelectElement).value; void load(); });
       const form = panel.querySelector<HTMLFormElement>('#zenith-application-form');
       if (form) {
         const saveButton = panel.querySelector<HTMLButtonElement>('#save-application');
@@ -303,7 +320,7 @@ export function mountApplicationPanel(
             saveButton,
             'Saving…',
             async () => {
-              await api('/api/activity/application', {
+              await api(endpoint, {
                 method: 'PUT',
                 body: JSON.stringify(payload),
               });
@@ -329,7 +346,7 @@ export function mountApplicationPanel(
             submitButton,
             'Submitting…',
             async () => {
-              await api('/api/activity/application', {
+              await api(endpoint, {
                 method: 'POST',
                 body: JSON.stringify(payload),
               });
@@ -350,7 +367,7 @@ export function mountApplicationPanel(
             button,
             'Withdrawing…',
             async () => {
-              await api('/api/activity/application', { method: 'DELETE' });
+              await api(endpoint, { method: 'DELETE' });
               await load();
             },
             { scope: button },
@@ -359,7 +376,7 @@ export function mountApplicationPanel(
       );
     } catch (error) {
       panel.innerHTML = `
-        <h2>Apply</h2>
+        <h2>Season Registration</h2>
         <p>Could not load your application: ${escapeHtml(error instanceof Error ? error.message : String(error))}</p>
       `;
     }
