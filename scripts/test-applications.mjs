@@ -295,6 +295,12 @@ try {
   const first = await submitSeason('s1',applicantDiscordId,applicantAccountId);
   const second = await submitSeason('s2',applicantDiscordId,applicantAccountId);
   assert(first !== second,'season drafts collided');
+  let duplicateBlocked=false;
+  try {
+    sqlite.prepare("INSERT INTO applications(application_id,league_id,discord_user_id,season_id,status,created_at,updated_at) VALUES('duplicate-test','Zenith',?,'s1','draft',?,?)")
+      .run(applicantDiscordId,now,now);
+  } catch(error) { duplicateBlocked=String(error.message).includes('UNIQUE constraint failed'); }
+  assert(duplicateBlocked,'database permitted a second open application for the same Discord account and season');
   const approval = await approveSeason(first);
   assert(approval.ok && (await approval.json()).application.acceptedTmid === 'TM2','first season approval did not allocate TM2');
   const player = sqlite.prepare(
@@ -416,6 +422,8 @@ try {
   assert(posts===0,'missing bot permission was accepted');
   botCanSend=true;rankCanView=false;clock+=901;await run();
   assert(posts===0,'channel inaccessible to a staff rank was accepted');
+  // User-controlled display names cannot inject formatting or mention pings.
+  sqlite.prepare("UPDATE applications SET discord_name=? WHERE application_id=?").run('Season *Player* @everyone',conflicting);
   rankCanView=true;postStatus=429;clock+=901;await run();
   assert(posts===1&&noticeRows(conflicting).at(-1).state==='retry','rate limit not recorded for retry');
   const nonce=lastBody.nonce;await run();
@@ -424,9 +432,12 @@ try {
   assert(posts===2&&noticeRows(conflicting).at(-1).state==='sent','notice did not send exactly once after retry');
   assert(lastBody.nonce===nonce&&lastBody.enforce_nonce===true,'delivery nonce changed on retry');
   assert(JSON.stringify(lastBody.embeds)===JSON.stringify([{title:'New Season Registration',
-    description:'A new seasonal registration is awaiting staff review.',fields:[{name:'Status',value:'Pending review'}],
+    description:'A new seasonal registration is awaiting staff review.',fields:[
+      {name:'Discord',value:'Season \\*Player\\* @\u200beveryone'},
+      {name:'Trackmania',value:'ApplicantTM'},
+      {name:'Status',value:'Pending review'}],
     footer:{text:'Open the Zenith Activity Staff Inbox.'}}])&&lastBody.allowed_mentions.parse.length===0,
-    'notice included unexpected personal data or mentions');
+    'notice omitted approved display names or included unexpected data/mentions');
   const uncertainId=await submitSeason('s1','100000000000000005',applicantAccountId);
   loseResponse=true;await run();clock+=3601;await run();
   assert(posts===3&&noticeRows(uncertainId).at(-1).state==='uncertain','ambiguous delivery was replayed or not recorded');

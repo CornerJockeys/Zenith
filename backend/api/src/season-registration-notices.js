@@ -8,6 +8,12 @@ const snow = value => typeof value === "string" && /^[1-9]\d{9,24}$/.test(value)
 const enabled = env => env?.ZENITH_COMPETITION_ENVIRONMENT === "production" &&
   env.SEASON_REGISTRATION_NOTICES_ENABLED === "true";
 const purpose = "season_registration_notice";
+// Display names are untrusted text, even when obtained from a verified profile.
+function noticeName(value) {
+  const name=String(value??"").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g," ").trim();
+  return (Array.from(name).slice(0,100).join("")||"Unavailable")
+    .replace(/[\\`*_~|>\[\]<]/g,"\\const purpose = "season_registration_notice";").replace(/@/g,"@\u200b");
+}
 const ranks = ["member","lead","head"].map(rank => "discord.role.staff."+rank);
 const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
   new TextEncoder().encode(value))), n => n.toString(16).padStart(2,"0")).join("");
@@ -107,13 +113,21 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
       if(Number(claim.meta?.changes??0)!==1)continue;
       let state="uncertain",error="delivery_unconfirmed",messageId=null,retryAt=now;
       try {
+        const applicant=await db.prepare("SELECT a.discord_name,a.tm_name FROM season_registration_notices n "+
+          "JOIN applications a ON a.league_id=n.league_id AND a.application_id=n.application_id "+
+          "WHERE n.league_id=? AND n.notice_id=? AND n.state='sending' AND n.attempt_token=? AND "+current+" AND "+inbox)
+          .bind(leagueId,row.notice_id,attempt).first();
+        if(!applicant){state="skipped";error="submission_no_longer_pending";}
+        else {
         const nonce=(await digest(JSON.stringify([leagueId,row.application_id,row.notice_id,purpose]))).slice(0,24);
         const response=await fetchImpl("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{
           method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"Content-Type":"application/json"},
           redirect:"error",signal:AbortSignal.timeout(10000),
           body:JSON.stringify({embeds:[{title:"New Season Registration",
             description:"A new seasonal registration is awaiting staff review.",
-            fields:[{name:"Status",value:"Pending review"}],
+            fields:[{name:"Discord",value:noticeName(applicant.discord_name)},
+              {name:"Trackmania",value:noticeName(applicant.tm_name)},
+              {name:"Status",value:"Pending review"}],
             footer:{text:"Open the Zenith Activity Staff Inbox."}}],
             allowed_mentions:{parse:[]},nonce,enforce_nonce:true})
         });
@@ -126,6 +140,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
           state="retry";error="rate_limited";
         } else if(response.status>=400&&response.status<500) {
           state="failed";error="discord_rejected";
+        }
         }
       } catch { /* A lost response is not proof of non-delivery. */ }
       const saved=await db.prepare("UPDATE season_registration_notices SET state=?,next_attempt_at=?,completed_at=?,"+
