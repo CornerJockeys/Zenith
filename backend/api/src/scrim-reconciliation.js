@@ -9,6 +9,7 @@ import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import {parseMatchEvidence} from "./match-export-parser.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
 import {inspectRecorderScrimCandidate} from "./recorder-scrim-candidate.js";
+import {compareRecorderScrimCandidates} from "./recorder-scrim-comparison.js";
 import {scoringEvidenceFingerprint} from "./match-submission-reconciliation.js";
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 const sha=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
@@ -117,6 +118,15 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
  if(JSON.stringify(activation)!==JSON.stringify(await readScrimActivation(db,{leagueId,scrimId})))add("scrim_reconciliation_inputs_changed","block");
  if(JSON.stringify(validity)!==JSON.stringify(await readBoundScrimValidity(db,{leagueId,scrimId})))add("scrim_reconciliation_inputs_changed","block");
  const activationConfirmed=!!plan&&activation?.planSha256===frozen.sha256&&activation.startedAt>=plan.frozenAt&&activation.confirmedAt>=activation.startedAt;
+ // Keep this separate from legacy review and competitive publication. Mixed
+ // evidence, incomplete receipts and changed scope cannot produce agreement.
+ const recorderComparison=receipts.some(r=>r.comparison==="observation_only")?
+  compareRecorderScrimCandidates(receipts,plan,{
+   coverageComplete:rows.length<=MAX_RECEIPTS&&receipts.length===rows.length&&participants.length>=2&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),
+   contextConfirmed:activationConfirmed&&session.status==="closed"&&session.closed_at>=activation.startedAt&&
+    rows.every(r=>r.received_at>=activation.startedAt)&&validity?.rules?.enabled===true&&!!validity.scoring&&
+    !findings.some(f=>f.severity==="block"&&!["scrim_distinct_submitters_missing"].includes(f.code))
+  }):null;
  const scoringBlockers=[];
  if(scoringSelection!==null){
   if(!validity?.scoring)scoringBlockers.push("scrim_scoring_policy_required");
@@ -129,5 +139,5 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
  }
  const scoringPreview=scoringSelection===null?null:{status:scoringBlockers.length?"blocked":"candidate_agreement",blockers:scoringBlockers,candidates:scoringCandidates.map(x=>({receiptId:x.receiptId,tmidNumber:x.tmidNumber,status:x.candidate?.status??"unavailable",findings:x.candidate?.findings??[],error:x.error??null})),result:scoringBlockers.length?null:scoringCandidates[0]?.candidate??null,competitiveCreditAllowed:false};
  const status=findings.some(f=>f.severity==="block")?"blocked":findings.some(f=>f.severity==="review")?"review":"candidate_agreement";
- return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,evidenceRevision:session.evidence_revision,status,acceptanceReady:false,acceptanceBlockers:[...(!validity&&session.policy!=="development"?["scrim_validity_policy_required"]:[]),...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),...(validity&&session.policy!=="development"?["scrim_round_classification_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],validityPolicy:validity,expectedRoom,scoringPreview,competitiveCreditAllowed:false,activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
+ return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,evidenceRevision:session.evidence_revision,status,acceptanceReady:false,acceptanceBlockers:[...(!validity&&session.policy!=="development"?["scrim_validity_policy_required"]:[]),...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),...(validity&&session.policy!=="development"?["scrim_round_classification_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],validityPolicy:validity,expectedRoom,scoringPreview,...(recorderComparison?{recorderComparison}:{}),competitiveCreditAllowed:false,activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
 }
