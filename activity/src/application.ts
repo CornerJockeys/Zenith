@@ -173,7 +173,7 @@ function statusMarkup(application: ApplicationRecord): string {
     return `
       <div class="status-card success">
         <h3>Application accepted</h3>
-        <p>Your Zenith application has been accepted.</p>
+        <p>Your Zenith application has been accepted. Register with your approved Trackmania account using /player register before pairing your Recorder.</p>
         ${application.acceptedTmid
           ? `<p>Zenith ID: <strong>${escapeHtml(application.acceptedTmid)}</strong></p>`
           : ''}
