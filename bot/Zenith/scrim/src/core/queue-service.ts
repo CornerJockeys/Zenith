@@ -1,3 +1,4 @@
+import type { DevelopmentQueueConfig } from '../config/development-queue.js';
 import {plannedRoomEvent,readyRoomEvent,failedRoomEvent} from "./room-event-payload.js";
 import { randomUUID } from 'node:crypto';
 import type { ProvisionedRoom, RoomProvisioningPlan } from '@tm-league/room-provisioning';
@@ -31,6 +32,8 @@ export type ScrimAdmissionCheck = (leagueId: LeagueId, queueKey: string, partici
 export type PreparedScrimPlan = {assignments:SideAssignment[];maps:PlannedScrimMap[];policyVersion:string};
 export type PrepareScrimActivation = (session:ScrimSession,selectMaps:()=>Promise<PlannedScrimMap[]>)=>Promise<PreparedScrimPlan|null>;
 export interface QueueServiceDeps {
+  // Explicit test-only configuration; not wired into production composition.
+  developmentQueue?: DevelopmentQueueConfig;
   prepareActivation?:PrepareScrimActivation;
   // Inject the canonical admission boundary at the application composition root.
   admissionCheck?: ScrimAdmissionCheck;
@@ -67,6 +70,7 @@ export class QueueService {
   private readonly mapHistoryRepository: MapHistoryRepository;
 
   constructor(private readonly deps: QueueServiceDeps) {
+    if(deps.developmentQueue&&(deps.roomPlanFactory||deps.roomPlanExecutor))throw Error('Development queue requires manual rooms');
     if (deps.roomPlanFactory && !deps.roomPlanRepository) {
       throw new Error('roomPlanRepository is required when roomPlanFactory is configured');
     }
@@ -95,7 +99,13 @@ export class QueueService {
     };
   }
 
+  private assertQueueConfigured(queueKey:string):void {
+    if(this.deps.developmentQueue&&queueKey!==this.deps.developmentQueue.queueKey)throw Error('Only the configured development queue is available');
+    if(!this.deps.developmentQueue&&(!Number.isSafeInteger(TM_SCRIM_RULES.queueSize)||TM_SCRIM_RULES.queueSize<2))throw Error('Scrim queues are not configured');
+  }
+
   async join(input: JoinQueueInput): Promise<QueueJoinResult> {
+    this.assertQueueConfigured(input.queueKey);
     await this.deps.admissionCheck?.(input.leagueId,input.queueKey,[input]);
     const activeBefore = await this.deps.queueRepository.listActive(input.leagueId, input.queueKey);
     const duplicate = activeBefore.find((entry) => entry.playerId === input.playerId);
@@ -133,6 +143,7 @@ export class QueueService {
   // Recovery is explicit: a queued owner can retry the existing FIFO without
   // a second entry, new timestamp, priority change or automatic requeue.
   async retryFormation(input: JoinQueueInput): Promise<ScrimSession | null> {
+    this.assertQueueConfigured(input.queueKey);
     await this.deps.admissionCheck?.(input.leagueId,input.queueKey,[input]);
     const active=await this.deps.queueRepository.listActive(input.leagueId,input.queueKey);
     if(!active.some(e=>e.playerId===input.playerId&&e.discordUserId===input.discordUserId)) throw new Error('You are not currently queued with this identity.');
@@ -144,7 +155,7 @@ export class QueueService {
     const formedScrim = await this.deps.scrimRepository.formFromQueue(
       leagueId,
       queueKey,
-      TM_SCRIM_RULES.queueSize,
+      this.deps.developmentQueue?.queueSize??TM_SCRIM_RULES.queueSize,
       this.newId(),
       formedAt,
     );
@@ -195,6 +206,8 @@ export class QueueService {
   async checkIn(scrimId: string, playerId: PlayerId, discordId?: string): Promise<ScrimSession> {
     const scrim = await this.deps.scrimRepository.get(scrimId);
     if (!scrim) throw new Error(`Scrim ${scrimId} was not found`);
+    this.assertQueueConfigured(scrim.queueKey);
+    if(this.deps.developmentQueue&&scrim.participants.length!==4)throw Error('Development scrim requires four participants');
     if (scrim.status !== 'checkin') {
       throw new Error(`Scrim ${scrimId} is not accepting check-ins`);
     }
@@ -312,6 +325,10 @@ export class QueueService {
   }
 
   private async selectMaps(session: ScrimSession, selectedAt: Date): Promise<PlannedScrimMap[]> {
+    if(this.deps.developmentQueue){
+      this.assertQueueConfigured(session.queueKey);
+      return this.deps.developmentQueue.maps.map(m=>({...m}));
+    }
     const queueVariants = TM_SCRIM_MAPS.queueVariants as Record<string, string>;
     const variantKey = queueVariants[session.queueKey];
     if (!variantKey) throw new Error(`No map variant configured for queue ${session.queueKey}`);

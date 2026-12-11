@@ -1,3 +1,5 @@
+import {parseDevelopmentQueueConfig} from '../src/config/development-queue.js';
+import type {DevelopmentQueueConfig} from '../src/config/development-queue.js';
 import { describe, expect, it, vi } from 'vitest';
 import type {ScrimAdmissionCheck} from '../src/core/queue-service.js';
 // Explicit synthetic queue/map configuration; production placeholders remain disabled.
@@ -129,7 +131,7 @@ class MemoryOutbox implements EventOutbox {
   }
 }
 
-function harness(admissionCheck?:ScrimAdmissionCheck) {
+function harness(admissionCheck?:ScrimAdmissionCheck,developmentQueue?:DevelopmentQueueConfig) {
   const queueRepository = new MemoryQueueRepository();
   const scrimRepository = new MemoryScrimRepository(queueRepository);
   const outbox = new MemoryOutbox();
@@ -141,6 +143,7 @@ function harness(admissionCheck?:ScrimAdmissionCheck) {
     scrimRepository,
     outbox,
     admissionCheck,
+    developmentQueue,
     now: () => new Date(base + tick++ * 1000),
     newId: () => `id-${++id}`,
   });
@@ -308,5 +311,31 @@ describe('canonical admission',()=>{
   deny=false;expect((await service.checkIn(id,'p4')).status).toBe('active');
   expect(outbox.events.filter(x=>x.topic==='scrim.checked_in')).toHaveLength(4);
   expect(outbox.events.filter(x=>x.topic==='scrim.started')).toHaveLength(1);
+ });
+});
+
+describe('explicit four-player development queue',()=>{
+ it('requires actual supplied maps and rejects duplicates or extra scoring settings',()=>{
+  const map={key:'fixture-a',uid:'synthetic-a',name:'Fixture A'};
+  for(const value of [null,[],[map,map],[map,{...map,key:'fixture-b'}],[{...map,points:1}],[{...map,uid:''}]])expect(()=>parseDevelopmentQueueConfig(value)).toThrow();
+  const config=parseDevelopmentQueueConfig([map,{key:'fixture-b',uid:'synthetic-b',name:'Fixture B'}]);
+  expect(config.queueSize).toBe(4);expect(config.queueKey).toBe('development');
+  expect(config.maps.map(m=>[m.order,m.uid])).toEqual([[1,'synthetic-a'],[2,'synthetic-b']]);
+  expect(Object.isFrozen(config.maps[0])).toBe(true);
+ });
+ it('forms only the configured queue and freezes explicit ordered maps after four check-ins',async()=>{
+  const config=parseDevelopmentQueueConfig([{key:'fixture-b',uid:'synthetic-b',name:'Fixture B'},{key:'fixture-a',uid:'synthetic-a',name:'Fixture A'}]);
+  const {service,outbox,queueRepository}=harness(undefined,config);
+  await expect(service.join({leagueId:'test',queueKey:'AL',playerId:'p1',discordUserId:'d1'})).rejects.toThrow('development queue');
+  expect(queueRepository.entries).toHaveLength(0);
+  let id='';
+  for(let i=1;i<=4;i++){
+   const r=await service.join({leagueId:'test',queueKey:'development',playerId:'p'+i,discordUserId:'d'+i});
+   if(i<4)expect(r.formedScrim).toBeNull();else id=r.formedScrim!.id;
+  }
+  for(let i=1;i<=3;i++)expect((await service.checkIn(id,'p'+i)).status).toBe('checkin');
+  expect((await service.checkIn(id,'p4')).status).toBe('active');
+  const event=outbox.events.find(e=>e.topic==='scrim.started')!;
+  expect(event.payload).toMatchObject({maps:config.maps,sideAssignments:[{playerId:'p1',side:'A'},{playerId:'p2',side:'A'},{playerId:'p3',side:'B'},{playerId:'p4',side:'B'}],roomPlanId:null});
  });
 });
