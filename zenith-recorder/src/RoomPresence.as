@@ -264,7 +264,11 @@ namespace RoomPresence {
         }
     }
     void Draw() {
-        UI::TextWrapped("Central approvals: " + (ConfigCurrent() ? "current" : "unavailable/expired"));
+        bool needsConfig = ZR_SharePresence || (ZR_Enabled && ZR_AutoArm);
+        string configStatus = !needsConfig ? "inactive (automatic capture and presence off)" :
+            (!RecorderPairing::IsLinked() ? "link recorder first" :
+            (ConfigCurrent() ? "current" : (configBusy ? "refreshing" : "unavailable/expired")));
+        UI::TextWrapped("Central approvals: " + configStatus);
         UI::TextWrapped("Approved rooms: " + tostring(ConfigCurrent() ? centralRooms.Length : 0) +
             " | approved maps: " + tostring(ConfigCurrent() ? centralMaps.Length : 0));
         UI::TextWrapped(ZR_SharePresence ? "Approved-room presence sharing enabled" : "Approved-room presence sharing disabled");
