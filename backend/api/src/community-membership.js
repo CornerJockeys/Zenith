@@ -48,3 +48,33 @@ export async function reconcileCommunityMembershipPage(env,db,leagueId,{after="0
   const next=rows.reduce((max,m)=>BigInt(m.user.id)>BigInt(max)?String(m.user.id):max,after);
   return {ok:true,scanned:rows.length,members,complete:rows.length<limit,nextAfter:rows.length<limit?null:next};
 }
+
+// Check previously admitted members directly, including users no longer in guild.
+// Bounded cursor; failures never mark a member absent.
+export async function reconcileKnownCommunityMembersPage(env,db,leagueId,{after="0",limit=20}={},fetchImpl=fetch){
+  if(!production(env))return {ok:false,error:"production_community_scope_required"};
+  const token=String(env.DISCORD_BOT_TOKEN??"").trim();
+  const roleId=String(await getLeagueSetting(db,leagueId,"discord.role.league_member")??"").trim();
+  if(!token||!validId(roleId)||!(after==="0"||validId(after))||!Number.isInteger(limit)||limit<1||limit>20)return {ok:false,error:"invalid_community_reconciliation_configuration"};
+  const rows=(await db.prepare("SELECT discord_user_id FROM community_membership_observations WHERE league_id=? AND discord_user_id>? ORDER BY discord_user_id LIMIT ?").bind(leagueId,after,limit).all()).results??[];
+  let checked=0;
+  for(const row of rows){
+    const id=row.discord_user_id, at=clock();
+    let member;
+    try{
+      const response=await fetchImpl(`https://discord.com/api/v10/guilds/${LEAGUE_GUILD_ID}/members/${id}`,{headers:{Authorization:`Bot ${token}`}});
+      if(response.status===404){
+        const error=await response.json();
+        if(error?.code!==10007)return {ok:false,error:"discord_member_check_unavailable",checked,nextAfter:checked?rows[checked-1].discord_user_id:after};
+        member=false;
+      }else if(response.ok){
+        const value=await response.json();
+        if(!Array.isArray(value?.roles))return {ok:false,error:"invalid_discord_member",checked,nextAfter:checked?rows[checked-1].discord_user_id:after};
+        member=value.pending!==true&&value.roles.map(String).includes(roleId);
+      }else return {ok:false,error:"discord_member_check_unavailable",status:response.status,checked,nextAfter:checked?rows[checked-1].discord_user_id:after};
+    }catch{return {ok:false,error:"discord_member_check_unavailable",checked,nextAfter:checked?rows[checked-1].discord_user_id:after};}
+    await observeCommunityMembership(db,leagueId,id,roleId,member,"reconciliation",at);
+    checked++;
+  }
+  return {ok:true,checked,complete:rows.length<limit,nextAfter:rows.length<limit?null:rows.at(-1).discord_user_id};
+}
