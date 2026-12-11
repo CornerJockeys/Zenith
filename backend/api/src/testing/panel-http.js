@@ -41,7 +41,7 @@ export async function handleSandboxPanel(request,url,raw,env,leagueId,fetcher=fe
    return r.ok?reply({environment:"testing",status:"approved"}):reply({error:"pairing_not_available"},r.status);
   }
   if(typeof b.name!=="string"||!b.name.trim()||b.name.length>100||typeof b.tmio!=="string"||b.tmio.length>300)return reply({error:"invalid_request"},400);
-  const r=await registerPlayer(new Request("https://zenith.internal/v1/players",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({discordId:b.actor,discordName:b.name,tmioLink:b.tmio})}),env,leagueId,b.actor,(url,init)=>fetchWithoutRedirect(fetcher,url,{...init,signal:AbortSignal.timeout(8000)}));
+  const r=await registerPlayer(new Request("https://zenith.internal/v1/players",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({discordId:b.actor,discordName:b.name,tmioLink:b.tmio})}),env,leagueId,b.actor,(url,init)=>fetchWithoutRedirect(fetcher,url,{...init,signal:AbortSignal.timeout(8000)}),{enforceAdmission:false});
   const result=await r.json();
   if(!r.ok)return reply({error:result.error},r.status);
   return reply({environment:"testing",status:"registered",tmid:result.player.tmid,tmName:result.player.tmName},r.status);
