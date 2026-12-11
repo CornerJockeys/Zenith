@@ -1,7 +1,6 @@
-import { registerPlayer, resolveTmioProfile } from "./player-records.js";
+import { resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
-import { syncLeagueMemberRole } from "./discord-role-sync.js";
 
 const MINIMUM_ELIGIBLE_AGE = 16;
 const MAX_ANSWER_LENGTH = 4000;
@@ -748,85 +747,25 @@ export async function reviewApplication(
     });
   }
 
+  // Admission records staff approval only. Registration is a separate, explicit
+  // step that binds the approved Trackmania account and activates membership.
+  // An existing TMID is never reallocated, renumbered or activated here.
   const existingIdentity = await getPlayerIdentityByDiscord(
     db,
     leagueId,
     String(row.discord_user_id),
   );
-
-  let acceptedTmidNumber = null;
-  if (existingIdentity) {
-    if (
-      row.tm_account_id &&
-      existingIdentity.tmAccountId.toLowerCase() !==
-        String(row.tm_account_id).toLowerCase()
-    ) {
-      return jsonError("application_identity_conflict", 409, {
-        tmid: existingIdentity.tmid,
-      });
-    }
-    acceptedTmidNumber = existingIdentity.tmidNumber;
-
-    await db
-      .prepare(
-        `UPDATE player_records
-         SET membership_status = 'active',
-             discord_name = COALESCE(?, discord_name),
-             tm_name = COALESCE(?, tm_name),
-             tmio_url = COALESCE(?, tmio_url),
-             updated_at = ?
-         WHERE league_id = ? AND tmid_number = ?`,
-      )
-      .bind(
-        row.discord_name || null,
-        row.tm_name || null,
-        row.tmio_link || null,
-        now,
-        leagueId,
-        acceptedTmidNumber,
-      )
-      .run();
-
-    await syncLeagueMemberRole(
-      env,
-      db,
-      leagueId,
-      acceptedTmidNumber,
-      true,
-    );
-  } else {
-    const registrationRequest = new Request(
-      "https://zenith.internal/v1/players",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          discordId: String(row.discord_user_id),
-          discordName: String(row.discord_name ?? "").trim() || "Zenith Member",
-          tmioLink: String(row.tmio_link ?? ""),
-        }),
-      },
-    );
-
-    const registration = await registerPlayer(
-      registrationRequest,
-      env,
-      leagueId,
-      reviewerDiscordUserId,
-    );
-    const registrationBody = await registration.json().catch(() => ({}));
-    if (!registration.ok) {
-      return jsonError(
-        String(registrationBody?.error ?? "application_identity_creation_failed"),
-        registration.status,
-      );
-    }
-    acceptedTmidNumber = Number(registrationBody?.player?.tmidNumber);
+  if (
+    existingIdentity &&
+    row.tm_account_id &&
+    existingIdentity.tmAccountId.toLowerCase() !==
+      String(row.tm_account_id).toLowerCase()
+  ) {
+    return jsonError("application_identity_conflict", 409, {
+      tmid: existingIdentity.tmid,
+    });
   }
-
-  if (!Number.isSafeInteger(acceptedTmidNumber)) {
-    return jsonError("application_identity_creation_failed", 500);
-  }
+  const acceptedTmidNumber = null;
 
   await db
     .prepare(
