@@ -192,7 +192,9 @@ function estimateEligibilityHoldUntil(age, now) {
   return now + months * secondsPerMonth;
 }
 
-async function createInboxItem(db, leagueId, applicationId, discordUserId, now) {
+async function createInboxItem(db, leagueId, applicationId, discordName, tmName, now) {
+  const applicantName = String(discordName ?? "").trim().slice(0, 100) || String(tmName ?? "").trim().slice(0, 100) || "Applicant";
+  const trackmaniaName = String(tmName ?? "").trim().slice(0, 100);
   await db
     .prepare(
       `INSERT INTO staff_inbox_items (
@@ -216,8 +218,8 @@ async function createInboxItem(db, leagueId, applicationId, discordUserId, now) 
       `application:${applicationId}`,
       leagueId,
       applicationId,
-      `Application ${applicationId}`,
-      `Zenith application submitted by Discord user ${discordUserId}.`,
+      `Application: ${applicantName}`,
+      `Zenith admission application from ${applicantName}${trackmaniaName ? ` (Trackmania: ${trackmaniaName})` : ""}.`,
       now,
       now,
     )
@@ -435,7 +437,8 @@ export async function submitApplication(
       db,
       leagueId,
       applicationId,
-      discordUserId,
+      row.discord_name,
+      tmio.profile.tmName,
       now,
     );
   }
@@ -577,8 +580,7 @@ function reviewApplicationPayload(row) {
   return {
     applicationId: String(row.application_id),
     status: String(row.status),
-    discordUserId: String(row.discord_user_id),
-    discordName: String(row.discord_name ?? ""),
+    discordName: String(row.discord_name ?? "").trim() || String(row.tm_name ?? "").trim() || "Applicant",
     tmioLink: String(row.tmio_link ?? ""),
     tmName: String(row.tm_name ?? ""),
     age: row.age_years == null ? null : Number(row.age_years),
