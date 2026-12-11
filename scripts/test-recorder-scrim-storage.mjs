@@ -7,6 +7,7 @@ import {readScrimReconciliation} from "../backend/api/src/scrim-reconciliation.j
 import {recordScrimValidityPolicy} from "../backend/api/src/scrim-validity-policy.js";
 import {confirmScrimActivation} from "../backend/api/src/scrim-plan-activation.js";
 import {recordManualScrimRoom} from "../backend/api/src/scrim-manual-room-context.js";
+import {readPlayerScrimCard} from "../backend/api/src/scrim-player-card.js";
 import {readScrimEconomyInput} from "../backend/api/src/scrim-scoring-review.js";
 
 const leagueId="Zenith",scrimId="fixture-scrim",seasonId="sandbox-weekend",queueKey="fixture-queue",scope={leagueId,scrimId};
@@ -88,6 +89,14 @@ test("migrated SQLite and in-memory R2: archive retry, closure, parse, reconcile
   assert.deepEqual(report.recorderComparison.nativePodiumObservations,[{mapIndex:0,uid:"map-one",reportedClanScores:[0,1,2],reportedWinningClan:null,reportedRoundNumber:null,official:false}]);
   assert.equal(report.acceptanceReady,false);assert.equal(report.competitiveCreditAllowed,false);
   assert.ok(report.receipts.every(r=>r.integrity==="verified"));
+  const owner={...scope,tmidNumber:1,discordUserId:discord(1),environment:"testing"};
+  const card=await readPlayerScrimCard(f.db,f.bucket,owner);
+  assert.equal(card.state,"development_observations");
+  assert.deepEqual(card.performance.sidePoints,{A:7,B:3});
+  assert.equal(Object.hasOwn(card.performance,"outcome"),false);
+  assert.equal(card.competitiveCreditConfirmed,false);
+  assert.equal(card.performance.players.length,4);
+  await assert.rejects(readPlayerScrimCard(f.db,f.bucket,{...owner,tmidNumber:5,discordUserId:discord(5)}),/scrim_card_not_found/);
   await assertNoCredit(f);
   const late=await submit(f,4,{raw:journal(4,{conflict:true})});
   assert.equal((await reconcile(f)).recorderComparison.status,"review");
@@ -97,6 +106,8 @@ test("migrated SQLite and in-memory R2: archive retry, closure, parse, reconcile
   assert.equal(changed.recorderComparison.candidate,null);
   assert.equal(changed.receipts.length,3);assert.ok(changed.receipts.some(r=>r.receiptId===late.receiptId));
   assert.equal(f.objects.size,6);await assertNoCredit(f);
+  const stale=await readPlayerScrimCard(f.db,f.bucket,owner);
+  assert.equal(stale.state,"development_review_required");assert.equal(stale.performance,null);
   assert.equal(f.sql.prepare("PRAGMA foreign_key_check").all().length,0);
  }finally{f.sql.close();}
 });
