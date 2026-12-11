@@ -37,6 +37,7 @@ type ApplicationRecord = {
 type ApplicationResponse = {
   application: ApplicationRecord | null;
   questions: ApplicationQuestion[];
+  registration: { status: string; tmid: string; signed: boolean; registeredAt: number; withdrawnAt: number | null } | null;
 };
 
 function escapeHtml(value: string): string {
@@ -173,7 +174,7 @@ function statusMarkup(application: ApplicationRecord): string {
     return `
       <div class="status-card success">
         <h3>Registration approved</h3>
-        <p>Your season registration has been approved. You may pair your Recorder using your registered identity.</p>
+        <p>This application was approved. Your current season registration status is shown separately.</p>
         ${application.acceptedTmid
           ? `<p>Zenith ID: <strong>${escapeHtml(application.acceptedTmid)}</strong></p>`
           : ''}
@@ -290,18 +291,21 @@ export function mountApplicationPanel(
       const response = await api<ApplicationResponse>(endpoint);
       if (current !== generation) return;
       const application = response.application;
-      const editable =
+      const registration = response.registration;
+      const activeRegistration = registration?.status === 'active';
+      const editable = !activeRegistration && (
         !application ||
         application.status === 'draft' ||
         application.status === 'changes_requested' ||
-        application.status === 'withdrawn';
+        application.status === 'withdrawn' ||
+        (application.status === 'accepted' && registration?.status !== 'active'));
 
       panel.innerHTML = `
         <h2>Season Registration</h2>
         <label>Season <select id="registration-season">${seasons.map(s => `<option value="${escapeHtml(s.seasonId)}" ${s.seasonId === selectedSeason ? 'selected' : ''}>${escapeHtml(s.name)} — ${escapeHtml(s.registrationWindow.replaceAll('_',' '))}</option>`).join('')}</select></label>
-        ${editable && season.registrationWindow !== 'open' ? '<p>Registration is not open for this season.</p>' : editable
+        ${activeRegistration && registration ? `<div class="status-card success"><h3>Registration approved</h3><p>Zenith ID: <strong>${escapeHtml(registration.tmid)}</strong></p><p>${registration.signed ? 'You are signed to a team. Contact staff to arrange a release before withdrawing.' : 'You are registered for this season.'}</p>${registration.signed ? '' : '<button type="button" class="action secondary" id="withdraw-application">Withdraw season registration</button>'}</div>` : editable && season.registrationWindow !== 'open' ? '<p>Registration is not open for this season.</p>' : editable
           ? applicationForm(
-              application?.status === 'withdrawn' ? null : application,
+              application?.status === 'withdrawn' || application?.status === 'accepted' ? null : application,
               response.questions,
             )
           : application ? statusMarkup(application) : '<p>No registration submitted.</p>'}
