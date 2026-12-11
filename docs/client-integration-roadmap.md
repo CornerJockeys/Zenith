@@ -1,5 +1,7 @@
 # Zenith client integration roadmap
 
+**Current milestone 2.2 policy override (2026-12-11 Central):** Later historical notes below describing required prior Admission → separate Registration are superseded. Current approved flow is external rules bot Member → season selection/one Activity registration → all-active-staff review → selected-season approval with canonical TMID → separate Recorder pairing. No dedicated admissions team or extra registration command. See [living lifecycle](admission-registration-lifecycle.md) and [handoff](integration-handoff.md). PR #25 at `fd253b0` has 6/8 CI workflows passing; Activity `refreshContext` undefined and obsolete application gate assertion block current validation. Do not deploy or commission based on previous green checkpoints. Notice dispatch/privacy/dedupe and Registered reconciliation acceptance remain open.
+
 User-approved direction following the read-only audit at 49ecfd7 (all eight CI workflows passed). This is an implementation sequence within existing P0/P1 IDs, not new league rules. Backend foundation is sufficiently advanced to integrate clients; P0 is not complete or commissioned. See [master roadmap](RESTRUCTURE.md), [protocol](plugin-protocol.md), [acceptance gates](p0-10-acceptance-gates.md).
 
 ## Audit inventory

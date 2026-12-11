@@ -1,4 +1,21 @@
-# Admission → Registration → Recorder pairing
+# Zenith seasonal registration and recorder pairing — living contract
+
+**Current policy, reaffirmed 2026-12-11 Central.** This section supersedes the former Admission → Registration → Recorder flow retained below solely as history. This is source design and acceptance planning on draft PR #25, **not** production commissioning.
+
+## Current player and staff flow
+
+1. **Community:** A player joins the league Discord, accepts rules, and receives Member from the existing external rules bot. Zenith verifies Member but does not grant, remove, or reconcile it.
+2. **Seasonal registration:** The Member chooses an eligible current/upcoming season and submits one season-scoped registration through the Activity with the existing application questions, age policy and Trackmania account. Do not add an extra admission gate or separate player registration command.
+3. **Staff review:** All active staff, regardless of department, may review season-scoped applications in the permission-controlled Activity Staff Inbox; approve, decline or request changes. Historical null-season admissions retain their restricted access for archival compatibility only. Staff decisions must remain atomic, attributable and race-safe.
+4. **Approval:** Staff approval creates/preserves the canonical permanent TMID and activates registration for that specific season; no roster/other-season activation by implication. Registered is a derived, unrostered/free-agent Discord role, reconciled against authoritative registration and roster state; the external Member role persists.
+5. **Recorder:** Pairing and runtime validation remain separate following eligible registration. Signing/release/trade-driven team/Registered switching is **deferred to the transactions milestone**, not a requirement to expand this registration slice.
+6. **Private arrival notice:** Configured independently at staff guild `1545701594312474645`, channel `1580830917256155256` under `seasonRegistrationNotices`. Generic review prompt only, without age, answers or player identifiers. Do not send until destination staff privacy, duplicate prevention, delivery/retry evidence and permission boundaries have been validated. The legacy admissions ticket destination is unchanged and is **not** an additional approval step.
+
+**Actual checkpoint:** At PR head `fd253b0`, the first notification dispatch and live acceptance are not implemented/verified. Of eight CI workflows, six passed and two failed: Activity TS has undefined `refreshContext`; `scripts/test-applications.mjs:126` expects the superseded pre-admission gate. Reconcile these regressions with the above approved flow before claiming source validation. Automatic Registered reconciliation remains disabled; no live role writes, migration, deployment, notification sends or production activation were performed during this review.
+
+## Historical design retained for provenance (superseded)
+
+The original 2026-12-10 admission-first contract and its checklist below are **not operative requirements**. Its staff review restriction and no-TMID-until-separate-registration assertions must not drive new implementations or tests. The later dated 2026-12-10 revised-seasonal-registration checkpoints document how the policy changed.
 
 **Decision approved 2026-12-10 Central; source implementation staged in draft PR #25.** This is the milestone 2.2 implementation contract and acceptance record, not production commissioning. [Roadmap](RESTRUCTURE.md) · [Handoff](integration-handoff.md) · [Gap register](integration-gap-register.md).
 
