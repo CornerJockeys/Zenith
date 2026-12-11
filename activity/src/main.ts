@@ -698,6 +698,10 @@ async function setupDiscord(): Promise<void> {
   guildId = discord.guildId ?? '';
   if (!guildId) throw new Error('Open Zenith from inside a configured Zenith Discord server.');
 
+  await refreshContext();
+}
+
+async function refreshContext(): Promise<void> {
   context = await api<ActivityContext>('/api/activity/context');
 }
 

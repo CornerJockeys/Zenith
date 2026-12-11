@@ -123,7 +123,7 @@ try {
   const premature = await registerPlayer(makeRegistrationRequest(
     applicantDiscordId, 'Applicant Discord', applicantAccountId,
   ), env, 'Zenith', applicantDiscordId);
-  assert(premature.status === 403 && (await premature.json()).error === 'admission_required',
+  assert(premature.status === 403 && (await premature.json()).error === 'season_registration_review_required',
     'unadmitted applicant was allowed to register');
   assert(sqlite.prepare('SELECT COUNT(*) AS count FROM player_records').get().count === 1,
     'pre-admission registration allocated a TMID');
@@ -234,52 +234,17 @@ try {
   assert(!Object.hasOwn(reviewBody.application, 'discordUserId'),
     'review response exposed unnecessary raw Discord ID');
 
-  const wrongAccount = await registerPlayer(makeRegistrationRequest(
-    applicantDiscordId, 'Applicant Discord', reviewerAccountId,
-  ), env, 'Zenith', applicantDiscordId);
-  assert(wrongAccount.status === 409 && (await wrongAccount.json()).error === 'admission_account_mismatch',
-    'registered a Trackmania account other than the one staff approved');
-
-  const registration = await registerPlayer(makeRegistrationRequest(
+  const directAfterLegacy = await registerPlayer(makeRegistrationRequest(
     applicantDiscordId, 'Applicant Discord', applicantAccountId,
   ), env, 'Zenith', applicantDiscordId);
-  assert(registration.ok, 'registration after admission failed');
-  const registeredBody = await registration.json();
-  assert(registeredBody.created && registeredBody.player?.tmid === 'TM2',
-    'registration did not allocate TM2 after admission');
-
-  const player = sqlite.prepare(
-    `SELECT tmid_number, discord_user_id, tm_account_id, tm_name,
-            membership_status
-     FROM player_records
-     WHERE league_id = 'Zenith' AND tmid_number = 2`,
-  ).get();
-
-  assert(player?.tmid_number === 2, 'TM2 player record missing');
-  assert(
-    player?.discord_user_id === applicantDiscordId,
-    'accepted TMID lost Discord identity link',
-  );
-  assert(
-    player?.tm_account_id === applicantAccountId,
-    'accepted TMID lost Trackmania account identity link',
-  );
-  assert(player?.tm_name === 'ApplicantTM', 'accepted TMID lost Trackmania name');
-  assert(
-    player?.membership_status === 'active',
-    'application acceptance did not activate League Membership',
-  );
-
-  const latest = await getMyApplication(
-    db,
-    'Zenith',
-    applicantDiscordId,
-  );
-  const latestBody = await latest.json();
-  assert(
-    latestBody.application?.acceptedTmid === 'TM2',
-    'applicant status did not expose accepted TMID',
-  );
+  assert(directAfterLegacy.status === 403 &&
+    (await directAfterLegacy.json()).error === 'season_registration_review_required',
+    'historical admission bypassed season approval');
+  assert(sqlite.prepare('SELECT COUNT(*) AS count FROM player_records').get().count === 1,
+    'historical admission allowed identity allocation');
+  const historical = await getMyApplication(db, 'Zenith', applicantDiscordId);
+  assert((await historical.json()).application?.acceptedTmid === null,
+    'historical admission unexpectedly acquired a TMID');
 
   sqlite.prepare(`INSERT INTO applications
     (application_id, league_id, discord_user_id, discord_name, tm_account_id, status, created_at, updated_at)
@@ -291,7 +256,7 @@ try {
   const legacyBody = await legacy.json();
   assert(legacy.ok && !legacyBody.created && legacyBody.player?.tmid === 'TM1',
     'registration failed to preserve existing TM1');
-  assert(sqlite.prepare('SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id=?').get('Zenith').next_tmid_number === 3,
+  assert(sqlite.prepare('SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id=?').get('Zenith').next_tmid_number === 2,
     'registration changed the TMID sequence unexpectedly');
 
   const resolvedInbox = sqlite.prepare(
@@ -305,7 +270,7 @@ try {
     'application review was not attributed to reviewer TMID',
   );
 
-  // New season approval must preserve existing identities and scope all writes.
+  // Seasonal approval owns allocation; subsequent seasons preserve identity and scope writes.
   sqlite.prepare(`INSERT INTO seasons
     (league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at)
     VALUES ('Zenith',? ,? ,? ,1,?,?)`).run('s1','Season 1','active',now,now);
@@ -329,7 +294,43 @@ try {
   const second = await submitSeason('s2',applicantDiscordId,applicantAccountId);
   assert(first !== second,'season drafts collided');
   const approval = await approveSeason(first);
-  assert(approval.ok && (await approval.json()).application.acceptedTmid === 'TM2','season approval did not preserve TM2');
+  assert(approval.ok && (await approval.json()).application.acceptedTmid === 'TM2','first season approval did not allocate TM2');
+  const player = sqlite.prepare(
+    `SELECT tmid_number, discord_user_id, tm_account_id, tm_name,
+            membership_status
+     FROM player_records
+     WHERE league_id = 'Zenith' AND tmid_number = 2`,
+  ).get();
+
+  assert(player?.tmid_number === 2, 'TM2 player record missing');
+  assert(
+    player?.discord_user_id === applicantDiscordId,
+    'accepted TMID lost Discord identity link',
+  );
+  assert(
+    player?.tm_account_id === applicantAccountId,
+    'accepted TMID lost Trackmania account identity link',
+  );
+  assert(player?.tm_name === 'ApplicantTM', 'accepted TMID lost Trackmania name');
+  assert(
+    player?.membership_status === 'active',
+    'application acceptance did not activate League Membership',
+  );
+
+  const latest = await getMyApplication(db, 'Zenith', applicantDiscordId, 's1');
+  assert((await latest.json()).application?.acceptedTmid === 'TM2',
+    'season applicant status did not expose accepted TMID');
+  const wrongAccount = await registerPlayer(makeRegistrationRequest(
+    applicantDiscordId, 'Applicant Discord', reviewerAccountId,
+  ), env, 'Zenith', applicantDiscordId);
+  assert(wrongAccount.status === 409 && (await wrongAccount.json()).error === 'admission_account_mismatch',
+    'existing identity accepted a mismatched Trackmania account');
+  const registration = await registerPlayer(makeRegistrationRequest(
+    applicantDiscordId, 'Applicant Discord', applicantAccountId,
+  ), env, 'Zenith', applicantDiscordId);
+  const registeredBody = await registration.json();
+  assert(registration.ok && !registeredBody.created && registeredBody.player?.tmid === 'TM2',
+    'matching identity refresh did not preserve TM2');
   assert(sqlite.prepare("SELECT status FROM season_registrations WHERE league_id='Zenith' AND season_id='s1' AND tmid_number=2").get()?.status === 'active','season registration missing');
   assert(!sqlite.prepare("SELECT 1 FROM season_registrations WHERE league_id='Zenith' AND season_id='s2' AND tmid_number=2").get(),'approval leaked into other season');
   assert((await approveSeason(first)).status === 409,'duplicate approval was not rejected');
@@ -355,9 +356,9 @@ try {
   console.log('- configurable questionnaire submission: verified');
   console.log('- TMIO identity verification: verified');
   console.log('- denied pre-admission registration: verified');
-  console.log('- admission without TMID allocation: verified');
+  console.log('- historical admission cannot allocate TMID: verified');
   console.log('- approved Trackmania account required: verified');
-  console.log('- registration creates TMID and activates membership: verified');
+  console.log('- seasonal approval creates TMID and activates membership: verified');
   console.log('- preserves existing TMID: verified');
   console.log('- staff inbox uses name without raw Discord ID: verified');
 } finally {
