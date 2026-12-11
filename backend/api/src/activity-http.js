@@ -839,46 +839,49 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
-  if (url.pathname === "/api/activity/application") {
+  if (url.pathname === "/api/activity/application" || url.pathname === "/api/activity/registration/seasons") {
     const auth = await activityPrincipal(request, env);
     if (!auth.ok) return auth.response;
-
     const db = requireDb(env);
+    const now = Math.floor(Date.now() / 1000);
+    const membership = await checkCommunityMembership(env, db, leagueId, auth.principal.userId);
+    if (url.pathname.endsWith("/seasons")) {
+      if (request.method !== "GET") return methodNotAllowed();
+      const result = await db.prepare(
+        `SELECT season_id, name, status, registration_opens_at, registration_closes_at
+         FROM seasons WHERE league_id = ? AND status IN ('active','registration','planned')
+         ORDER BY starts_at, season_id`
+      ).bind(leagueId).all();
+      return jsonNoStore({ membership, seasons: (result.results ?? []).map(row => ({
+        seasonId: row.season_id, name: row.name, status: row.status,
+        registrationWindow: row.status === "planned" && row.registration_opens_at == null ? "not_open" :
+          registrationWindowState({registrationOpensAt: row.registration_opens_at, registrationClosesAt: row.registration_closes_at}, now),
+      })) });
+    }
+    const seasonId = String(url.searchParams.get("seasonId") ?? "").trim();
+    if (!seasonId) return jsonError("season_selection_required", 400);
+    const season = await db.prepare(
+      `SELECT season_id, status, registration_opens_at, registration_closes_at FROM seasons
+       WHERE league_id = ? AND season_id = ?`
+    ).bind(leagueId, seasonId).first();
+    if (!season) return jsonError("season_not_found", 404);
     if (request.method === "GET") {
-      return getMyApplication(db, leagueId, auth.principal.userId);
-    }
-    if (request.method === "PUT" || request.method === "POST") {
-      const membership = await checkCommunityMembership(env, db, leagueId, auth.principal.userId);
-      if (!membership.ok) return jsonError("membership_verification_unavailable", 503);
-      if (!membership.member) return jsonError("community_member_role_required", 403);
-    }
-    if (request.method === "PUT") {
-      return saveApplicationDraft(
-        request,
-        db,
-        leagueId,
-        auth.principal.userId,
-        auth.principal.displayName,
-      );
-    }
-    if (request.method === "POST") {
-      return submitApplication(
-        request,
-        db,
-        leagueId,
-        auth.principal.userId,
-        auth.principal.displayName,
-        env,
-      );
+      return getMyApplication(db, leagueId, auth.principal.userId, seasonId);
     }
     if (request.method === "DELETE") {
-      return withdrawApplication(
-        db,
-        leagueId,
-        auth.principal.userId,
-      );
+      return withdrawApplication(db, leagueId, auth.principal.userId, seasonId);
     }
-    return methodNotAllowed();
+    if (request.method !== "PUT" && request.method !== "POST") return methodNotAllowed();
+    if (!membership.ok) return jsonError("membership_verification_unavailable", 503);
+    if (!membership.member) return jsonError("community_member_role_required", 403);
+    if (!["active","registration","planned"].includes(season.status)) return jsonError("registration_closed", 409);
+    const window = season.status === "planned" && season.registration_opens_at == null ? "not_open" :
+      registrationWindowState({registrationOpensAt: season.registration_opens_at, registrationClosesAt: season.registration_closes_at}, now);
+    if (window !== "open") return jsonError(`registration_${window}`, 409);
+    if (request.method === "PUT") {
+      return saveApplicationDraft(request, db, leagueId, auth.principal.userId, auth.principal.displayName, seasonId);
+    }
+    return submitApplication(request, db, leagueId, auth.principal.userId, auth.principal.displayName, env, seasonId);
   }
 
   if (url.pathname === "/api/activity/config") {
@@ -2209,7 +2212,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return getMyRegistration(request, env, leagueId);
     }
     if (request.method === "PUT") {
-      return registerForActiveSeason(request, env, leagueId);
+      return jsonError("season_registration_review_required", 409);
     }
     if (request.method === "DELETE") {
       return withdrawFromActiveSeason(request, env, leagueId);
