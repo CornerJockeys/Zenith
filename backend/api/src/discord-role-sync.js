@@ -333,8 +333,16 @@ export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
   // Do not change existing team-affiliated players' roles in this milestone.
   if(row?.signed)return {skipped:true,transactionDeferred:true};
   const add=membership.member&&identity.membershipStatus==="active"&&Boolean(row?.registered);
-  return syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId,add,
+  const result=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId,add,
     entityType:"season_registration",entityId:`TM${tmidNumber}`});
+  if(result.changed){
+    const now=Math.floor(Date.now()/1000);
+    await db.prepare(`UPDATE staff_inbox_items SET status='resolved',resolution_note='Registered role reconciled',
+      resolved_at=?,updated_at=? WHERE league_id=? AND entity_type='season_registration' AND entity_id=?
+      AND item_id IN (?,?) AND status<>'resolved'`)
+      .bind(now,now,leagueId,`TM${tmidNumber}`,`role-sync:season_registration:TM${tmidNumber}:${roleId}:add`,`role-sync:season_registration:TM${tmidNumber}:${roleId}:remove`).run();
+  }
+  return result;
 }
 
 export async function syncLeagueAdminRole(
