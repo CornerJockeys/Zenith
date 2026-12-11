@@ -14,7 +14,7 @@ import { listStaffInbox } from '../backend/api/src/staff-inbox.js';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -89,6 +89,7 @@ const db = createD1Adapter(sqlite);
 const env = {
   OPS_CONTROL_DB: db,
   TMIO_USER_AGENT: 'Zenith-Test',
+  DISCORD_BOT_TOKEN: 'synthetic-test-token',
 };
 
 const makeRegistrationRequest = (discordId, discordName, accountId) => new Request(
@@ -100,6 +101,7 @@ const makeRegistrationRequest = (discordId, discordName, accountId) => new Reque
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url) => {
   const value = String(url);
+  if (value.includes('/guilds/') && value.includes('/members/')) return Response.json({roles: ['1551675104575098940'], pending: false});
   if (value.includes(applicantAccountId) || value.includes(reviewerAccountId)) {
     const accountId = value.includes(applicantAccountId) ? applicantAccountId : reviewerAccountId;
     return new Response(
@@ -302,6 +304,52 @@ try {
     resolvedInbox?.resolved_by_tmid_number === 1,
     'application review was not attributed to reviewer TMID',
   );
+
+  // New season approval must preserve existing identities and scope all writes.
+  sqlite.prepare(`INSERT INTO seasons
+    (league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at)
+    VALUES ('Zenith',? ,? ,? ,1,?,?)`).run('s1','Season 1','active',now,now);
+  sqlite.prepare(`INSERT INTO seasons
+    (league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at)
+    VALUES ('Zenith',? ,? ,? ,1,?,?)`).run('s2','Season 2','registration',now,now);
+  const submitSeason = async (seasonId, discordId, accountId) => {
+    const request = new Request('https://zenith.test/api/activity/application', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({age:18,tmioLink:`https://trackmania.io/#/player/${accountId}`,
+        answers:{question_1:'Answer one',question_2:'Answer two',question_3:'Answer three'}})
+    });
+    const response = await submitApplication(request,db,'Zenith',discordId,'Season Player',env,seasonId);
+    assert(response.ok,'season submission failed');
+    return (await response.json()).application.applicationId;
+  };
+  const approveSeason = (id) => reviewApplication(new Request('https://zenith.test/review',{
+    method:'POST',body:JSON.stringify({action:'accept'})
+  }),env,db,'Zenith',reviewerDiscordId,1,id);
+  const first = await submitSeason('s1',applicantDiscordId,applicantAccountId);
+  const second = await submitSeason('s2',applicantDiscordId,applicantAccountId);
+  assert(first !== second,'season drafts collided');
+  const approval = await approveSeason(first);
+  assert(approval.ok && (await approval.json()).application.acceptedTmid === 'TM2','season approval did not preserve TM2');
+  assert(sqlite.prepare("SELECT status FROM season_registrations WHERE league_id='Zenith' AND season_id='s1' AND tmid_number=2").get()?.status === 'active','season registration missing');
+  assert(!sqlite.prepare("SELECT 1 FROM season_registrations WHERE league_id='Zenith' AND season_id='s2' AND tmid_number=2").get(),'approval leaked into other season');
+  assert((await approveSeason(first)).status === 409,'duplicate approval was not rejected');
+  assert((await approveSeason(second)).ok,'upcoming season approval failed');
+  assert(sqlite.prepare("SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id='Zenith'").get().next_tmid_number === 3,'existing TMID approval advanced sequence');
+
+  const newDiscordId = '100000000000000003';
+  const newAccountId = '33333333-3333-4333-8333-333333333333';
+  const tmioMock = globalThis.fetch;
+  globalThis.fetch = async (url, init) => String(url).includes(newAccountId)
+    ? Response.json({accountid:newAccountId,displayname:'New Season Player'})
+    : tmioMock(url,init);
+  const fresh = await submitSeason('s1',newDiscordId,newAccountId);
+  const freshApproval = await approveSeason(fresh);
+  assert(freshApproval.ok && (await freshApproval.json()).application.acceptedTmid === 'TM3','first season approval failed to allocate TMID');
+  assert(sqlite.prepare("SELECT status FROM season_registrations WHERE league_id='Zenith' AND season_id='s1' AND tmid_number=3").get()?.status === 'active','new player registration missing');
+  const conflicting = await submitSeason('s2',newDiscordId,applicantAccountId);
+  assert((await approveSeason(conflicting)).status === 409,'conflicting account approved');
+  assert(sqlite.prepare("SELECT status FROM applications WHERE application_id=?").get(conflicting).status === 'submitted','failed approval did not roll back');
+  assert(sqlite.prepare("SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id='Zenith'").get().next_tmid_number === 4,'failed approval changed sequence');
 
   console.log('Application workflow contract checks passed.');
   console.log('- configurable questionnaire submission: verified');
