@@ -4,11 +4,12 @@ namespace RoomPresence {
     const uint64 Interval = 300000;
     const uint64 ParticipantDebounce = 15000;
     const uint MaxResponse = 65536;
-    bool configBusy = false, reportBusy = false;
+    bool configBusy = false, reportBusy = false, presencePossiblyStored = false;
     uint64 configFetchedAt = 0, nextConfig = 0, nextReport = 0;
     uint64 nextPoll = 0, participantPendingSince = 0, nextTick = 0;
     uint failures = 0;
-    uint configGeneration = 0, observedGeneration = 0;
+    uint configGeneration = 0;
+    string reportDevice = "", reportAccount = "";
     string configDevice = "", configAccount = "";
     string observedRoom = "", observedMap = "", observedAccount = "";
     bool observedRecording = false;
@@ -188,6 +189,8 @@ namespace RoomPresence {
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
             req.Headers["Content-Type"] = "application/json";
             req.Body = Json::Write(payload);
+            // A timeout does not prove that the server rejected this report.
+            if (room.Length > 0) presencePossiblyStored = true;
             req.Start();
             if (!RecorderPairing::Wait(req,generation) || req.ResponseCode() != 200 ||
                 req.String().Length > 1024 || !RecorderPairing::IsLinked() ||
@@ -195,6 +198,7 @@ namespace RoomPresence {
             auto ack = Json::Parse(req.String());
             if (SessionDiscovery::Text(ack["schema"]) != "zenith.recorder-presence.v1" ||
                 SessionDiscovery::Text(ack["status"]) != (room.Length > 0 ? "reported" : "cleared")) throw("invalid acknowledgement");
+            presencePossiblyStored = room.Length > 0;
             lastRoom = room; lastMap = map; lastRecording = recording;
             lastAccounts = accountsSignature;
             nextReport = Time::Now + Interval;
@@ -217,7 +221,7 @@ namespace RoomPresence {
         bool requiresConfig = linked && (ZR_SharePresence || (ZR_Enabled && ZR_AutoArm));
         if (!linked) {
             ResetConfig();
-            lastRoom = ""; lastMap = ""; lastAccounts = "null"; lastRecording = false;
+            // Retain uncertain delivery state across temporary token expiry.
             observedRoom = ""; ResetCandidate();
             nextConfig = 0;
         } else if (configFetchedAt > 0 && !OwnerCurrent()) {
@@ -228,19 +232,28 @@ namespace RoomPresence {
         if (requiresConfig && !configBusy && Time::Now >= nextConfig) startnew(FetchConfig);
         if (!requiresConfig) { ResetConfig(); nextConfig = 0; }
         if (!linked) return;
+        if (!reportBusy && (reportDevice != RecorderPairing::deviceId || reportAccount != RecorderPairing::accountId)) {
+            reportDevice = RecorderPairing::deviceId; reportAccount = RecorderPairing::accountId;
+            lastRoom = ""; lastMap = ""; lastAccounts = "null"; lastRecording = false;
+            presencePossiblyStored = false; failures = 0; nextReport = 0;
+            ResetCandidate();
+        }
         string login = ZR_SharePresence ? GameplayCapture::ObservedServerLogin() : "";
         string account = ZR_SharePresence ? InstanceValidation::LocalAccount() : "";
         bool canReport = ZR_SharePresence && Approved(login) && account == RecorderPairing::accountId &&
             InstanceValidation::ValidIdentifier(account);
         string room = canReport ? login : "";
         if (room != observedRoom) {
-            observedRoom = room; ResetCandidate(); nextPoll = 0; nextReport = 0;
+            observedRoom = room; ResetCandidate(); nextPoll = 0;
+            if (failures == 0) nextReport = 0;
         }
         observedAccount = canReport ? account : "";
-        observedMap = canReport ? MapUid() : "";
+        string map = canReport ? MapUid() : "";
+        if (map != observedMap) { ResetCandidate(); nextPoll = 0; }
+        observedMap = map;
         observedRecording = canReport && CaptureJournal::sessionId.Length > 0;
         if (canReport) SampleAccounts();
-        bool changed = observedRoom != lastRoom || (observedRoom.Length > 0 &&
+        bool changed = (observedRoom.Length == 0 && presencePossiblyStored) || observedRoom != lastRoom || (observedRoom.Length > 0 &&
             (observedMap != lastMap || observedRecording != lastRecording ||
             stableAccounts != lastAccounts));
         // Changes are event driven. Only a failed attempt preserves retry backoff.
