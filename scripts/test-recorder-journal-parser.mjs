@@ -101,3 +101,28 @@ test("recorder local layout keeps UUID metadata stable and scans known categorie
  assert.ok(local.includes('IO::FromStorageFolder("ZenithRecorderExports/"+category+"/"'));
  assert.ok(source("GameplayCapture.as").includes('bound ? sessionMode : ""'));
 });
+
+test("session spectator requests deduplicate by stable account, never imply official spectator or racer status",()=>{
+ const spectator=(accountId,displayName="Same Name")=>["spectator_observation",{...ctx,accountId,displayName,requestsSpectate:true,source:"native_spectate_request_without_race_evidence"}];
+ const raw=journal([open,map,begin,spectator("account-a"),spectator("account-b"),spectator("account-c"),spectator("account-d"),end,
+ ["map_observed",{mapUid:"school"}],["round_begin",{...ctx,roundIndex:1,partialStart:false}],
+ spectator("account-a","Renamed"),spectator("account-e"),spectator(null),
+ ["player_observation",{...ctx,roundIndex:1,...identity,accountId:"account-a",playerIsRacing:true,reportedFinished:false,reportedEliminated:false,participantEvidence:"race_activity_observed_in_segment"}],
+ ["round_end",{...ctx,roundIndex:1,boundary:"ui_end_round"}],stop]);
+ const p=parseMatchEvidence(raw);
+ assert.deepEqual(p.spectatorObservations.map(x=>x.accountId),["account-a","account-b","account-c","account-d","account-e"]);
+ assert.ok(p.spectatorObservations.every(x=>x.spectatorStatus===null));
+ assert.equal(p.spectatorObservations[0].name,"Same Name");
+ assert.equal(p.maps[1].rounds[0].players[0].accountId,"account-a");
+ assert.equal(p.publicationReady,false);
+ assert.ok(p.warnings.some(w=>w.code==="spectator_observation_unconfirmed"));
+ assert.equal(Object.hasOwn(parseMatchEvidence(journal([open,map,begin,end,stop])),"spectatorObservations"),false);
+});
+test("spectator dedup set belongs to session, not round reset (source guard only)",()=>{
+ const s=readFileSync(new URL("../zenith-recorder/src/GameplayCapture.as",import.meta.url),"utf8");
+ assert.match(s,/dictionary observedSpectatorAccounts;/);
+ assert.doesNotMatch(s.slice(s.indexOf("void ResetPlayers()"),s.indexOf("string ObservedServerLogin()")),/observedSpectatorAccounts/);
+ assert.match(s,/ResetPlayers\(\);\s*observedSpectatorAccounts.DeleteAll\(\);/);
+ assert.match(s,/!observedSpectatorAccounts.Exists\(account\)/);
+ assert.match(s,/spectateRequest == "yes"/);
+});
