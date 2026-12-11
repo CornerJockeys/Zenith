@@ -299,14 +299,14 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
       const detail=await response.json();
       if(detail?.code!==10007)return {ok:false,member:false,error:"membership_verification_unavailable"};
       await recordVerifiedCommunityMembership(env,db,leagueId,discordUserId,roleId,false,observedAt);
-      return { ok: true, member: false };
+      return { ok: true, member: false, present: false, roles: [] };
     }
     if (!response.ok) return { ok: false, member: false, error: "membership_verification_unavailable" };
     const member = await response.json();
     if (!Array.isArray(member?.roles)) return { ok: false, member: false, error: "membership_verification_unavailable" };
     const admitted=member.pending !== true && member.roles.map(String).includes(roleId);
     if(member.user?.bot!==true) await recordVerifiedCommunityMembership(env,db,leagueId,discordUserId,roleId,admitted,observedAt);
-    return { ok: true, member: admitted };
+    return { ok: true, member: admitted, present: true, roles: member.roles.map(String) };
   } catch {
     return { ok: false, member: false, error: "membership_verification_unavailable" };
   }
@@ -315,32 +315,64 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
 // Registration owns Registered only. Transaction-driven team role changes are deferred.
 export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
   if (env?.ZENITH_COMPETITION_ENVIRONMENT !== "production") return { skipped: true };
-  const roleId=await mappedRoleId(db,leagueId,"discord.role.registered");
-  const memberRoleId=await mappedRoleId(db,leagueId,"discord.role.league_member");
-  if(!roleId||!memberRoleId||roleId===memberRoleId||roleId==="1551675104575098940")
-    return {failed:true,error:"registered_role_mapping_invalid"};
   const identity=await getPlayerIdentityByTmid(db,leagueId,tmidNumber);
   if(!identity)return {skipped:true};
-  const membership=await checkCommunityMembership(env,db,leagueId,identity.discordUserId);
-  if(!membership.ok)return {failed:true,error:"membership_verification_unavailable"};
-  const row=await db.prepare(`SELECT
-    EXISTS(SELECT 1 FROM season_registrations sr JOIN seasons s ON s.league_id=sr.league_id AND s.season_id=sr.season_id
-       WHERE sr.league_id=? AND sr.tmid_number=? AND sr.status='active' AND s.status IN ('active','registration','planned')) AS registered,
-    EXISTS(SELECT 1 FROM season_roster_memberships m JOIN seasons s ON s.league_id=m.league_id AND s.season_id=m.season_id
-       WHERE m.league_id=? AND m.tmid_number=? AND m.status='active' AND (m.left_at IS NULL OR m.left_at>?)
-       AND s.status IN ('active','registration','planned')) AS signed`)
-    .bind(leagueId,tmidNumber,leagueId,tmidNumber,Math.floor(Date.now()/1000)).first();
-  // Do not change existing team-affiliated players' roles in this milestone.
-  if(row?.signed)return {skipped:true,transactionDeferred:true};
-  const add=membership.member&&identity.membershipStatus==="active"&&Boolean(row?.registered);
-  const result=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId,add,
-    entityType:"season_registration",entityId:`TM${tmidNumber}`});
-  if(result.changed){
-    const now=Math.floor(Date.now()/1000);
+  const now=Math.floor(Date.now()/1000), token=crypto.randomUUID();
+  await db.prepare(`INSERT INTO registered_role_sync_state(league_id,tmid_number,discord_user_id,status,last_attempt_at,next_retry_at)
+    VALUES(?,?,?,'pending',?,?) ON CONFLICT DO NOTHING`).bind(leagueId,tmidNumber,identity.discordUserId,now,now).run();
+  const lease=await db.prepare(`UPDATE registered_role_sync_state SET lease_token=?,lease_until=?,last_attempt_at=?
+    WHERE league_id=? AND tmid_number=? AND lease_until<=?`).bind(token,now+180,now,leagueId,tmidNumber,now).run();
+  if(Number(lease?.meta?.changes??0)!==1)return {skipped:true,busy:true};
+  const previous=await db.prepare("SELECT * FROM registered_role_sync_state WHERE league_id=? AND tmid_number=? AND lease_token=?").bind(leagueId,tmidNumber,token).first();
+  let roleId=null, desired=null, observed=null, verified=null, result;
+  try {
+    roleId=await mappedRoleId(db,leagueId,"discord.role.registered");
+    const memberRoleId=await mappedRoleId(db,leagueId,"discord.role.league_member");
+    if(!roleId||!memberRoleId||roleId===memberRoleId||roleId==="1551675104575098940"||roleId!=="1552991795913433248")
+      throw Error("registered_role_mapping_invalid");
+    const row=await db.prepare(`SELECT p.membership_status,
+      EXISTS(SELECT 1 FROM season_registrations sr JOIN seasons s ON s.league_id=sr.league_id AND s.season_id=sr.season_id
+        WHERE sr.league_id=p.league_id AND sr.tmid_number=p.tmid_number AND sr.status='active' AND s.status IN ('active','registration','planned')) AS registered,
+      EXISTS(SELECT 1 FROM season_roster_memberships m JOIN seasons s ON s.league_id=m.league_id AND s.season_id=m.season_id
+        WHERE m.league_id=p.league_id AND m.tmid_number=p.tmid_number AND m.status='active' AND (m.left_at IS NULL OR m.left_at>?)
+        AND s.status IN ('active','registration','planned')) AS signed
+      FROM player_records p WHERE p.league_id=? AND p.tmid_number=? AND p.discord_user_id=?`)
+      .bind(now,leagueId,tmidNumber,identity.discordUserId).first();
+    if(!row)throw Error("registered_identity_changed");
+    if(row.signed)result={skipped:true,transactionDeferred:true};
+    else {
+      const membership=await checkCommunityMembership(env,db,leagueId,identity.discordUserId);
+      if(!membership.ok)throw Error("membership_verification_unavailable");
+      verified=Math.floor(Date.now()/1000);
+      observed=Number(membership.roles.includes(roleId));
+      desired=Number(membership.member&&row.membership_status==="active"&&Boolean(row.registered));
+      if(desired===observed)result={changed:false,matched:true};
+      else {
+        const changed=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId,add:Boolean(desired),
+          entityType:"season_registration",entityId:`TM${tmidNumber}`});
+        if(!changed.changed)throw Error("registered_role_sync_failed");
+        observed=desired;
+        result={changed:true,matched:true};
+      }
+    }
+  }catch(error){
+    const known=["registered_role_mapping_invalid","registered_identity_changed","membership_verification_unavailable","registered_role_sync_failed"];
+    const code=known.includes(error?.message)?error.message:"registered_role_sync_unavailable";
+    result={failed:true,error:code};
+  }
+  const finished=Math.floor(Date.now()/1000);
+  const failures=result.failed?Number(previous?.failure_count??0)+1:0;
+  const status=result.failed?"failed":result.transactionDeferred?"deferred":"matched";
+  const saved=await db.prepare(`UPDATE registered_role_sync_state SET discord_user_id=?,role_id=?,desired=?,observed=?,status=?,
+    last_verified_at=COALESCE(?,last_verified_at),failure_count=?,next_retry_at=?,last_error=?,lease_token=NULL,lease_until=0
+    WHERE league_id=? AND tmid_number=? AND lease_token=?`)
+    .bind(identity.discordUserId,roleId,desired,observed,status,verified,failures,result.failed?finished+Math.min(3600,300*2**Math.min(failures-1,4)):null,result.error??null,leagueId,tmidNumber,token).run();
+  if(Number(saved?.meta?.changes??0)!==1)return {failed:true,error:"registered_sync_lease_lost"};
+  if(result.matched){
     await db.prepare(`UPDATE staff_inbox_items SET status='resolved',resolution_note='Registered role reconciled',
       resolved_at=?,updated_at=? WHERE league_id=? AND entity_type='season_registration' AND entity_id=?
       AND item_id IN (?,?) AND status<>'resolved'`)
-      .bind(now,now,leagueId,`TM${tmidNumber}`,`role-sync:season_registration:TM${tmidNumber}:${roleId}:add`,`role-sync:season_registration:TM${tmidNumber}:${roleId}:remove`).run();
+      .bind(finished,finished,leagueId,`TM${tmidNumber}`,`role-sync:season_registration:TM${tmidNumber}:${roleId}:add`,`role-sync:season_registration:TM${tmidNumber}:${roleId}:remove`).run();
   }
   return result;
 }
