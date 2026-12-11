@@ -18,5 +18,7 @@ BEGIN
       WHEN 'declined' THEN 'decline' ELSE 'request_changes' END,
     NEW.reviewed_at,NEW.reviewed_by_tmid_number,'activity',
     json_object('applicationId',NEW.application_id,'seasonId',NEW.season_id),
-    json_object('previousStatus',OLD.status,'status',NEW.status),NEW.reviewed_at);
+    json_object('previousStatus',OLD.status,'status',NEW.status,
+      'reviewerDiscordName',(SELECT p.discord_name FROM player_records p
+        WHERE p.league_id=NEW.league_id AND p.tmid_number=NEW.reviewed_by_tmid_number)),NEW.reviewed_at);
 END;

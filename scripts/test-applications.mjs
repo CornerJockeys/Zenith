@@ -495,6 +495,7 @@ try {
   assert(forApplication(first).filter(r=>r.event_type==='application.review.accept').length===1,'successful approval not logged exactly once');
   assert(forApplication(applicationId).some(r=>r.event_type==='application.review.accept'),'legacy decision not logged');
   assert(history.every(r=>!Object.hasOwn(JSON.parse(r.request_json),'answers')&&!Object.hasOwn(JSON.parse(r.result_json),'age')),'sensitive application payload copied into audit');
+  assert(history.some(r=>r.actor_tmid_number===2&&JSON.parse(r.result_json).reviewerDiscordName==='Applicant Discord'),'reviewer Discord name missing from audit');
   console.log('- append-only review decision attribution: verified');
 
   console.log('Application workflow contract checks passed.');
