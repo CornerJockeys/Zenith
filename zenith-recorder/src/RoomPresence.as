@@ -224,7 +224,7 @@ namespace RoomPresence {
             nextConfig = 0;
         }
         if (requiresConfig && !configBusy && Time::Now >= nextConfig) startnew(FetchConfig);
-        if (!requiresConfig && configFetchedAt > 0) ResetConfig();
+        if (!requiresConfig) { ResetConfig(); nextConfig = 0; }
         if (!linked) return;
         string login = GameplayCapture::ObservedServerLogin();
         string account = InstanceValidation::LocalAccount();
@@ -241,6 +241,8 @@ namespace RoomPresence {
         bool changed = observedRoom != lastRoom || (observedRoom.Length > 0 &&
             (observedMap != lastMap || observedRecording != lastRecording ||
             stableAccounts != lastAccounts));
+        // Changes are event driven. Only a failed attempt preserves retry backoff.
+        if (changed && failures == 0) nextReport = 0;
         if (!reportBusy && Time::Now >= nextReport &&
             (changed || (canReport && nextReport > 0))) {
             startnew(Report);
