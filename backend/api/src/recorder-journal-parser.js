@@ -21,7 +21,7 @@ export function parseRecorderJournal(input){
  if(!string(input.sessionId)||!string(input.recordingId)||typeof input.complete!=="boolean"||
  !Array.isArray(input.events)||input.eventCount!==input.events.length||!input.events.length)invalid();
  const maps=[],rounds=new Map(),finishes=new Map(),unassociatedFinishes=[],warnings=new Set(["recorder_observation_only"]);
- const counts=Object.create(null);
+ const counts=Object.create(null),spectatorObservations=new Map();
  let current=null,active=null,session=null,roomContext=null,stopped=false;
  if(!input.complete)warnings.add("recording_not_finalized");
  function newMap(uid){
@@ -124,6 +124,12 @@ export function parseRecorderJournal(input){
    }
    if(r&&e.kind==="team_context_observation")r.reportedTeamContext=pick(d,["source","roundNumber","startNewRace","clanScores","roundWinningClan","pointsLimit","pointsRepartition"]);
    if(r&&e.kind==="finish_order_observation")r.reportedFinishOrder=Array.isArray(d.reportedFinishOrder)?d.reportedFinishOrder:null;
+  }else if(e.kind==="spectator_observation"){
+   const account=string(d.accountId);
+   if(!account||! /^[A-Za-z0-9_-]{1,120}$/.test(account)||d.requestsSpectate!==true||d.source!=="native_spectate_request_without_race_evidence"){
+    warnings.add("spectator_observation_unconfirmed");continue;
+   }
+   if(!spectatorObservations.has(account))spectatorObservations.set(account,{accountId:account,login:string(d.login),name:string(d.displayName),firstSequence:i,source:d.source,spectatorStatus:null});
   }else if(e.kind==="roster_observation"){
    const r=getRound(d);if(r)r.rosterObservation={sequence:i,rosterComplete:bool(d.rosterComplete),
     spectatorListAvailable:bool(d.spectatorListAvailable),truncated:bool(d.truncated),observedPlayers:Array.isArray(d.observedPlayers)?d.observedPlayers:[]};
@@ -155,5 +161,5 @@ export function parseRecorderJournal(input){
  }
  return {format:RECORDER_OBSERVATION_FORMAT,publicationReady:false,sourceName:input.sessionId,sessionId:input.sessionId,
   recordingId:input.recordingId,complete:input.complete,createdTs:null,gameMode:null,session,roomContext,eventCount:input.eventCount,
-  eventCounts:counts,unassociatedFinishes,maps,warnings:[...warnings].map(code=>({code}))};
+  eventCounts:counts,...(spectatorObservations.size?{spectatorObservations:[...spectatorObservations.values()]}:{}),unassociatedFinishes,maps,warnings:[...warnings].map(code=>({code}))};
 }
