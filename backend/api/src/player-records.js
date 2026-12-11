@@ -365,7 +365,7 @@ export async function registerPlayer(
   leagueId,
   actorDiscordId,
   fetchImpl = fetch,
-  { activateMembership = true } = {},
+  { activateMembership = true, enforceAdmission = true } = {},
 ) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
@@ -382,12 +382,51 @@ export async function registerPlayer(
     return jsonError("invalid_tmid", 400);
   }
 
+  const db = requireDb(env);
+  // This bypass is only for the isolated /testing register service. It is
+  // rejected in ordinary production registration even if a caller requests it.
+  if (!enforceAdmission && env?.ZENITH_COMPETITION_ENVIRONMENT !== "testing") {
+    return jsonError("admission_required", 403);
+  }
+
+  let admission = null;
+  if (enforceAdmission) {
+    admission = await db.prepare(
+      `SELECT application_id, tm_account_id, accepted_tmid_number
+       FROM applications
+       WHERE league_id = ? AND discord_user_id = ? AND status = 'accepted'
+       ORDER BY reviewed_at DESC, created_at DESC LIMIT 1`,
+    ).bind(leagueId, discordId).first();
+    if (!admission) return jsonError("admission_required", 403);
+  }
+
   const tmio = await resolveTmioProfile(body.value?.tmioLink, fetchImpl, env);
   if (!tmio.ok) return jsonError(tmio.error, tmio.status ?? 400);
+  if (admission &&
+      String(admission.tm_account_id ?? "").toLowerCase() !== tmio.profile.accountId.toLowerCase()) {
+    return jsonError("admission_account_mismatch", 409);
+  }
 
-  const db = requireDb(env);
+  const recordRegisteredTmid = async (number) => {
+    if (!admission) return;
+    await db.prepare(
+      `UPDATE applications
+       SET accepted_tmid_number = ?, updated_at = ?
+       WHERE application_id = ? AND league_id = ? AND status = 'accepted'
+         AND tm_account_id = ? AND
+             (accepted_tmid_number IS NULL OR accepted_tmid_number = ?)`,
+    ).bind(number, Math.floor(Date.now() / 1000), admission.application_id,
+      leagueId, admission.tm_account_id, number).run();
+  };
+
   const existingDiscord = await getPlayerByDiscord(db, leagueId, discordId);
   const existingAccount = await getPlayerByAccount(db, leagueId, tmio.profile.accountId);
+
+  if (admission?.accepted_tmid_number != null &&
+      (Number(admission.accepted_tmid_number) !== Number(existingDiscord?.tmid_number) ||
+       Number(admission.accepted_tmid_number) !== Number(existingAccount?.tmid_number))) {
+    return jsonError("admission_identity_conflict", 409);
+  }
 
   if (existingDiscord || existingAccount) {
     if (
@@ -444,6 +483,7 @@ export async function registerPlayer(
         leagueId,
         Number(existingDiscord.tmid_number),
       );
+      await recordRegisteredTmid(Number(existingDiscord.tmid_number));
       return jsonNoStore({
         status: "ok",
         created: false,
@@ -523,6 +563,7 @@ export async function registerPlayer(
   }
 
   const inserted = await getPlayerByTmid(db, leagueId, tmidNumber);
+  await recordRegisteredTmid(tmidNumber);
   return jsonNoStore(
     { status: "ok", created: true, player: publicPlayer(inserted) },
     201,
