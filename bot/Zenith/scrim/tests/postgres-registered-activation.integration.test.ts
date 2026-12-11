@@ -1,3 +1,4 @@
+import {completeDevelopmentScrim} from '../src/persistence/complete-development-scrim.js';
 import {RoomTeardown} from "../src/integrations/room-teardown.js";
 import {RoomAssignmentSync} from "../src/integrations/room-assignment-sync.js";
 import {PostgresRoomPlanRepository} from "../src/persistence/postgres-room-plan-repository.js";
@@ -21,6 +22,34 @@ describeDb('registered scrim activation',()=>{
  afterAll(async()=>{await pool.end();});
  afterEach(()=>vi.unstubAllGlobals());
  async function ready(){const s=make();await sessions.create(s);for(const p of s.participants)await sessions.checkIn(s.id,p.playerId,new Date());return (await sessions.get(s.id))!;}
+ it('completes only a confirmed development scrim, preserving the close worker and no-credit boundary',async()=>{
+  const s=await ready();
+  const activation=new PostgresScrimActivation(pool,{registerPlan:vi.fn(async()=> 'a'.repeat(64)),cancelPlan:vi.fn(async()=>{})},'test','season');
+  const prepared=(await activation.prepare(s,async()=>maps))!;
+  await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date());
+  const args={leagueId:'test',scrimId:s.id,confirm:false};
+  expect(await completeDevelopmentScrim(pool,args)).toMatchObject({status:'active',changed:false,activationConfirmed:false});
+  await expect(completeDevelopmentScrim(pool,{...args,confirm:true})).rejects.toThrow('activation not confirmed');
+  await expect(completeDevelopmentScrim(pool,{...args,leagueId:'other',confirm:true})).rejects.toThrow();
+  const send=vi.fn(async (url:URL,init:RequestInit)=>{
+    const input=JSON.parse(String(init.body));
+    if(url.pathname.endsWith('/activate'))return new Response(JSON.stringify({scrimId:s.id,status:'activated',...input}));
+    if(url.pathname.endsWith('/close'))return new Response(JSON.stringify({scrimId:s.id,status:'closed',roomFence:input.roomFence}));
+    return new Response(null,{status:500});
+  });
+  vi.stubGlobal('fetch',send);
+  const worker=new RecordingIntakeSync(pool,{apiBaseUrl:'https://example.test',token:'x'.repeat(32),seasonId:'season',leagueId:'test'});
+  await worker.sweep();
+  const before=await pool.query("SELECT count(*)::int AS n FROM event_outbox WHERE league_id='test' AND aggregate_id=$1 AND topic='scrim.submitted'",[s.id]);
+  const results=await Promise.all([completeDevelopmentScrim(pool,{...args,confirm:true}),completeDevelopmentScrim(pool,{...args,confirm:true})]);
+  expect(results.filter(r=>r.changed)).toHaveLength(1);
+  expect(results.every(r=>r.status==='submitted'&&!r.competitiveCreditConfirmed&&!r.backendClosed)).toBe(true);
+  const after=await pool.query("SELECT count(*)::int AS n FROM event_outbox WHERE league_id='test' AND aggregate_id=$1 AND topic='scrim.submitted'",[s.id]);
+  expect(after.rows[0].n-before.rows[0].n).toBe(1);
+  await worker.sweep();await worker.sweep();
+  expect(send.mock.calls.filter(([url])=>url.pathname.endsWith('/close'))).toHaveLength(1);
+  expect(await completeDevelopmentScrim(pool,{...args,confirm:true})).toMatchObject({status:'submitted',changed:false,backendClosed:true,competitiveCreditConfirmed:false});
+ });
  it('reads only the linked player queue/session snapshot and never confirms activation from readiness',async()=>{
   const s=await ready();
   await pool.query('DELETE FROM queue_entries WHERE id=$1',['status-test-queue']);
