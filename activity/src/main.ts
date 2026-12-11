@@ -96,7 +96,6 @@ type BetaView = {
 
 const allViews: BetaView[] = [
   { id: 'me', label: 'My Zenith' },
-  { id: 'apply', label: 'Apply', serverScope: 'league' },
   { id: 'registration', label: 'Season Registration', serverScope: 'league' },
   { id: 'teams', label: 'Teams', serverScope: 'league' },
   { id: 'matches', label: 'Matches', serverScope: 'league' },
@@ -189,82 +188,6 @@ function availableViews(): BetaView[] {
   });
 }
 
-
-function registrationMarkup(): string {
-  const season = context?.activeSeason;
-  if (!season) {
-    return '<p>There is no active Zenith season to register for yet.</p>';
-  }
-
-  if (!context?.player) {
-    return '<p>Your Zenith player identity must be registered before you can enter a season.</p>';
-  }
-
-  if (context.player.membershipStatus !== 'active') {
-    return '<p>Your Zenith identity is linked, but League Membership must be active before you can register for a season.</p>';
-  }
-
-  if (context.registration?.status === 'active') {
-    return `
-      <div class="action-card">
-        <p>You are registered to play in <strong>${escapeHtml(season.name)}</strong>.</p>
-        <button type="button" class="action secondary" id="withdraw-season">Withdraw from Season</button>
-        <p class="hint">Withdrawing from the season does not remove your Zenith membership.</p>
-      </div>
-    `;
-  }
-
-  if (context.registrationWindow === 'not_open') {
-    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> has not opened yet.</p>`;
-  }
-
-  if (context.registrationWindow === 'closed') {
-    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> is closed.</p>`;
-  }
-
-  return `
-    <div class="action-card">
-      <p>Register to play in <strong>${escapeHtml(season.name)}</strong>.</p>
-      <button type="button" class="action primary" id="register-season">Register to Play</button>
-    </div>
-  `;
-}
-
-async function refreshContext(): Promise<void> {
-  context = await api<ActivityContext>('/api/activity/context');
-}
-
-function wireRegistrationControls(): void {
-  const register = document.querySelector<HTMLButtonElement>('#register-season');
-  register?.addEventListener('click', async () => {
-    await runButtonAction(
-      register,
-      'Registering…',
-      async () => {
-        await api('/api/activity/registration', { method: 'PUT' });
-        await refreshContext();
-        renderView('registration');
-      },
-      { scope: register },
-    );
-  });
-
-  const withdraw = document.querySelector<HTMLButtonElement>('#withdraw-season');
-  withdraw?.addEventListener('click', async () => {
-    if (!requireSecondClick(withdraw, 'Click again to withdraw')) return;
-
-    await runButtonAction(
-      withdraw,
-      'Withdrawing…',
-      async () => {
-        await api('/api/activity/registration', { method: 'DELETE' });
-        await refreshContext();
-        renderView('registration');
-      },
-      { scope: withdraw },
-    );
-  });
-}
 
 
 function hasSecurityAccess(): boolean {
@@ -637,10 +560,8 @@ function renderView(viewId: string): void {
         </div>
       ` : ''}
     `;
-  } else if (view.id === 'apply') {
-    body = '<p>Loading your application…</p>';
   } else if (view.id === 'registration') {
-    body = registrationMarkup();
+    body = '<p>Loading registration…</p>';
   } else if (view.id === 'teams') {
     body = '<p>Loading franchises…</p>';
   } else if (view.id === 'staff-inbox') {
@@ -669,11 +590,8 @@ function renderView(viewId: string): void {
       mountEligibilityPanel(eligibility,api,context.activeSeason.seasonId,'player');
     }
   }
-  if (view.id === 'apply') {
-    mountApplicationPanel(panel, api);
-  }
   if (view.id === 'registration') {
-    wireRegistrationControls();
+    mountApplicationPanel(panel, api);
   }
   if (view.id === 'teams') {
     mountTeamsPanel(panel, api);
