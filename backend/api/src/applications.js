@@ -228,15 +228,34 @@ async function createInboxItem(db, leagueId, applicationId, discordName, tmName,
     .run();
 }
 
+// Competitive registration is authoritative; historical application approval is evidence.
+async function registrationForDiscord(db, leagueId, discordUserId, seasonId) {
+  if (seasonId == null) return null;
+  return db.prepare(
+    `SELECT sr.status, sr.tmid_number, sr.registered_at, sr.withdrawn_at,
+       EXISTS(SELECT 1 FROM season_roster_memberships m
+         WHERE m.league_id=sr.league_id AND m.season_id=sr.season_id
+           AND m.tmid_number=sr.tmid_number AND m.status='active'
+           AND (m.left_at IS NULL OR m.left_at>?)) AS signed
+       FROM season_registrations sr JOIN player_records p
+         ON p.league_id=sr.league_id AND p.tmid_number=sr.tmid_number
+       WHERE sr.league_id=? AND sr.season_id=? AND p.discord_user_id=?`
+  ).bind(Math.floor(Date.now()/1000),leagueId,seasonId,discordUserId).first();
+}
+function publicRegistration(row) {
+  return row ? { status: row.status, tmid: `TM${row.tmid_number}`, signed: Boolean(row.signed),
+    registeredAt: row.registered_at, withdrawnAt: row.withdrawn_at ?? null } : null;
+}
 export async function getMyApplication(db, leagueId, discordUserId, seasonId = null) {
-  const [row, questions] = await Promise.all([
+  const [row, questions, registration] = await Promise.all([
     getLatestApplication(db, leagueId, discordUserId, seasonId),
     getApplicationQuestions(db, leagueId),
+    registrationForDiscord(db,leagueId,discordUserId,seasonId),
   ]);
-
   return jsonNoStore({
     application: row ? draftApplication(row) : null,
-    questions: questions.filter((question) => question.enabled),
+    registration: publicRegistration(registration),
+    questions: questions.filter(question => question.enabled),
   });
 }
 
@@ -267,6 +286,8 @@ export async function saveApplicationDraft(
     });
   }
 
+  const registration = await registrationForDiscord(db,leagueId,discordUserId,seasonId);
+  if (registration?.status === "active") return jsonError("season_already_registered",409);
   const existing = await getOpenApplication(db, leagueId, discordUserId, seasonId);
   if (existing && !["draft", "changes_requested"].includes(String(existing.status))) {
     return jsonError("application_not_editable", 409, {
@@ -456,53 +477,34 @@ export async function submitApplication(
   });
 }
 
-export async function withdrawApplication(
-  db,
-  leagueId,
-  discordUserId,
-  seasonId = null,
-) {
-  const row = await getOpenApplication(db, leagueId, discordUserId, seasonId);
-  if (!row) {
-    return jsonNoStore({ status: "ok", changed: false, application: null });
+export async function withdrawApplication(db, leagueId, discordUserId, seasonId = null) {
+  const registration = await registrationForDiscord(db,leagueId,discordUserId,seasonId);
+  const now = Math.floor(Date.now()/1000);
+  if (registration?.status === "active") {
+    if (registration.signed) return jsonError("season_registration_rostered",409);
+    const result = await db.prepare(
+      `UPDATE season_registrations SET status='withdrawn', withdrawn_at=?, updated_at=?
+       WHERE league_id=? AND season_id=? AND tmid_number=? AND status='active'
+         AND NOT EXISTS(SELECT 1 FROM season_roster_memberships m
+           WHERE m.league_id=season_registrations.league_id AND m.season_id=season_registrations.season_id
+             AND m.tmid_number=season_registrations.tmid_number AND m.status='active'
+             AND (m.left_at IS NULL OR m.left_at>?))`
+    ).bind(now,now,leagueId,seasonId,registration.tmid_number,now).run();
+    if(Number(result?.meta?.changes??0)!==1) return jsonError("season_registration_conflict",409);
+    return jsonNoStore({status:"ok",changed:true,registration:publicRegistration(await registrationForDiscord(db,leagueId,discordUserId,seasonId))});
   }
-
-  const now = Math.floor(Date.now() / 1000);
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE applications
-         SET status = 'withdrawn',
-             automatic_decision_at = NULL,
-             updated_at = ?
-         WHERE application_id = ?`,
-      )
-      .bind(now, row.application_id),
-    db
-      .prepare(
-        `UPDATE staff_inbox_items
-         SET status = 'resolved',
-             resolution_note = 'Application withdrawn by applicant',
-             resolved_at = ?,
-             updated_at = ?
-         WHERE league_id = ?
-           AND item_id = ?
-           AND status <> 'resolved'`,
-      )
-      .bind(
-        now,
-        now,
-        leagueId,
-        `application:${row.application_id}`,
-      ),
+  const row = await getOpenApplication(db,leagueId,discordUserId,seasonId);
+  if (!row) return jsonNoStore({status:"ok",changed:false,application:null});
+  const results = await db.batch([
+    db.prepare(`UPDATE applications SET status='withdrawn',automatic_decision_at=NULL,updated_at=?
+      WHERE application_id=? AND status=? AND updated_at=?`).bind(now,row.application_id,row.status,row.updated_at),
+    db.prepare(`UPDATE staff_inbox_items SET status='resolved',resolution_note='Application withdrawn by applicant',
+      resolved_at=?,updated_at=? WHERE league_id=? AND item_id=? AND status<>'resolved'
+      AND EXISTS(SELECT 1 FROM applications WHERE application_id=? AND status='withdrawn')`)
+      .bind(now,now,leagueId,`application:${row.application_id}`,row.application_id),
   ]);
-
-  const updated = await getLatestApplication(db, leagueId, discordUserId, seasonId);
-  return jsonNoStore({
-    status: "ok",
-    changed: true,
-    application: publicApplication(updated),
-  });
+  if(Number(results[0]?.meta?.changes??0)!==1)return jsonError("application_review_conflict",409);
+  return jsonNoStore({status:"ok",changed:true,application:publicApplication(await getLatestApplication(db,leagueId,discordUserId,seasonId))});
 }
 
 export async function processAutomaticApplicationDecisions(env, leagueId) {
