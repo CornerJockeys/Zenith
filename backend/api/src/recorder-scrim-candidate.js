@@ -7,9 +7,9 @@ const pos=x=>n(x)&&x>0;
 const field=x=>x==null?{state:"missing",value:null}:{state:"reported",value:x};
 const partition=groups=>JSON.stringify(groups.map(g=>[...g].sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0]));
 export function inspectRecorderScrimCandidate(parsed,plan,validity){
- const findings=[],maps=[],selection=[];
+ const findings=[],maps=[],selection=[],nativePodiumObservations=[];
  const add=(code,details={})=>findings.push({code,severity:"review",...details});
- const result=(candidate=null)=>({schema:"zenith.recorder-scrim-candidate.v1",status:candidate?.status==="calculated"&&!findings.length?"calculated_observation":"review",findings,selection,candidate,competitiveCreditAllowed:false,scoringVerified:false});
+ const result=(candidate=null)=>({schema:"zenith.recorder-scrim-candidate.v1",status:candidate?.status==="calculated"&&!findings.length?"calculated_observation":"review",findings,selection,candidate,nativePodiumObservations,competitiveCreditAllowed:false,scoringVerified:false});
  if(parsed?.format!=="zenith.recorder-journal.observations.v3"||!isObservationOnly(parsed)||parsed.complete!==true||
  !Array.isArray(parsed.maps)||!Array.isArray(plan?.maps)||!Array.isArray(plan?.participants)||!validity?.scoring){
   add("recorder_scrim_context_unavailable");return result();
@@ -67,6 +67,13 @@ export function inspectRecorderScrimCandidate(parsed,plan,validity){
   const podiums=m.podiumObservations??[],last=podiums[0],lastRound=m.rounds.at(-1);
   if(podiums.length!==1||!n(last?.sequence)||!n(lastRound?.endSequence)||last.sequence<=lastRound.endSequence||
    !Array.isArray(last?.reportedClanScores)||!last.reportedClanScores.length||!last.reportedClanScores.every(n))add("recorder_scrim_podium_unconfirmed",{mapIndex});
+  // Preserve native scoreboard observations separately from the individual-award
+  // calculation. Native clan numbering and score semantics are not commissioned.
+  if(podiums.length===1)nativePodiumObservations.push({mapIndex,uid:m.uid,
+   reportedClanScores:Array.isArray(last.reportedClanScores)?last.reportedClanScores:null,
+   reportedWinningClan:n(last.reportedWinningClan)?last.reportedWinningClan:null,
+   reportedRoundNumber:n(last.reportedRoundNumber)?last.reportedRoundNumber:null,
+   official:false});
   // The shared calculator needs a terminal marker. This is not an official
   // podium or a conversion of its reported clan scores into league scores.
   rounds.push({roundIndex:m.rounds.length,kind:"podium",players:[],issues:[]});
