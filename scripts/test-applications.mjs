@@ -4,9 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   getMyApplication,
+  getApplicationForReview,
   reviewApplication,
   submitApplication,
 } from '../backend/api/src/applications.js';
+import { registerPlayer } from '../backend/api/src/player-records.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
@@ -88,14 +90,21 @@ const env = {
   TMIO_USER_AGENT: 'Zenith-Test',
 };
 
+const makeRegistrationRequest = (discordId, discordName, accountId) => new Request(
+  'https://zenith.internal/v1/players',
+  { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({discordId, discordName, tmioLink: `https://trackmania.io/#/player/${accountId}`}) },
+);
+
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url) => {
   const value = String(url);
-  if (value.includes(applicantAccountId)) {
+  if (value.includes(applicantAccountId) || value.includes(reviewerAccountId)) {
+    const accountId = value.includes(applicantAccountId) ? applicantAccountId : reviewerAccountId;
     return new Response(
       JSON.stringify({
-        accountid: applicantAccountId,
-        displayname: 'ApplicantTM',
+        accountid: accountId,
+        displayname: accountId === applicantAccountId ? 'ApplicantTM' : 'ReviewerTM',
       }),
       {
         status: 200,
@@ -108,6 +117,14 @@ globalThis.fetch = async (url) => {
 };
 
 try {
+  const premature = await registerPlayer(makeRegistrationRequest(
+    applicantDiscordId, 'Applicant Discord', applicantAccountId,
+  ), env, 'Zenith', applicantDiscordId);
+  assert(premature.status === 403 && (await premature.json()).error === 'admission_required',
+    'unadmitted applicant was allowed to register');
+  assert(sqlite.prepare('SELECT COUNT(*) AS count FROM player_records').get().count === 1,
+    'pre-admission registration allocated a TMID');
+
   const applicationRequest = new Request(
     'https://zenith.test/api/activity/application',
     {
@@ -184,10 +201,30 @@ try {
     acceptedBody.application?.status === 'accepted',
     'application was not marked accepted',
   );
-  assert(
-    acceptedBody.application?.acceptedTmid === 'TM2',
-    'acceptance did not create the expected permanent TMID',
-  );
+  assert(acceptedBody.application?.acceptedTmid === null,
+    'admission allocated a TMID before registration');
+  assert(sqlite.prepare('SELECT COUNT(*) AS count FROM player_records').get().count === 1,
+    'admission prematurely created a player record');
+
+  const reviewPayload = await getApplicationForReview(db, 'Zenith', applicationId);
+  const reviewBody = await reviewPayload.json();
+  assert(reviewBody.application?.discordName === 'Applicant Discord', 'review lost applicant name');
+  assert(!Object.hasOwn(reviewBody.application, 'discordUserId'),
+    'review response exposed unnecessary raw Discord ID');
+
+  const wrongAccount = await registerPlayer(makeRegistrationRequest(
+    applicantDiscordId, 'Applicant Discord', reviewerAccountId,
+  ), env, 'Zenith', applicantDiscordId);
+  assert(wrongAccount.status === 409 && (await wrongAccount.json()).error === 'admission_account_mismatch',
+    'registered a Trackmania account other than the one staff approved');
+
+  const registration = await registerPlayer(makeRegistrationRequest(
+    applicantDiscordId, 'Applicant Discord', applicantAccountId,
+  ), env, 'Zenith', applicantDiscordId);
+  assert(registration.ok, 'registration after admission failed');
+  const registeredBody = await registration.json();
+  assert(registeredBody.created && registeredBody.player?.tmid === 'TM2',
+    'registration did not allocate TM2 after admission');
 
   const player = sqlite.prepare(
     `SELECT tmid_number, discord_user_id, tm_account_id, tm_name,
@@ -222,6 +259,19 @@ try {
     'applicant status did not expose accepted TMID',
   );
 
+  sqlite.prepare(`INSERT INTO applications
+    (application_id, league_id, discord_user_id, discord_name, tm_account_id, status, created_at, updated_at)
+    VALUES (?, 'Zenith', ?, 'Reviewer', ?, 'accepted', ?, ?)`
+  ).run('legacy-reviewer-admission', reviewerDiscordId, reviewerAccountId, now, now);
+  const legacy = await registerPlayer(makeRegistrationRequest(
+    reviewerDiscordId, 'Reviewer', reviewerAccountId,
+  ), env, 'Zenith', reviewerDiscordId);
+  const legacyBody = await legacy.json();
+  assert(legacy.ok && !legacyBody.created && legacyBody.player?.tmid === 'TM1',
+    'registration failed to preserve existing TM1');
+  assert(sqlite.prepare('SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id=?').get('Zenith').next_tmid_number === 3,
+    'registration changed the TMID sequence unexpectedly');
+
   const resolvedInbox = sqlite.prepare(
     `SELECT status, resolved_by_tmid_number
      FROM staff_inbox_items
@@ -236,8 +286,12 @@ try {
   console.log('Application workflow contract checks passed.');
   console.log('- configurable questionnaire submission: verified');
   console.log('- TMIO identity verification: verified');
-  console.log('- accepted application creates permanent TMID: verified');
-  console.log('- League Membership activation: verified');
+  console.log('- denied pre-admission registration: verified');
+  console.log('- admission without TMID allocation: verified');
+  console.log('- approved Trackmania account required: verified');
+  console.log('- registration creates TMID and activates membership: verified');
+  console.log('- preserves existing TMID: verified');
+  console.log('- staff inbox uses name without raw Discord ID: verified');
 } finally {
   globalThis.fetch = originalFetch;
 }
