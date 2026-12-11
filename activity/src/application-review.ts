@@ -20,6 +20,7 @@ type Question = {
 
 type ReviewApplication = {
   applicationId: string;
+  seasonId: string | null;
   status: string;
   discordName: string;
   tmioLink: string;
@@ -61,17 +62,21 @@ export function mountApplicationReview(
         `/api/activity/staff/applications/${encodeURIComponent(applicationId)}`,
       );
       const application = response.application;
+      const seasonal = application.seasonId != null;
+      const reviewTitle = seasonal ? 'Season Registration Review' : 'Application Review';
+      const canAccept = !seasonal || application.status === 'submitted';
 
       panel.innerHTML = `
         <div class="review-heading">
           <div>
             <button type="button" class="mini-action" id="application-review-back">← Staff Inbox</button>
-            <h2>Application Review</h2>
+            <h2>${reviewTitle}</h2>
           </div>
           <span class="queue-status">${escapeHtml(application.status)}</span>
         </div>
 
         <dl class="summary-grid">
+          ${seasonal ? `<div><dt>Season</dt><dd>${escapeHtml(application.seasonId ?? '')}</dd></div>` : ''}
           <div>
             <dt>Discord</dt>
             <dd>${escapeHtml(application.discordName || 'Applicant')}</dd>
@@ -107,7 +112,7 @@ export function mountApplicationReview(
               <textarea id="application-review-note" rows="4" maxlength="1000"></textarea>
             </label>
             <div class="application-actions">
-              <button type="button" class="action primary" data-review-action="accept">Accept</button>
+              ${canAccept ? `<button type="button" class="action primary" data-review-action="accept">${seasonal ? 'Approve registration' : 'Accept'}</button>` : ''}
               <button type="button" class="action secondary" data-review-action="request_changes">Request changes</button>
               <button type="button" class="action secondary" data-review-action="decline">Decline</button>
             </div>
@@ -135,7 +140,7 @@ export function mountApplicationReview(
 
           if (
             action === 'accept' &&
-            !requireSecondClick(button, 'Click again to accept')
+            !requireSecondClick(button, seasonal ? 'Click again to approve registration' : 'Click again to accept')
           ) {
             return;
           }
@@ -144,7 +149,7 @@ export function mountApplicationReview(
             button,
             action === 'accept'
               ? 'Accepting…'
-              : action === 'changes_requested'
+              : action === 'request_changes'
                 ? 'Requesting…'
                 : 'Declining…',
             async () => {

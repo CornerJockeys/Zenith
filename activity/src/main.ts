@@ -210,7 +210,7 @@ function inboxItemMarkup(item: StaffInboxItem): string {
     <article class="queue-item" data-item-id="${escapeHtml(item.itemId)}">
       <div class="queue-heading">
         <div>
-          <span class="queue-meta">${escapeHtml(item.ownerDepartment)} · ${escapeHtml(item.category)} · ${escapeHtml(item.urgency)}</span>
+          <span class="queue-meta">${escapeHtml(item.ownerDepartment === 'all_staff' ? 'All staff' : item.ownerDepartment)} · ${escapeHtml(item.ownerDepartment === 'all_staff' && item.category === 'applications' ? 'Season registration' : item.category)} · ${escapeHtml(item.urgency)}</span>
           <h3>${escapeHtml(item.title)}</h3>
         </div>
         <span class="queue-status">${escapeHtml(item.status)}</span>
