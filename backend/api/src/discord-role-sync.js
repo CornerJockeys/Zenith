@@ -312,6 +312,31 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
   }
 }
 
+// Registration owns Registered only. Transaction-driven team role changes are deferred.
+export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
+  if (env?.ZENITH_COMPETITION_ENVIRONMENT !== "production") return { skipped: true };
+  const roleId=await mappedRoleId(db,leagueId,"discord.role.registered");
+  const memberRoleId=await mappedRoleId(db,leagueId,"discord.role.league_member");
+  if(!roleId||!memberRoleId||roleId===memberRoleId||roleId==="1551675104575098940")
+    return {failed:true,error:"registered_role_mapping_invalid"};
+  const identity=await getPlayerIdentityByTmid(db,leagueId,tmidNumber);
+  if(!identity)return {skipped:true};
+  const membership=await checkCommunityMembership(env,db,leagueId,identity.discordUserId);
+  if(!membership.ok)return {failed:true,error:"membership_verification_unavailable"};
+  const row=await db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM season_registrations sr JOIN seasons s ON s.league_id=sr.league_id AND s.season_id=sr.season_id
+       WHERE sr.league_id=? AND sr.tmid_number=? AND sr.status='active' AND s.status IN ('active','registration','planned')) AS registered,
+    EXISTS(SELECT 1 FROM season_roster_memberships m JOIN seasons s ON s.league_id=m.league_id AND s.season_id=m.season_id
+       WHERE m.league_id=? AND m.tmid_number=? AND m.status='active' AND (m.left_at IS NULL OR m.left_at>?)
+       AND s.status IN ('active','registration','planned')) AS signed`)
+    .bind(leagueId,tmidNumber,leagueId,tmidNumber,Math.floor(Date.now()/1000)).first();
+  // Do not change existing team-affiliated players' roles in this milestone.
+  if(row?.signed)return {skipped:true,transactionDeferred:true};
+  const add=membership.member&&identity.membershipStatus==="active"&&Boolean(row?.registered);
+  return syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId,add,
+    entityType:"season_registration",entityId:`TM${tmidNumber}`});
+}
+
 export async function syncLeagueAdminRole(
   env,
   db,
