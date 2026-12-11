@@ -27,6 +27,11 @@ function parseActions(value) {
   }
 }
 
+function canAccessInboxItem(assignments,row,isAdmin){
+  if(row.category==="applications"&&row.entity_type==="application"&&row.applicant_season_id!=null)
+    return isAdmin||assignments.some(a=>["member","lead","head"].includes(a.position));
+  return canAccessDepartmentItem(assignments,row.owner_department,row.minimum_position,isAdmin);
+}
 function publicItem(row) {
   const application = row.category === "applications" && row.entity_type === "application";
   const applicantName = String(row.applicant_discord_name ?? "").trim().slice(0, 100) ||
@@ -35,7 +40,7 @@ function publicItem(row) {
   return {
     itemId: String(row.item_id),
     category: String(row.category),
-    ownerDepartment: String(row.owner_department),
+    ownerDepartment: row.applicant_season_id!=null && application ? 'all_staff' : String(row.owner_department),
     minimumPosition: String(row.minimum_position),
     urgency: String(row.urgency),
     status: String(row.status),
@@ -43,9 +48,9 @@ function publicItem(row) {
     entityId: row.entity_id == null ? null : String(row.entity_id),
     // Project verified names for legacy inbox rows as well as future submissions;
     // never fall back to raw Discord identifiers in staff-facing records.
-    title: application ? `Application: ${applicantName}` : String(row.title),
+    title: application ? `${row.applicant_season_id!=null?"Season Registration":"Application"}: ${applicantName}` : String(row.title),
     summary: application
-      ? `Zenith admission application from ${applicantName}${tmName ? ` (Trackmania: ${tmName})` : ""}.`
+      ? `Zenith ${row.applicant_season_id!=null?"season registration":"admission application"} from ${applicantName}${tmName ? ` (Trackmania: ${tmName})` : ""}.`
       : String(row.summary),
     actions: parseActions(row.actions_json),
     claimedByTmidNumber:
@@ -68,7 +73,7 @@ function publicItem(row) {
 async function getItem(db, leagueId, itemId) {
   return db
     .prepare(
-      `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name
+      `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name, a.season_id AS applicant_season_id
        FROM staff_inbox_items si
        LEFT JOIN applications a ON si.entity_type = 'application'
          AND a.application_id = si.entity_id AND a.league_id = si.league_id
@@ -140,12 +145,7 @@ async function authorizeItem(db, leagueId, actorDiscordId, itemId) {
   }
 
   if (
-    !canAccessDepartmentItem(
-      assignments,
-      row.owner_department,
-      row.minimum_position,
-      isAdmin,
-    )
+    !canAccessInboxItem(assignments,row,isAdmin)
   ) {
     return { ok: false, response: jsonError("forbidden", 403) };
   }
@@ -180,7 +180,7 @@ export async function listStaffInbox(
   ]);
 
   const departments = visibleDepartments(assignments, isAdmin);
-  let query = `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name
+  let query = `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name, a.season_id AS applicant_season_id
     FROM staff_inbox_items si
     LEFT JOIN applications a ON si.entity_type = 'application'
       AND a.application_id = si.entity_id AND a.league_id = si.league_id
@@ -201,7 +201,7 @@ export async function listStaffInbox(
     if (departments.length === 0) {
       return jsonNoStore({ items: [], admin: false });
     }
-    query += ` AND LOWER(si.owner_department) IN (${departments.map(() => "?").join(", ")})`;
+    query += ` AND (LOWER(si.owner_department) IN (${departments.map(() => "?").join(", ")}) OR (si.category=\'applications\' AND si.entity_type=\'application\' AND a.season_id IS NOT NULL))`;
     bindings.push(...departments);
   }
 
@@ -220,12 +220,7 @@ export async function listStaffInbox(
 
   const items = (result?.results ?? [])
     .filter((row) =>
-      canAccessDepartmentItem(
-        assignments,
-        row.owner_department,
-        row.minimum_position,
-        isAdmin,
-      ),
+      canAccessInboxItem(assignments,row,isAdmin),
     )
     .map(publicItem);
 
