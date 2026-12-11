@@ -6,7 +6,7 @@ namespace RoomPresence {
     const uint MaxResponse = 65536;
     bool configBusy = false, reportBusy = false;
     uint64 configFetchedAt = 0, nextConfig = 0, nextReport = 0;
-    uint64 nextPoll = 0, participantPendingSince = 0;
+    uint64 nextPoll = 0, participantPendingSince = 0, nextTick = 0;
     uint failures = 0;
     uint configGeneration = 0, observedGeneration = 0;
     string configDevice = "", configAccount = "";
@@ -211,6 +211,8 @@ namespace RoomPresence {
         reportBusy = false;
     }
     void Tick() {
+        if (Time::Now < nextTick) return;
+        nextTick = Time::Now + 500;
         bool linked = RecorderPairing::IsLinked();
         bool requiresConfig = linked && (ZR_SharePresence || (ZR_Enabled && ZR_AutoArm));
         if (!linked) {
@@ -226,8 +228,8 @@ namespace RoomPresence {
         if (requiresConfig && !configBusy && Time::Now >= nextConfig) startnew(FetchConfig);
         if (!requiresConfig) { ResetConfig(); nextConfig = 0; }
         if (!linked) return;
-        string login = GameplayCapture::ObservedServerLogin();
-        string account = InstanceValidation::LocalAccount();
+        string login = ZR_SharePresence ? GameplayCapture::ObservedServerLogin() : "";
+        string account = ZR_SharePresence ? InstanceValidation::LocalAccount() : "";
         bool canReport = ZR_SharePresence && Approved(login) && account == RecorderPairing::accountId &&
             InstanceValidation::ValidIdentifier(account);
         string room = canReport ? login : "";
