@@ -4,6 +4,8 @@ import {handleRecorderIntake,readRecordingBytes} from "../backend/api/src/record
 import {MAX_REPLAY_BYTES} from "../backend/api/src/replay-r2-archive.js";
 import {recorderAuthLimit,pruneRecorderAuthLimits} from "../backend/api/src/recorder-auth-limits.js";
 import test from "node:test";
+import {handleRecorderCommand} from "../backend/api/src/discord-interactions.js";
+import {DISCORD_APPLICATION_ID,LEAGUE_GUILD_ID} from "../backend/api/src/discord-platform.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
@@ -246,4 +248,39 @@ test("pairing code normalization accepts only canonical or displayed hexadecimal
  const {normalizeRecorderPairingCode}=await import("../backend/api/src/recorder-pairing.js");
  for(const code of ["0123456789ABCDEF","0123-4567-89ab-cdef"])assert.equal(normalizeRecorderPairingCode(code),"0123456789ABCDEF");
  for(const code of [null,123,"0123--4567-89AB-CDEF","0123 4567 89AB CDEF","0123-4567-89AB-CDEG","0123456789ABCDE","0123456789ABCDEF\n"])assert.equal(normalizeRecorderPairingCode(code),null);
+});
+
+// Ordinary Discord transport reuses the same challenge/credential service.
+test("ordinary recorder pair is private, self scoped and redeems the canonical identity",async()=>{
+ const {sql,env}=fixture(),actor="100000000000000001",other="100000000000000002";
+ sql.prepare("UPDATE player_records SET discord_user_id=? WHERE tmid_number=1").run(actor);
+ sql.prepare("UPDATE player_records SET discord_user_id=? WHERE tmid_number=2").run(other);
+ env.ZENITH_COMPETITION_ENVIRONMENT="production";
+ const challenge=await (await createRecorderPairing(env,"z")).json();
+ const interaction={type:2,application_id:DISCORD_APPLICATION_ID,guild_id:LEAGUE_GUILD_ID,member:{user:{id:actor}},data:{name:"recorder",options:[{type:1,name:"pair",options:[{type:3,name:"code",value:challenge.userCode.match(/.{4}/g).join("-")}]}]}};
+ const run=async(i=interaction,e=env)=>{
+  const body=await (await handleRecorderCommand(i,e,"z")).json();
+  assert.equal(body.data.flags,64);assert.deepEqual(body.data.allowed_mentions,{parse:[]});
+  assert.ok(!JSON.stringify(body).includes(challenge.userCode)&&!JSON.stringify(body).includes(challenge.secret));
+  return body.data.content;
+ };
+ const unapproved=()=>assert.equal(sql.prepare("SELECT approved_at FROM recorder_pairings").get().approved_at,null);
+ assert.match(await run({...interaction,guild_id:other}),/configured Zenith server/);unapproved();
+ assert.match(await run({...interaction,member:{user:{id:"100000000000000099"}}}),/registration/);unapproved();
+ sql.prepare("UPDATE player_records SET membership_status='inactive' WHERE tmid_number=1").run();
+ assert.match(await run(),/registration/);unapproved();
+ sql.prepare("UPDATE player_records SET membership_status='active' WHERE tmid_number=1").run();
+ assert.match(await run(interaction,{...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"}),/unavailable/);unapproved();
+ assert.match(await run({...interaction,data:{name:"recorder",options:[{type:1,name:"pair",options:[...interaction.data.options[0].options,{type:6,name:"user",value:other}]}]}}),/Enter the pairing code/);unapproved();
+ assert.match(await run(),/approved/);
+ assert.equal(sql.prepare("SELECT approved_discord_id FROM recorder_pairings").get().approved_discord_id,actor);
+ assert.match(await run({...interaction,member:{user:{id:other}}}),/expired, already used or unavailable/);
+ const redeemed=await redeemRecorderPairing(req(challenge.secret),env,"z",challenge.pairingId);
+ assert.equal(redeemed.status,200);const device=await redeemed.json();
+ assert.equal(device.session.actor.tmid,"TM1");assert.equal(device.session.actor.discordUserId,actor);
+ const validate={...interaction,data:{name:"recorder",options:[{type:1,name:"validate"}]}};
+ assert.match(await run(validate),/has not reported/);
+ const expired=await (await createRecorderPairing(env,"z")).json();
+ sql.prepare("UPDATE recorder_pairings SET expires_at=1 WHERE pairing_id=?").run(expired.pairingId);
+ assert.match(await run({...interaction,data:{name:"recorder",options:[{type:1,name:"pair",options:[{type:3,name:"code",value:expired.userCode}]}]}}),/expired, already used or unavailable/);
 });

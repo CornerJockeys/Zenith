@@ -61,8 +61,8 @@ const commands = [
     ],
   },
   {
-    name: "recorder", description: "Check your linked Zenith Recorder.", type:1,
-    options:[{type:1,name:"validate",description:"Privately check a recent authenticated recorder instance."}],
+    name: "recorder", description: "Pair or check your linked Zenith Recorder.", type:1,
+    options:[{type:1,name:"pair",description:"Privately approve your own recorder pairing.",options:[{type:3,name:"code",description:"Code shown in your recorder (with or without hyphens)",required:true,min_length:16,max_length:19}]},{type:1,name:"validate",description:"Privately check a recent authenticated recorder instance."}],
   },
   {
     name: "quarantine",

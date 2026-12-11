@@ -16,6 +16,8 @@ import {
 } from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
 import {readDiscordRecorderValidation,formatDiscordRecorderValidation} from "./discord-recorder-validation.js";
+import {approveRecorderPairing,normalizeRecorderPairingCode} from "./recorder-pairing.js";
+import {getPlayerIdentityByDiscord} from "./player-identity.js";
 import {discordPlayerAutocomplete,readDiscordPlayerRoster,formatDiscordPlayerRoster} from "./discord-player-profile.js";
 import {lookupDiscordPlayer,safePlayerText,playerInteractionScope,deferDiscordNickname} from "./discord-player-identity.js";
 import {
@@ -207,12 +209,27 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
   return interactionMessage("That player action is not supported yet.");
 }
 
-async function handleRecorderCommand(interaction,env,leagueId){
+export async function handleRecorderCommand(interaction,env,leagueId){
  if(!playerInteractionScope(interaction))return interactionMessage("Use this command in a configured Zenith server.");
- if(subcommand(interaction)?.name!=="validate")return interactionMessage("That recorder action is not supported.");
- const actor=actorUser(interaction);
- if(!actor?.id)return interactionMessage("Discord could not identify your account.");
- return interactionMessage(formatDiscordRecorderValidation(await readDiscordRecorderValidation(requireDb(env),leagueId,String(actor.id))));
+ const command=subcommand(interaction);
+ const actor=interaction?.member?.user;
+ if(!/^\d{17,20}$/.test(String(actor?.id??""))||actor.bot===true)return interactionMessage("Discord could not identify your account.");
+ if(command?.name==="validate")return interactionMessage(formatDiscordRecorderValidation(await readDiscordRecorderValidation(requireDb(env),leagueId,String(actor.id))));
+ if(command?.name!=="pair")return interactionMessage("That recorder action is not supported.");
+ if(env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||!env.OPS_CONTROL_DB||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET)
+  return interactionMessage("Ordinary recorder pairing is unavailable in this environment.");
+ const args=command.options;
+ const code=Array.isArray(args)&&args.length===1&&args[0]?.type===3&&args[0]?.name==="code"
+  ?normalizeRecorderPairingCode(args[0].value):null;
+ if(!code)return interactionMessage("Enter the pairing code shown in your Zenith Recorder. Do not share your code.");
+ const identity=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,String(actor.id));
+ if(!identity||identity.membershipStatus!=="active")return interactionMessage("Complete your Zenith season registration before pairing a recorder.");
+ const response=await approveRecorderPairing(env,leagueId,String(actor.id),code);
+ const result=await response.json();
+ if(response.ok&&result.status==="approved")return interactionMessage("Recorder pairing approved. Complete pairing in your plugin, then use `/recorder validate`.");
+ if(result.error==="pairing_not_available")return interactionMessage("That pairing code is expired, already used or unavailable. Generate a new code in your recorder.");
+ if(result.error==="registered_player_required")return interactionMessage("Complete your Zenith season registration before pairing a recorder.");
+ return interactionMessage("Recorder pairing could not be confirmed. Check your plugin before retrying.");
 }
 
 async function readLeagueOverview(env, leagueId) {
@@ -643,6 +660,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/player register tmio:<link>` — link your Trackmania identity.",
             "• `/player show [user or tmid]` — search by Trackmania name or TMID and view a player profile.",
             "• `/player nickname` — refresh your Trackmania name and league nickname.",
+            "• `/recorder pair code:<code>` — privately approve pairing with your own recorder.",
             "• `/recorder validate` — privately check your linked recorder.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
