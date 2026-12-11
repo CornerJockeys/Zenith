@@ -2215,7 +2215,12 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonError("season_registration_review_required", 409);
     }
     if (request.method === "DELETE") {
-      return withdrawFromActiveSeason(request, env, leagueId);
+      const auth = await activityPrincipal(request, env);
+      if (!auth.ok) return auth.response;
+      const db = requireDb(env);
+      const season = await getActiveSeason(db, leagueId);
+      if (!season) return jsonError("no_active_season",409);
+      return withdrawApplication(db,leagueId,auth.principal.userId,season.seasonId);
     }
     return methodNotAllowed();
   }
