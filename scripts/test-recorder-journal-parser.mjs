@@ -153,3 +153,21 @@ test("Recorder scrim shadow candidate reuses scoring calculation and rejects unr
   p=>p.warnings.push({code:"observation_gap"})
  ]){const copy=structuredClone(parsed);mutate(copy);const bad=read(copy);assert.equal(bad.status,"review");assert.equal(bad.candidate,null);assert.equal(bad.competitiveCreditAllowed,false);}
 });
+
+test("independent opposing Recorder candidate comparison uses every scoring fact and never grants credit",async()=>{
+ const {compareRecorderScrimCandidates}=await import("../backend/api/src/recorder-scrim-comparison.js");
+ const plan={participants:[{tmidNumber:1,side:"A"},{tmidNumber:2,side:"A"},{tmidNumber:3,side:"B"},{tmidNumber:4,side:"B"}]};
+ const candidate={status:"calculated",scoringVerified:false,competitiveCreditAllowed:false,findings:[],outcome:"A",maps:[{rounds:[{players:[{tmidNumber:1,points:4,finishTimeMs:1000}]}]}]};
+ const make=(receiptId,tmidNumber,hash)=>({receiptId,tmidNumber,rawSha256:hash.repeat(64),integrity:"verified",comparison:"observation_only",recorderCandidate:{status:"calculated_observation",scoringVerified:false,competitiveCreditAllowed:false,findings:[],selection:[{mapIndex:0,rounds:[{roundIndex:0,kind:"scoring"}]}],candidate:structuredClone(candidate)}});
+ const a=make("a",1,"a"),b=make("b",3,"b"),opts={coverageComplete:true,contextConfirmed:true};
+ const compare=(rows,o=opts)=>compareRecorderScrimCandidates(rows,plan,o);
+ const good=compare([a,b]);assert.equal(good.status,"observational_agreement");assert.equal(good.competitiveCreditAllowed,false);assert.equal(good.independenceVerified,false);
+ assert.deepEqual(good.groups,[["a","b"]]);assert.deepEqual(good.distinctSubmitters,[1,3]);
+ const conflict=structuredClone(b);conflict.recorderCandidate.candidate.maps[0].rounds[0].players[0].finishTimeMs++;
+ for(const [rows,o] of [
+  [[a],opts],[[a,make("b",1,"b")],opts],[[a,make("b",2,"b")],opts],[[a,make("b",3,"a")],opts],
+  [[a,b,conflict],opts],[[a,b,{receiptId:"c",integrity:"unverified"}],opts],
+  [[a,b],{...opts,coverageComplete:false}],[[a,b],{...opts,contextConfirmed:false}]
+ ]){const bad=compare(rows,o);assert.equal(bad.status,"review");assert.equal(bad.candidate,null);assert.equal(bad.competitiveCreditAllowed,false);}
+ assert.ok(compare([a,conflict]).findings.some(f=>f.code==="recorder_comparison_disagreement"));
+});
