@@ -55,8 +55,8 @@ test("central whitelist is deny by default, auditable and limited to active maps
  assert.equal((await edit(db,{kind:"map",mapId:"m2",enabled:true})).status,409);
  assert.equal((await edit(db,{kind:"room",serverLogin:"room-one",roomName:"Room One",enabled:true})).status,200);
  assert.equal((await edit(db,{kind:"map",mapId:"m1",enabled:true})).status,200);
- assert.deepEqual((await readRecorderWhitelist(db,"z")).rooms,[{serverLogin:"room-one",roomName:"Room One"}]);
- assert.deepEqual((await readRecorderWhitelist(db,"z")).maps,[{mapUid:"map-one",name:"Map One"}]);
+ assert.deepEqual((await readRecorderWhitelist(db,"z")).rooms.map(row=>({...row})),[{serverLogin:"room-one",roomName:"Room One"}]);
+ assert.deepEqual((await readRecorderWhitelist(db,"z")).maps.map(row=>({...row})),[{mapUid:"map-one",name:"Map One"}]);
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ops_audit_events").get().n,2);
  assert.equal((await edit(db,{kind:"room",serverLogin:"room-one",roomName:"Bad\nName",enabled:true})).status,400);
  assert.equal((await edit(db,{kind:"map",mapId:"m1",enabled:false})).status,200);
