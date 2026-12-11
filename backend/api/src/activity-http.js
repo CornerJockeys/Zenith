@@ -1,3 +1,4 @@
+import { reconcileCommunityMembershipPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
@@ -837,6 +838,17 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.tmidNumber,
       caseId,
     );
+  }
+
+  if (url.pathname === "/api/activity/admin/community-membership/reconcile") {
+    if (request.method !== "POST") return methodNotAllowed();
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    let body;
+    try{body=await request.json();}catch{return jsonError("invalid_json",400);}
+    if(body?.confirm!==true)return jsonError("confirmation_required",400);
+    const result=await reconcileCommunityMembershipPage(env,requireDb(env),leagueId,{after:String(body.after??"0"),limit:body.limit??100});
+    return jsonNoStore(result,result.ok?200:503);
   }
 
   if (url.pathname === "/api/activity/application" || url.pathname === "/api/activity/registration/seasons") {
