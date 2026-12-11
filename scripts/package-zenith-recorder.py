@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "zenith-recorder"
 REQUIRED = {
     "Main.as", "CaptureJournal.as", "RaceEvents.as", "GameplayCapture.as",
-    "CheckpointSpeed.as", "Pairing.as", "RecordingDelivery.as", "RoomContext.as", "SessionDiscovery.as", "ReceiptTracking.as", "LocalRecordingManager.as", "RecordingFolders.as", "InstanceValidation.as",
+    "CheckpointSpeed.as", "Pairing.as", "RecordingDelivery.as", "RoomContext.as", "SessionDiscovery.as", "ReceiptTracking.as", "LocalRecordingManager.as", "RecordingFolders.as", "InstanceValidation.as", "RoomPresence.as",
 }
 SANDBOX_URL = "https://zenith-api-test.zenithtrackmania.workers.dev"
 
