@@ -171,6 +171,9 @@ jobs:
       - name: Test recorder room whitelist and presence lifecycle
         run: node --disable-warning=ExperimentalWarning scripts/test-recorder-room-presence.mjs
 
+      - name: Test active manual scrim room association
+        run: node --disable-warning=ExperimentalWarning scripts/test-recorder-manual-room-discovery.mjs
+
       - name: Typecheck Activity
         run: npm run --prefix activity check
 
