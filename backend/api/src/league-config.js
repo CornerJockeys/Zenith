@@ -43,9 +43,15 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
   },
   "discord.role.league_member": {
     serverScope: "league",
-    label: "League Member role ID",
+    label: "Member role ID (rules bot; read only by Zenith)",
     type: "discord_role_id",
-    defaultValue: "",
+    defaultValue: "1551675104575098940",
+  },
+  "discord.role.registered": {
+    serverScope: "league",
+    label: "Registered / Free Agent role ID",
+    type: "discord_role_id",
+    defaultValue: "1552991795913433248",
   },
   "discord.role.staff.member": {
     serverScope: "staff",
