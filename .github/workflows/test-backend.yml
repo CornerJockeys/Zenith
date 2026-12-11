@@ -18,6 +18,7 @@ on:
       - "scripts/test-player-registry-privacy.mjs"
       - "scripts/test-applications.mjs"
       - "scripts/test-match-scheduling.mjs"
+      - "scripts/test-recorder-scrim-storage.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
@@ -173,6 +174,9 @@ jobs:
 
       - name: Test active manual scrim room association
         run: node --disable-warning=ExperimentalWarning scripts/test-recorder-manual-room-discovery.mjs
+
+      - name: Test Recorder scrim storage and reconciliation
+        run: node --disable-warning=ExperimentalWarning scripts/test-recorder-scrim-storage.mjs
 
       - name: Typecheck Activity
         run: npm run --prefix activity check
