@@ -17,7 +17,7 @@ import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, SEASON_REGISTRATION_NOTICE_CONF
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql', '0112_application_review_audit.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -485,6 +485,17 @@ try {
   await run();
   assert(posts===3&&noticeRows(crashId).at(-1).state==='uncertain','expired send claim was replayed');
   console.log('- private seasonal notice queue, privacy, deduplication, retry and ambiguous delivery: verified');
+
+  const reviews=sqlite.prepare("SELECT event_type,actor_tmid_number,request_json,result_json FROM ops_audit_events WHERE event_type LIKE 'application.review.%'").all();
+  const forApplication=id=>reviews.filter(r=>JSON.parse(r.request_json).applicationId===id);
+  const history=forApplication(conflicting);
+  assert(history.filter(r=>r.event_type==='application.review.request_changes').length===2,'review history lost earlier change request or logged unsuccessful action');
+  assert(history.some(r=>r.actor_tmid_number===2&&r.event_type==='application.review.request_changes'),'non-Administration reviewer missing from audit');
+  assert(!history.some(r=>r.event_type==='application.review.accept'||r.event_type==='application.review.decline'),'failed or unauthorized review logged as successful');
+  assert(forApplication(first).filter(r=>r.event_type==='application.review.accept').length===1,'successful approval not logged exactly once');
+  assert(forApplication(applicationId).some(r=>r.event_type==='application.review.accept'),'legacy decision not logged');
+  assert(history.every(r=>!Object.hasOwn(JSON.parse(r.request_json),'answers')&&!Object.hasOwn(JSON.parse(r.result_json),'age')),'sensitive application payload copied into audit');
+  console.log('- append-only review decision attribution: verified');
 
   console.log('Application workflow contract checks passed.');
   console.log('- configurable questionnaire submission: verified');
