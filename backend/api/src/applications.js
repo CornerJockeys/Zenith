@@ -1,7 +1,7 @@
 import { resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
-import { checkCommunityMembership } from "./discord-role-sync.js";
+import { checkCommunityMembership, syncRegisteredRole } from "./discord-role-sync.js";
 
 const MINIMUM_ELIGIBLE_AGE = 16;
 const MAX_ANSWER_LENGTH = 4000;
@@ -477,7 +477,7 @@ export async function submitApplication(
   });
 }
 
-export async function withdrawApplication(db, leagueId, discordUserId, seasonId = null) {
+export async function withdrawApplication(db, leagueId, discordUserId, seasonId = null, env = {}) {
   const registration = await registrationForDiscord(db,leagueId,discordUserId,seasonId);
   const now = Math.floor(Date.now()/1000);
   if (registration?.status === "active") {
@@ -491,7 +491,10 @@ export async function withdrawApplication(db, leagueId, discordUserId, seasonId 
              AND (m.left_at IS NULL OR m.left_at>?))`
     ).bind(now,now,leagueId,seasonId,registration.tmid_number,now).run();
     if(Number(result?.meta?.changes??0)!==1) return jsonError("season_registration_conflict",409);
-    return jsonNoStore({status:"ok",changed:true,registration:publicRegistration(await registrationForDiscord(db,leagueId,discordUserId,seasonId))});
+    let roleSync;
+    try { roleSync=await syncRegisteredRole(env,db,leagueId,Number(registration.tmid_number)); }
+    catch { roleSync={failed:true,error:"registered_role_sync_unavailable"}; }
+    return jsonNoStore({status:"ok",changed:true,roleSync,registration:publicRegistration(await registrationForDiscord(db,leagueId,discordUserId,seasonId))});
   }
   const row = await getOpenApplication(db,leagueId,discordUserId,seasonId);
   if (!row) return jsonNoStore({status:"ok",changed:false,application:null});
@@ -708,7 +711,10 @@ export async function reviewApplication(
     const updated = await getApplicationById(db, leagueId, applicationId);
     await resolveApplicationInbox(db, leagueId, applicationId, reviewerTmidNumber,
       `Season registration approved as TM${updated.accepted_tmid_number}`);
-    return jsonNoStore({ status: "ok", application: reviewApplicationPayload(updated) });
+    let roleSync;
+    try { roleSync=await syncRegisteredRole(env,db,leagueId,Number(updated.accepted_tmid_number)); }
+    catch { roleSync={failed:true,error:"registered_role_sync_unavailable"}; }
+    return jsonNoStore({ status: "ok", application: reviewApplicationPayload(updated), roleSync });
   }
 
   if (action === "request_changes") {
