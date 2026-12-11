@@ -10,7 +10,13 @@ function query(test, sql) {
     ...(test?['--env','testing']:[]),'--remote','--json','--command',sql];
   let out;
   try { out = execFileSync('npx',args,{cwd,encoding:'utf8',maxBuffer:32*1024*1024,stdio:['ignore','pipe','pipe']}); }
-  catch { throw new Error('Read-only D1 query failed for '+(test?'testing':'production')+'; check Wrangler authentication and database binding.'); }
+  catch (error) {
+    // Do not echo raw Wrangler output: even read-only results contain identity links.
+    const diagnostic = String(error?.stderr ?? '') + '\n' + String(error?.stdout ?? '');
+    const known = ['not authorized','no such table','no such function','near "','syntax error','SQLITE_ERROR','SQLITE_AUTH','authentication','permission','rate limit','timed out'].find(value => diagnostic.toLowerCase().includes(value.toLowerCase()));
+    throw new Error('Read-only D1 query failed for '+(test?'testing':'production')+
+      (known ? '; diagnostic: '+known : '')+'; Wrangler exit '+(error?.status ?? 'unknown'));
+  }
   const results = JSON.parse(out);
   if (!Array.isArray(results) || results.length!==1 || results[0].success!==true || !Array.isArray(results[0].results))
     throw new Error('Unexpected Wrangler result; no comparison generated.');
@@ -29,23 +35,41 @@ for (const p of prod) {
   else report.conflicts.push({productionTmid:p.tmid_number,testDiscordTmid:d?.tmid_number??null,testAccountTmid:a?.tmid_number??null,testOccupantTmid:t?.tmid_number??null});
 }
 for (const t of test) if(!canonicalDiscord.has(String(t.discord_user_id))&&!canonicalAccounts.has(String(t.tm_account_id))) report.testingOnly.push(t.tmid_number);
-// Inventory directly declared foreign-key references. JSON-embedded and
-// application-level references are NOT covered by this report.
-const refs=query(true,`SELECT m.name AS table_name, f."from" AS column_name
- FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
- WHERE m.type='table' AND f."table"='player_records' AND f."to"='tmid_number'
- ORDER BY m.name,f."from"`);
-const ident = s => '"' + String(s).replaceAll('"','""') + '"';
+// The comparison is independent of schema introspection. D1 may reject
+// table-valued PRAGMA functions; use standalone PRAGMAs only on explicit request.
 const affected = [...new Set(report.conflicts.flatMap(c=>[c.testDiscordTmid,c.testAccountTmid,c.testOccupantTmid]).filter(Number.isSafeInteger))];
 report.directReferenceCounts=[];
-if(affected.length) {
-  for(const ref of refs) {
-    const table=ident(ref.table_name), col=ident(ref.column_name);
-    const columns=query(true,`SELECT name FROM pragma_table_info(${quote(ref.table_name)})`);
-    if(!columns.some(c=>c.name==='league_id')) {report.directReferenceCounts.push({...ref,unscoped:true});continue;}
-    const counts=query(true,`SELECT ${col} AS tmid,COUNT(*) AS count FROM ${table} WHERE league_id=${quote(league)} AND ${col} IN (${affected.join(',')}) GROUP BY ${col}`);
-    for(const c of counts) report.directReferenceCounts.push({...ref,...c});
+report.referenceInspection={status:affected.length?'not_requested':'not_needed',failedTables:[]};
+if(affected.length && process.argv.includes('--references')) {
+  const ident = s => '"' + String(s).replaceAll('"','""') + '"';
+  try {
+    const tables=query(true,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name");
+    report.referenceInspection.status='complete';
+    for(const {name} of tables) {
+      try {
+        const refs=query(true,`PRAGMA foreign_key_list(${quote(name)})`).filter(f=>f.table==='player_records' && f.to==='tmid_number');
+        if(!refs.length) continue;
+        const columns=query(true,`PRAGMA table_info(${quote(name)})`);
+        for(const ref of refs) {
+          const table_name=name,column_name=ref.from;
+          if(!columns.some(c=>c.name==='league_id')) {
+            report.directReferenceCounts.push({table_name,column_name,unscoped:true});
+            report.referenceInspection.status='partial';
+            continue;
+          }
+          const col=ident(column_name);
+          const counts=query(true,`SELECT ${col} AS tmid,COUNT(*) AS count FROM ${ident(name)} WHERE league_id=${quote(league)} AND ${col} IN (${affected.join(',')}) GROUP BY ${col}`);
+          for(const c of counts) report.directReferenceCounts.push({table_name,column_name,...c});
+        }
+      } catch(error) {
+        report.referenceInspection.status='partial';
+        report.referenceInspection.failedTables.push({table:name,error:error.message});
+      }
+    }
+  } catch(error) {
+    report.referenceInspection.status='unavailable';
+    report.referenceInspection.error=error.message;
   }
 }
-report.note='Only declared direct TMID foreign keys counted. Non-FK and embedded references require separate inspection. No writes performed.';
+report.note='Read-only identity comparison. Reference inspection is optional and covers declared direct foreign keys only; non-FK and embedded references require separate review. No writes performed.';
 console.log(JSON.stringify(report,null,2));
