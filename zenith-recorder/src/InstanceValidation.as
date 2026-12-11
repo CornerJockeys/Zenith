@@ -64,7 +64,7 @@ namespace InstanceValidation {
         bool optIn=ZR_Enabled&&ZR_AutoArm;
         // Discord self-check does not require local automatic capture opt-in.
         string login=optIn?GameplayCapture::ObservedServerLogin():"", account=LocalAccount();
-        if (!ValidIdentifier(login)) login="";
+        if (!ValidIdentifier(login)||!RoomPresence::Approved(login)) login="";
         uint generation=RecorderPairing::generation;
         string device=RecorderPairing::deviceId, owner=RecorderPairing::playerTmid;
         if (instanceId.Length==0) instanceId=Crypto::Sha256("launch:"+tostring(Time::Stamp)+":"+tostring(Time::Now)+":"+device).ToLower();
@@ -83,7 +83,7 @@ namespace InstanceValidation {
             auto v=Json::Parse(req.String());
             string state=SessionDiscovery::Text(v["accountMatch"]);
             if (!RecorderPairing::IsLinked()||generation!=RecorderPairing::generation||device!=RecorderPairing::deviceId||owner!=RecorderPairing::playerTmid||
-                optIn!=(ZR_Enabled&&ZR_AutoArm)||account!=LocalAccount()||(optIn&&login!=GameplayCapture::ObservedServerLogin())||
+                optIn!=(ZR_Enabled&&ZR_AutoArm)||account!=LocalAccount()||(optIn&&login!=(RoomPresence::Approved(GameplayCapture::ObservedServerLogin())?GameplayCapture::ObservedServerLogin():""))||
                 SessionDiscovery::Text(v["schema"])!="zenith.recorder-instance.v1"||SessionDiscovery::Text(v["instanceId"])!=instanceId||
                 SessionDiscovery::Text(v["version"])!=Version||SessionDiscovery::Text(v["observedRoom"])!=login||Json::Write(v["deviceAuthorized"])!="true"||
                 Json::Write(v["joinAuthorized"])!="false"||Json::Write(v["competitiveCreditConfirmed"])!="false"||
