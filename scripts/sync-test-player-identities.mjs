@@ -52,7 +52,6 @@ const sequence=select(true,"SELECT next_tmid_number FROM player_tmid_sequences W
 if(sequence!==4)throw Error('Testing allocation sequence changed; repeat comparison.');
 const plan={mode:apply?'apply':'preview',mapping:[...map].map(([from,to])=>({from,to})),imports:missing.map(p=>p.tmid_number),synthetic,projections,devices,nextTmid:14,expectedCount:17,importMembership:'inactive',devicePolicy:'preserve records and revocation state; old TMID-bound capabilities rejected; renew or re-pair'};
 console.log(JSON.stringify(plan,null,2));
-if(!apply){console.log('Preview only. No writes.');process.exit(0);}
 // A single top-level INSERT invokes an atomic SQLite trigger. Its guarded
 // identity moves and imports either succeed together or roll back together.
 // The transient helper is not a production migration and stores no retained data.
@@ -111,7 +110,9 @@ local.exec(ddl+';'+triggerSql+';');
 local.exec(insert);
 if(local.prepare("SELECT COUNT(*) AS n FROM player_records").get().n!==17||local.prepare("SELECT COUNT(*) AS n FROM recorder_devices WHERE tmid_number=2").get().n!==2||local.prepare("SELECT COUNT(*) AS n FROM pragma_foreign_key_check").get().n!==0)throw Error('Local rehearsal failed');
 local.close();
-console.error('Local SQLite rehearsal passed; applying to testing only.');
+console.error('Local SQLite rehearsal passed.');
+if(!apply){console.log('Preview only. No remote writes.');process.exit(0);}
+console.error('Applying to testing only.');
 const dir=mkdtempSync(join(tmpdir(),'zenith-test-sync-'));
 let created=false,armed=false;
 try {
@@ -121,7 +122,9 @@ try {
   cli(true,['--yes','--file',file]);
   const after=select(true,sql);
   if(sortedIds(after)!==[...Array.from({length:13},(_,i)=>i+1),...synthetic].join(',')||
-    production.some(p=>!same(p,after.find(t=>t.tmid_number===p.tmid_number))))
+    production.some(p=>!same(p,after.find(t=>t.tmid_number===p.tmid_number))) ||
+    synthetic.some(id=>!same(testing.find(t=>t.tmid_number===id),after.find(t=>t.tmid_number===id))) ||
+    missing.some(p=>after.find(t=>t.tmid_number===p.tmid_number)?.membership_status!=='inactive'))
     throw Error('Post-write identity check failed; do not continue, review testing bookmark.');
   const afterDevices=select(true,"SELECT tmid_number,COUNT(*) AS count,SUM(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) AS active FROM recorder_devices WHERE league_id='Zenith' AND tmid_number IN (1,2,3) GROUP BY tmid_number");
   if(afterDevices.length!==1||afterDevices[0].tmid_number!==2||afterDevices[0].count!==2||afterDevices[0].active!==1)throw Error('Post-write device check failed.');
