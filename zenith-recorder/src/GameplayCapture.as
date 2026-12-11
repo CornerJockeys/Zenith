@@ -768,6 +768,9 @@ namespace GameplayCapture {
                 expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
                 UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
                 if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) UI::TextWrapped("Selected session needs fresh context; refresh or explicitly choose manual capture.");
+                if (!ZR_Enabled) UI::TextWrapped("Enable experimental capture in Zenith Recorder settings to arm.");
+                else if (sessionLabel.Length == 0) UI::TextWrapped("A session ID or local label is required to arm manual recording.");
+                else if (ObservedServerLogin().Length == 0) UI::TextWrapped("Join an online room before arming.");
                 if (ZR_Enabled && !RoomContext::busy && !SessionDiscovery::busy && UI::Button("Arm recording")) Arm();
             }
             if (armed && UI::Button("Stop and save")) Stop("operator_stop");
