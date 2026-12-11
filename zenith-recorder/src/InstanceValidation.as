@@ -69,6 +69,7 @@ namespace InstanceValidation {
         string device=RecorderPairing::deviceId, owner=RecorderPairing::playerTmid;
         if (instanceId.Length==0) instanceId=Crypto::Sha256("launch:"+tostring(Time::Stamp)+":"+tostring(Time::Now)+":"+device).ToLower();
         status="Checking recorder instance...";
+        string failureStage="request setup";
         try {
             auto req=Net::HttpRequest();
             req.Url=RecorderPairing::baseUrl+"/v1/recorder/instance";
@@ -78,10 +79,18 @@ namespace InstanceValidation {
             req.Headers["X-Zenith-Recorder-Version"]=Version;
             if (login.Length>0) req.Headers["X-Zenith-Observed-Room"]=login;
             if (account.Length>0) req.Headers["X-Zenith-Observed-Account"]=account;
+            failureStage="request start";
             req.Start();
-            if (!RecorderPairing::Wait(req,generation)||req.ResponseCode()!=200||req.String().Length>SessionDiscovery::MaxResponse) throw("instance unavailable");
+            failureStage="request interrupted or timed out";
+            if (!RecorderPairing::Wait(req,generation)) throw("instance unavailable");
+            failureStage="HTTP "+tostring(req.ResponseCode());
+            if (req.ResponseCode()!=200) throw("instance unavailable");
+            failureStage="response size";
+            if (req.String().Length>SessionDiscovery::MaxResponse) throw("instance unavailable");
+            failureStage="response JSON";
             auto v=Json::Parse(req.String());
             string state=SessionDiscovery::Text(v["accountMatch"]);
+            failureStage="response or local context changed";
             if (!RecorderPairing::IsLinked()||generation!=RecorderPairing::generation||device!=RecorderPairing::deviceId||owner!=RecorderPairing::playerTmid||
                 optIn!=(ZR_Enabled&&ZR_AutoArm)||account!=LocalAccount()||(optIn&&login!=(RoomPresence::Approved(GameplayCapture::ObservedServerLogin())?GameplayCapture::ObservedServerLogin():""))||
                 SessionDiscovery::Text(v["schema"])!="zenith.recorder-instance.v1"||SessionDiscovery::Text(v["instanceId"])!=instanceId||
@@ -91,6 +100,7 @@ namespace InstanceValidation {
             compatible=Json::Write(v["compatible"])=="true"; accountState=state;
             @context=Json::Value();
             if (optIn&&compatible&&state=="matches"&&Json::Write(v["autoCaptureAllowed"])=="true") {
+                failureStage="automatic assignment context";
                 auto c=v["context"], room=c["expectedRoom"];
                 string kind=SessionDiscovery::Text(c["sessionType"]), id=SessionDiscovery::Text(c["sessionId"]), scope=SessionDiscovery::Text(c["scopeToken"]);
                 if ((kind!="matches"&&kind!="scrims")||!RecordingDelivery::Key(id)||SessionDiscovery::Text(c["seasonId"])!="sandbox-weekend"||
@@ -103,7 +113,7 @@ namespace InstanceValidation {
             checkedGeneration=generation;checkedDevice=device;checkedOwner=owner;checkedRoom=login;checkedAccount=account;
             validatedAt=Time::Now;
             status=compatible?"Device validated; game account: "+accountState:"Recorder version not accepted for automatic association";
-        } catch { ClearValidation();status="Instance check unavailable; manual/local capture remains available"; }
+        } catch { ClearValidation();status="Instance check unavailable ("+failureStage+"); manual/local capture remains available"; }
         nextCheck=Time::Now+15000;busy=false;
     }
     void Tick() {
