@@ -126,3 +126,30 @@ test("spectator dedup set belongs to session, not round reset (source guard only
  assert.match(s,/!observedSpectatorAccounts.Exists\(account\)/);
  assert.match(s,/spectateRequest == "yes"/);
 });
+
+test("Recorder scrim shadow candidate reuses scoring calculation and rejects unresolved facts",async()=>{
+ const {inspectRecorderScrimCandidate}=await import("../backend/api/src/recorder-scrim-candidate.js");
+ const plan={maps:[{uid:"school"}],participants:[1,2,3,4].map(id=>({tmidNumber:id,accountId:"account-"+id,side:id<=2?"A":"B"}))};
+ const validity={rules:{mapCount:1,minScoringRoundsPerMap:1},scoring:{method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:1}};
+ // Synthetic reconstruction fixture: not a native game or end-to-end parser test.
+ const players=plan.participants.map((p,i)=>({accountId:p.accountId,participation:"observed",outcome:"finish_observed",finishTimeMs:1000+i,teamNumber:i<2?2:1,pointsBefore:0,roundPoints:4-i,cumulativePoints:4-i,reasons:[]}));
+ const parsed={format:"zenith.recorder-journal.observations.v3",publicationReady:false,complete:true,warnings:[],unassociatedFinishes:[],maps:[{uid:"school",rounds:[{roundIndex:0,classification:{kind:"warmup_candidate",official:false},endSequence:5},{roundIndex:1,classification:{kind:"scoring_candidate",official:false},endSequence:15,reconstruction:{official:false,players}}],podiumObservations:[{sequence:16,reportedClanScores:[0,1,2]}]}]};
+ const read=p=>inspectRecorderScrimCandidate(p,plan,validity),good=read(parsed);
+ assert.equal(good.status,"calculated_observation");assert.deepEqual(good.candidate.sidePoints,{A:7,B:3});
+ assert.equal(good.candidate.outcome,"A");assert.equal(good.competitiveCreditAllowed,false);assert.equal(good.candidate.scoringVerified,false);
+ assert.deepEqual(good.selection,[{mapIndex:0,rounds:[{roundIndex:0,kind:"non_scoring"},{roundIndex:1,kind:"scoring"}]}]);
+ for(const mutate of [
+  p=>p.complete=false,
+  p=>p.maps[0].uid="wrong-map",
+  p=>p.maps[0].rounds[0].classification.kind="unresolved",
+  p=>p.maps[0].rounds[1].reconstruction.players.pop(),
+  p=>p.maps[0].rounds[1].reconstruction.players[0].accountId="unexpected",
+  p=>p.maps[0].rounds[1].reconstruction.players[0].teamNumber=1,
+  p=>p.maps[0].rounds[1].reconstruction.players[0].outcome="elimination_observed",
+  p=>p.maps[0].rounds[1].reconstruction.players[0].roundPoints=null,
+  p=>p.maps[0].rounds[1].reconstruction.players[0].pointsBefore=9,
+  p=>p.maps[0].podiumObservations=[],
+  p=>p.unassociatedFinishes.push({}),
+  p=>p.warnings.push({code:"observation_gap"})
+ ]){const copy=structuredClone(parsed);mutate(copy);const bad=read(copy);assert.equal(bad.status,"review");assert.equal(bad.candidate,null);assert.equal(bad.competitiveCreditAllowed,false);}
+});
