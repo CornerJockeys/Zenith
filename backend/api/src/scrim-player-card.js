@@ -1,6 +1,7 @@
 import {readStoredReview} from "./scrim-scoring-review.js";
 import {readActiveScrimReviewSuccessor} from "./scrim-review-successor-read.js";
 import {readFrozenScrimPlan} from "./scrim-frozen-plan.js";
+import {readScrimReconciliation} from "./scrim-reconciliation.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
 const int=x=>Number.isSafeInteger(x)&&x>=0;
 const pos=x=>int(x)&&x>0;
@@ -61,7 +62,7 @@ export async function readPlayerScrimCard(db,bucket,a){
  if(!await identity(db,a))fail("scrim_card_not_found");
  const g=await generation(db,a.leagueId),s=await state(db,a),ids=await registry(db,a);
  if(!s||a.environment==="testing"&&s.season_id!=="sandbox-weekend")fail("scrim_card_not_found");
- let status="not_reviewed",performance=null,reviewRevision=s.successor_revision??(s.scoring_sha||s.development?0:null);
+ let status="not_reviewed",performance=null,recorderProgress=null,reviewRevision=s.successor_revision??(s.scoring_sha||s.development?0:null);
  if(s.held)status="under_review";
  else if(s.accepted)status="unconfirmed_result";
  else if(s.successor_revision!=null||s.scoring_sha){
@@ -86,6 +87,25 @@ export async function readPlayerScrimCard(db,bucket,a){
    performance=projectScrimCandidate(preview.candidate,frozen.plan);status="reviewed_candidate";
   }
  }else if(s.development)status="unsupported_review";
+ else if(s.status==="closed"&&s.policy==="development"&&s.plan_sha256&&bucket){
+  // Development-only on-demand projection. Never introduce unreviewed
+  // competitive statistics or an alternate economy source.
+  const report=await readScrimReconciliation(db,bucket,{leagueId:a.leagueId,scrimId:a.scrimId});
+  if(report.evidenceRevision!==s.evidence_revision||report.frozenPlan?.sha256!==s.plan_sha256||
+   report.findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"))fail("scrim_card_context_changed");
+  if(report.recorderComparison){
+   const c=report.recorderComparison;
+   recorderProgress={state:c.status,competitiveCreditConfirmed:false};
+   if(c.status==="observational_agreement"&&c.scoringVerified===false&&c.competitiveCreditAllowed===false&&c.candidate){
+    const frozen=await readFrozenScrimPlan(db,a);
+    if(!frozen||frozen.sha256!==s.plan_sha256||JSON.stringify(frozen.plan.participants.map(p=>p.tmidNumber).sort((x,y)=>x-y))!==JSON.stringify(ids)||!ids.includes(a.tmidNumber))fail("scrim_card_context_changed");
+    // The shared projector exposes sums of individual awards, not native winners.
+    const projected=projectScrimCandidate(c.candidate,frozen.plan);
+    const {outcome,...individualAwards}=projected;
+    performance=individualAwards;status="development_observations";
+   }else status="development_review_required";
+  }
+ }
  if(JSON.stringify(s)!==JSON.stringify(await state(db,a))||JSON.stringify(ids)!==JSON.stringify(await registry(db,a))||g!==await generation(db,a.leagueId)||!await identity(db,a))fail("scrim_card_context_changed");
- return {schema:"zenith.scrim-performance-card.v1",sessionId:a.scrimId,seasonId:s.season_id,queueKey:s.queue_key,sessionStatus:s.status,state:status,evidenceRevision:s.evidence_revision,reviewRevision,performance,scoringVerified:false,competitiveCreditConfirmed:false};
+ return {schema:"zenith.scrim-performance-card.v1",sessionId:a.scrimId,seasonId:s.season_id,queueKey:s.queue_key,sessionStatus:s.status,state:status,evidenceRevision:s.evidence_revision,reviewRevision,performance,...(recorderProgress?{recorderProgress}:{}),scoringVerified:false,competitiveCreditConfirmed:false};
 }
