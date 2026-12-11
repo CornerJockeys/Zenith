@@ -171,3 +171,57 @@ test("independent opposing Recorder candidate comparison uses every scoring fact
  ]){const bad=compare(rows,o);assert.equal(bad.status,"review");assert.equal(bad.candidate,null);assert.equal(bad.competitiveCreditAllowed,false);}
  assert.ok(compare([a,conflict]).findings.some(f=>f.code==="recorder_comparison_disagreement"));
 });
+
+test("raw two-map Recorder journals flow through parser, candidate and opposing comparison",async()=>{
+ const {inspectRecorderScrimCandidate}=await import("../backend/api/src/recorder-scrim-candidate.js");
+ const {compareRecorderScrimCandidates}=await import("../backend/api/src/recorder-scrim-comparison.js");
+ const plan={maps:[{uid:"school"},{uid:"mountain"}],participants:[1,2,3,4].map(id=>({tmidNumber:id,accountId:"account-"+id,side:id<=2?"A":"B"}))};
+ const validity={rules:{enabled:true,mapCount:2,minScoringRoundsPerMap:2},scoring:{method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:2}};
+ function build(observer,{conflict=false,missing=false}={}){
+  const entries=[open];let index=0;
+  for(const {uid} of plan.maps){
+   entries.push(["map_observed",{mapUid:uid}]);
+   for(let round=0;round<3;round++,index++){
+    const context={mapUid:uid,roundIndex:index,roundActive:true};
+    const warmup=round===0;
+    entries.push(["round_begin",{...context,partialStart:false}],
+     ["race_context_observation",{...context,source:"mlfeed_race_and_teams_counters",startNewRace:index+1,roundNumber:round,rulesStartTimeMs:1000+index*1000,warmupSignal:warmup}],
+     ["team_context_observation",{...context,source:"mlfeed_teams_mm_v1",startNewRace:index+1,roundNumber:round,warmupSignal:warmup}]);
+    const order=observer===1?[1,2,3,4]:[4,3,2,1];
+    const pending=[];
+    for(const id of order){
+     const player={identityKey:"login:"+id,accountId:"account-"+id,login:"login-"+id,displayName:"Player "+id,raceStartTime:1000+index*1000,spawnIndex:1,teamNumber:id<=2?2:1};
+     const award=warmup?0:5-id,before=warmup?0:(round-1)*award;
+     entries.push(["player_observation",{...context,...player,localPlayer:id===observer,playerIsRacing:true,reportedFinished:false,reportedEliminated:false,participantEvidence:"race_activity_observed_in_segment",totalPoints:before,roundPoints:0}]);
+     if(missing&&uid==="mountain"&&round===2&&id===4)continue;
+     const finishEvidenceId=String(entries.length),finishTimeMs=1000+id*100+(conflict&&uid==="mountain"&&round===2&&id===4?1:0);
+     entries.push(["finish_observation",{...context,...player,finishEvidenceId,finishTimeMs,source:"mlfeed_explicit_finish",explicitFinish:true,attemptObservedInRound:true,roundAssociation:"observed_attempt",roundPoints:0,totalPoints:before}]);
+     pending.push(["finish_score_observation",{...context,roundActive:false,...player,finishEvidenceId,roundPoints:award,totalPoints:before+award,source:"mlfeed_score_observed_after_finish"}]);
+    }
+    entries.push(["round_end",{...context,boundary:round===2?"ui_podium":"ui_end_round",interrupted:false}],...pending);
+   }
+   entries.push(["podium",{mapUid:uid,reportedClanScores:[0,1,2],reportedWinningClan:2}]);
+  }
+  entries.push(stop);
+  return {...journal(entries),sessionId:"scrim-1",recordingId:"observer-"+observer};
+ }
+ async function receipt(observer,opts){
+  const raw=build(observer,opts),parsed=parseMatchEvidence(raw);
+  const rawSha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(raw)))),b=>b.toString(16).padStart(2,"0")).join("");
+  return {receiptId:"receipt-"+observer,tmidNumber:observer,rawSha256,integrity:"verified",comparison:"observation_only",recorderCandidate:inspectRecorderScrimCandidate(parsed,plan,validity)};
+ }
+ const a=await receipt(1),b=await receipt(3),opts={coverageComplete:true,contextConfirmed:true};
+ assert.equal(a.recorderCandidate.status,"calculated_observation",JSON.stringify(a.recorderCandidate.findings));
+ assert.equal(b.recorderCandidate.status,"calculated_observation",JSON.stringify(b.recorderCandidate.findings));
+ assert.deepEqual(a.recorderCandidate.candidate.sidePoints,{A:28,B:12});
+ assert.equal(a.recorderCandidate.candidate.maps[0].rounds.length,2);
+ assert.notEqual(a.rawSha256,b.rawSha256);
+ const agreed=compareRecorderScrimCandidates([a,b],plan,opts);
+ assert.equal(agreed.status,"observational_agreement");
+ assert.equal(agreed.competitiveCreditAllowed,false);
+ const changed=compareRecorderScrimCandidates([a,await receipt(3,{conflict:true})],plan,opts);
+ assert.ok(changed.findings.some(f=>f.code==="recorder_comparison_disagreement"));
+ const incomplete=await receipt(3,{missing:true});
+ assert.equal(incomplete.recorderCandidate.status,"review");
+ assert.equal(compareRecorderScrimCandidates([a,incomplete],plan,opts).candidate,null);
+});
