@@ -21,7 +21,6 @@ type Question = {
 type ReviewApplication = {
   applicationId: string;
   status: string;
-  discordUserId: string;
   discordName: string;
   tmioLink: string;
   tmName: string;
@@ -75,7 +74,7 @@ export function mountApplicationReview(
         <dl class="summary-grid">
           <div>
             <dt>Discord</dt>
-            <dd>${escapeHtml(application.discordName || application.discordUserId)}</dd>
+            <dd>${escapeHtml(application.discordName || 'Applicant')}</dd>
           </div>
           <div>
             <dt>Trackmania</dt>
