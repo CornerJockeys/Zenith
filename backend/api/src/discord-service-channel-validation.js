@@ -56,13 +56,16 @@ function checkRestricted(guild,rows,roles,botId,staffRoles=null){
 function required(key){
  if(key==="ticket_parent")return VIEW|SEND|EMBED|HISTORY|MANAGE_THREADS|PRIVATE_THREADS|SEND_THREADS;
  if(key==="ticket_transcripts")return VIEW|SEND|EMBED|ATTACH;
+ if(key==="season_registration_notice")return VIEW|SEND|EMBED;
  if(key==="registration_log"||key.startsWith("ticket_staff."))return VIEW|SEND;
  fail("destination_validation_unavailable");
 }
 export async function validateServiceChannel({key,guildId,channelId,legacyChannelId,applicationId,staffRoles=null},lookup){
  if(!snow(guildId)||!snow(channelId)||!snow(applicationId)||typeof lookup!=="function")fail("destination_validation_unavailable");
- if(!["ticket_parent","ticket_transcripts","registration_log"].includes(key)&&!(typeof key==="string"&&key.startsWith("ticket_staff.")))fail("destination_validation_unavailable");
- if(key.startsWith("ticket_staff.")&&(!Array.isArray(staffRoles)||!staffRoles.length||staffRoles.some(x=>!snow(x))))fail("destination_privacy_unconfirmed");
+ if(!["ticket_parent","ticket_transcripts","registration_log","season_registration_notice"].includes(key)&&!(typeof key==="string"&&key.startsWith("ticket_staff.")))fail("destination_validation_unavailable");
+ const seasonal=key==="season_registration_notice";
+ if(seasonal&&channelId!==legacyChannelId)fail("destination_privacy_unconfirmed");
+ if((seasonal||key.startsWith("ticket_staff."))&&(!Array.isArray(staffRoles)||!staffRoles.length||staffRoles.some(x=>!snow(x)||x===guildId)))fail("destination_privacy_unconfirmed");
  const [app,bot,channel]=await Promise.all([lookup("/oauth2/applications/@me"),lookup("/users/@me"),lookup("/channels/"+channelId)]);
  if(app?.id!==applicationId||bot?.bot!==true||!snow(bot.id))fail("destination_application_mismatch");
  const rows=parseChannel(channel,guildId,channelId);
@@ -75,8 +78,14 @@ export async function validateServiceChannel({key,guildId,channelId,legacyChanne
  // Every reassignment preserves the current channel's VIEW policy exactly.
  // For private content also reject public/individual grants and any staff
  // role grant not included in the configured ticket tag.
- const restricted=key==="ticket_transcripts"||key.startsWith("ticket_staff.");
- if(restricted)checkRestricted(guildId,rows,roles,bot.id,key.startsWith("ticket_staff.")?staffRoles:null);
+ const restricted=seasonal||key==="ticket_transcripts"||key.startsWith("ticket_staff.");
+ if(restricted)checkRestricted(guildId,rows,roles,bot.id,seasonal||key.startsWith("ticket_staff.")?staffRoles:null);
+ // Registration notices must be readable by each configured staff rank, not
+ // only by a subset of departments. Conservative single-role verification.
+ if(seasonal)for(const roleId of staffRoles){
+  const access=effective(guildId,[roleId],null,roles,rows);
+  if(!access.admin&&!(access.p&VIEW))fail("destination_privacy_unconfirmed");
+ }
  if(channelId!==legacyChannelId){
   if(!snow(legacyChannelId))fail("destination_privacy_unconfirmed");
   const baseline=parseChannel(await lookup("/channels/"+legacyChannelId),guildId,legacyChannelId);

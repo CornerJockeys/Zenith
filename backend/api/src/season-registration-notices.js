@@ -1,0 +1,142 @@
+// Dedicated, opt-in, private registration notices. No operational route
+// inheritance or public fallback. The application and Staff Inbox remain authoritative.
+import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, SEASON_REGISTRATION_NOTICE_CONFIG } from "./discord-platform.js";
+import { getLeagueSettings } from "./league-config.js";
+import { validateServiceChannel } from "./discord-service-channel-validation.js";
+
+const snow = value => typeof value === "string" && /^[1-9]\d{9,24}$/.test(value);
+const enabled = env => env?.ZENITH_COMPETITION_ENVIRONMENT === "production" &&
+  env.SEASON_REGISTRATION_NOTICES_ENABLED === "true";
+const purpose = "season_registration_notice";
+const ranks = ["member","lead","head"].map(rank => "discord.role.staff."+rank);
+const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+  new TextEncoder().encode(value))), n => n.toString(16).padStart(2,"0")).join("");
+
+async function readRoute(env,db,leagueId) {
+  const guildId=SEASON_REGISTRATION_NOTICE_CONFIG?.guildId;
+  const channelId=SEASON_REGISTRATION_NOTICE_CONFIG?.channelId;
+  const applicationId=env?.DISCORD_APPLICATION_ID;
+  if(!enabled(env)||!snow(guildId)||guildId!==STAFF_GUILD_ID||!snow(channelId)||
+      !snow(applicationId)||applicationId!==DISCORD_APPLICATION_ID||
+      typeof env.DISCORD_BOT_TOKEN!=="string"||!env.DISCORD_BOT_TOKEN.trim())return null;
+  const settings=await getLeagueSettings(db,leagueId);
+  const staffRoles=ranks.map(key=>settings[key]);
+  const admin=settings["discord.role.league_admin"];
+  if(admin)staffRoles.push(admin);
+  const prohibited=["discord.role.league_member","discord.role.registered","discord.role.quarantine",
+    "discord.role.testing","discord.role.franchise.gm","discord.role.franchise.agm","discord.role.franchise.captain"]
+    .map(key=>settings[key]);
+  if(staffRoles.some(id=>!snow(id)||id===guildId||prohibited.includes(id)))return null;
+  const roles=[...new Set(staffRoles)].sort();
+  return {guildId,channelId,applicationId,staffRoles:roles,
+    scope:JSON.stringify([guildId,channelId,applicationId,roles])};
+}
+
+// Only an unresolved, current submission with an existing Staff Inbox item
+// is eligible. Newer submission transitions supersede older unsent alerts.
+const current = "EXISTS (SELECT 1 FROM applications a WHERE a.league_id=n.league_id "+
+  "AND a.application_id=n.application_id AND a.season_id IS NOT NULL AND a.status='submitted' "+
+  "AND a.age_years>=16 AND a.tm_account_id IS NOT NULL) "+
+  "AND NOT EXISTS (SELECT 1 FROM season_registration_notices later WHERE later.league_id=n.league_id "+
+  "AND later.application_id=n.application_id AND later.notice_id>n.notice_id)";
+const inbox = "EXISTS (SELECT 1 FROM staff_inbox_items si WHERE si.league_id=n.league_id "+
+  "AND si.item_id='application:'||n.application_id AND si.entity_type='application' "+
+  "AND si.entity_id=n.application_id AND si.category='applications' AND si.status<>'resolved')";
+
+const pending = "state IN ('pending','retry')";
+async function defer(db,row,now,error) {
+  await db.prepare("UPDATE season_registration_notices SET state='retry',next_attempt_at=?,last_error=? "+
+    "WHERE league_id=? AND notice_id=? AND "+pending+" AND next_attempt_at<=?")
+    .bind(now+900,error,row.league_id,row.notice_id,now).run();
+}
+async function skip(db,row,now,error) {
+  await db.prepare("UPDATE season_registration_notices SET state='skipped',completed_at=?,last_error=? "+
+    "WHERE league_id=? AND notice_id=? AND "+pending+" AND next_attempt_at<=?")
+    .bind(now,error,row.league_id,row.notice_id,now).run();
+}
+
+export async function processSeasonRegistrationNotices(env,db,leagueId,{
+  fetchImpl=fetch,now=Math.floor(Date.now()/1000),limit=2
+}={}) {
+  if(!enabled(env)||!db)return {disabled:true,processed:0};
+  const counts={processed:0,sent:0,retry:0,skipped:0,failed:0,uncertain:0};
+  const bounded=Math.max(1,Math.min(3,Number.isSafeInteger(limit)?limit:2));
+  try {
+    // A crash after a durable claim may have sent a message. Never automatically
+    // replay an ambiguous send, even after Discord's nonce window has expired.
+    await db.prepare("UPDATE season_registration_notices SET state='uncertain',completed_at=?,last_error='delivery_unconfirmed' "+
+      "WHERE notice_id IN (SELECT notice_id FROM season_registration_notices WHERE league_id=? "+
+      "AND state='sending' AND attempted_at<=? ORDER BY attempted_at LIMIT 3)")
+      .bind(now,leagueId,now-120).run();
+    const rows=(await db.prepare("SELECT n.*, ("+current+") AS is_current, ("+inbox+") AS has_inbox "+
+      "FROM season_registration_notices n WHERE n.league_id=? AND n."+pending+" AND n.next_attempt_at<=? "+
+      "ORDER BY n.next_attempt_at,n.notice_id LIMIT ?").bind(leagueId,now,bounded).all()).results??[];
+    for(const row of rows) {
+      counts.processed++;
+      if(!row.is_current){await skip(db,row,now,"submission_no_longer_pending");counts.skipped++;continue;}
+      if(!row.has_inbox){await defer(db,row,now,"staff_inbox_unavailable");counts.retry++;continue;}
+      let route;
+      try {
+        route=await readRoute(env,db,leagueId);
+        if(!route)throw Error("destination_unavailable");
+        if(row.route_scope&&row.route_scope!==route.scope){
+          await skip(db,row,now,"route_changed");counts.skipped++;continue;
+        }
+        const lookup=async path=>{
+          const response=await fetchImpl("https://discord.com/api/v10"+path,{
+            headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"error",signal:AbortSignal.timeout(7000)
+          });
+          if(!response.ok)throw Error("destination_validation_unavailable");
+          return response.json();
+        };
+        const proof=await validateServiceChannel({key:purpose,...route,legacyChannelId:route.channelId},lookup);
+        const after=await readRoute(env,db,leagueId);
+        if(!after||after.scope!==route.scope||proof.guildId!==route.guildId||
+            proof.channelId!==route.channelId||proof.applicationId!==route.applicationId)
+          throw Error("destination_unavailable");
+      } catch {
+        await defer(db,row,now,"destination_privacy_or_permissions_unconfirmed");
+        counts.retry++;continue;
+      }
+      const attempt=crypto.randomUUID();
+      // Compare-and-set claim and recheck the authoritative submission/inbox.
+      const claim=await db.prepare("UPDATE season_registration_notices AS n SET state='sending',attempt_token=?,"+
+        "attempted_at=?,attempts=attempts+1,route_scope=?,last_error=NULL WHERE league_id=? AND notice_id=? "+
+        "AND "+pending+" AND next_attempt_at<=? AND (route_scope IS NULL OR route_scope=?) AND "+current+" AND "+inbox)
+        .bind(attempt,now,route.scope,leagueId,row.notice_id,now,route.scope).run();
+      if(Number(claim.meta?.changes??0)!==1)continue;
+      let state="uncertain",error="delivery_unconfirmed",messageId=null,retryAt=now;
+      try {
+        const nonce=(await digest(JSON.stringify([leagueId,row.application_id,row.notice_id,purpose]))).slice(0,24);
+        const response=await fetchImpl("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{
+          method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"Content-Type":"application/json"},
+          redirect:"error",signal:AbortSignal.timeout(10000),
+          body:JSON.stringify({embeds:[{title:"New Season Registration",
+            description:"A new seasonal registration is awaiting staff review.",
+            fields:[{name:"Status",value:"Pending review"}],
+            footer:{text:"Open the Zenith Activity Staff Inbox."}}],
+            allowed_mentions:{parse:[]},nonce,enforce_nonce:true})
+        });
+        if(response.ok) {
+          const body=await response.json();
+          if(snow(body?.id)&&body.channel_id===route.channelId){state="sent";error=null;messageId=body.id;}
+        } else if(response.status===429) {
+          const seconds=Number(response.headers.get("Retry-After"));
+          retryAt=now+Math.max(300,Math.min(3600,Number.isFinite(seconds)?Math.ceil(seconds):300));
+          state="retry";error="rate_limited";
+        } else if(response.status>=400&&response.status<500) {
+          state="failed";error="discord_rejected";
+        }
+      } catch { /* A lost response is not proof of non-delivery. */ }
+      const saved=await db.prepare("UPDATE season_registration_notices SET state=?,next_attempt_at=?,completed_at=?,"+
+        "message_id=?,last_error=? WHERE league_id=? AND notice_id=? AND state='sending' AND attempt_token=?")
+        .bind(state,retryAt,state==="retry"?null:now,messageId,error,leagueId,row.notice_id,attempt).run();
+      if(Number(saved.meta?.changes??0)===1)counts[state]++;
+      else counts.uncertain++;
+    }
+  } catch {
+    // Maintenance failures must not interfere with registrations or other cron work.
+    return {...counts,error:"registration_notice_maintenance_unavailable"};
+  }
+  return counts;
+}

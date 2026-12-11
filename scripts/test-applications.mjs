@@ -10,11 +10,13 @@ import {
 } from '../backend/api/src/applications.js';
 import { registerPlayer } from '../backend/api/src/player-records.js';
 import { listStaffInbox } from '../backend/api/src/staff-inbox.js';
+import { processSeasonRegistrationNotices } from '../backend/api/src/season-registration-notices.js';
+import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, SEASON_REGISTRATION_NOTICE_CONFIG } from '../backend/api/src/discord-platform.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -277,10 +279,10 @@ try {
   sqlite.prepare(`INSERT INTO seasons
     (league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at)
     VALUES ('Zenith',? ,? ,? ,1,?,?)`).run('s2','Season 2','registration',now,now);
-  const submitSeason = async (seasonId, discordId, accountId) => {
+  const submitSeason = async (seasonId, discordId, accountId, age=18) => {
     const request = new Request('https://zenith.test/api/activity/application', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({age:18,tmioLink:`https://trackmania.io/#/player/${accountId}`,
+      body: JSON.stringify({age,tmioLink:`https://trackmania.io/#/player/${accountId}`,
         answers:{question_1:'Answer one',question_2:'Answer two',question_3:'Answer three'}})
     });
     const response = await submitApplication(request,db,'Zenith',discordId,'Season Player',env,seasonId);
@@ -351,6 +353,89 @@ try {
   assert((await approveSeason(conflicting)).status === 409,'conflicting account approved');
   assert(sqlite.prepare("SELECT status FROM applications WHERE application_id=?").get(conflicting).status === 'submitted','failed approval did not roll back');
   assert(sqlite.prepare("SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id='Zenith'").get().next_tmid_number === 4,'failed approval changed sequence');
+
+  // Private notification outbox follows actual seasonal submission transitions,
+  // not legacy admissions, underage applications, or duplicate updates.
+  const noticeRows=id=>sqlite.prepare("SELECT * FROM season_registration_notices WHERE application_id=? ORDER BY notice_id").all(id);
+  assert(noticeRows(applicationId).length===0,'legacy admission queued notice');
+  const underage=await submitSeason('s1','100000000000000004',applicantAccountId,15);
+  assert(noticeRows(underage).length===0,'underage application queued notice');
+  assert(noticeRows(conflicting).length===1,'season submission did not queue exactly one notice');
+  sqlite.prepare("UPDATE applications SET status='submitted' WHERE application_id=?").run(conflicting);
+  assert(noticeRows(conflicting).length===1,'same-state update duplicated notice');
+  const changes=await reviewApplication(new Request('https://zenith.test/review',{
+    method:'POST',body:JSON.stringify({action:'request_changes',note:'Please review profile.'})
+  }),env,db,'Zenith',reviewerDiscordId,1,conflicting);
+  assert(changes.ok,'request changes failed');
+  assert(await submitSeason('s2',newDiscordId,applicantAccountId)===conflicting,'resubmission changed application id');
+  assert(noticeRows(conflicting).length===2,'resubmission did not queue a new notice');
+  const staffRoleIds=['100000000000000011','100000000000000012','100000000000000013'];
+  for(const [i,rank] of ['member','lead','head'].entries())sqlite.prepare(
+    "INSERT INTO league_settings(league_id,setting_key,setting_json,updated_at) VALUES('Zenith',?,?,?)"
+  ).run('discord.role.staff.'+rank,JSON.stringify(staffRoleIds[i]),now);
+  const noticeEnv={...env,DISCORD_APPLICATION_ID,ZENITH_COMPETITION_ENVIRONMENT:'production',SEASON_REGISTRATION_NOTICES_ENABLED:'true'};
+  const channelId=SEASON_REGISTRATION_NOTICE_CONFIG.channelId;
+  const botId='100000000000000019';
+  let privateChannel=false,extraGrant=false,wrongGuild=false,botCanSend=true,rankCanView=true,postStatus=200,loseResponse=false,posts=0,lastBody=null;
+  const noticeFetch=async (url,init={})=>{
+    const endpoint=new URL(url).pathname.replace('/api/v10','');
+    if(endpoint==='/oauth2/applications/@me')return Response.json({id:DISCORD_APPLICATION_ID});
+    if(endpoint==='/users/@me')return Response.json({id:botId,bot:true});
+    if(endpoint==='/channels/'+channelId&&init.method!=='POST')return Response.json({
+      id:channelId,guild_id:wrongGuild?'100000000000000090':STAFF_GUILD_ID,type:0,name:'registration-notices',
+      permission_overwrites:[
+        {id:STAFF_GUILD_ID,type:0,allow:'0',deny:privateChannel?'1024':'0'},
+        ...staffRoleIds.map((id,i)=>({id,type:0,allow:!rankCanView&&i===2?'0':'1024',deny:'0'})),
+        {id:botId,type:1,allow:botCanSend?'19456':'1024',deny:'0'},
+        ...(extraGrant?[{id:'100000000000000018',type:0,allow:'1024',deny:'0'}]:[])
+      ]
+    });
+    if(endpoint==='/guilds/'+STAFF_GUILD_ID+'/members/'+botId)return Response.json({user:{id:botId},roles:[]});
+    if(endpoint==='/guilds/'+STAFF_GUILD_ID+'/roles')return Response.json(
+      [STAFF_GUILD_ID,...staffRoleIds,'100000000000000018'].map(id=>({id,permissions:'0'})));
+    if(endpoint==='/channels/'+channelId+'/messages'&&init.method==='POST'){
+      posts++;lastBody=JSON.parse(init.body);
+      if(loseResponse)throw Error('synthetic lost acknowledgement');
+      if(postStatus===429)return new Response(null,{status:429,headers:{'Retry-After':'2'}});
+      return Response.json({id:'100000000000000020',channel_id:channelId},{status:postStatus});
+    }
+    throw Error('unexpected notice fetch: '+endpoint);
+  };
+  let clock=Math.floor(Date.now()/1000)+60;
+  const run=(override={})=>processSeasonRegistrationNotices(noticeEnv,db,'Zenith',{fetchImpl:noticeFetch,now:clock,limit:3,...override});
+  const locked=await processSeasonRegistrationNotices({...noticeEnv,SEASON_REGISTRATION_NOTICES_ENABLED:'false'},db,'Zenith',{fetchImpl:noticeFetch,now:clock});
+  const sandbox=await processSeasonRegistrationNotices({...noticeEnv,ZENITH_COMPETITION_ENVIRONMENT:'testing'},db,'Zenith',{fetchImpl:noticeFetch,now:clock});
+  assert(locked.disabled&&sandbox.disabled&&posts===0,'disabled or testing environment sent notice');
+  await run();await run(); // clear accepted/superseded events, defer public channel
+  assert(posts===0&&noticeRows(conflicting).at(-1).state==='retry','public channel did not fail closed');
+  privateChannel=true;extraGrant=true;clock+=901;await run();
+  assert(posts===0,'unapproved role grant was accepted');
+  extraGrant=false;wrongGuild=true;clock+=901;await run();
+  assert(posts===0,'wrong guild was accepted');
+  wrongGuild=false;botCanSend=false;clock+=901;await run();
+  assert(posts===0,'missing bot permission was accepted');
+  botCanSend=true;rankCanView=false;clock+=901;await run();
+  assert(posts===0,'channel inaccessible to a staff rank was accepted');
+  rankCanView=true;postStatus=429;clock+=901;await run();
+  assert(posts===1&&noticeRows(conflicting).at(-1).state==='retry','rate limit not recorded for retry');
+  const nonce=lastBody.nonce;await run();
+  assert(posts===1,'rate-limited notice retried too early');
+  postStatus=200;clock+=301;await run();await run();
+  assert(posts===2&&noticeRows(conflicting).at(-1).state==='sent','notice did not send exactly once after retry');
+  assert(lastBody.nonce===nonce&&lastBody.enforce_nonce===true,'delivery nonce changed on retry');
+  assert(JSON.stringify(lastBody.embeds)===JSON.stringify([{title:'New Season Registration',
+    description:'A new seasonal registration is awaiting staff review.',fields:[{name:'Status',value:'Pending review'}],
+    footer:{text:'Open the Zenith Activity Staff Inbox.'}}])&&lastBody.allowed_mentions.parse.length===0,
+    'notice included unexpected personal data or mentions');
+  const uncertainId=await submitSeason('s1','100000000000000005',applicantAccountId);
+  loseResponse=true;await run();clock+=3601;await run();
+  assert(posts===3&&noticeRows(uncertainId).at(-1).state==='uncertain','ambiguous delivery was replayed or not recorded');
+  loseResponse=false;
+  const crashId=await submitSeason('s1','100000000000000006',applicantAccountId);
+  sqlite.prepare("UPDATE season_registration_notices SET state='sending',attempted_at=?,attempt_token='lost' WHERE application_id=?").run(clock-121,crashId);
+  await run();
+  assert(posts===3&&noticeRows(crashId).at(-1).state==='uncertain','expired send claim was replayed');
+  console.log('- private seasonal notice queue, privacy, deduplication, retry and ambiguous delivery: verified');
 
   console.log('Application workflow contract checks passed.');
   console.log('- configurable questionnaire submission: verified');

@@ -1,4 +1,5 @@
 import { processRegistrationReconciliation } from "./registration-reconciliation.js";
+import { processSeasonRegistrationNotices } from "./season-registration-notices.js";
 import {processMatchResultNotices} from "./match-result-notices.js";
 import {dispatchRecorderData} from "./recorder-data-http.js";
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
@@ -112,6 +113,7 @@ export default {
         (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         processRegistrationReconciliation(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
+        processSeasonRegistrationNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         (async()=>{
           await processMatchBoundSubstituteCompletions(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID);
           await expireSubstituteAffiliations(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);
