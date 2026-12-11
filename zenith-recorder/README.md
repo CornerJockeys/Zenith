@@ -2,11 +2,12 @@
 
 The player evidence recorder is a standalone Openplanet plugin, independent of `prod-plugin`. Do not copy/import legacy recorder implementations or turn the broadcast plugin into a second official intake pipeline. Existing game API calls can inform independently verified observation adapters.
 
-## Current implementation (development 0.0.8)
+## Current implementation (0.0.13 metadata; revised source on draft PR #25)
 
 | Module | Responsibility |
 |---|---|
-| Main.as | lifecycle and experimental capture controls |
+| Main.as | lifecycle, capture controls and optional room-presence setting |
+| RoomPresence.as | authenticated central room/map approvals, opted-in latest room presence and bounded reporting |
 | Pairing.as | persistent device pairing, renewal, local credential storage and revocation |
 | RoomContext.as | authenticated selected match/scrim scope and expected room identity |
 | SessionDiscovery.as | bounded relevant-session pages, explicit selection, advisory native login comparison and fresh context request |
@@ -47,3 +48,7 @@ User requests separate local folders for match and scrim recordings. Current Cap
 ### Recorder local folders implementation — development 0.0.9
 
 IG-REC-13 source implementation: new captures with fresh backend-confirmed match/scrim context use ZenithRecorder/Matches or Scrims; manual/unbound captures use Unassigned. This categorization is an organizational hint only, not room/join/credit authority. Capture key and UUID remain independent of physical directory; scan legacy root plus the three known folders explicitly, reconcile snapshots using existing identity/prefix/pin checks, and do not derive association from paths. Keep UUID-keyed consent/receipt/decline/local protection/pause state in the existing stable root (no relocation or loss of old state on raw-file moves). Manual exports go to corresponding ZenithRecorderExports category using pinned consent type if present or recorded validated context, otherwise Unassigned; exact bytes/readback preserved. No automatic relocation of historical/unassigned captures, deletion or retention activation. Misplaced sidecars in categorized folders block affected recordings rather than treating state as absent; restore to original root for recovery. Source packaging and parser regression checks added; actual Openplanet compile, path/index behavior, folder failures, legacy recovery, moved raw files, conflicting pins and exact-byte exports remain uncommissioned acceptance tests. No deployment or remote migration. ID3a remains next after source CI.
+
+### 2026-12-11 — Round 19 revised Recorder source status
+
+The current draft PR #25 includes central room/map approval refresh and room-presence source, plus manual-room association support on the backend. Its `info.toml` and instance version are still `0.0.13` pending a deliberate release/version decision. All eight CI workflows passed on previous head `ec88dd2`, including source packaging, but native Openplanet/AngelScript compilation and current multiplayer runtime have **not** been demonstrated. The new feature endpoints require isolated backend integration/migration 0114 and configured approved rooms/maps; an absent central whitelist prevents new automatic approval, while manual local recording remains available. Presence is opt-in; do not claim complete room occupancy or spectator enumeration. Before a marketplace replacement attempt, verify native compile, local operation, source/manifest version consistency, distinct test credentials, backward compatibility and Openplanet's actual pending-review procedure. This review did not upload or release anything.
