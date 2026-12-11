@@ -38,6 +38,7 @@ function publicApplication(row) {
 
   return {
     applicationId: String(row.application_id),
+    seasonId: row.season_id ?? null,
     status: String(row.status),
     submittedAt: row.submitted_at == null ? null : Number(row.submitted_at),
     reviewedAt: row.reviewed_at == null ? null : Number(row.reviewed_at),
@@ -150,31 +151,32 @@ function validateAnswers(questions, rawAnswers, enforceRequired = true) {
   return { ok: true, answers: normalized };
 }
 
-async function getLatestApplication(db, leagueId, discordUserId) {
+async function getLatestApplication(db, leagueId, discordUserId, seasonId = null) {
   return db
     .prepare(
       `SELECT *
        FROM applications
-       WHERE league_id = ? AND discord_user_id = ?
+       WHERE league_id = ? AND discord_user_id = ? AND season_id IS ?
        ORDER BY created_at DESC
        LIMIT 1`,
     )
-    .bind(leagueId, discordUserId)
+    .bind(leagueId, discordUserId, seasonId)
     .first();
 }
 
-async function getOpenApplication(db, leagueId, discordUserId) {
+async function getOpenApplication(db, leagueId, discordUserId, seasonId = null) {
   return db
     .prepare(
       `SELECT *
        FROM applications
        WHERE league_id = ?
          AND discord_user_id = ?
+         AND season_id IS ?
          AND status IN ('draft', 'submitted', 'under_review', 'changes_requested')
        ORDER BY created_at DESC
        LIMIT 1`,
     )
-    .bind(leagueId, discordUserId)
+    .bind(leagueId, discordUserId, seasonId)
     .first();
 }
 
@@ -225,9 +227,9 @@ async function createInboxItem(db, leagueId, applicationId, discordName, tmName,
     .run();
 }
 
-export async function getMyApplication(db, leagueId, discordUserId) {
+export async function getMyApplication(db, leagueId, discordUserId, seasonId = null) {
   const [row, questions] = await Promise.all([
-    getLatestApplication(db, leagueId, discordUserId),
+    getLatestApplication(db, leagueId, discordUserId, seasonId),
     getApplicationQuestions(db, leagueId),
   ]);
 
@@ -243,6 +245,7 @@ export async function saveApplicationDraft(
   leagueId,
   discordUserId,
   discordName = "",
+  seasonId = null,
 ) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
@@ -263,7 +266,7 @@ export async function saveApplicationDraft(
     });
   }
 
-  const existing = await getOpenApplication(db, leagueId, discordUserId);
+  const existing = await getOpenApplication(db, leagueId, discordUserId, seasonId);
   if (existing && !["draft", "changes_requested"].includes(String(existing.status))) {
     return jsonError("application_not_editable", 409, {
       application: publicApplication(existing),
@@ -300,9 +303,9 @@ export async function saveApplicationDraft(
     await db
       .prepare(
         `INSERT INTO applications (
-          application_id, league_id, discord_user_id, discord_name, tmio_link,
+          application_id, league_id, discord_user_id, discord_name, tmio_link, season_id,
           age_years, answers_json, question_schema_json, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
       )
       .bind(
         applicationId,
@@ -310,6 +313,7 @@ export async function saveApplicationDraft(
         discordUserId,
         String(discordName ?? "").trim() || null,
         tmioLink,
+        seasonId,
         age,
         JSON.stringify(validation.answers),
         JSON.stringify(questionSchema),
@@ -319,7 +323,7 @@ export async function saveApplicationDraft(
       .run();
   }
 
-  const saved = await getLatestApplication(db, leagueId, discordUserId);
+  const saved = await getLatestApplication(db, leagueId, discordUserId, seasonId);
   return jsonNoStore({ status: "ok", application: draftApplication(saved) });
 }
 
@@ -330,6 +334,7 @@ export async function submitApplication(
   discordUserId,
   discordName = "",
   env = {},
+  seasonId = null,
 ) {
   const saved = await saveApplicationDraft(
     request,
@@ -337,6 +342,7 @@ export async function submitApplication(
     leagueId,
     discordUserId,
     discordName,
+    seasonId,
   );
   if (!saved.ok) return saved;
 
@@ -344,7 +350,7 @@ export async function submitApplication(
   const applicationId = payload?.application?.applicationId;
   if (!applicationId) return jsonError("application_save_failed", 500);
 
-  const row = await getOpenApplication(db, leagueId, discordUserId);
+  const row = await getOpenApplication(db, leagueId, discordUserId, seasonId);
   if (!row || String(row.application_id) !== String(applicationId)) {
     return jsonError("application_not_found", 404);
   }
@@ -442,7 +448,7 @@ export async function submitApplication(
     );
   }
 
-  const updated = await getLatestApplication(db, leagueId, discordUserId);
+  const updated = await getLatestApplication(db, leagueId, discordUserId, seasonId);
   return jsonNoStore({
     status: "ok",
     application: publicApplication(updated),
@@ -453,8 +459,9 @@ export async function withdrawApplication(
   db,
   leagueId,
   discordUserId,
+  seasonId = null,
 ) {
-  const row = await getOpenApplication(db, leagueId, discordUserId);
+  const row = await getOpenApplication(db, leagueId, discordUserId, seasonId);
   if (!row) {
     return jsonNoStore({ status: "ok", changed: false, application: null });
   }
@@ -489,7 +496,7 @@ export async function withdrawApplication(
       ),
   ]);
 
-  const updated = await getLatestApplication(db, leagueId, discordUserId);
+  const updated = await getLatestApplication(db, leagueId, discordUserId, seasonId);
   return jsonNoStore({
     status: "ok",
     changed: true,
@@ -578,6 +585,7 @@ function reviewApplicationPayload(row) {
 
   return {
     applicationId: String(row.application_id),
+    seasonId: row.season_id ?? null,
     status: String(row.status),
     discordName: String(row.discord_name ?? "").trim() || String(row.tm_name ?? "").trim() || "Applicant",
     tmioLink: String(row.tmio_link ?? ""),
@@ -793,7 +801,7 @@ export async function reviewApplication(
     leagueId,
     applicationId,
     reviewerTmidNumber,
-    `Application accepted as TM${acceptedTmidNumber}`,
+    "Application accepted",
   );
 
   const updated = await getApplicationById(db, leagueId, applicationId);
