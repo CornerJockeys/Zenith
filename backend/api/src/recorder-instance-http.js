@@ -4,7 +4,9 @@ import {readScrimParticipantContext} from "./scrim-participant-context.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export const RECORDER_INSTANCE_VERSION="0.0.13";
 export const RECORDER_INSTANCE_TTL_SECONDS=30;
-const version=RECORDER_INSTANCE_VERSION;
+// Preserve released 0.0.13 while allowing the next reviewed Recorder build.
+// Do not broaden this to arbitrary patch/minor versions.
+const compatibleVersions=new Set([RECORDER_INSTANCE_VERSION,"0.0.14"]);
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(v);
 const ready=(room,login)=>room?.status==="ready"&&room.stale===false&&room.serverLogin===login&&Number.isSafeInteger(room.assignmentRevision)&&room.assignmentRevision>0;
 export async function resolveRecorderRoom(db,a,login){
@@ -48,7 +50,7 @@ export async function handleRecorderInstance(request,url,env,leagueId){
  try{
   const active=async()=> (await db.prepare("SELECT membership_status FROM player_records WHERE league_id=? AND tmid_number=? AND discord_user_id=? AND tm_account_id=?").bind(leagueId,a.tmidNumber,a.discordUserId,actor.tmAccountId).first())?.membership_status==="active";
   if(!await active())return reply({error:"active_player_required"},403);
-  const compatible=v===version,accountMatch=account===null?"unknown":account===actor.tmAccountId?"matches":"mismatch";
+  const compatible=compatibleVersions.has(v),accountMatch=account===null?"unknown":account===actor.tmAccountId?"matches":"mismatch";
   let context=null;
   if(compatible&&accountMatch==="matches"&&login){
    context=await resolveRecorderRoom(db,a,login);

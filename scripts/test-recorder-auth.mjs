@@ -161,9 +161,13 @@ test("instance validation is device-bound, versioned, and distinct from admissio
  assert.equal(v.deviceAuthorized,true);assert.equal(v.compatible,true);assert.equal(v.accountMatch,"unknown");assert.equal(v.autoCaptureAllowed,false);assert.equal(v.joinAuthorized,false);
  const mismatch=await (await call("0.0.13","account-b")).json();assert.equal(mismatch.accountMatch,"mismatch");assert.equal(mismatch.context,null);
  const match=await (await call("0.0.13","account-a")).json();assert.equal(match.accountMatch,"matches");assert.equal(match.autoCaptureAllowed,false);
+ const future=await (await call("0.0.14","account-a")).json();
+ assert.equal(future.compatible,true);assert.equal(future.version,"0.0.14");assert.equal(future.accountMatch,"matches");assert.equal(future.autoCaptureAllowed,false);
  assert.equal((await (await call("0.0.12")).json()).compatible,false);
+ assert.equal((await (await call("0.0.15")).json()).compatible,false);
  assert.equal((await call("0.0.13",null,p.capability,"bad")).status,400);
  assert.equal((await call("0.0.13",null,"invalid")).status,401);
+ assert.equal((await call("0.0.14",null,"invalid")).status,401);
  await revokeOwnedRecorderDevice(env,"z","12345",p.deviceId);
  assert.equal((await call()).status,401);
 });
