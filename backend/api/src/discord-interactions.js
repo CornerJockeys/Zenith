@@ -128,6 +128,12 @@ function friendlyRegistrationError(code) {
       return "That Trackmania account is already linked to another Zenith identity.";
     case "player_registration_conflict":
       return "Zenith could not complete that registration because the identity is already in use.";
+    case "admission_required":
+      return "Your Zenith application must be accepted by staff before you can register.";
+    case "admission_account_mismatch":
+      return "This Trackmania account is different from the one approved in your application.";
+    case "admission_identity_conflict":
+      return "Your approved identity needs staff review before registration can continue.";
     default:
       return `Player registration failed (${code}).`;
   }
@@ -172,7 +178,7 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
       leagueId,
       String(actor.id),
       fetch,
-      { activateMembership: false },
+      { activateMembership: true },
     );
     const body = await response.json().catch(() => ({}));
 
@@ -186,8 +192,8 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
     return interactionMessage(
       [
         body?.created
-          ? "Zenith player identity linked. League membership still requires an accepted application."
-          : "Your Zenith identity was already linked; your Trackmania name was refreshed.",
+          ? "Zenith registration complete. League membership is now active."
+          : "Your approved Zenith registration is active; your Trackmania name was refreshed.",
         "",
         `**${String(player?.tmid ?? "")}**`,
         `Trackmania: **${String(player?.tmName ?? "")}**`,
