@@ -1,3 +1,4 @@
+import {handleRecorderWhitelist,handleRecorderPresence} from "./recorder-room-presence.js";
 import {handleRecorderInstance} from "./recorder-instance-http.js";
 import {handleRecorderContext} from "./recorder-context-http.js";
 import {handleRecorderDiscovery} from "./session-discovery.js";
@@ -11,6 +12,8 @@ export async function dispatchRecorderData(request,url,env,leagueId,ctx){
  const path=url.pathname;
  let handler,method;
  if(path==="/v1/recorder/instance"){handler=handleRecorderInstance;method="GET";}
+ else if(path==="/v1/recorder/whitelist"){handler=handleRecorderWhitelist;method="GET";}
+ else if(path==="/v1/recorder/presence"){handler=handleRecorderPresence;method="POST";}
  else if(path==="/v1/recorder/sessions"){handler=handleRecorderDiscovery;method="GET";}
  else if(/^\/v1\/recorder\/(matches|scrims)\/[A-Za-z0-9._:-]{1,120}\/context$/.test(path)){handler=handleRecorderContext;method="GET";}
  else if(/^\/v1\/recorder\/matches\/[A-Za-z0-9._:-]{1,120}\/attribution$/.test(path)){handler=handleRecorderAttribution;method="GET";}

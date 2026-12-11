@@ -1,3 +1,4 @@
+import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
@@ -1999,6 +2000,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
       leagueId,
       auth.tmidNumber,
     );
+  }
+
+  if(url.pathname==="/api/activity/admin/recorder-whitelist"||url.pathname==="/api/activity/admin/recorder-rooms"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(url.pathname.endsWith("/recorder-whitelist"))return handleRecorderWhitelistAdmin(request,requireDb(env),leagueId,auth.tmidNumber);
+    if(request.method!=="GET")return methodNotAllowed();
+    return jsonNoStore(await readRecorderRoomAvailability(requireDb(env),leagueId,{staff:true}));
   }
 
   if (url.pathname === "/api/activity/admin/config") {
