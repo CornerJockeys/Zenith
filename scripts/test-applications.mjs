@@ -10,6 +10,7 @@ import {
 } from '../backend/api/src/applications.js';
 import { registerPlayer } from '../backend/api/src/player-records.js';
 import { listStaffInbox } from '../backend/api/src/staff-inbox.js';
+import { handleActivityApi } from '../backend/api/src/activity-http.js';
 import { processSeasonRegistrationNotices } from '../backend/api/src/season-registration-notices.js';
 import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, SEASON_REGISTRATION_NOTICE_CONFIG } from '../backend/api/src/discord-platform.js';
 
@@ -375,6 +376,43 @@ try {
   assert(changes.ok,'request changes failed');
   assert(await submitSeason('s2',newDiscordId,applicantAccountId)===conflicting,'resubmission changed application id');
   assert(noticeRows(conflicting).length===2,'resubmission did not queue a new notice');
+  // Exercise actual Activity authorization, not just the domain review function.
+  sqlite.prepare("INSERT INTO staff_departments(league_id,department_key,display_name,status,created_by_tmid_number,created_at,updated_at) VALUES('Zenith','ops','Operations','active',1,?,?)").run(now,now);
+  sqlite.prepare("INSERT INTO staff_assignments(assignment_id,league_id,tmid_number,department,position,starts_at,status,granted_by_tmid_number,created_at,updated_at) VALUES('review-ops','Zenith',2,'ops','member',?,'active',1,?,?)").run(now-60,now,now);
+  const previousFetch=globalThis.fetch;
+  const actors={'staff-ops':applicantDiscordId,'ordinary-player':newDiscordId,'unlinked-player':'100000000000000099'};
+  globalThis.fetch=async (url,init={})=>{
+    if(String(url).endsWith('/users/@me')){
+      const token=new Headers(init.headers).get('authorization')?.replace('Bearer ','');
+      if(actors[token])return Response.json({id:actors[token],username:token});
+      return new Response(null,{status:401});
+    }
+    return previousFetch(url,init);
+  };
+  const activity=(token,path,body)=>{
+    const url=new URL('https://zenith.test/api/activity/'+path);
+    return handleActivityApi(new Request(url,{method:body?'POST':'GET',headers:{
+      Authorization:'Bearer '+token,'X-Zenith-Guild-Id':STAFF_GUILD_ID,'Content-Type':'application/json'
+    },...(body?{body:JSON.stringify(body)}:{})}),url,env,'Zenith');
+  };
+  try{
+    const queue=await activity('staff-ops','staff/inbox');
+    assert(queue.ok&&(await queue.json()).items.some(i=>i.entityId===conflicting&&i.ownerDepartment==='all_staff'),'non-Administration staff cannot see seasonal registration');
+    const detail=await activity('staff-ops','staff/applications/'+conflicting);
+    assert(detail.ok&&(await detail.json()).application.applicationId===conflicting,'non-Administration staff cannot review seasonal application');
+    assert((await activity('staff-ops','staff/applications/'+applicationId)).status===403,'legacy Administration review broadened');
+    for(const token of ['ordinary-player','unlinked-player']){
+      assert((await activity(token,'staff/inbox')).status===403,'non-staff inbox accessible');
+      assert((await activity(token,'staff/applications/'+conflicting)).status===403,'non-staff application details accessible');
+      assert((await activity(token,'staff/applications/'+conflicting,{action:'decline',note:'Unauthorized'})).status===403,'non-staff review accepted');
+    }
+    const requested=await activity('staff-ops','staff/applications/'+conflicting,{action:'request_changes',note:'Review test'});
+    assert(requested.ok,'non-Administration staff review action denied');
+    assert(sqlite.prepare("SELECT reviewed_by_tmid_number FROM applications WHERE application_id=?").get(conflicting).reviewed_by_tmid_number===2,'reviewer attribution incorrect');
+    assert(await submitSeason('s2',newDiscordId,applicantAccountId)===conflicting,'resubmission after staff review failed');
+    sqlite.prepare("UPDATE staff_assignments SET status='revoked' WHERE assignment_id='review-ops'").run();
+    assert((await activity('staff-ops','staff/applications/'+conflicting)).status===403,'revoked staff retained review access');
+  }finally{globalThis.fetch=previousFetch;}
   const staffRoleIds=['100000000000000011','100000000000000012','100000000000000013'];
   for(const [i,rank] of ['member','lead','head'].entries())sqlite.prepare(
     "INSERT INTO league_settings(league_id,setting_key,setting_json,updated_at) VALUES('Zenith',?,?,?)"
