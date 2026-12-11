@@ -80,8 +80,21 @@ export async function handleRecorderPresence(request,url,env,leagueId){
 export async function readRecorderRoomAvailability(db,leagueId,{staff=false,now=nowSeconds()}={}){
  const config=await readRecorderWhitelist(db,leagueId);
  const observations=await rows(db,`SELECT o.*,p.tm_account_id FROM recorder_room_presence o JOIN recorder_devices d ON d.league_id=o.league_id AND d.device_id=o.device_id JOIN player_records p ON p.league_id=d.league_id AND p.tmid_number=d.tmid_number WHERE o.league_id=? AND o.seen_at>=? AND d.revoked_at IS NULL AND p.membership_status='active' AND p.tm_account_id=d.tm_account_id AND p.discord_user_id=d.discord_user_id AND o.tmid_number=d.tmid_number`,leagueId,now-600);
- const reservations=await rows(db,`SELECT m.server_login,m.scrim_id FROM scrim_manual_room_contexts m JOIN scrim_intake_sessions s ON s.league_id=m.league_id AND s.scrim_id=m.scrim_id WHERE m.league_id=? AND s.status='collecting'
- UNION ALL SELECT r.server_login,r.session_id FROM current_session_room_assignments r WHERE r.league_id=? AND r.state='reported_ready'`,leagueId,leagueId);
+ // A provider reported_ready assignment is not an active reservation after
+ // the owning session closes, changes scope or receives an official result.
+ const reservations=await rows(db,`SELECT m.server_login,m.scrim_id AS session_id,'scrim' AS session_kind
+ FROM scrim_manual_room_contexts m JOIN scrim_intake_sessions s ON s.league_id=m.league_id AND s.scrim_id=m.scrim_id
+ WHERE m.league_id=? AND s.status='collecting'
+ UNION ALL
+ SELECT r.server_login,r.session_id,r.session_kind FROM current_session_room_assignments r
+ LEFT JOIN scrim_intake_sessions s ON r.session_kind='scrim' AND s.league_id=r.league_id AND s.scrim_id=r.session_id
+ LEFT JOIN scrim_frozen_plans f ON r.session_kind='scrim' AND f.league_id=r.league_id AND f.scrim_id=r.session_id
+ LEFT JOIN scrim_plan_activations a ON r.session_kind='scrim' AND a.league_id=r.league_id AND a.scrim_id=r.session_id
+ LEFT JOIN matches m ON r.session_kind='match' AND m.league_id=r.league_id AND m.match_id=r.session_id
+ WHERE r.league_id=? AND r.state='reported_ready' AND r.server_login IS NOT NULL AND
+ ((r.session_kind='scrim' AND s.status='collecting' AND f.plan_sha256=r.scope_token AND a.plan_sha256=f.plan_sha256)
+ OR (r.session_kind='match' AND m.status='scheduled' AND CAST(m.schedule_version AS TEXT)=r.scope_token
+ AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=r.league_id AND o.match_id=r.session_id)))`,leagueId,leagueId);
  const rooms=[];
  for(const room of config.rooms){
  const reports=observations.filter(o=>o.server_login===room.serverLogin),fresh=reports.filter(o=>now-o.seen_at<=360);
@@ -90,13 +103,21 @@ export async function readRecorderRoomAvailability(db,leagueId,{staff=false,now=
  if(staff){
  const observed=new Set(fresh.flatMap(o=>[o.tm_account_id,...(o.observed_accounts_json?JSON.parse(o.observed_accounts_json):[])]));
  const known=await rows(db,"SELECT tmid_number,tm_account_id FROM player_records WHERE league_id=?",leagueId);
- const assignedPlayers=assigned.length===1?await rows(db,"SELECT tmid_number FROM scrim_intake_participants WHERE league_id=? AND scrim_id=?",leagueId,assigned[0].scrim_id):[];
+ const assignedPlayers=assigned.length===1&&assigned[0].session_kind==='scrim'?await rows(db,"SELECT tmid_number FROM scrim_intake_participants WHERE league_id=? AND scrim_id=?",leagueId,assigned[0].session_id):[];
  const ids=known.filter(p=>observed.has(p.tm_account_id)).map(p=>p.tmid_number);
- result.observedPlayerTmids=ids;result.unlinkedObservedCount=observed.size-known.filter(p=>observed.has(p.tm_account_id)).length;result.sessionIds=assigned.map(r=>r.scrim_id);
+ result.observedPlayerTmids=ids;result.unlinkedObservedCount=observed.size-known.filter(p=>observed.has(p.tm_account_id)).length;result.sessionIds=assigned.map(r=>r.session_id);
  result.unexpectedPlayerTmids=assignedPlayers.length?ids.filter(id=>!assignedPlayers.some(p=>p.tmid_number===id)):null;
  result.observationComplete=false;
  }
  rooms.push(result);
  }
  return {schema:"zenith.recorder-room-availability.v1",asOf:now,rooms};
+}
+
+// Latest observations are not historical records. Hourly physical pruning
+// is separate from the immediate ten-minute expiry already applied by readers.
+export async function pruneRecorderRoomPresence(db,leagueId,now=nowSeconds()){
+ if(!db)return 0;
+ const result=await db.prepare("DELETE FROM recorder_room_presence WHERE league_id=? AND seen_at<?").bind(leagueId,now-600).run();
+ return Number(result.meta?.changes??0);
 }

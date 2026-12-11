@@ -2,6 +2,7 @@ import { processRegistrationReconciliation } from "./registration-reconciliation
 import { processSeasonRegistrationNotices } from "./season-registration-notices.js";
 import {processMatchResultNotices} from "./match-result-notices.js";
 import {dispatchRecorderData} from "./recorder-data-http.js";
+import {pruneRecorderRoomPresence} from "./recorder-room-presence.js";
 import {processAutomaticReinstatements} from "./roster-reinstatement.js";
 import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.js";
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
@@ -123,7 +124,7 @@ export default {
         })(),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
-          ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]
+          ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),pruneRecorderRoomPresence(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]
           : []),
       ]),
     );
