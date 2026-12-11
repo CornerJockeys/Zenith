@@ -2,17 +2,31 @@ import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } 
 import { syncRegisteredRole } from "./discord-role-sync.js";
 const now=()=>Math.floor(Date.now()/1000);
 async function registeredPage(env,db,leagueId,after){
-  const rows=(await db.prepare("SELECT tmid_number FROM player_records WHERE league_id=? AND tmid_number>? ORDER BY tmid_number LIMIT 5").bind(leagueId,Number(after)).all()).results??[];
+  const rows=(await db.prepare(`SELECT p.tmid_number,s.status,s.next_retry_at FROM player_records p
+    LEFT JOIN registered_role_sync_state s ON s.league_id=p.league_id AND s.tmid_number=p.tmid_number
+    WHERE p.league_id=? AND p.tmid_number>? ORDER BY p.tmid_number LIMIT 5`).bind(leagueId,Number(after)).all()).results??[];
   let failures=0;
   for(const row of rows){
-    const result=await syncRegisteredRole(env,db,leagueId,Number(row.tmid_number));
-    if(result?.failed)failures++;
+    if(row.status==="failed"||row.status==="pending")continue; // independent retry lane
+    try{const result=await syncRegisteredRole(env,db,leagueId,Number(row.tmid_number));if(result?.failed)failures++;}
+    catch{failures++;console.warn("registered_scan_player_failed",Number(row.tmid_number));}
   }
-  return {ok:failures===0,complete:rows.length<5,nextAfter:rows.length<5?null:String(rows.at(-1).tmid_number),error:failures?"registered_role_sync_failed":null};
+  return {ok:true,complete:rows.length<5,nextAfter:rows.length<5?null:String(rows.at(-1).tmid_number),failures};
+}
+async function retryRegistered(env,db,leagueId){
+  const time=now();
+  const rows=(await db.prepare(`SELECT tmid_number FROM registered_role_sync_state
+    WHERE league_id=? AND status IN('pending','failed') AND next_retry_at<=? AND lease_until<=?
+    ORDER BY next_retry_at,tmid_number LIMIT 3`).bind(leagueId,time,time).all()).results??[];
+  for(const row of rows){
+    try{await syncRegisteredRole(env,db,leagueId,Number(row.tmid_number));}
+    catch{console.warn("registered_retry_player_failed",Number(row.tmid_number));}
+  }
 }
 export async function processRegistrationReconciliation(env,db,leagueId){
   // Explicit commissioning gate. Never contact the production guild from testing.
   if(env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||env?.REGISTRATION_RECONCILIATION_ENABLED!=="true"||!db)return {skipped:true};
+  await retryRegistered(env,db,leagueId);
   const tasks=["discover","known","registered"];
   const results=[];
   for(const task of tasks){
@@ -33,7 +47,7 @@ export async function processRegistrationReconciliation(env,db,leagueId){
     await db.prepare(`UPDATE registration_reconciliation_progress SET cursor=?,next_run_at=?,lease_until=0,lease_token=NULL,
       last_completed_at=CASE WHEN ?=1 THEN ? ELSE last_completed_at END,last_error=?
       WHERE league_id=? AND task=? AND lease_token=?`)
-      .bind(result.ok?(complete?"0":String(result.nextAfter)):row.cursor,finished+(complete?3600:300),Number(Boolean(complete)),finished,result.ok?null:result.error??"reconciliation_failed",leagueId,task,token).run();
+      .bind(result.ok?(complete?"0":String(result.nextAfter)):row.cursor,finished+(complete?3600:300),Number(Boolean(complete)),finished,result.ok?(result.failures?"registered_individual_failures":null):result.error??"reconciliation_failed",leagueId,task,token).run();
     results.push({task,ok:result.ok,complete:Boolean(complete)});
   }
   return {results};
