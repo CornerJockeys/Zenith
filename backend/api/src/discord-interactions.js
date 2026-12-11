@@ -128,10 +128,13 @@ function friendlyRegistrationError(code) {
       return "That Trackmania account is already linked to another Zenith identity.";
     case "player_registration_conflict":
       return "Zenith could not complete that registration because the identity is already in use.";
+    case "season_registration_review_required":
     case "admission_required":
-      return "Your Zenith application must be accepted by staff before you can register.";
+      return "Open the Zenith Activity and submit Season Registration for staff approval.";
+    case "registration_membership_banned":
+      return "This player is not eligible for registration. Contact league staff.";
     case "admission_account_mismatch":
-      return "This Trackmania account is different from the one approved in your application.";
+      return "This Trackmania account differs from the linked Zenith identity. Contact staff if the account needs correction.";
     case "admission_identity_conflict":
       return "Your approved identity needs staff review before registration can continue.";
     default:
