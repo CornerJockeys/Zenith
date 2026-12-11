@@ -1,3 +1,4 @@
+import {readManualScrimRoom} from "./scrim-manual-room-context.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
 const clean=(x,n)=>typeof x==="string"&&x.length>=1&&x.length<=n&&x===x.trim()&&!/[\u0000-\u001f\u007f]/.test(x);
 const pos=x=>Number.isSafeInteger(x)&&x>0;
@@ -25,7 +26,7 @@ export async function readRoomAssignmentHistory(db,a){
  return {leagueId:a.leagueId,sessionKind:a.sessionKind,sessionId:a.sessionId,seasonId:s.season_id,scopeToken:s.scope_token,sessionStatus:s.status,generation:gen,revision:rows[0]?.revision??0,current:dto(rows[0]),stale:!!rows[0]&&(rows[0].scope_token!==s.scope_token||rows[0].season_id!==s.season_id),history:rows.slice(0,100).map(dto),historyTruncated:rows.length>100,providerWritesAllowed:false,joinAuthorized:false};
 }
 export async function readReportedRoom(db,a){
- const r=await latest(db,a);if(!r)return null;
+ const r=await latest(db,a);if(!r)return a.sessionKind==="scrim"?readManualScrimRoom(db,{leagueId:a.leagueId,scrimId:a.sessionId}):null;
  const s=await session(db,a),stale=!s||s.scope_token!==r.scope_token||s.season_id!==r.season_id;
  return {provider:r.provider,clubId:r.club_id,activityId:r.activity_id,internalRoomId:r.internal_room_id,serverLogin:r.server_login,roomName:r.room_name,status:stale||r.state==="uncertain"?"failed":r.state==="reported_ready"?"ready":r.state,updatedAt:r.recorded_at,planId:r.plan_id,scopeToken:r.scope_token,assignmentRevision:r.revision,authority:"reported_only",stale};
 }

@@ -1,3 +1,4 @@
+import {recordManualScrimRoom} from "./scrim-manual-room-context.js";
 import {readPlayerEconomySummary} from "./scrim-player-economy.js";
 import {readPlayerScrimCard} from "./scrim-player-card.js";
 import {readPlayerScrimHistory} from "./scrim-player-history.js";
@@ -11,7 +12,7 @@ import {resolveScrimIdentity,checkScrimAdmission} from "./scrim-admission.js";
 import {registerScrimSession,closeScrimSessionWithRoomFence} from "./scrim-session-coordinator.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function handleScrimCoordinator(request,url,env,leagueId){
- const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|room-interruption-authorization|participant-context|manual-recording|receipt-status|history|card|economy)$/);
+ const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|manual-room|room-interruption-authorization|participant-context|manual-recording|receipt-status|history|card|economy)$/);
  if(!route||request.method!=="POST")return reply({error:"not_found"},404);
  const expected=env.SCRIM_COORDINATOR_TOKEN;
  if(typeof expected!=="string"||expected.length<32||!env.OPS_CONTROL_DB)return reply({error:"coordinator_unavailable"},503);
@@ -59,6 +60,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
   if(Object.keys(body).sort().join(",")!=="discordUserId,tmidNumber")return reply({error:"invalid_scrim_context_scope"},400);
   return reply(await readScrimParticipantContext(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],tmidNumber:body.tmidNumber,discordUserId:body.discordUserId,environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"}));
  }
+ if(route[2]==="manual-room")return reply(await recordManualScrimRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],input:body}));
  if(route[2]==="room-interruption-authorization")return reply(await readRoomInterruptionAuthorization(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],requestId:body.requestId,coordinatorAuthenticated:true}));
  if(route[2]==="room-read"||route[2]==="room-report"||route[2]==="room-sync"){
   const args={leagueId,sessionKind:"scrim",sessionId:route[1],coordinatorAuthenticated:true};
@@ -79,6 +81,8 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  if(e.message==="invalid_scrim_context_scope")return reply({error:e.message},400);
  if(e.message==="scrim_context_not_found")return reply({error:"session_not_found"},404);
  if(e.message==="scrim_context_changed")return reply({error:e.message},409);
+ if(e.message==="invalid_manual_room_context")return reply({error:e.message},400);
+ if(e.message==="manual_room_context_conflict")return reply({error:e.message},409);
  if(e.message==="invalid_room_interruption_authorization")return reply({error:e.message},400);
  if(e.message==="room_interruption_authorization_conflict")return reply({error:e.message},409);
  if(["invalid_room_assignment","invalid_room_assignment_scope","invalid_scrim_room_close_fence"].includes(e.message))return reply({error:e.message},400);

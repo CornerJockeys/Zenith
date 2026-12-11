@@ -13,7 +13,8 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "discord:register": "tsx scripts/deploy-commands.ts",
     "room:interruption": "tsx scripts/room-interruption.ts",
-    "scrim:complete": "tsx scripts/complete-development-scrim.ts"
+    "scrim:complete": "tsx scripts/complete-development-scrim.ts",
+    "scrim:room": "tsx scripts/associate-manual-room.ts"
   },
   "dependencies": {
     "@tm-league/room-provisioning": "file:../../../shared/room-provisioning",

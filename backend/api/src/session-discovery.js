@@ -50,10 +50,11 @@ WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kin
      AND rr.state='reported_ready' AND rr.server_login=a.room_login COLLATE BINARY)))
  ORDER BY c.sort_time,c.kind,c.id LIMIT 11
  )
- SELECT p.*,r.revision AS room_revision,r.scope_token AS room_scope,r.season_id AS room_season,
- r.state AS room_state,r.room_name,r.server_login,r.provider,r.activity_id,r.internal_room_id
+ SELECT p.*,COALESCE(r.revision,CASE WHEN m.scrim_id IS NOT NULL THEN 1 END) AS room_revision,COALESCE(r.scope_token,m.scope_token) AS room_scope,COALESCE(r.season_id,CASE WHEN m.scrim_id IS NOT NULL THEN p.season_id END) AS room_season,
+ COALESCE(r.state,CASE WHEN m.scrim_id IS NOT NULL THEN 'reported_ready' END) AS room_state,COALESCE(r.room_name,m.room_name) AS room_name,COALESCE(r.server_login,m.server_login) AS server_login,COALESCE(r.provider,CASE WHEN m.scrim_id IS NOT NULL THEN 'manual' END) AS provider,r.activity_id,r.internal_room_id
  FROM page p CROSS JOIN args a LEFT JOIN current_session_room_assignments r
  ON r.league_id=a.league AND r.session_kind=CASE p.kind WHEN 'matches' THEN 'match' ELSE 'scrim' END AND r.session_id=p.id
+ LEFT JOIN scrim_manual_room_contexts m ON p.kind='scrims' AND m.league_id=a.league AND m.scrim_id=p.id
  ORDER BY p.sort_time,p.kind,p.id`;
 function project(r){
  const stale=r.room_revision!=null&&(r.scope_token==null||r.room_scope!==r.scope_token||r.room_season!==r.season_id);

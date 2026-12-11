@@ -3059,3 +3059,31 @@ test("operational destination validation requires matching guild, bot applicatio
  const lookup=async path=>{if(path==="/oauth2/applications/@me")return {id:actualApp};if(path==="/users/@me")return {id:bot,bot:true};if(path==="/channels/"+id)return {id,guild_id:guild,type,name:"ops",permission_overwrites:denied?[{id:bot,type:1,allow:"0",deny:"2048"}]:[]};if(path==="/guilds/"+LEAGUE_GUILD_ID+"/members/"+bot)return {user:{id:bot},roles:[role]};if(path==="/guilds/"+LEAGUE_GUILD_ID+"/roles")return [{id:LEAGUE_GUILD_ID,permissions:"1024"},{id:role,permissions:"2048"}];throw Error("unexpected path");};
  const env={DISCORD_APPLICATION_ID:app,DISCORD_BOT_TOKEN:"fixture-only"};assert.equal((await validateOperationalChannel(env,id,lookup)).channelName,"ops");denied=true;await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_permissions_missing/);denied=false;type=2;await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_channel_invalid/);type=0;guild="567890123456789012";await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_channel_invalid/);guild=LEAGUE_GUILD_ID;actualApp=bot;await assert.rejects(()=>validateOperationalChannel(env,id,lookup),/destination_application_mismatch/);
 });
+
+test("development manual room association is immutable expected context and closes without provider ownership",async()=>{
+ const {sql,db,leagueId,seed}=await fixture(),now=Math.floor(Date.now()/1000),scrimId="manual-room-development";
+ const plan={sidePolicyVersion:"slot-order-v1",participants:seed.players.map((p,i)=>({tmidNumber:p.tmid,discordUserId:p.discordId,side:i<2?"A":"B"})),maps:[{order:1,key:"school",uid:"school"}]};
+ const args={leagueId,scrimId,seasonId:seed.seasonId,queueKey:"test",policy:"development",participantTmids:seed.players.map(p=>p.tmid),plan};
+ const registered=await registerScrimSession(db,args,{now});
+ const secret="fixture-only-coordinator-secret-123456789";
+ const url=new URL("https://fixture.invalid/v1/internal/scrim-intake/"+scrimId+"/manual-room");
+ const call=(input,token=secret)=>handleScrimCoordinator(new Request(url,{method:"POST",headers:{Authorization:"Bearer "+token},body:JSON.stringify(input)}),url,{OPS_CONTROL_DB:db,SCRIM_COORDINATOR_TOKEN:secret,ZENITH_COMPETITION_ENVIRONMENT:"testing"},leagueId);
+ const input={roomName:"Manual test room",serverLogin:"manual-test-login",confirm:true};
+ assert.equal((await call(input,"wrong")).status,401);
+ assert.equal((await call(input)).status,409);
+ await confirmScrimActivation(db,{leagueId,scrimId,planSha256:registered.planSha256,startedAt:now},{now});
+ assert.equal((await call({...input,serverLogin:"bad login"})).status,400);
+ assert.equal((await (await call({...input,confirm:false})).json()).status,"preview");
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM scrim_manual_room_contexts").get().n,0);
+ const associated=await (await call(input)).json();assert.equal(associated.status,"associated");assert.equal(associated.competitiveCreditConfirmed,false);
+ assert.deepEqual(await (await call(input)).json(),associated);
+ assert.equal((await call({...input,serverLogin:"different"})).status,409);
+ const p=seed.players[0],ctx=await readScrimParticipantContext(db,{leagueId,scrimId,tmidNumber:p.tmid,discordUserId:p.discordId,environment:"testing"});
+ assert.equal(ctx.expectedRoom.serverLogin,input.serverLogin);assert.equal(ctx.expectedRoom.provider,"manual");assert.equal(ctx.joinAuthorized,false);assert.equal(ctx.automaticBindingAllowed,false);
+ assert.throws(()=>sql.prepare("UPDATE scrim_manual_room_contexts SET server_login='different' WHERE scrim_id=?").run(scrimId),/manual_room_context_immutable/);
+ const closed=await closeScrimSessionWithRoomFence(db,{leagueId,scrimId,roomFence:{planId:null,revision:0,requestId:null}});
+ assert.equal(closed.status,"closed");assert.deepEqual(await (await call(input)).json(),associated);
+ assert.equal((await call({...input,roomName:"Other room"})).status,409);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM session_room_assignment_revisions WHERE session_id=?").get(scrimId).n,0);
+ sql.close();
+});
