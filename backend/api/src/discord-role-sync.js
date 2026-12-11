@@ -1,3 +1,4 @@
+import { recordVerifiedCommunityMembership } from "./community-membership.js";
 import {
   LEAGUE_GUILD_ID,
   STAFF_GUILD_ID,
@@ -288,16 +289,22 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
   if (!roleId || !token || !/^\d{10,25}$/.test(String(discordUserId))) {
     return { ok: false, member: false, error: "membership_verification_unavailable" };
   }
+  const observedAt=Date.now();
   try {
     const response = await fetchImpl(
       `${DISCORD_API_BASE}/guilds/${LEAGUE_GUILD_ID}/members/${discordUserId}`,
       { headers: { Authorization: `Bot ${token}` } },
     );
-    if (response.status === 404) return { ok: true, member: false };
+    if (response.status === 404) {
+      await recordVerifiedCommunityMembership(env,db,leagueId,discordUserId,roleId,false,observedAt);
+      return { ok: true, member: false };
+    }
     if (!response.ok) return { ok: false, member: false, error: "membership_verification_unavailable" };
     const member = await response.json();
     if (!Array.isArray(member?.roles)) return { ok: false, member: false, error: "membership_verification_unavailable" };
-    return { ok: true, member: member.pending !== true && member.roles.map(String).includes(roleId) };
+    const admitted=member.pending !== true && member.roles.map(String).includes(roleId);
+    if(member.user?.bot!==true) await recordVerifiedCommunityMembership(env,db,leagueId,discordUserId,roleId,admitted,observedAt);
+    return { ok: true, member: admitted };
   } catch {
     return { ok: false, member: false, error: "membership_verification_unavailable" };
   }
