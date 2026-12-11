@@ -84,7 +84,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
    receipt.comparison="observation_only";add("scrim_recorder_observation_only","review",{receiptId:id});
    // Shadow diagnostics must not enter legacy scoring review/quorum or economy.
    const diagnostic=inspectRecorderScrimCandidate(parsed,plan,validity);
-   receipt.recorderCandidate={status:diagnostic.status,findings:diagnostic.findings,selection:diagnostic.selection,candidate:diagnostic.candidate,competitiveCreditAllowed:false,scoringVerified:false};
+   receipt.recorderCandidate={status:diagnostic.status,findings:diagnostic.findings,selection:diagnostic.selection,candidate:diagnostic.candidate,nativePodiumObservations:diagnostic.nativePodiumObservations,competitiveCreditAllowed:false,scoringVerified:false};
    continue;
   }
   if(scoringSelection!==null&&validity?.scoring&&plan&&parsed.format==="zenith.match-export.v2"){
