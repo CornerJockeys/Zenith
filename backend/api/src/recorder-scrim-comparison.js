@@ -10,6 +10,7 @@ export function compareRecorderScrimCandidates(receipts,plan,{coverageComplete=f
   groups:[...groups.values()].map(g=>g.map(r=>r.receiptId)),
   distinctSubmitters:[...new Set(eligible.map(r=>r.tmidNumber))].sort((a,b)=>a-b),
   candidate:findings.length?null:eligible[0]?.recorderCandidate.candidate??null,
+  nativePodiumObservations:findings.length?null:eligible[0]?.recorderCandidate.nativePodiumObservations??null,
   independenceVerified:false,scoringVerified:false,competitiveCreditAllowed:false});
  if(!coverageComplete)add("recorder_comparison_coverage_unconfirmed");
  if(!contextConfirmed)add("recorder_comparison_context_unconfirmed");
@@ -25,7 +26,7 @@ export function compareRecorderScrimCandidates(receipts,plan,{coverageComplete=f
   }
   // Canonical calculator output orders participants by TMID. Include selection
   // and every scoring fact, not just map totals. No local clock/sequence IDs.
-  const signature=JSON.stringify([c.selection,c.candidate]);
+  const signature=JSON.stringify([c.selection,c.candidate,c.nativePodiumObservations??null]);
   const group=groups.get(signature)??[];group.push(r);groups.set(signature,group);
   eligible.push(r);
  }
