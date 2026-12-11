@@ -144,7 +144,7 @@ try {
   assert(applicationId, 'application id missing after submission');
 
   const inbox = sqlite.prepare(
-    `SELECT owner_department, status
+    `SELECT owner_department, status, title, summary
      FROM staff_inbox_items
      WHERE item_id = ?`,
   ).get(`application:${applicationId}`);
@@ -153,6 +153,9 @@ try {
     'application was not routed to stable Administration department key',
   );
   assert(inbox?.status === 'open', 'application Staff Inbox item was not opened');
+  assert(inbox?.title === 'Application: Applicant Discord', 'application title did not use applicant name');
+  assert(inbox?.summary?.includes('Applicant Discord'), 'applicant name missing from inbox summary');
+  assert(!inbox?.summary?.includes(applicantDiscordId), 'applicant Discord ID leaked into inbox summary');
 
   const reviewRequest = new Request(
     'https://zenith.test/api/activity/staff/applications/review',
