@@ -32,7 +32,7 @@ function fixture(){
   async first(){return sql.prepare(q).get(...args)??null;},
   async all(){return {results:sql.prepare(q).all(...args)};},
   async run(){return {meta:sql.prepare(q).run(...args)};}
- };}};},async batch(stmts){sql.exec("BEGIN");try{for(const stmt of stmts)await stmt.run();sql.exec("COMMIT");}catch(e){sql.exec("ROLLBACK");throw e;}}};
+ };}};},async batch(stmts){sql.exec("BEGIN");try{const results=[];for(const stmt of stmts)results.push(await stmt.run());sql.exec("COMMIT");return results;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const env={OPS_CONTROL_DB:db,TM_OPS_SESSION_SIGNING_SECRET:"test-signing-secret",TM_OPS_SESSION_ISSUER_TOKEN:"test-issuer-token"};
  return {sql,db,env};
 }
