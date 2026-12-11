@@ -12,7 +12,7 @@ const purpose = "season_registration_notice";
 function noticeName(value) {
   const name=String(value??"").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g," ").trim();
   return (Array.from(name).slice(0,100).join("")||"Unavailable")
-    .replace(/[\\`*_~|>\[\]<]/g,"\\const purpose = "season_registration_notice";").replace(/@/g,"@\u200b");
+    .replace(/[\\`*_~|>\[\]<]/g,character=>"\\"+character).replace(/@/g,"@\u200b");
 }
 const ranks = ["member","lead","head"].map(rank => "discord.role.staff."+rank);
 const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
