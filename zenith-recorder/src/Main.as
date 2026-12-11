@@ -5,6 +5,9 @@ bool ZR_Enabled = false;
 [Setting category="Zenith Recorder" name="Automatically record approved rooms"]
 bool ZR_AutoArm = false;
 
+[Setting category="Zenith Recorder" name="Report approved-room presence to Zenith"]
+bool ZR_SharePresence = false;
+
 [Setting category="Zenith Recorder" name="Local approved server logins (comma-separated, exact)"]
 string ZR_AutoRoomLogins = "";
 
@@ -29,6 +32,8 @@ void Main() {
         catch { ReportTickFailure("pairing"); }
         try { InstanceValidation::Tick(); tickFailures.Delete("instance"); }
         catch { ReportTickFailure("instance"); }
+        try { RoomPresence::Tick(); tickFailures.Delete("presence"); }
+        catch { ReportTickFailure("presence"); }
         try { SessionDiscovery::Tick(); tickFailures.Delete("discovery"); }
         catch { ReportTickFailure("discovery"); }
         try { RecordingDelivery::Tick(); tickFailures.Delete("delivery"); }

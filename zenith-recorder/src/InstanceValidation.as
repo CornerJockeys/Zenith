@@ -38,12 +38,10 @@ namespace InstanceValidation {
             return count == 1 && ValidIdentifier(result) ? result : "";
         } catch { return ""; }
     }
+    // The legacy local approval setting remains stored for old clients but
+    // never grants automatic capture authority in the centrally managed client.
     bool LocalApproved(const string &in login) {
-        if (!ValidIdentifier(login) || ZR_AutoRoomLogins.Length > 4096) return false;
-        auto rooms = ZR_AutoRoomLogins.Split(",");
-        if (rooms.Length > 32) return false;
-        for (uint i=0; i<rooms.Length; i++) if (rooms[i] == login) return true;
-        return false;
+        return RoomPresence::Approved(login);
     }
     void ClearValidation() {
         validatedAt=0; compatible=false; accountState="unknown";
@@ -129,7 +127,9 @@ namespace InstanceValidation {
         auto pg=cast<CSmArenaClient>(GetApp().CurrentPlayground);
         if (pg is null||pg.Map is null||pg.GameTerminals.Length==0) return;
         bool bound=Fresh(login,LocalAccount())&&compatible&&accountState=="matches"&&Json::Write(context)!="null";
-        if (!bound&&!LocalApproved(login)) return;
+        // Every new-client automatic session requires current central approval
+        // and an independently validated local account. Manual capture remains.
+        if (!LocalApproved(login) || !Fresh(login,LocalAccount()) || !compatible || accountState!="matches") return;
         // Wait briefly for online association before using an explicitly approved local fallback.
         if (!bound&&RecorderPairing::IsLinked()&&busy&&Time::Now-visitSince<18000) return;
         RoomContext::Clear();
@@ -142,18 +142,16 @@ namespace InstanceValidation {
             GameplayCapture::sessionMode="scrims";GameplayCapture::sessionLabel="auto-room";
             GameplayCapture::expectedServerLogin=login;
         }
-        if (GameplayCapture::Arm(bound?"automatic_reported_room":"automatic_local_allowlist")) suppressed=true;
+        if (GameplayCapture::Arm(bound?"automatic_reported_room":"automatic_central_whitelist")) suppressed=true;
     }
     void Draw() {
         UI::TextWrapped("Instance: "+status);
+        RoomPresence::Draw();
         UI::TextWrapped(ZR_AutoArm?"Auto-record approved rooms enabled (local save only)":"Auto-record approved rooms disabled in settings");
         string login=GameplayCapture::ObservedServerLogin();
         if (!GameplayCapture::armed&&CaptureJournal::sessionId.Length==0&&ValidIdentifier(login)) {
-            if (!LocalApproved(login)&&ZR_AutoRoomLogins.Length<3900&&ZR_AutoRoomLogins.Split(",").Length<32&&UI::Button("Approve current server for local auto-recording")) {
-                if (ZR_AutoRoomLogins.Length>0) ZR_AutoRoomLogins+=",";
-                ZR_AutoRoomLogins+=login;
-            }
-            if (LocalApproved(login)) UI::TextWrapped("Current server locally approved; unbound captures remain Unassigned.");
+            if (LocalApproved(login)) UI::TextWrapped("Current room centrally approved; unbound captures remain Unassigned.");
+            else UI::TextWrapped("Current room is not centrally approved for automatic capture.");
             if (suppressed&&UI::Button("Allow auto-recording again this visit")) suppressed=false;
         }
     }
