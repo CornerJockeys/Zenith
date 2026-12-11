@@ -884,7 +884,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return getMyApplication(db, leagueId, auth.principal.userId, seasonId);
     }
     if (request.method === "DELETE") {
-      return withdrawApplication(db, leagueId, auth.principal.userId, seasonId);
+      return withdrawApplication(db, leagueId, auth.principal.userId, seasonId, env);
     }
     if (request.method !== "PUT" && request.method !== "POST") return methodNotAllowed();
     if (!membership.ok) return jsonError("membership_verification_unavailable", 503);
@@ -2235,7 +2235,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       const db = requireDb(env);
       const season = await getActiveSeason(db, leagueId);
       if (!season) return jsonError("no_active_season",409);
-      return withdrawApplication(db,leagueId,auth.principal.userId,season.seasonId);
+      return withdrawApplication(db,leagueId,auth.principal.userId,season.seasonId,env);
     }
     return methodNotAllowed();
   }
