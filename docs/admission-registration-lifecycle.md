@@ -63,3 +63,8 @@ Operator transcript confirms clean fast-forward to `83dc940` (217 commits), init
 ### 2026-12-10 — operator canonical identity comparison succeeded
 
 Operator ran read-only comparison at `230ea34`: production 13, testing 7, zero exact matches. Both Discord and Trackmania associations agree for test TM1→production TM2, test TM2→production TM8, test TM3→production TM4. Production TM1,3,5,6,7,9,10,11,12,13 absent by identity (1/3 currently occupied by other real identities). Test-only synthetic TM900001–900004 preserved; expected post-reconciliation count 17. Reference inspection not requested, so empty counts are NOT evidence of no dependencies. Next operator run `node scripts/compare-test-player-identities.mjs --references`, review partial/unavailable status and additionally inspect non-FK/JSON, recorder devices/receipts and test history before designing any remap. No production writes, no test writes, no migration/deployment, no credentials copied. Do not simply renumber or delete existing test player records. Synchronization remains open.
+
+
+### 2026-12-10 — reference inspection batching
+
+Operator reports `--references` runs without output. Source loop launched separate remote Wrangler process per table/column, with no progress; actual hang versus slow execution unconfirmed. Instruct Ctrl+C (read-only). Commit `fab6e48` batches standalone PRAGMA and count queries (20 statements per invocation), bounded 120s timeout per invocation and stderr stage progress; marks failures partial/unavailable, never interprets failed batches as zero references. Multi-statement Wrangler/D1 output contract not yet verified live; no remote writes. Retry after pull; inspect sanitized report before reconciliation. All prior identity mapping remains unchanged.
