@@ -1,6 +1,7 @@
 import { resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
+import { checkCommunityMembership } from "./discord-role-sync.js";
 
 const MINIMUM_ELIGIBLE_AGE = 16;
 const MAX_ANSWER_LENGTH = 4000;
@@ -678,8 +679,38 @@ export async function reviewApplication(
 
   const now = Math.floor(Date.now() / 1000);
 
+  // Seasonal approval is one atomic database transition. Legacy admissions
+  // retain their historical meaning and cannot activate a season.
+  if (row.season_id != null && action === "accept") {
+    if (status !== "submitted") return jsonError("registration_not_submitted", 409);
+    const membership = await checkCommunityMembership(env, db, leagueId, String(row.discord_user_id));
+    if (!membership.ok) return jsonError("membership_verification_unavailable", 503);
+    if (!membership.member) return jsonError("community_member_role_required", 403);
+    let result;
+    try {
+      result = await db.prepare(
+        `UPDATE applications SET status='accepted', reviewed_by_tmid_number=?,
+          reviewed_at=?, review_note=?, updated_at=?
+          WHERE league_id=? AND application_id=? AND status='submitted'
+            AND updated_at=? AND tm_account_id=?`
+      ).bind(reviewerTmidNumber, now, note || null, now, leagueId, applicationId,
+        row.updated_at, row.tm_account_id).run();
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const reason = ["registration_not_submitted","registration_season_unavailable",
+        "application_identity_conflict","registration_membership_banned"].find(code => message.includes(code));
+      if (reason) return jsonError(reason, 409);
+      throw error;
+    }
+    if (Number(result?.meta?.changes ?? 0) !== 1) return jsonError("application_review_conflict", 409);
+    const updated = await getApplicationById(db, leagueId, applicationId);
+    await resolveApplicationInbox(db, leagueId, applicationId, reviewerTmidNumber,
+      `Season registration approved as TM${updated.accepted_tmid_number}`);
+    return jsonNoStore({ status: "ok", application: reviewApplicationPayload(updated) });
+  }
+
   if (action === "request_changes") {
-    await db.batch([
+    const changes = await db.batch([
       db
         .prepare(
           `UPDATE applications
@@ -688,7 +719,7 @@ export async function reviewApplication(
                reviewed_at = ?,
                review_note = ?,
                updated_at = ?
-           WHERE application_id = ?`,
+           WHERE application_id = ? AND status = ? AND updated_at = ?`,
         )
         .bind(
           reviewerTmidNumber,
@@ -696,6 +727,8 @@ export async function reviewApplication(
           note,
           now,
           applicationId,
+          status,
+          row.updated_at,
         ),
       db
         .prepare(
@@ -703,16 +736,19 @@ export async function reviewApplication(
            SET status = 'waiting',
                waiting_reason = ?,
                updated_at = ?
-           WHERE league_id = ? AND item_id = ?`,
+           WHERE league_id = ? AND item_id = ? AND status <> 'resolved'
+             AND EXISTS (SELECT 1 FROM applications WHERE application_id = ? AND status = 'changes_requested' AND reviewed_by_tmid_number = ? AND reviewed_at = ?)`,
         )
         .bind(
           note,
           now,
           leagueId,
           `application:${applicationId}`,
+          applicationId, reviewerTmidNumber, now,
         ),
     ]);
 
+    if (Number(changes?.[0]?.meta?.changes ?? 0) !== 1) return jsonError("application_review_conflict", 409);
     const updated = await getApplicationById(db, leagueId, applicationId);
     return jsonNoStore({
       status: "ok",
@@ -721,7 +757,7 @@ export async function reviewApplication(
   }
 
   if (action === "decline") {
-    await db
+    const result = await db
       .prepare(
         `UPDATE applications
          SET status = 'declined',
@@ -729,16 +765,17 @@ export async function reviewApplication(
              reviewed_at = ?,
              review_note = ?,
              updated_at = ?
-         WHERE application_id = ?`,
+         WHERE application_id = ? AND status = ? AND updated_at = ?`,
       )
       .bind(
         reviewerTmidNumber,
         now,
         note,
         now,
-        applicationId,
+        applicationId, status, row.updated_at,
       )
       .run();
+    if (Number(result?.meta?.changes ?? 0) !== 1) return jsonError("application_review_conflict", 409);
 
     await resolveApplicationInbox(
       db,
