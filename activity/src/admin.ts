@@ -4,6 +4,7 @@ import {mountCompetitionControls} from './competition-controls';
 import {mountScrimEconomyAdmin} from './scrim-economy-admin';
 import {mountVerificationAdmin} from './verification-admin';
 import {mountFixtureManagement} from './fixture-management';
+import {mountRecorderWhitelistAdmin} from './recorder-whitelist-admin';
 import { mountFixtureDrafts } from './fixture-drafts';
 import { mountCalendarAdmin } from './calendar-admin';
 import {
@@ -604,6 +605,8 @@ export function mountLeagueAdminPanel(
       mountFixtureDrafts(draftSection,api,config.seasons,franchiseAdmin.franchises,onChanged);
       const managementSection=document.createElement("section");managementSection.className="admin-section";managementSection.dataset.adminArea="competition";panel.append(managementSection);
       mountFixtureManagement(managementSection,api,config.seasons,onChanged);
+      const recorderApprovals=document.createElement('section');recorderApprovals.className='admin-section';recorderApprovals.dataset.adminArea='competition';panel.append(recorderApprovals);
+      mountRecorderWhitelistAdmin(recorderApprovals,api,config.maps);
       // Route match format and verifier toggles to Competition, not Discord.
       const discordSettings = sections.find(section =>
         section.querySelector('h3')?.textContent?.includes('Discord mappings'));
