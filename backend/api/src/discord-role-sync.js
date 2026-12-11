@@ -296,6 +296,8 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
       { headers: { Authorization: `Bot ${token}` } },
     );
     if (response.status === 404) {
+      const detail=await response.json();
+      if(detail?.code!==10007)return {ok:false,member:false,error:"membership_verification_unavailable"};
       await recordVerifiedCommunityMembership(env,db,leagueId,discordUserId,roleId,false,observedAt);
       return { ok: true, member: false };
     }
