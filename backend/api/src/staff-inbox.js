@@ -28,6 +28,10 @@ function parseActions(value) {
 }
 
 function publicItem(row) {
+  const application = row.category === "applications" && row.entity_type === "application";
+  const applicantName = String(row.applicant_discord_name ?? "").trim().slice(0, 100) ||
+    String(row.applicant_tm_name ?? "").trim().slice(0, 100) || "Applicant";
+  const tmName = String(row.applicant_tm_name ?? "").trim().slice(0, 100);
   return {
     itemId: String(row.item_id),
     category: String(row.category),
@@ -37,8 +41,12 @@ function publicItem(row) {
     status: String(row.status),
     entityType: row.entity_type == null ? null : String(row.entity_type),
     entityId: row.entity_id == null ? null : String(row.entity_id),
-    title: String(row.title),
-    summary: String(row.summary),
+    // Project verified names for legacy inbox rows as well as future submissions;
+    // never fall back to raw Discord identifiers in staff-facing records.
+    title: application ? `Application: ${applicantName}` : String(row.title),
+    summary: application
+      ? `Zenith admission application from ${applicantName}${tmName ? ` (Trackmania: ${tmName})` : ""}.`
+      : String(row.summary),
     actions: parseActions(row.actions_json),
     claimedByTmidNumber:
       row.claimed_by_tmid_number == null
@@ -60,9 +68,11 @@ function publicItem(row) {
 async function getItem(db, leagueId, itemId) {
   return db
     .prepare(
-      `SELECT *
-       FROM staff_inbox_items
-       WHERE league_id = ? AND item_id = ?`,
+      `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name
+       FROM staff_inbox_items si
+       LEFT JOIN applications a ON si.entity_type = 'application'
+         AND a.application_id = si.entity_id AND a.league_id = si.league_id
+       WHERE si.league_id = ? AND si.item_id = ?`,
     )
     .bind(leagueId, itemId)
     .first();
@@ -170,36 +180,40 @@ export async function listStaffInbox(
   ]);
 
   const departments = visibleDepartments(assignments, isAdmin);
-  let query = "SELECT * FROM staff_inbox_items WHERE league_id = ?";
+  let query = `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name
+    FROM staff_inbox_items si
+    LEFT JOIN applications a ON si.entity_type = 'application'
+      AND a.application_id = si.entity_id AND a.league_id = si.league_id
+    WHERE si.league_id = ?`;
   const bindings = [leagueId];
 
   if (requestedStatus) {
     if (!allowedStatuses.has(requestedStatus)) {
       return jsonError("invalid_staff_inbox_status", 400);
     }
-    query += " AND status = ?";
+    query += " AND si.status = ?";
     bindings.push(requestedStatus);
   } else {
-    query += " AND status <> 'resolved'";
+    query += " AND si.status <> 'resolved'";
   }
 
   if (departments !== null) {
     if (departments.length === 0) {
       return jsonNoStore({ items: [], admin: false });
     }
-    query += ` AND LOWER(owner_department) IN (${departments.map(() => "?").join(", ")})`;
+    query += ` AND LOWER(si.owner_department) IN (${departments.map(() => "?").join(", ")})`;
     bindings.push(...departments);
   }
 
   query += `
     ORDER BY
-      CASE urgency
+      CASE si.urgency
         WHEN 'critical' THEN 1
         WHEN 'high' THEN 2
         WHEN 'normal' THEN 3
         ELSE 4
       END,
-      created_at ASC
+      si.created_at ASC
     LIMIT 200`;
 
   const result = await db.prepare(query).bind(...bindings).all();
