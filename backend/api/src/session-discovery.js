@@ -47,7 +47,13 @@ WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kin
    AND EXISTS(SELECT 1 FROM current_session_room_assignments rr
     WHERE rr.league_id=a.league AND rr.session_kind=CASE c.kind WHEN 'matches' THEN 'match' ELSE 'scrim' END
      AND rr.session_id=c.id AND rr.season_id=c.season_id AND rr.scope_token=c.scope_token
-     AND rr.state='reported_ready' AND rr.server_login=a.room_login COLLATE BINARY)))
+     AND rr.state='reported_ready' AND rr.server_login=a.room_login COLLATE BINARY)
+   OR (c.kind='scrims' AND c.status='collecting' AND EXISTS(
+     SELECT 1 FROM scrim_manual_room_contexts mr
+     JOIN scrim_frozen_plans fp ON fp.league_id=mr.league_id AND fp.scrim_id=mr.scrim_id
+     JOIN scrim_plan_activations act ON act.league_id=fp.league_id AND act.scrim_id=fp.scrim_id AND act.plan_sha256=fp.plan_sha256
+     WHERE mr.league_id=a.league AND mr.scrim_id=c.id AND mr.scope_token=c.scope_token
+       AND fp.plan_sha256=c.scope_token AND mr.server_login=a.room_login COLLATE BINARY))))
  ORDER BY c.sort_time,c.kind,c.id LIMIT 11
  )
  SELECT p.*,COALESCE(r.revision,CASE WHEN m.scrim_id IS NOT NULL THEN 1 END) AS room_revision,COALESCE(r.scope_token,m.scope_token) AS room_scope,COALESCE(r.season_id,CASE WHEN m.scrim_id IS NOT NULL THEN p.season_id END) AS room_season,

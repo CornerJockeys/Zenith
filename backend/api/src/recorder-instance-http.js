@@ -8,8 +8,17 @@ const version=RECORDER_INSTANCE_VERSION;
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(v);
 const ready=(room,login)=>room?.status==="ready"&&room.stale===false&&room.serverLogin===login&&Number.isSafeInteger(room.assignmentRevision)&&room.assignmentRevision>0;
 export async function resolveRecorderRoom(db,a,login){
- const count=await db.prepare("SELECT COUNT(*) AS n FROM current_session_room_assignments WHERE league_id=? AND state='reported_ready' AND server_login=? COLLATE BINARY").bind(a.leagueId,login).first();
- if(Number(count?.n)!==1)return null;
+ // Count both provider-reported and explicitly associated manual rooms.
+ // Refuse ambiguous identities instead of choosing a session by room name alone.
+ const counts=await db.prepare(`SELECT
+ (SELECT COUNT(*) FROM current_session_room_assignments r WHERE r.league_id=? AND r.state='reported_ready' AND r.server_login=? COLLATE BINARY)
+ +(SELECT COUNT(*) FROM scrim_manual_room_contexts mr
+ JOIN scrim_intake_sessions s ON s.league_id=mr.league_id AND s.scrim_id=mr.scrim_id
+ JOIN scrim_frozen_plans f ON f.league_id=mr.league_id AND f.scrim_id=mr.scrim_id
+ JOIN scrim_plan_activations act ON act.league_id=f.league_id AND act.scrim_id=f.scrim_id AND act.plan_sha256=f.plan_sha256
+ WHERE mr.league_id=? AND mr.server_login=? COLLATE BINARY AND s.status='collecting'
+ AND mr.scope_token=f.plan_sha256) AS n`).bind(a.leagueId,login,a.leagueId,login).first();
+ if(Number(counts?.n)!==1)return null;
  const found=await discoverPlayerSessions(db,a,{roomLogin:login});
  if(found.hasMore||found.sessions.length!==1)return null;
  const s=found.sessions[0];
