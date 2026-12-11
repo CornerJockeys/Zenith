@@ -85,6 +85,7 @@ test("migrated SQLite and in-memory R2: archive retry, closure, parse, reconcile
   const report=await reconcile(f);
   assert.equal(report.recorderComparison?.status,"observational_agreement",JSON.stringify(report.recorderComparison));
   assert.deepEqual(report.recorderComparison.candidate.sidePoints,{A:7,B:3});
+  assert.deepEqual(report.recorderComparison.nativePodiumObservations,[{mapIndex:0,uid:"map-one",reportedClanScores:[0,1,2],reportedWinningClan:null,reportedRoundNumber:null,official:false}]);
   assert.equal(report.acceptanceReady,false);assert.equal(report.competitiveCreditAllowed,false);
   assert.ok(report.receipts.every(r=>r.integrity==="verified"));
   await assertNoCredit(f);
@@ -112,6 +113,22 @@ test("migrated storage: identical receipts retained and tampered evidence preven
   f.objects.get(row.raw_object_key).arrayBuffer=async()=>encode({tampered:true}).buffer;
   const bad=await reconcile(f);assert.ok(bad.findings.some(x=>x.code==="scrim_raw_integrity_failure"));
   assert.equal(bad.recorderComparison?.candidate,null);
+  await assertNoCredit(f);
+ }finally{f.sql.close();}
+});
+
+test("native scoreboard disagreement blocks agreement despite equal player award totals",async()=>{
+ const f=await fixture();
+ try{
+  await submit(f,1);
+  const raw=journal(3);raw.events.find(e=>e.kind==="podium").data.reportedClanScores=[0,2,1];
+  await submit(f,3,{raw});close(f);
+  assert.equal((await parsePendingScrimRecordings(f.db,f.bucket,leagueId)).parsed,2);
+  const report=await reconcile(f);
+  assert.deepEqual(report.receipts.map(r=>r.recorderCandidate.candidate.sidePoints),[{A:7,B:3},{A:7,B:3}]);
+  assert.equal(report.recorderComparison.status,"review");
+  assert.ok(report.recorderComparison.findings.some(x=>x.code==="recorder_comparison_disagreement"));
+  assert.equal(report.recorderComparison.nativePodiumObservations,null);
   await assertNoCredit(f);
  }finally{f.sql.close();}
 });
