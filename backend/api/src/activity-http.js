@@ -1,4 +1,4 @@
-import { reconcileCommunityMembershipPage } from "./community-membership.js";
+import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
@@ -847,7 +847,10 @@ export async function handleActivityApi(request, url, env, leagueId) {
     let body;
     try{body=await request.json();}catch{return jsonError("invalid_json",400);}
     if(body?.confirm!==true)return jsonError("confirmation_required",400);
-    const result=await reconcileCommunityMembershipPage(env,requireDb(env),leagueId,{after:String(body.after??"0"),limit:body.limit??100});
+    const mode=body.mode??"discover";
+    if(!["discover","known"].includes(mode))return jsonError("invalid_reconciliation_mode",400);
+    const fn=mode==="known"?reconcileKnownCommunityMembersPage:reconcileCommunityMembershipPage;
+    const result=await fn(env,requireDb(env),leagueId,{after:String(body.after??"0"),limit:body.limit??(mode==="known"?20:100)});
     return jsonNoStore(result,result.ok?200:503);
   }
 
