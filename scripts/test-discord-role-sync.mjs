@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  checkCommunityMembership,
   processExpiredAssignments,
   reconcileRoleMappingChange,
   syncFranchiseAssignmentRoles,
@@ -256,98 +257,18 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 try {
-  await syncLeagueMemberRole(env, db, 'Zenith', 7, true);
-  await syncLeagueMemberRole(env, db, 'Zenith', 7, false);
-
-  assert(
-    calls.some((call) =>
-      call.method === 'PUT' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612102')
-    ),
-    'League Member role was not added',
-  );
-  assert(
-    calls.some((call) =>
-      call.method === 'DELETE' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612102')
-    ),
-    'League Member role was not removed',
-  );
-
-  const stableFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init = {}) => {
-    const requestUrl = String(url);
-    const method = String(init.method ?? 'GET');
-
-    if (
-      method === 'PUT' &&
-      requestUrl.includes('/roles/1551850500184612102')
-    ) {
-      return Response.json(
-        { message: 'Missing Permissions', code: 50013 },
-        { status: 403 },
-      );
-    }
-
-    return stableFetch(url, init);
-  };
-
-  const failedRoleSync = await syncLeagueMemberRole(
-    env,
-    db,
-    'Zenith',
-    7,
-    true,
-  );
-  assert(
-    failedRoleSync?.failed === true,
-    'Discord role failure was not returned as a failed sync result',
-  );
-
-  const syncFailureInbox = sqlite.prepare(
-    `SELECT category, status
-     FROM staff_inbox_items
-     WHERE item_id = ?`,
-  ).get(
-    'role-sync:player:TM7:1551850500184612102:add',
-  );
-
-  globalThis.fetch = stableFetch;
-
-  assert(
-    syncFailureInbox?.category === 'system' &&
-      syncFailureInbox?.status === 'open',
-    'Discord role failure was not recorded in the system Staff Inbox',
-  );
-
-  const callsBeforeMigration = calls.length;
-  await reconcileRoleMappingChange(
-    env,
-    db,
-    'Zenith',
-    'discord.role.league_member',
-    '1551850500184612102',
-    '1551850500184612199',
-  );
-
-  assert(
-    calls.slice(callsBeforeMigration).some((call) =>
-      call.method === 'DELETE' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612102')
-    ),
-    'old League Member mapping was not removed during migration',
-  );
-  assert(
-    calls.slice(callsBeforeMigration).some((call) =>
-      call.method === 'PUT' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612199')
-    ),
-    'new League Member mapping was not added during migration',
-  );
+  const beforeMemberSync = calls.length;
+  const addMember = await syncLeagueMemberRole(env, db, 'Zenith', 7, true);
+  const removeMember = await syncLeagueMemberRole(env, db, 'Zenith', 7, false);
+  assert(addMember.externallyManaged && removeMember.externallyManaged, 'Member must be externally managed');
+  await reconcileRoleMappingChange(env, db, 'Zenith', 'discord.role.league_member', '1551850500184612102', '1551850500184612199');
+  assert(calls.length === beforeMemberSync, 'Member role must never be mutated');
+  const memberCheck = (roles, pending = false) => checkCommunityMembership(env, db, 'Zenith', '100000000000000007', async () => Response.json({roles, pending}));
+  assert((await memberCheck(['1551850500184612102'])).member, 'Configured Member role must grant access');
+  assert(!(await memberCheck([])).member, 'Missing Member role must deny access');
+  assert(!(await memberCheck(['1551850500184612102'], true)).member, 'Pending rules acceptance must deny access');
+  const unavailable = await checkCommunityMembership(env, db, 'Zenith', '100000000000000007', async () => new Response(null, {status: 429}));
+  assert(!unavailable.ok && !unavailable.member, 'Discord failure must fail closed');
 
   const unconfiguredRole = await ensureFranchiseDiscordRole(
     env,
