@@ -9,6 +9,7 @@ import {
   submitApplication,
 } from '../backend/api/src/applications.js';
 import { registerPlayer } from '../backend/api/src/player-records.js';
+import { listStaffInbox } from '../backend/api/src/staff-inbox.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
@@ -173,6 +174,25 @@ try {
   assert(inbox?.title === 'Application: Applicant Discord', 'application title did not use applicant name');
   assert(inbox?.summary?.includes('Applicant Discord'), 'applicant name missing from inbox summary');
   assert(!inbox?.summary?.includes(applicantDiscordId), 'applicant Discord ID leaked into inbox summary');
+  // An application submitted before this fix may still contain a legacy ID
+  // in its stored summary. Staff reads must project the persisted name instead.
+  sqlite.prepare(`UPDATE staff_inbox_items SET title = ?, summary = ? WHERE item_id = ?`)
+    .run(`Application ${applicationId}`, `Submitted by Discord user ${applicantDiscordId}`,
+      `application:${applicationId}`);
+  sqlite.prepare(`INSERT INTO league_admins
+    (league_id, tmid_number, status, granted_by_tmid_number, granted_at, updated_at)
+    VALUES ('Zenith', 1, 'active', 1, ?, ?)`).run(now, now);
+  const staffInbox = await listStaffInbox(db, 'Zenith', reviewerDiscordId,
+    new URL('https://zenith.test/api/activity/staff/inbox'));
+  assert(staffInbox.ok, 'staff inbox could not be listed');
+  const staffItem = (await staffInbox.json()).items.find(item =>
+    item.itemId === `application:${applicationId}`);
+  assert(staffItem?.title === 'Application: Applicant Discord',
+    'legacy inbox title was not shown with applicant name');
+  assert(staffItem?.summary?.includes('Applicant Discord') &&
+      !staffItem.summary.includes(applicantDiscordId),
+    'legacy inbox summary exposed raw Discord ID');
+
 
   const reviewRequest = new Request(
     'https://zenith.test/api/activity/staff/applications/review',
