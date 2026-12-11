@@ -39,6 +39,9 @@ function friendlyApiError(error: PlayerRegistryApiError): string {
     case 'invalid_next_tmid': return 'The next TMID must be a positive whole number.';
     case 'next_tmid_conflicts_with_active_players':
       return error.minimumNextTmidNumber ? `The next TMID cannot be set that low while higher TMIDs are active. The minimum safe value is TM${error.minimumNextTmidNumber}.` : 'The next TMID cannot be set that low while higher TMIDs are active.';
+    case 'admission_required': return 'This player must have an accepted Zenith application before registration.';
+    case 'admission_account_mismatch': return 'The supplied Trackmania account differs from the one approved in their application.';
+    case 'admission_identity_conflict': return 'The accepted application and existing player identity need staff review before registration.';
     case 'player_registration_not_configured': return 'Player record changes are not configured on the backend yet.';
     case 'player_registry_unavailable': return 'The player registry is temporarily unavailable.';
     case 'unauthorized': return 'The OPS bot is not authorized to modify player records.';
