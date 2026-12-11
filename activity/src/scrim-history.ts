@@ -8,7 +8,7 @@ type Player={tmidNumber:number;side:string;points:number;finishes:number;dnfs:nu
 type MapPlayer=Player&{bestTimeMs:number|null;timingSamples:number};
 type Score={A:number;B:number};
 type Performance={sidePoints:Score;players:(Player&{displayName:string})[];maps:{mapIndex:number;mapLabel:string;sidePoints:Score;players:MapPlayer[]}[]};
-type Card={schema:string;sessionId:string;state:string;evidenceRevision:number;reviewRevision:number|null;scoringVerified:false;competitiveCreditConfirmed:false;performance:Performance|null};
+type Card={schema:string;sessionId:string;state:string;evidenceRevision:number;reviewRevision:number|null;scoringVerified:false;competitiveCreditConfirmed:false;performance:Performance|null;recorderProgress?:{state:string;competitiveCreditConfirmed:false}};
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string):HTMLElementTagNameMap[K]=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const label=(s:string)=>s.replaceAll('_',' ');
 const time=(ms:number|null)=>ms===null?'Unavailable':Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
@@ -22,7 +22,7 @@ const table=(headers:string[],rows:{cells:string[];own:boolean}[])=>{
 export function mountScrimHistory(section:HTMLElement,api:ActivityApi,tmid:string){
  const status=el('p'),content=el('div'),controls=el('div');
  status.setAttribute('role','status');controls.className='actions';
- section.replaceChildren(el('h3','Recent scrims'),el('p','Registered sessions, newest first across seasons. Reviewed candidate performance is not official scoring or competitive credit.'),status,controls,content);
+ section.replaceChildren(el('h3','Recent scrims'),el('p','Registered sessions, newest first across seasons. Reviewed candidate and development observation performance is not official scoring or competitive credit.'),status,controls,content);
  const actor=Number(tmid.replace(/^TM/,''));
  let seq=0,trail:(string|null)[]=[null];
  const begin=()=>{const id=++seq;status.textContent='Loading…';content.replaceChildren();controls.replaceChildren();return id;};
@@ -75,11 +75,12 @@ export function mountScrimHistory(section:HTMLElement,api:ActivityApi,tmid:strin
    controls.append(button('Back to history',()=>void load(trail)),button('Refresh card',()=>void showCard(sessionId,map)));
    content.append(el('h4','Scrim '+sessionId),el('p','Evidence revision '+v.evidenceRevision+' · Review revision '+(v.reviewRevision??'Unavailable')));
    const p=v.performance;
-   if(!p){content.append(el('p','Performance statistics are not currently available.'));return;}
-   if(v.state!=='reviewed_candidate'||!p.players.some(r=>r.tmidNumber===actor))throw Error();
+   if(!p){content.append(el('p',v.state==='development_review_required'?'Recorder observations require review; performance is not available.':'Performance statistics are not currently available.'));return;}
+   const development=v.state==='development_observations';
+   if((!development&&v.state!=='reviewed_candidate')||(development&&(v.recorderProgress?.state!=='observational_agreement'||v.recorderProgress.competitiveCreditConfirmed!==false))||!p.players.some(r=>r.tmidNumber===actor))throw Error();
    const selected=map===null?null:p.maps[map];if(map!==null&&!selected)throw Error();
    const score=selected?.sidePoints??p.sidePoints;
-   content.append(el('h4',selected?'Map '+(selected.mapIndex+1)+' · '+selected.mapLabel:'Scrim overview'),el('p','Team A '+score.A+' – '+score.B+' Team B'));
+   content.append(el('h4',selected?'Map '+(selected.mapIndex+1)+' · '+selected.mapLabel:'Scrim overview'),el('p',(development?'Individual award totals (not native map score): ':'')+'Team A '+score.A+' – '+score.B+' Team B'));
    const names=new Map(p.players.map(r=>[r.tmidNumber,r.displayName]));
    const players=selected?.players??p.players;
    for(const side of ['A','B']){
@@ -89,7 +90,7 @@ export function mountScrimHistory(section:HTMLElement,api:ActivityApi,tmid:strin
    }
    if(selected){controls.append(button('Overview',()=>void showCard(sessionId,null)));if(map!>0)controls.append(button('Previous map',()=>void showCard(sessionId,map!-1)));if(map!+1<p.maps.length)controls.append(button('Next map',()=>void showCard(sessionId,map!+1)));content.append(el('p','Best time is the minimum known reported finish time; missing timing is not zero.'));}
    else for(const m of p.maps)content.append(button('Map '+(m.mapIndex+1)+' · '+m.mapLabel+' · '+m.sidePoints.A+'–'+m.sidePoints.B,()=>void showCard(sessionId,m.mapIndex)));
-   content.append(el('p','Reviewed candidate only. No official scoring or competitive credit confirmed.'));
+   content.append(el('p',development?'Development observations only. Not an official result, native team score, or competitive credit.':'Reviewed candidate only. No official scoring or competitive credit confirmed.'));
   }catch{failed(id);}
  };
  const load=async(next:(string|null)[])=>{
