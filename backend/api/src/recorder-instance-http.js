@@ -16,6 +16,7 @@ export async function resolveRecorderRoom(db,a,login){
  JOIN scrim_intake_sessions s ON s.league_id=mr.league_id AND s.scrim_id=mr.scrim_id
  JOIN scrim_frozen_plans f ON f.league_id=mr.league_id AND f.scrim_id=mr.scrim_id
  JOIN scrim_plan_activations act ON act.league_id=f.league_id AND act.scrim_id=f.scrim_id AND act.plan_sha256=f.plan_sha256
+ JOIN recorder_room_whitelist w ON w.league_id=mr.league_id AND w.server_login=mr.server_login AND w.enabled=1
  WHERE mr.league_id=? AND mr.server_login=? COLLATE BINARY AND s.status='collecting'
  AND mr.scope_token=f.plan_sha256) AS n`).bind(a.leagueId,login,a.leagueId,login).first();
  if(Number(counts?.n)!==1)return null;

@@ -20,6 +20,7 @@ function fixture(){
  CREATE TABLE scrim_intake_participants(league_id TEXT,scrim_id TEXT,tmid_number INTEGER);
  CREATE TABLE scrim_frozen_plans(league_id TEXT,scrim_id TEXT,plan_json TEXT,plan_sha256 TEXT,frozen_at INTEGER);
  CREATE TABLE scrim_plan_activations(league_id TEXT,scrim_id TEXT,plan_sha256 TEXT,started_at INTEGER,confirmed_at INTEGER);
+ CREATE TABLE recorder_room_whitelist(league_id TEXT,server_login TEXT,room_name TEXT,enabled INTEGER);
  CREATE TABLE scrim_manual_room_contexts(league_id TEXT,scrim_id TEXT,scope_token TEXT,room_name TEXT,server_login TEXT,recorded_at INTEGER);
  CREATE TABLE session_room_assignment_revisions(league_id TEXT,session_kind TEXT,session_id TEXT,season_id TEXT,revision INTEGER,scope_token TEXT,state TEXT,room_name TEXT,server_login TEXT,provider TEXT,activity_id TEXT,internal_room_id TEXT);
  CREATE VIEW current_session_room_assignments AS SELECT * FROM session_room_assignment_revisions;`);
@@ -44,6 +45,7 @@ async function configured(){
  sql.prepare("INSERT INTO scrim_frozen_plans VALUES('z','scrim-one',?,?,?)").run(json,scope,created);
  sql.prepare("INSERT INTO scrim_plan_activations VALUES('z','scrim-one',?,?,?)").run(scope,created,created);
  sql.prepare("INSERT INTO scrim_manual_room_contexts VALUES('z','scrim-one',?,'Room One','room-one',?)").run(scope,created);
+ sql.exec("INSERT INTO recorder_room_whitelist VALUES('z','room-one','Room One',1)");
  const actor={leagueId:"z",tmidNumber:1,discordUserId:"12345",environment:"testing"};
  return {sql,db,actor,scope,now};
 }
@@ -62,6 +64,9 @@ test("active manual room resolves only to linked scrim participant and frozen ac
  assert.equal(context.automaticBindingAllowed,false);
  assert.equal(await resolveRecorderRoom(db,actor,"other-room"),null);
  assert.equal(await resolveRecorderRoom(db,{...actor,tmidNumber:3,discordUserId:"34567"},"room-one"),null);
+ sql.exec("UPDATE recorder_room_whitelist SET enabled=0 WHERE server_login='room-one'");
+ assert.equal(await resolveRecorderRoom(db,actor,"room-one"),null);
+ sql.exec("UPDATE recorder_room_whitelist SET enabled=1 WHERE server_login='room-one'");
  sql.exec("UPDATE scrim_intake_sessions SET status='closed' WHERE scrim_id='scrim-one'");
  assert.equal(await resolveRecorderRoom(db,actor,"room-one"),null);
 });

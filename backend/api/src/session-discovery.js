@@ -52,6 +52,7 @@ WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kin
      SELECT 1 FROM scrim_manual_room_contexts mr
      JOIN scrim_frozen_plans fp ON fp.league_id=mr.league_id AND fp.scrim_id=mr.scrim_id
      JOIN scrim_plan_activations act ON act.league_id=fp.league_id AND act.scrim_id=fp.scrim_id AND act.plan_sha256=fp.plan_sha256
+     JOIN recorder_room_whitelist w ON w.league_id=mr.league_id AND w.server_login=mr.server_login AND w.enabled=1
      WHERE mr.league_id=a.league AND mr.scrim_id=c.id AND mr.scope_token=c.scope_token
        AND fp.plan_sha256=c.scope_token AND mr.server_login=a.room_login COLLATE BINARY))))
  ORDER BY c.sort_time,c.kind,c.id LIMIT 11
