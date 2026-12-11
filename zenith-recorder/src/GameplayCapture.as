@@ -43,6 +43,8 @@ namespace GameplayCapture {
     bool truncatedFeed = false;
     dictionary roundParticipants;
     dictionary rosterObservations;
+    // Session lifetime, deliberately not cleared by ResetPlayers (round/map changes).
+    dictionary observedSpectatorAccounts;
     dictionary spectateRequests;
     dictionary spectateRequestSampleAt;
     uint64 lastRosterObservationAt = 0;
@@ -157,6 +159,7 @@ namespace GameplayCapture {
         feedMissing = false;
         truncatedFeed = false;
         ResetPlayers();
+        observedSpectatorAccounts.DeleteAll();
         finishSignatures.DeleteAll();
         explicitFinishSignals.DeleteAll();
         previousRaceSignal = -123;
@@ -359,6 +362,32 @@ namespace GameplayCapture {
             role["eliminatedSignal"] = p.Eliminated;
             role["participationObservedInSegment"] = roundParticipants.Exists(key);
             AttachSpectateRequest(role, key, p);
+            string spectateRequest;
+            spectateRequests.Get(key, spectateRequest);
+            // Positive native request plus no competing race evidence. A request is
+            // observational, not proof of a complete spectator roster or actual role.
+            // Unknown identities/status and any race evidence retain normal capture.
+            if (InstanceValidation::ValidIdentifier(account) && spectateRequest == "yes" &&
+                !roundParticipants.Exists(key) && !p.PlayerIsRacing && !p.IsSpawned &&
+                !p.IsFinished && !p.Eliminated && p.CpCount == 0 &&
+                p.NbRespawnsRequested == 0 && p.RoundPoints == 0 && p.Points == 0 &&
+                !roundAttempts.Exists(key) && !finishByIdentity.Exists(key)) {
+                if (!observedSpectatorAccounts.Exists(account)) {
+                    auto spectator = RaceEvents::Context();
+                    spectator["accountId"] = account;
+                    spectator["login"] = p.Login;
+                    spectator["displayName"] = p.Name;
+                    spectator["source"] = "native_spectate_request_without_race_evidence";
+                    spectator["requestsSpectate"] = true;
+                    spectator["spectatorStatus"] = Json::Value();
+                    CaptureJournal::Append("spectator_observation", spectator);
+                    observedSpectatorAccounts.Set(account, true);
+                }
+                rosterObservations.Delete(key);
+                // Do not erase or suppress an earlier racer observation. Only skip
+                // repetitive telemetry for the presently non-racing requester.
+                if (!presentPlayers.Exists(key)) continue;
+            }
             rosterObservations.Set(key, Json::Write(role));
             d["playerIsRacing"] = p.PlayerIsRacing;
             d["reportedFinished"] = p.IsFinished;
