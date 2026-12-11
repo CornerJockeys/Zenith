@@ -867,7 +867,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
          FROM seasons WHERE league_id = ? AND status IN ('active','registration','planned')
          ORDER BY starts_at, season_id`
       ).bind(leagueId).all();
-      return jsonNoStore({ membership, seasons: (result.results ?? []).map(row => ({
+      return jsonNoStore({ membership: { ok: membership.ok, member: membership.member }, seasons: (result.results ?? []).map(row => ({
         seasonId: row.season_id, name: row.name, status: row.status,
         registrationWindow: row.status === "planned" && row.registration_opens_at == null ? "not_open" :
           registrationWindowState({registrationOpensAt: row.registration_opens_at, registrationClosesAt: row.registration_closes_at}, now),
