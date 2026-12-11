@@ -213,12 +213,14 @@ namespace RoomPresence {
     void Tick() {
         bool linked = RecorderPairing::IsLinked();
         bool requiresConfig = linked && (ZR_SharePresence || (ZR_Enabled && ZR_AutoArm));
-        if (!linked || !OwnerCurrent()) {
+        if (!linked) {
             ResetConfig();
-            if (!linked) {
-                lastRoom = ""; lastMap = ""; lastAccounts = "null"; lastRecording = false;
-                observedRoom = ""; ResetCandidate();
-            }
+            lastRoom = ""; lastMap = ""; lastAccounts = "null"; lastRecording = false;
+            observedRoom = ""; ResetCandidate();
+            nextConfig = 0;
+        } else if (configFetchedAt > 0 && !OwnerCurrent()) {
+            // A changed device/identity invalidates previously fetched approvals.
+            ResetConfig();
             nextConfig = 0;
         }
         if (requiresConfig && !configBusy && Time::Now >= nextConfig) startnew(FetchConfig);
