@@ -99,5 +99,49 @@ if(affected.length && process.argv.includes('--references')) {
     report.referenceInspection.error=error.message;
   }
 }
-report.note='Read-only identity comparison. Reference inspection is optional and covers declared direct foreign keys only; non-FK and embedded references require separate review. No writes performed.';
+// Additional conservative inventory for scalar TMID columns not declared as
+// foreign keys, plus JSON fields whose key explicitly denotes a TMID.
+if (affected.length && process.argv.includes('--extended')) {
+  const ident = s => '"' + String(s).replaceAll('"','""') + '"';
+  const inspection = {status:'complete',scalarCounts:[],jsonCounts:[],failed:[],unscopedTables:[]};
+  report.extendedInspection=inspection;
+  const targets=[];
+  try {
+    console.error('Inspecting additional testing identity references…');
+    const tables=query(true,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name");
+    for(let i=0;i<tables.length;i+=20){
+      const chunk=tables.slice(i,i+20);
+      console.error('Extended schema: '+Math.min(i+chunk.length,tables.length)+' / '+tables.length);
+      try {
+        const rows=queryBatch(true,chunk.map(({name})=>`PRAGMA table_info(${quote(name)})`));
+        rows.forEach((columns,index)=>{
+          const name=chunk[index].name;
+          if(name==='player_records'||name==='player_tmid_sequences')return;
+          const candidate=columns.filter(c=>/tmid/i.test(c.name)||/json/i.test(c.name));
+          if(!candidate.length)return;
+          if(!columns.some(c=>c.name==='league_id')){
+            inspection.unscopedTables.push(name); inspection.status='partial';return;
+          }
+          for(const c of candidate)targets.push({table:name,column:c.name,kind:/json/i.test(c.name)?'json':'scalar'});
+        });
+      }catch(error){inspection.status='partial';inspection.failed.push({tables:chunk.map(t=>t.name),error:error.message});}
+    }
+    const values=affected.flatMap(n=>[String(n),'TM'+n]).map(quote).join(',');
+    for(let i=0;i<targets.length;i+=20){
+      const chunk=targets.slice(i,i+20);
+      console.error('Extended reference counts: '+Math.min(i+chunk.length,targets.length)+' / '+targets.length);
+      try{
+        const rows=queryBatch(true,chunk.map(({table,column,kind})=>{
+          const c=ident(column),t=ident(table);
+          if(kind==='scalar')return `SELECT upper(CAST(${c} AS TEXT)) AS value,COUNT(*) AS count FROM ${t} WHERE league_id=${quote(league)} AND upper(CAST(${c} AS TEXT)) IN (${values}) GROUP BY value`;
+          return `SELECT upper(CAST(j.value AS TEXT)) AS value,COUNT(*) AS count FROM ${t} x, json_tree(CASE WHEN json_valid(x.${c}) THEN x.${c} ELSE 'null' END) j WHERE x.league_id=${quote(league)} AND lower(CAST(j.key AS TEXT)) LIKE '%tmid%' AND upper(CAST(j.value AS TEXT)) IN (${values}) GROUP BY value`;
+        }));
+        rows.forEach((counts,index)=>counts.forEach(c=>inspection[chunk[index].kind==='json'?'jsonCounts':'scalarCounts'].push({...chunk[index],...c})));
+      }catch(error){inspection.status='partial';inspection.failed.push({columns:chunk,error:error.message});}
+    }
+    report.testingSequence=query(true,"SELECT next_tmid_number FROM player_tmid_sequences WHERE league_id='Zenith'");
+    report.recorderDeviceCounts=query(true,"SELECT tmid_number,COUNT(*) AS total,SUM(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) AS active FROM recorder_devices WHERE league_id='Zenith' AND tmid_number IN ("+affected.join(',')+") GROUP BY tmid_number");
+  }catch(error){inspection.status='partial';inspection.failed.push({error:error.message});}
+}
+report.note='Read-only identity comparison. Reference inspection is optional and covers declared direct foreign keys only; extended inspection covers named scalar and JSON TMID keys only, not arbitrary embedded references. No writes performed.';
 console.log(JSON.stringify(report,null,2));
