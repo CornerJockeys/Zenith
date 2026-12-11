@@ -8,6 +8,7 @@ import {readFrozenScrimPlan,inspectScrimPlanEvidence} from "./scrim-frozen-plan.
 import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import {parseMatchEvidence} from "./match-export-parser.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
+import {inspectRecorderScrimCandidate} from "./recorder-scrim-candidate.js";
 import {scoringEvidenceFingerprint} from "./match-submission-reconciliation.js";
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 const sha=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
@@ -78,7 +79,13 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
   }
   receipt.integrity="verified";receipt.format=parsed.format;
   if(expectedRoom){const checks=inspectRecordingRoom(raw,{sessionType:"scrims",match:{matchId:scrimId,seasonId:session.season_id},expectedRoom});receipt.roomComparison=checks.length?"unconfirmed":"observations_match";for(const finding of checks)findings.push({...finding,receiptId:id});}
-  if(isObservationOnly(parsed)){receipt.comparison="observation_only";add("scrim_recorder_observation_only","review",{receiptId:id});continue;}
+  if(isObservationOnly(parsed)){
+   receipt.comparison="observation_only";add("scrim_recorder_observation_only","review",{receiptId:id});
+   // Shadow diagnostics must not enter legacy scoring review/quorum or economy.
+   const diagnostic=inspectRecorderScrimCandidate(parsed,plan,validity);
+   receipt.recorderCandidate={status:diagnostic.status,findings:diagnostic.findings,selection:diagnostic.selection,candidate:diagnostic.candidate,competitiveCreditAllowed:false,scoringVerified:false};
+   continue;
+  }
   if(scoringSelection!==null&&validity?.scoring&&plan&&parsed.format==="zenith.match-export.v2"){
    try{const candidate=calculateScrimScoringCandidate(buildRawScrimRoundEvidence(raw,plan),validity,scoringSelection,plan);scoringCandidates.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256,candidate});}
    catch(error){if(!["invalid_scrim_round_selection","scrim_round_selection_unavailable"].includes(error?.message))throw error;scoringCandidates.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256,error:error.message});}
