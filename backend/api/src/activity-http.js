@@ -2151,15 +2151,27 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/staff\/applications\/([^/]+)$/,
   );
   if (staffApplication) {
-    const auth = await requireAdministrationStaff(request, env, leagueId);
-    if (!auth.ok) return auth.response;
-
     let applicationId;
     try {
       applicationId = decodeURIComponent(staffApplication[1]);
     } catch {
       return jsonError("invalid_application_id", 400);
     }
+
+    const principal=await activityPrincipal(request,env);
+    if(!principal.ok)return principal.response;
+    const db=requireDb(env);
+    const [assignments,isAdmin,identity,application]=await Promise.all([
+      getActiveStaffAssignments(db,leagueId,principal.principal.userId),
+      hasLeagueAdminAuthority(db,leagueId,principal.principal.userId),
+      requireTmidForDiscord(db,leagueId,principal.principal.userId),
+      db.prepare("SELECT season_id FROM applications WHERE league_id=? AND application_id=?").bind(leagueId,applicationId).first(),
+    ]);
+    if(!identity.ok||(!isAdmin&&!assignments.length))return jsonError("staff_access_required",403);
+    if(!application)return jsonError("application_not_found",404);
+    if(application.season_id==null&&!canAccessDepartmentItem(assignments,"administration","member",isAdmin))
+      return jsonError("administration_staff_required",403);
+    const auth={...principal,tmidNumber:identity.tmidNumber};
 
     if (request.method === "GET") {
       return getApplicationForReview(
