@@ -76,6 +76,7 @@ test("a manual room with a stale scope or ambiguous provider identity is not aut
  sql.exec("UPDATE scrim_manual_room_contexts SET scope_token='outdated' WHERE scrim_id='scrim-one'");
  assert.equal(await resolveRecorderRoom(db,actor,"room-one"),null);
  sql.exec("UPDATE scrim_manual_room_contexts SET scope_token=(SELECT plan_sha256 FROM scrim_frozen_plans) WHERE scrim_id='scrim-one'");
+ sql.prepare("INSERT INTO matches VALUES('z','other-match','sandbox-weekend','scheduled',?,1,'round-one','ML','home','away')").run(Math.floor(Date.now()/1000));
  sql.exec("INSERT INTO session_room_assignment_revisions VALUES('z','match','other-match','sandbox-weekend',1,'1','reported_ready','Other Room','room-one','nadeo-club',NULL,NULL)");
  assert.equal(await resolveRecorderRoom(db,actor,"room-one"),null);
 });
@@ -91,6 +92,12 @@ test("match room observers can capture within inclusive schedule window without 
  }
  assert.equal(await resolve(now-3601),null);assert.equal(await resolve(now+3601),null);
  assert.equal((await discoverPlayerSessions(db,actor,{now})).sessions.length,0);
+ sql.exec("INSERT INTO session_room_assignment_revisions VALUES('z','match','old-match','sandbox-weekend',1,'1','reported_ready','Match Room','match-room','nadeo-club',NULL,NULL)");
+ sql.prepare("INSERT INTO matches VALUES('z','old-match','sandbox-weekend','played',?,1,'round-one','ML','home','away')").run(now-86400);
+ assert.equal((await resolve()).sessionId,"match-one");
+ sql.exec("UPDATE matches SET status='scheduled',scheduled_start_at="+now+" WHERE match_id='old-match'");
+ assert.equal(await resolve(),null);
+ sql.exec("UPDATE matches SET status='played' WHERE match_id='old-match'");
  sql.exec("UPDATE recorder_room_whitelist SET enabled=0");assert.equal(await resolve(),null);
  sql.exec("UPDATE recorder_room_whitelist SET enabled=1; UPDATE matches SET schedule_version=2");assert.equal(await resolve(),null);
  sql.exec("UPDATE session_room_assignment_revisions SET scope_token='2'");assert.equal((await resolve()).scopeToken,"2");
