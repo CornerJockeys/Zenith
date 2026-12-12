@@ -17,16 +17,25 @@ export async function resolveRecorderRoom(db,a,login,{now=Math.floor(Date.now()/
  // Count both provider-reported and explicitly associated manual rooms.
  // Refuse ambiguous identities instead of choosing a session by room name alone.
  const counts=await db.prepare(`SELECT
- (SELECT COUNT(*) FROM current_session_room_assignments r WHERE r.league_id=? AND r.state='reported_ready' AND r.server_login=? COLLATE BINARY)
+ (SELECT COUNT(*) FROM current_session_room_assignments r
+ LEFT JOIN matches m ON r.session_kind='match' AND m.league_id=r.league_id AND m.match_id=r.session_id AND m.season_id=r.season_id
+ LEFT JOIN scrim_intake_sessions x ON r.session_kind='scrim' AND x.league_id=r.league_id AND x.scrim_id=r.session_id AND x.season_id=r.season_id
+ LEFT JOIN scrim_frozen_plans p ON p.league_id=x.league_id AND p.scrim_id=x.scrim_id
+ LEFT JOIN scrim_plan_activations a ON a.league_id=p.league_id AND a.scrim_id=p.scrim_id AND a.plan_sha256=p.plan_sha256
+ WHERE r.league_id=? AND r.state='reported_ready' AND r.server_login=? COLLATE BINARY
+ AND ((r.session_kind='match' AND m.status='scheduled' AND r.scope_token=CAST(m.schedule_version AS TEXT)
+ AND m.scheduled_start_at BETWEEN ? AND ?
+ AND NOT EXISTS(SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id))
+ OR (r.session_kind='scrim' AND x.status='collecting' AND r.scope_token=p.plan_sha256 AND a.plan_sha256=p.plan_sha256)))
  +(SELECT COUNT(*) FROM scrim_manual_room_contexts mr
  JOIN scrim_intake_sessions s ON s.league_id=mr.league_id AND s.scrim_id=mr.scrim_id
  JOIN scrim_frozen_plans f ON f.league_id=mr.league_id AND f.scrim_id=mr.scrim_id
  JOIN scrim_plan_activations act ON act.league_id=f.league_id AND act.scrim_id=f.scrim_id AND act.plan_sha256=f.plan_sha256
  JOIN recorder_room_whitelist w ON w.league_id=mr.league_id AND w.server_login=mr.server_login AND w.enabled=1
  WHERE mr.league_id=? AND mr.server_login=? COLLATE BINARY AND s.status='collecting'
- AND mr.scope_token=f.plan_sha256) AS n`).bind(a.leagueId,login,a.leagueId,login).first();
+ AND mr.scope_token=f.plan_sha256) AS n`).bind(a.leagueId,login,now-3600,now+3600,a.leagueId,login).first();
  if(Number(counts?.n)!==1)return null;
- // Keep the existing conservative room-ambiguity fence. Only current, scheduled,
+ // Count current eligible assignments, not historical room use. Only current, scheduled,
  // outcome-free matches in the two-hour arming window are eligible for observers.
  const matches=await db.prepare(`SELECT m.match_id,m.season_id,m.status,m.schedule_version,m.division,m.round_key,
  r.revision,r.room_name,r.server_login,r.provider,r.activity_id,r.internal_room_id
