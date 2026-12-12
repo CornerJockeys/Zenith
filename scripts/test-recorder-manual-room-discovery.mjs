@@ -16,6 +16,7 @@ function fixture(){
  CREATE TABLE season_roster_memberships(league_id TEXT,season_id TEXT,tmid_number INTEGER,franchise_key TEXT,status TEXT,joined_at INTEGER,left_at INTEGER);
  CREATE TABLE franchise_staff_assignments(league_id TEXT,tmid_number INTEGER,franchise_key TEXT,position TEXT,status TEXT,starts_at INTEGER,ends_at INTEGER);
  CREATE TABLE matches(league_id TEXT,match_id TEXT,season_id TEXT,status TEXT,scheduled_start_at INTEGER,schedule_version INTEGER,round_key TEXT,division TEXT,home_team_key TEXT,away_team_key TEXT);
+ CREATE TABLE match_outcome_events(league_id TEXT,match_id TEXT);
  CREATE TABLE scrim_intake_sessions(league_id TEXT,scrim_id TEXT,season_id TEXT,queue_key TEXT,policy TEXT,status TEXT,created_at INTEGER,closed_at INTEGER);
  CREATE TABLE scrim_intake_participants(league_id TEXT,scrim_id TEXT,tmid_number INTEGER);
  CREATE TABLE scrim_frozen_plans(league_id TEXT,scrim_id TEXT,plan_json TEXT,plan_sha256 TEXT,frozen_at INTEGER);
@@ -77,4 +78,22 @@ test("a manual room with a stale scope or ambiguous provider identity is not aut
  sql.exec("UPDATE scrim_manual_room_contexts SET scope_token=(SELECT plan_sha256 FROM scrim_frozen_plans) WHERE scrim_id='scrim-one'");
  sql.exec("INSERT INTO session_room_assignment_revisions VALUES('z','match','other-match','sandbox-weekend',1,'1','reported_ready','Other Room','room-one','nadeo-club',NULL,NULL)");
  assert.equal(await resolveRecorderRoom(db,actor,"room-one"),null);
+});
+
+test("match room observers can capture within inclusive schedule window without gaining discovery access",async()=>{
+ const {sql,db}=fixture(),now=1700000000;
+ const actor={leagueId:"z",tmidNumber:3,discordUserId:"34567",environment:"testing"};
+ sql.exec("INSERT INTO recorder_room_whitelist VALUES('z','match-room','Match Room',1); INSERT INTO franchises VALUES('z','home','Home'),('z','away','Away'); INSERT INTO session_room_assignment_revisions VALUES('z','match','match-one','sandbox-weekend',1,'1','reported_ready','Match Room','match-room','nadeo-club',NULL,NULL)");
+ sql.prepare("INSERT INTO matches VALUES('z','match-one','sandbox-weekend','scheduled',?,1,'round-one','ML','home','away')").run(now);
+ const resolve=(t=now)=>resolveRecorderRoom(db,actor,"match-room",{now:t});
+ for(const t of [now-3600,now,now+3600]){
+  const context=await resolve(t);assert.equal(context.sessionId,"match-one");assert.equal(context.joinAuthorized,false);assert.equal(context.automaticBindingAllowed,false);
+ }
+ assert.equal(await resolve(now-3601),null);assert.equal(await resolve(now+3601),null);
+ assert.equal((await discoverPlayerSessions(db,actor,{now})).sessions.length,0);
+ sql.exec("UPDATE recorder_room_whitelist SET enabled=0");assert.equal(await resolve(),null);
+ sql.exec("UPDATE recorder_room_whitelist SET enabled=1; UPDATE matches SET schedule_version=2");assert.equal(await resolve(),null);
+ sql.exec("UPDATE session_room_assignment_revisions SET scope_token='2'");assert.equal((await resolve()).scopeToken,"2");
+ sql.exec("INSERT INTO match_outcome_events VALUES('z','match-one')");assert.equal(await resolve(),null);
+ sql.exec("DELETE FROM match_outcome_events; UPDATE matches SET status='played'");assert.equal(await resolve(),null);
 });
