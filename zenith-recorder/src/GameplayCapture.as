@@ -91,6 +91,46 @@ namespace GameplayCapture {
         } catch { return ""; }
     }
 
+    // Read-only native club identity probe, adapted from Better Room Manager 0.3.8
+    // (XertroV, Unlicense), WatchForServerJoin.as. No API calls or authorization.
+    string identityVisit = "";
+    int observedClubId = -1;
+    uint64 identityStarted = 0;
+    uint64 identityNext = 0;
+    string identityStatus = "Waiting for server";
+
+    void ProbeClubIdentity() {
+        if (!ZR_Enabled) {
+            identityVisit = ""; observedClubId = -1; identityStatus = "Disabled";
+            return;
+        }
+        if (Time::Now < identityNext) return;
+        identityNext = Time::Now + 1000;
+        try {
+            auto app = cast<CTrackMania>(GetApp());
+            string login = "";
+            if (app !is null && app.ManiaPlanetScriptAPI !is null)
+                login = app.ManiaPlanetScriptAPI.CurrentServerLogin;
+            if (login != identityVisit) {
+                identityVisit = login; observedClubId = -1; identityStarted = Time::Now;
+                identityStatus = "Waiting for club declaration";
+            }
+            if (login.Length == 0) { identityStatus = "Waiting for server"; return; }
+            if (observedClubId > 0) return;
+            if (Time::Now - identityStarted >= 60000) { identityStatus = "Club declaration not found within 60s"; return; }
+            if (app.Network is null || app.Network.ClientManiaAppPlayground is null) return;
+            auto si = cast<CTrackManiaNetworkServerInfo>(app.Network.ServerInfo);
+            if (si is null || si.TeamProfile1 is null) return;
+            string vars = string(app.Network.ClientManiaAppPlayground.Dbg_DumpDeclareForVariables(si.TeamProfile1, false));
+            auto parts = vars.Split("Net_TMGame_DecoImage_ClubId = ");
+            if (parts.Length != 2) return;
+            int id = Text::ParseInt(parts[1].Split("\n")[0]);
+            if (id <= 0 || app.ManiaPlanetScriptAPI.CurrentServerLogin != login) return;
+            observedClubId = id;
+            identityStatus = "Native club declaration observed (diagnostic only)";
+        } catch { identityStatus = "Native club declaration unavailable"; }
+    }
+
     void LogState(const string &in kind, const string &in reason) {
         auto d = RaceEvents::Context();
         d["reason"] = reason;
@@ -723,6 +763,7 @@ namespace GameplayCapture {
     }
 
     void Tick() {
+        ProbeClubIdentity();
         if (!armed) return;
         try { Poll(); }
         catch {
@@ -739,6 +780,8 @@ namespace GameplayCapture {
             UI::Text(status);
             UI::Text("Server login: " + ObservedServerLogin());
             UI::TextWrapped("Observed room name: " + ObservedServerName());
+            UI::Text("Observed club ID: " + (observedClubId > 0 ? tostring(observedClubId) : "unknown"));
+            UI::TextWrapped("Room identity probe: " + identityStatus);
             UI::Text("Storage: " + CaptureJournal::status);
             InstanceValidation::Draw();
             if (!armed && CaptureJournal::sessionId.Length == 0) {
