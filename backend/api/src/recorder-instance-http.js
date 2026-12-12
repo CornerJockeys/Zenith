@@ -9,7 +9,11 @@ export const RECORDER_INSTANCE_TTL_SECONDS=30;
 const compatibleVersions=new Set([RECORDER_INSTANCE_VERSION,"0.0.14"]);
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(v);
 const ready=(room,login)=>room?.status==="ready"&&room.stale===false&&room.serverLogin===login&&Number.isSafeInteger(room.assignmentRevision)&&room.assignmentRevision>0;
-export async function resolveRecorderRoom(db,a,login){
+// Automatic match capture is observation-only, not participant discovery or team attribution.
+export async function resolveRecorderRoom(db,a,login,{now=Math.floor(Date.now()/1000)}={}){
+ if(!identifier(login)||!Number.isSafeInteger(now)||now<=0)return null;
+ const approved=await db.prepare("SELECT 1 AS ok FROM recorder_room_whitelist WHERE league_id=? AND server_login=? COLLATE BINARY AND enabled=1").bind(a.leagueId,login).first();
+ if(!approved)return null;
  // Count both provider-reported and explicitly associated manual rooms.
  // Refuse ambiguous identities instead of choosing a session by room name alone.
  const counts=await db.prepare(`SELECT
@@ -22,7 +26,30 @@ export async function resolveRecorderRoom(db,a,login){
  WHERE mr.league_id=? AND mr.server_login=? COLLATE BINARY AND s.status='collecting'
  AND mr.scope_token=f.plan_sha256) AS n`).bind(a.leagueId,login,a.leagueId,login).first();
  if(Number(counts?.n)!==1)return null;
- const found=await discoverPlayerSessions(db,a,{roomLogin:login});
+ // Keep the existing conservative room-ambiguity fence. Only current, scheduled,
+ // outcome-free matches in the two-hour arming window are eligible for observers.
+ const matches=await db.prepare(`SELECT m.match_id,m.season_id,m.status,m.schedule_version,m.division,m.round_key,
+ r.revision,r.room_name,r.server_login,r.provider,r.activity_id,r.internal_room_id
+ FROM current_session_room_assignments r
+ JOIN matches m ON m.league_id=r.league_id AND m.match_id=r.session_id AND m.season_id=r.season_id
+ JOIN seasons s ON s.league_id=m.league_id AND s.season_id=m.season_id
+ WHERE r.league_id=? AND r.session_kind='match' AND r.state='reported_ready'
+ AND r.server_login=? COLLATE BINARY AND r.scope_token=CAST(m.schedule_version AS TEXT)
+ AND s.status='active' AND (?=0 OR s.season_id='sandbox-weekend')
+ AND m.status='scheduled' AND m.scheduled_start_at BETWEEN ? AND ?
+ AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id)
+ LIMIT 2`).bind(a.leagueId,login,Number(a.environment==="testing"),now-3600,now+3600).all();
+ const rows=matches.results??[];
+ if(rows.length>1)return null;
+ if(rows.length===1){
+  const m=rows[0];
+  if(!Number.isSafeInteger(m.schedule_version)||m.schedule_version<=0||!Number.isSafeInteger(m.revision)||m.revision<=0)return null;
+  return {sessionType:"matches",sessionId:m.match_id,seasonId:m.season_id,status:m.status,
+   scopeToken:String(m.schedule_version),scheduleVersion:m.schedule_version,division:m.division,roundKey:m.round_key,
+   expectedRoom:{assignmentRevision:m.revision,status:"ready",stale:false,authority:"reported_only",roomName:m.room_name,serverLogin:m.server_login,provider:m.provider,activityId:m.activity_id,internalRoomId:m.internal_room_id},
+   joinAuthorized:false,automaticBindingAllowed:false};
+ }
+ const found=await discoverPlayerSessions(db,a,{roomLogin:login,kindFilter:"scrims",now});
  if(found.hasMore||found.sessions.length!==1)return null;
  const s=found.sessions[0];
  if(!s.scopeToken||!ready(s.expectedRoom,login))return null;
@@ -31,8 +58,7 @@ export async function resolveRecorderRoom(db,a,login){
   if(c.activationState!=="activation_confirmed"||c.status!=="collecting"||c.scopeToken!==s.scopeToken||!ready(c.expectedRoom,login)||c.expectedRoom.assignmentRevision!==s.expectedRoom.assignmentRevision)return null;
   return c;
  }
- if(s.sessionType!=="matches"||s.status!=="scheduled")return null;
- return {sessionType:s.sessionType,sessionId:s.sessionId,seasonId:s.seasonId,status:s.status,scopeToken:s.scopeToken,scheduleVersion:s.scheduleVersion,division:s.division,roundKey:s.roundKey,expectedRoom:s.expectedRoom,joinAuthorized:false,automaticBindingAllowed:false};
+ return null;
 }
 // Device authorization and client-reported compatibility, not executable attestation.
 export async function handleRecorderInstance(request,url,env,leagueId){
