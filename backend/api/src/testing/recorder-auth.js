@@ -1,3 +1,4 @@
+import {handleSandboxScrimAdmin} from "./scrim-admin.js";
 import {handleSandboxPanel} from "./panel-http.js";
 import {handleTestingScrimCoordinator} from "./scrim-coordinator.js";
 import {dispatchRecorderData} from "../recorder-data-http.js";
@@ -26,6 +27,7 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
  if(!commissioned)return reply({error:"sandbox_not_commissioned"},503);
  const env={...isolated,TM_OPS_SESSION_SIGNING_SECRET:signing};
  try{
+  const admin=await handleSandboxScrimAdmin(request,url,raw,env,leagueId);if(admin)return admin;
   const panel=await handleSandboxPanel(request,url,raw,env,leagueId);if(panel)return panel;
   const scrim=await handleTestingScrimCoordinator(request,url,raw,env,leagueId);if(scrim)return scrim;
   if(url.pathname==="/v1/sandbox/fixtures/new-run"||url.pathname==="/v1/sandbox/fixtures/seed"||url.pathname==="/v1/sandbox/recovery/run"||url.pathname==="/v1/sandbox/scheduling/maintenance"){
