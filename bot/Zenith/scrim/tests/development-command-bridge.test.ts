@@ -40,7 +40,7 @@ it('rejects token reuse across production and isolated command bridge',()=>{
 
 it('headless beta listener exposes only the exact development route, even with ordinary credentials',async()=>{
  let reads=0;
- const bridge=createStatusBridge({token,port:0,leagueId:'Zenith',queuesEnabled:false,developmentOnly:true,
+ const bridge=createStatusBridge({token,port:0,leagueId:'Zenith',queuesEnabled:false,developmentOnly:true,hostedBetaIngress:true,
   development:{token:developmentToken,queueKey:'development'},resolve:async id=>({playerId:'TM1',leagueName:'Test',discordId:id,division:null}),read:async()=>{reads++;return {queues:[],sessions:[],truncated:false};}});
  const port=await bridge.start();
  const call=(path:string,auth:string,method='POST')=>fetch('http://127.0.0.1:'+port+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+auth},...(method==='POST'?{body:JSON.stringify(command)}:{})});
@@ -53,4 +53,8 @@ it('headless beta listener exposes only the exact development route, even with o
   const result=await call('/internal/v1/development-command',developmentToken);
   expect(result.status).toBe(200);expect((await result.json()).queuesEnabled).toBe(false);expect(reads).toBe(1);
  }finally{await bridge.stop();}
+});
+
+it('refuses hosted ingress for a general status listener',()=>{
+ expect(()=>createStatusBridge({token,port:0,leagueId:'Zenith',queuesEnabled:false,hostedBetaIngress:true,resolve:async()=>null,read:async()=>({queues:[],sessions:[],truncated:false})})).toThrow(/Hosted ingress/);
 });
