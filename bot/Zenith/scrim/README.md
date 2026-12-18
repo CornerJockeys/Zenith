@@ -18,6 +18,25 @@ The reusable queue, persistence, player-resolution, map-selection, and room-prov
 
 Attempts to use `/queue` or `/checkin` while the scrim module is disabled return a clear unavailable message rather than falling back to inherited rules.
 
+## Isolated four-player manual scrim testing (source available, not commissioned)
+
+The production/generated queue policy above **remains disabled**. There is now an opt-in development-only runtime queue path which consumes `src/config/development-queue.ts`; it does not enable competitive queues or automatic provider room creation.
+
+To prepare **a separately commissioned testing bot**, supply:
+
+- `ZENITH_COMPETITION_ENVIRONMENT=testing`
+- `TM_LEAGUE_API_BASE_URL=https://zenith-api-test.zenithtrackmania.workers.dev` (exact; production URLs and alternate paths fail closed)
+- `SCRIM_RECORDING_SEASON_ID=sandbox-weekend`
+- `SCRIM_COORDINATOR_TOKEN` — the distinct, private 64-character lowercase hex value commissioned as `TEST_SCRIM_COORDINATOR_TOKEN` on the isolated Worker
+- `SCRIM_DEVELOPMENT_MAPS_JSON` — JSON array with 1–32 **real operator-selected** map entries, e.g. `[{"key":"test-map","uid":"REAL_UID_FROM_OPERATOR","name":"Test Map"}]`. This is a format example only; the shown UID is not a real map UID.
+- A **separately verified isolated PostgreSQL** `DATABASE_URL`, the testing Discord application/guild settings, and compatible migrated PG schema.
+
+Backend testing Worker must separately enable `TEST_SCRIM_COORDINATOR_ENABLED=true` and store the distinct `TEST_SCRIM_COORDINATOR_TOKEN` as a private testing secret. It uses existing `TEST_CONTROL_DB` / `TEST_RECORDINGS_BUCKET`, never production D1/R2; the current sandbox Recorder commissioning check also applies. These flags/secrets are **not** set or deployed by source commits. The test coordinator permits manual lifecycle, participant reads and manual JSON evidence intake, **not** provider room reporting/creation, competitive rating, publication, or role operations. Testing cron remains disabled; existing operator-triggered isolated evidence recovery is needed to process pending scrim recordings.
+
+The standalone Discord `/queue join|retry|leave` and `/checkin` can use the exact `development` queue key only when explicitly configured. Other generated competitive queues remain unavailable. The offline command inventory conditionally exposes the development option if the testing variables are explicitly present. **Command registration is still deliberately blocked** by `scripts/deploy-commands.ts` pending command ownership review and operator authorization. Do not bypass it by bulk-registering a competing command manifest.
+
+Before enabling these settings, confirm the live Worker and PostgreSQL resources are physically isolated, real map UIDs are correct, permissions are limited to consenting testers, and that an authorized operator controls command registration. Then validate a four-player 2v2 session, check-ins, frozen plan, manual room, recording receipt, parser recovery and clearly unverified observation display. Nothing in this section constitutes permission for production deployment, scoring/credit activation, or PR merge.
+
 ## Repository boundary
 
 `bot/<LEAGUE_ID>/<BOT_TYPE>/` is the deployment boundary for league-specific bot instances. Reusable behavior should remain neutral so Zenith policy enters through canonical configuration or adapters instead of being embedded in the queue, persistence, identity, or room-provisioning core.
