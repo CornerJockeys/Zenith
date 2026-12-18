@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       confirm_production:
-        description: "Approve production migration and Worker deployment"
+        description: "Approve production migration and Worker deployment after backup and dry-run review"
         required: true
         type: boolean
         default: false
@@ -300,7 +300,7 @@ jobs:
         working-directory: backend/api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler@4.125.0 deploy
+        run: npx wrangler@4.125.0 deploy --keep-vars --var TEST_SCRIM_COMMAND_BRIDGE_ENABLED:false --var TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:false --var SCRIM_PLAYER_COMMANDS_ENABLED:false
 
       # Command registration and ticket-panel writes require a separate,
       # reviewed Discord inventory and independent operator authorization.
