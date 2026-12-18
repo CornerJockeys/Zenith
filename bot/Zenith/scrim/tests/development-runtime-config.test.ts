@@ -46,3 +46,10 @@ it('rejects malformed maps and never silently invents a map pool',()=>{
   vi.unstubAllEnvs();
  }
 });
+
+it('runs testing without any Discord gateway credentials, even if stale credentials were supplied',()=>{
+ const config=env({DISCORD_TOKEN:undefined,DISCORD_APPLICATION_ID:undefined,DISCORD_GUILD_ID:undefined,DISCORD_GUILD_IDS:undefined});
+ expect(config.gatewayEnabled).toBe(false);expect(config.discordToken).toBe('');expect(config.discordGuildIds).toEqual([]);
+ expect(env().discordToken).toBe('');
+ expect(env({ZENITH_COMPETITION_ENVIRONMENT:'production',SCRIM_DEVELOPMENT_MAPS_JSON:undefined}).gatewayEnabled).toBe(true);
+});
