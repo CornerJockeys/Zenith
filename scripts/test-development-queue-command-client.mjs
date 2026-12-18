@@ -34,7 +34,6 @@ assert.equal(calls,1);
 for(const bad of [{...data,requestId:'another'}, {...data,asOf:1}, {...data,competitiveCreditConfirmed:true},
  {...data,queues:[{queueKey:'development',joinedAt:9999999999}]},
  {...data,sessions:[{id:'scrim-1',queueKey:'development',status:'bogus',checkedIn:false,readyCount:1,participantCount:4}]}]){
- if(bad.competitiveCreditConfirmed===true)continue; // Extra backend fields are not used or forwarded.
  await assert.rejects(()=>readDevelopmentQueueCommand(env,scope,async()=>Response.json(bad)));
 }
 console.log('Canonical Discord Worker isolated scrim status adapter validates token, origin, actor scope, freshness and response shape.');
