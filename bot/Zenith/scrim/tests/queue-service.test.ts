@@ -131,7 +131,7 @@ class MemoryOutbox implements EventOutbox {
   }
 }
 
-function harness(admissionCheck?:ScrimAdmissionCheck,developmentQueue?:DevelopmentQueueConfig) {
+function harness(admissionCheck?:ScrimAdmissionCheck,developmentQueue?:DevelopmentQueueConfig,operationalState?: (leagueId:string)=>Promise<import('../src/core/queue-service.js').ScrimOperationalState>) {
   const queueRepository = new MemoryQueueRepository();
   const scrimRepository = new MemoryScrimRepository(queueRepository);
   const outbox = new MemoryOutbox();
@@ -144,6 +144,7 @@ function harness(admissionCheck?:ScrimAdmissionCheck,developmentQueue?:Developme
     outbox,
     admissionCheck,
     developmentQueue,
+    operationalState,
     now: () => new Date(base + tick++ * 1000),
     newId: () => `id-${++id}`,
   });
@@ -337,5 +338,36 @@ describe('explicit four-player development queue',()=>{
   expect((await service.checkIn(id,'p4')).status).toBe('active');
   const event=outbox.events.find(e=>e.topic==='scrim.started')!;
   expect(event.payload).toMatchObject({maps:config.maps,sideAssignments:[{playerId:'p1',side:'A'},{playerId:'p2',side:'A'},{playerId:'p3',side:'B'},{playerId:'p4',side:'B'}],roomPlanId:null});
+ });
+});
+
+describe('operational shutoff',()=>{
+ it('preserves departures and blocks new admissions and retries during pause or outage',async()=>{
+  let state:'enabled'|'paused'|'disabled'='enabled',outage=false;
+  const {service,queueRepository}=harness(undefined,undefined,async()=>{if(outage)throw Error('offline');return state;});
+  const input={leagueId:'test',queueKey:'AL',playerId:'p1',discordUserId:'d1'};
+  await service.join(input);
+  for(const mode of ['paused','disabled'] as const){
+   state=mode;
+   await expect(service.join({...input,playerId:'p2'})).rejects.toThrow('paused or disabled');
+   await expect(service.retryFormation(input)).rejects.toThrow('paused or disabled');
+  }
+  outage=true;
+  await expect(service.join({...input,playerId:'p2'})).rejects.toThrow('paused or disabled');
+  expect(await service.leave('test','AL','p1')).toBe(true);
+  expect(await queueRepository.listActive('test','AL')).toEqual([]);
+ });
+ it('permits existing check-ins during pause and freezes them during disable',async()=>{
+  let state:'enabled'|'paused'|'disabled'='enabled';
+  const {service,scrimRepository}=harness(undefined,undefined,async()=>state);
+  let id='';
+  for(let i=1;i<=4;i++){const r=await service.join({leagueId:'test',queueKey:'AL',playerId:'p'+i,discordUserId:'d'+i});if(r.formedScrim)id=r.formedScrim.id;}
+  state='disabled';
+  await expect(service.checkIn(id,'p1')).rejects.toThrow('disabled');
+  expect(await service.cancelExpiredCheckins('test',1)).toEqual([]);
+  expect((await scrimRepository.get(id))?.participants.every(p=>p.checkedInAt===null)).toBe(true);
+  state='paused';
+  for(let i=1;i<=4;i++)await service.checkIn(id,'p'+i);
+  expect((await scrimRepository.get(id))?.status).toBe('active');
  });
 });
