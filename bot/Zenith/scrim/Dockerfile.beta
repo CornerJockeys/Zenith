@@ -1,0 +1,11 @@
+# Northflank build context must be the repository root.
+FROM node:24-bookworm-slim
+WORKDIR /opt/zenith
+COPY shared/room-provisioning/ ./shared/room-provisioning/
+RUN cd shared/room-provisioning && npm install --no-audit --no-fund && npm run build
+COPY bot/Zenith/scrim/ ./bot/Zenith/scrim/
+WORKDIR /opt/zenith/bot/Zenith/scrim
+RUN npm install --no-audit --no-fund && npm run build && test -f dist/src/index.js
+USER node
+EXPOSE 8788
+CMD ["node","scripts/start-beta-host.mjs"]
