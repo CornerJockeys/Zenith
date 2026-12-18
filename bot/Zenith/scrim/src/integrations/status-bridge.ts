@@ -41,7 +41,7 @@ export function createStatusBridge(o:Options){
     reply(res,200,data);return;
    }
    if(!b||Object.keys(b).sort().join(',')!=='discordUserId,leagueId,playerId,requestId'||b.leagueId!==o.leagueId||typeof b.playerId!=='string'||!/^TM[1-9]\d*$/.test(b.playerId)||!pos(Number(b.playerId.slice(2)))||typeof b.discordUserId!=='string'||!/^\d{5,32}$/.test(b.discordUserId)||typeof b.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(b.requestId)){reply(res,400,{error:'invalid_scope'});return;}
-   const owns=async()=>{const p=await o.resolve(b.discordUserId);return p?.playerId===b.playerId&&p.discordId===b.discordUserId;};
+   const owns=async()=>{const p=await o.resolve(b.discordUserId);return !!p&&p.playerId===b.playerId&&p.discordId===b.discordUserId;};
    if(!await owns()){reply(res,403,{error:'identity_unconfirmed'});return;}
    const snapshot=await o.read(o.leagueId,b.playerId,b.discordUserId),asOf=Math.floor(Date.now()/1000);
    if(!await owns()){reply(res,403,{error:'identity_unconfirmed'});return;}
