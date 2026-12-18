@@ -53,3 +53,12 @@ it('runs testing without any Discord gateway credentials, even if stale credenti
  expect(env().discordToken).toBe('');
  expect(env({ZENITH_COMPETITION_ENVIRONMENT:'production',SCRIM_DEVELOPMENT_MAPS_JSON:undefined}).gatewayEnabled).toBe(true);
 });
+
+it('permits managed network ingress only for authenticated headless development mode',()=>{
+ const settings={SCRIM_STATUS_BRIDGE_ENABLED:'true',SCRIM_STATUS_BRIDGE_TOKEN:'b'.repeat(64),SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN:'c'.repeat(64),SCRIM_HOSTED_BETA_INGRESS_ENABLED:'true'};
+ expect(env(settings).statusBridge?.hostedBetaIngress).toBe(true);
+ expect(env({...settings,SCRIM_HOSTED_BETA_INGRESS_ENABLED:undefined}).statusBridge?.hostedBetaIngress).toBe(false);
+ for(const bad of [{SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN:undefined},{SCRIM_STATUS_BRIDGE_ENABLED:'false'},{SCRIM_DEVELOPMENT_MAPS_JSON:undefined},{SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED:'true'},{ZENITH_COMPETITION_ENVIRONMENT:'production'},{SCRIM_HOSTED_BETA_INGRESS_ENABLED:'invalid'}]){
+  expect(()=>env({...settings,...bad})).toThrow();vi.unstubAllEnvs();
+ }
+});
