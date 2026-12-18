@@ -58,7 +58,7 @@ export interface BotEnvironment {
   recordingCoordinator?: {token:string;seasonId:string};
   developmentQueue?: DevelopmentQueueConfig;
   roomAssignmentSyncEnabled: boolean;
-  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string}};
+  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
@@ -86,8 +86,11 @@ export function loadBotEnvironment(): BotEnvironment {
   if(bridge==='true'&&(!token||!seasonId||!/^[a-f0-9]{64}$/.test(bridgeToken)||bridgeToken===token||bridgeToken===process.env.DISCORD_TOKEN?.trim()||port>65535))throw Error('Invalid status bridge configuration');
   const developmentBridgeToken=process.env.SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN?.trim();
   if(developmentBridgeToken&&(!developmentQueue||bridge!=='true'||!/^[a-f0-9]{64}$/.test(developmentBridgeToken)||developmentBridgeToken===bridgeToken||developmentBridgeToken===token||developmentBridgeToken===process.env.DISCORD_TOKEN?.trim()))throw Error('Invalid isolated development command bridge configuration');
+  const mutations=process.env.SCRIM_DEVELOPMENT_COMMAND_MUTATIONS_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(mutations))throw Error('Invalid development command mutation switch');
+  if(mutations==='true'&&(!developmentBridgeToken||!developmentQueue||bridge!=='true'))throw Error('Development mutations require isolated command bridge configuration');
   return {
-    statusBridge:bridge==='true'?{token:bridgeToken,port,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey}}:{})}:undefined,
+    statusBridge:bridge==='true'?{token:bridgeToken,port,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
     roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     developmentQueue,
