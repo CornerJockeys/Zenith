@@ -52,6 +52,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const activation=new PostgresScrimActivation(pool,coordinator,TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??'');
   const queueService = new QueueService({
     developmentQueue:options.developmentQueue,
+    operationalState:leagueId=>coordinator.operationalState(leagueId),
     prepareActivation:activation.prepare.bind(activation),
     admissionCheck:coordinator.admissionCheck(TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??''),
     queueRepository,
