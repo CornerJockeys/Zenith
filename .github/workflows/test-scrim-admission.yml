@@ -47,6 +47,22 @@ jobs:
       - name: Typecheck scrim coordinator
         working-directory: bot/Zenith/scrim
         run: npm run build
+      - name: Build hosted beta image
+        run: docker build -f bot/Zenith/scrim/Dockerfile.beta -t zenith-scrim-beta:ci .
+      - name: Verify hosted beta migration preflight with isolated non-superuser
+        working-directory: bot/Zenith/scrim
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const client=new pg.Client({connectionString:process.env.DATABASE_URL});
+          await client.connect();
+          try{
+            await client.query("CREATE ROLE hosted_beta LOGIN PASSWORD 'hosted_beta_ci' NOSUPERUSER");
+            await client.query("CREATE DATABASE hosted_beta OWNER hosted_beta");
+          }finally{await client.end();}
+          NODE
+          docker run --rm --network host --env ZENITH_COMPETITION_ENVIRONMENT=testing --env SCRIM_BETA_EXPECTED_DATABASE=hosted_beta --env DATABASE_URL=postgresql://hosted_beta:hosted_beta_ci@localhost:5432/hosted_beta zenith-scrim-beta:ci node scripts/start-beta-host.mjs --inspect
+          docker run --rm --network host --env ZENITH_COMPETITION_ENVIRONMENT=testing --env SCRIM_BETA_EXPECTED_DATABASE=hosted_beta --env DATABASE_URL=postgresql://hosted_beta:hosted_beta_ci@localhost:5432/hosted_beta --env SCRIM_BETA_MIGRATION_APPROVED=true zenith-scrim-beta:ci node scripts/start-beta-host.mjs --migrate
       - name: Test shared Nadeo provider recovery
         working-directory: shared/room-provisioning
         run: npm install --no-audit --no-fund && node ./node_modules/vitest/vitest.mjs run && node ./node_modules/typescript/bin/tsc -p tsconfig.json
