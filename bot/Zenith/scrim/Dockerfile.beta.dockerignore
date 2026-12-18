@@ -1,0 +1,7 @@
+# Never send credentials, local dependencies or Git history into the hosted image.
+.git
+**/.env
+**/.env.*
+**/node_modules
+**/.wrangler
+**/dist
