@@ -92,3 +92,67 @@ const deniedClose=await handleTestingScrimCoordinator(malformed,url(closingPath)
 assert.equal(deniedClose.status,400);
 assert.equal(writes,1);
 console.log('Manual no-room close is acknowledged idempotently; malformed room fences are rejected.');
+
+ 
+// The authenticated production Activity bridge must write only to sandbox D1.
+// Use a fake DB that tracks the setting and audit batch, including the external
+// actor reference (production TMIDs must not enter sandbox player FK columns).
+const {handleSandboxScrimAdmin,sandboxScrimAdmin}=await import('../backend/api/src/testing/scrim-admin.js');
+const adminSecret='d'.repeat(64),actor='123456789012345678',productionTmid=842;
+let stored=null,audits=[],batches=0,failBatch=false;
+const controlDb={
+ prepare(sql){let args=[];return {
+  bind(...values){args=values;return this;},
+  async all(){assert.match(sql,/FROM league_settings/);assert.deepEqual(args,['zenith']);return {results:stored===null?[]:[{setting_key:'scrim.operational_state',setting_json:JSON.stringify(stored)}]};},
+  statement(){return {sql,args};}
+ };},
+ async batch(statements){
+  if(failBatch)throw Error('batch failed');
+  assert.equal(statements.length,2);
+  const [setting,audit]=statements.map(x=>x.statement());
+  assert.match(setting.sql,/INSERT INTO league_settings/);assert.equal(setting.args[0],'zenith');
+  assert.equal(setting.args[1],'scrim.operational_state');assert.equal(setting.args[3],null);
+  assert.match(audit.sql,/INSERT INTO ops_audit_events/);assert.equal(audit.args[4],actor);
+  assert.equal(audit.args[5],'activity.testing');assert.equal(JSON.parse(audit.args[6]).productionTmid,productionTmid);
+  stored=JSON.parse(setting.args[2]);audits.push(JSON.parse(audit.args[6]));batches++;
+  return [{success:true},{success:true}];
+ }
+};
+const controlRaw={...raw,TEST_CONTROL_DB:controlDb,TEST_RECORDINGS_BUCKET:{},TEST_SCRIM_ADMIN_SECRET:adminSecret};
+const controlEnv={...isolated,OPS_CONTROL_DB:controlDb,RECORDINGS_BUCKET:controlRaw.TEST_RECORDINGS_BUCKET};
+const controlPath='/v1/sandbox/admin/scrim-operational-state';
+const statePath='/v1/internal/scrim-intake/admission/operational-state';
+const adminPayload={action:'write',actor,productionTmid,leagueId:'zenith',issuedAt:Math.floor(Date.now()/1000),value:'enabled'};
+const adminCall=(payload=adminPayload,secret=adminSecret,rawEnv=controlRaw,binding=controlEnv,path=controlPath)=>handleSandboxScrimAdmin(new Request(url(path),{method:'POST',headers:{authorization:'Bearer '+secret,'content-type':'application/json'},body:JSON.stringify(payload)}),url(path),rawEnv,binding,'zenith');
+const prod={ZENITH_COMPETITION_ENVIRONMENT:'production',OPS_CONTROL_DB:{},TEST_SCRIM_ADMIN_SECRET:adminSecret,
+ TEST_PANEL_SANDBOX:{async fetch(target,init){assert.equal(init.redirect,'manual');assert.equal(new URL(target).pathname,controlPath);return handleSandboxScrimAdmin(new Request(target,init),new URL(target),controlRaw,controlEnv,'zenith');}}};
+const readState=async()=>{
+ const r=await handleTestingScrimCoordinator(request(statePath),url(statePath),controlRaw,controlEnv,'zenith');
+ assert.equal(r.status,200);const b=await r.json();assert.equal(b.schema,'zenith.scrim-operational-state.v1');assert.equal(b.leagueId,'zenith');assert.ok(Number.isSafeInteger(b.asOf));return b.state;
+};
+assert.equal(await readState(),'disabled');
+assert.equal(await sandboxScrimAdmin(prod,'zenith',actor,productionTmid),'disabled');
+assert.equal((await adminCall(adminPayload,token)).status,401);
+assert.equal((await adminCall(adminPayload,adminSecret,{...controlRaw,OPS_CONTROL_DB:{}})).status,503);
+assert.equal((await adminCall(adminPayload,adminSecret,{...controlRaw,TEST_SCRIM_ADMIN_SECRET:token})).status,503);
+assert.equal((await adminCall({...adminPayload,value:'unknown'})).status,400);
+assert.equal((await adminCall({...adminPayload,leagueId:'other'})).status,400);
+assert.equal((await adminCall({...adminPayload,issuedAt:0})).status,400);
+assert.equal((await adminCall(adminPayload,adminSecret,controlRaw,{...controlEnv,OPS_CONTROL_DB:{}})).status,503);
+assert.equal((await adminCall(adminPayload,adminSecret,controlRaw,controlEnv,controlPath+'?unsafe=1')).status,400);
+assert.equal(batches,0);
+for(const state of ['enabled','paused','disabled']){
+ assert.equal(await sandboxScrimAdmin(prod,'zenith',actor,productionTmid,state),state);
+ assert.equal(await readState(),state);
+ assert.equal(await sandboxScrimAdmin(prod,'zenith',actor,productionTmid),state);
+}
+assert.deepEqual(audits.map(a=>a.value),['enabled','paused','disabled']);
+assert.equal(batches,3);
+failBatch=true;
+assert.equal(await sandboxScrimAdmin(prod,'zenith',actor,productionTmid,'enabled'),null);
+assert.equal(await readState(),'disabled');
+assert.equal(await sandboxScrimAdmin({...prod,TEST_CONTROL_DB:{}},'zenith',actor,productionTmid),null);
+assert.equal(await sandboxScrimAdmin({...prod,TEST_PANEL_SANDBOX:{fetch:async()=>Response.redirect('https://example.org',302)}},'zenith',actor,productionTmid),null);
+assert.equal((await handleTestingScrimCoordinator(request(statePath,'Bearer '+adminSecret),url(statePath),controlRaw,controlEnv,'zenith')).status,401);
+assert.equal((await handleTestingScrimCoordinator(request(statePath+'?x=1'),url(statePath+'?x=1'),controlRaw,controlEnv,'zenith')).status,404);
+console.log('Isolated scrim operations: default-off, scoped admin writes, audit attribution, all three coordinator states, and fail-closed routing passed.');
