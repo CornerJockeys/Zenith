@@ -31,7 +31,8 @@ export async function readDevelopmentQueueCommand(env,scope,fetcher=fetch){
  });
  if(!response.ok)fail();
  const data=await boundedJson(response),now=Math.floor(Date.now()/1000);
- if(data?.schema!=='zenith.development-command-result.v1'||data.requestId!==scope.requestId||data.action!=='status'||
+ if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join(',')!=='action,asOf,queues,queuesEnabled,requestId,schema,sessions,truncated'||
+   data.schema!=='zenith.development-command-result.v1'||data.requestId!==scope.requestId||data.action!=='status'||
    !Number.isSafeInteger(data.asOf)||data.asOf<now-30||data.asOf>now+5||
    typeof data.queuesEnabled!=='boolean'||typeof data.truncated!=='boolean'||
    !Array.isArray(data.queues)||data.queues.length>10||!Array.isArray(data.sessions)||data.sessions.length>10||
