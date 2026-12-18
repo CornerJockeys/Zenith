@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readDevelopmentQueueCommand} from '../backend/api/src/testing/development-queue-command-client.js';
+import {readDevelopmentQueueCommand,executeDevelopmentQueueCommand} from '../backend/api/src/testing/development-queue-command-client.js';
 const token='a'.repeat(64),discordUserId='123456789012345678',requestId='12345678-1234-4234-8234-123456789012';
 const scope={leagueId:'Zenith',discordUserId,requestId,action:'status'};
 const env={ZENITH_COMPETITION_ENVIRONMENT:'production',TEST_PANEL_ENABLED:'true',TEST_SCRIM_COMMAND_BRIDGE_ENABLED:'true',
@@ -37,3 +37,24 @@ for(const bad of [{...data,requestId:'another'}, {...data,asOf:1}, {...data,comp
  await assert.rejects(()=>readDevelopmentQueueCommand(env,scope,async()=>Response.json(bad)));
 }
 console.log('Canonical Discord Worker isolated scrim status adapter validates token, origin, actor scope, freshness and response shape.');
+
+const writeEnv={...env,TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:'true',TEST_SCRIM_COMMAND_QUEUE_KEY:'development'};
+for(const [action,outcome] of [['join',{joined:true,formed:false}],['leave',{left:true}],['retry',{formed:true}],['checkin',{sessionStatus:'active'}]]){
+ const command={...scope,action};
+ const result={schema:'zenith.development-command-result.v1',requestId,action,competitiveCreditConfirmed:false,...outcome};
+ let attempts=0;
+ const transport=async(url,init)=>{
+  attempts++;assert.equal(url.href,'https://scrim-test.example.org/internal/v1/development-command');
+  assert.deepEqual(JSON.parse(init.body),{schema:'zenith.development-queue-command.v1',leagueId:'Zenith',discordUserId,requestId,action,queueKey:action==='checkin'?null:'development'});
+  return Response.json(result);
+ };
+ assert.deepEqual(await executeDevelopmentQueueCommand(writeEnv,command,transport),result);
+ assert.equal(attempts,1);
+ await assert.rejects(()=>executeDevelopmentQueueCommand(env,command,()=>assert.fail('disabled write dispatched')));
+ for(const bad of [{...result,competitiveCreditConfirmed:true},{...result,requestId:'wrong'},{...result,extra:'unexpected'}])
+  await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,command,async()=>Response.json(bad)));
+ let failures=0;
+ await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,command,async()=>{failures++;throw Error('timeout');}));
+ assert.equal(failures,1);
+}
+console.log('Development mutation adapter validates all four actions, default denial, response scope and no retry.');
