@@ -9,6 +9,9 @@ const hexToken=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 
 export async function handleTestingScrimCoordinator(request,url,raw,isolated,leagueId){
  if(!url.pathname.startsWith(PREFIX))return null;
+ // Deny routes outside the testing allowlist before checking commissioning.
+ // Unknown internal routes are not test-service readiness probes.
+ if(!ALLOWED.test(url.pathname)||url.search)return reply("not_found",404);
  // The sandbox router has already verified the *physical* D1 and R2 isolation
  // and deliberately bound only TEST_CONTROL_DB and TEST_RECORDINGS_BUCKET.
  if(raw.ZENITH_COMPETITION_ENVIRONMENT!=="testing"||
@@ -20,6 +23,5 @@ export async function handleTestingScrimCoordinator(request,url,raw,isolated,lea
   return reply("test_scrim_coordinator_unavailable",503);
  // The original coordinator authenticates the distinct testing token using
  // its existing SHA-256 constant-time comparison and validates every payload.
- if(!ALLOWED.test(url.pathname)||url.search)return reply("not_found",404);
  return handleScrimCoordinator(request,url,{...isolated,SCRIM_COORDINATOR_TOKEN:raw.TEST_SCRIM_COORDINATOR_TOKEN},leagueId);
 }
