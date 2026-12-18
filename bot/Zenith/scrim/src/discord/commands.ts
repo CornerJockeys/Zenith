@@ -5,7 +5,7 @@ import {DEVELOPMENT_QUEUE_KEY} from '../config/development-queue.js';
 
 function queueChoices(): Array<{ name: string; value: string }> {
   const divisionChoices: Array<{ name: string; value: string }> = TM_SCRIM_RULES.queueDivisionOrder.map((key) => ({
-    name: TM_LEAGUE_CONFIG.divisions.divisions[key]?.name ?? key,
+    name: TM_LEAGUE_CONFIG.divisions.divisions[key]?.displayName ?? key,
     value: key,
   }));
 
