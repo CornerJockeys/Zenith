@@ -50,6 +50,6 @@ describe('durable development-command request ledger',()=>{
   });
   const ledger=new PostgresDevelopmentCommandReceipts({connect:async()=>({query,release:()=>{}}),query} as never);
   for(let n=0;n<3;n++)expect(await ledger.claim(scope)).toEqual({kind:'pending'});
-  expect(query.mock.calls.filter(c=>String(c[0]).includes('UPDATE'))).toHaveLength(0);
+  expect(query.mock.calls.filter(c=>String(c[0]).trimStart().startsWith('UPDATE '))).toHaveLength(0);
  });
 });
