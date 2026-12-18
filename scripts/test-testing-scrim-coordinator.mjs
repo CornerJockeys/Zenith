@@ -46,3 +46,49 @@ const valid=await handleTestingScrimCoordinator(request(route),url(route),raw,is
 assert.equal(valid.status,400,'Valid auth must reach existing coordinator input validation');
 assert.equal((await valid.json()).error,'invalid_scrim_participants');
 console.log('Isolated manual scrim coordinator route, authentication and production-denial checks passed.');
+
+ 
+// Exercise a successful manual/no-room development lifecycle through the real
+// coordinator handler, not merely its route regex and invalid-body response.
+// The synthetic DB observes only the room-close fence, never production state.
+let fence=null, writes=0;
+const db={
+ prepare(sql){
+  let args=[];
+  return {
+   bind(...v){args=v;return this;},
+   async first(){
+    if(sql.startsWith('SELECT * FROM scrim_recording_room_close_fences'))return fence;
+    throw Error('unexpected query: '+sql);
+   },
+   async run(){
+    assert.ok(sql.startsWith('INSERT INTO scrim_recording_room_close_fences'));
+    assert.equal(args[0],'zenith');
+    assert.equal(args[1],'sandbox-scrim-one');
+    if(fence)throw Error('duplicate fence should be idempotent');
+    writes++;
+    fence={plan_id:args[2],room_revision:args[3],room_request_id:args[4],closed_at:args[5]};
+    return {success:true};
+   }
+  };
+ }
+};
+const closingPath='/v1/internal/scrim-intake/sandbox-scrim-one/close';
+const body={roomFence:{planId:null,revision:0,requestId:null}};
+const closeRequest=()=>new Request(url(closingPath),{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});
+const bound={...isolated,OPS_CONTROL_DB:db};
+const firstClose=await handleTestingScrimCoordinator(closeRequest(),url(closingPath),raw,bound,'zenith');
+assert.equal(firstClose.status,200);
+const ack=await firstClose.json();
+assert.equal(ack.scrimId,'sandbox-scrim-one');
+assert.equal(ack.status,'closed');
+assert.deepEqual(ack.roomFence,body.roomFence);
+const repeated=await handleTestingScrimCoordinator(closeRequest(),url(closingPath),raw,bound,'zenith');
+assert.equal(repeated.status,200);
+assert.deepEqual((await repeated.json()).roomFence,body.roomFence);
+assert.equal(writes,1,'Duplicate identical close must not create a second fence');
+const malformed=new Request(url(closingPath),{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({roomFence:{planId:'forged',revision:0,requestId:null}})});
+const deniedClose=await handleTestingScrimCoordinator(malformed,url(closingPath),raw,bound,'zenith');
+assert.equal(deniedClose.status,400);
+assert.equal(writes,1);
+console.log('Manual no-room close is acknowledged idempotently; malformed room fences are rejected.');
