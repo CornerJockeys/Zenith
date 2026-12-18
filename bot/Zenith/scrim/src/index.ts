@@ -9,6 +9,7 @@ const app = createScrimBotApp({
   apiBaseUrl: env.apiBaseUrl,
   checkinTimeoutMinutes: env.checkinTimeoutMinutes,
   recordingCoordinator: env.recordingCoordinator,
+  developmentQueue: env.developmentQueue,
   roomAssignmentSyncEnabled: env.roomAssignmentSyncEnabled,
   statusBridge:env.statusBridge,
 });
