@@ -1,3 +1,4 @@
+import {readDevelopmentQueueCommand,executeDevelopmentQueueCommand} from "./testing/development-queue-command-client.js";
 import {normalizeRecorderPairingCode} from "./recorder-pairing.js";
 import {fetchWithoutRedirect} from "./testing/no-redirect-fetch.js";
 import {getLeagueSetting} from "./league-config.js";
@@ -25,12 +26,13 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
  const options=interaction.data.options??[];
  const command=options[0],action=command?.name??"health";
  const args=command?.options??[];
+ const queueAction=typeof action==="string"&&["queue-status","queue-join","queue-leave","queue-retry","queue-checkin"].includes(action)?action.slice(6):null;
  if(!Array.isArray(options)||options.length>1|| (options.length&&command?.type!==1)||!Array.isArray(args)||
- !["health","register","pair","validate"].includes(action)||
- (["health","validate"].includes(action)?args.length!==0:args.length!==1||args[0]?.type!==3||args[0]?.name!==(action==="pair"?"code":"tmio")||typeof args[0]?.value!=="string"))return denied("options_rejected");
+ (!queueAction&&!["health","register","pair","validate"].includes(action))||
+ ((queueAction||["health","validate"].includes(action))?args.length!==0:args.length!==1||args[0]?.type!==3||args[0]?.name!==(action==="pair"?"code":"tmio")||typeof args[0]?.value!=="string"))return denied("options_rejected");
  const authorized=async()=>{
   const db=env.OPS_CONTROL_DB;
-  if(interaction.guild_id===STAFF_GUILD_ID&&(await getPlayerIdentityByDiscord(db,leagueId,actor))?.membershipStatus==="active"&&await hasLeagueAdminAuthority(db,leagueId,actor))return true;
+  if(!queueAction&&interaction.guild_id===STAFF_GUILD_ID&&(await getPlayerIdentityByDiscord(db,leagueId,actor))?.membershipStatus==="active"&&await hasLeagueAdminAuthority(db,leagueId,actor))return true;
   if(interaction.guild_id!==LEAGUE_GUILD_ID||!LEAGUE_GUILD_ID||!/^\d{17,20}$/.test(actor)){diagnostic("staff_or_scope_authorization_rejected");return false;}
   const role=await getLeagueSetting(db,leagueId,"discord.role.testing");
   const token=String(env.DISCORD_BOT_TOKEN??"").trim();
@@ -48,6 +50,30 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
  };
  try{
   if(!await authorized())return denied("initial_authorization_rejected");
+  if(queueAction){
+   const token=interaction.token,id=interaction.id;
+   if(env.TEST_SCRIM_COMMAND_BRIDGE_ENABLED!=="true"||!ctx?.waitUntil||typeof token!=="string"||!/^[A-Za-z0-9._-]{1,512}$/.test(token)||typeof id!=="string"||!/^\d{17,20}$/.test(id))return unavailable();
+   const hex=BigInt(id).toString(16).padStart(16,"0");
+   const requestId="00000000-0000-4000-"+hex.slice(0,4)+"-"+hex.slice(4);
+   ctx.waitUntil((async()=>{
+    let content="Queue action could not be confirmed. Check queue status before retrying.";
+    try{
+     if(await authorized()){
+      const scope={leagueId,discordUserId:actor,requestId,action:queueAction};
+      const result=await (queueAction==="status"?readDevelopmentQueueCommand:executeDevelopmentQueueCommand)(env,scope,fetcher);
+      if(await authorized()){
+       if(queueAction==="status")content=`Queue enabled: ${result.queuesEnabled?"yes":"no"}. Your queued entries: ${result.queues.length}. Your current sessions: ${result.sessions.length}.`;
+       else if(queueAction==="join")content=result.formed?"Joined; scrim formed.":"Joined queue.";
+       else if(queueAction==="leave")content=result.left?"Left queue.":"No queue entry removed.";
+       else if(queueAction==="retry")content=result.formed?"Scrim formed.":"No scrim formed.";
+       else content="Check-in session status: "+result.sessionStatus+".";
+      }else content="Testing access revoked. Any already accepted action may have completed.";
+     }else content="Testing panel access denied.";
+    }catch{}
+    try{await fetchWithoutRedirect(fetcher,"https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated queue**\\n"+content+"\\nNo competitive credit.",allowed_mentions:{parse:[]}})});}catch{}
+   })());
+   return Response.json({type:5,data:{flags:64}});
+  }
   if(typeof env.TEST_PANEL_SANDBOX?.fetch!=="function")return failed("sandbox_binding_missing");
   const sandboxFetch=(url,init)=>env.TEST_PANEL_SANDBOX.fetch(url,init);
   if(action!=="health"){
