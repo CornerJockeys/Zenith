@@ -91,6 +91,7 @@ export function loadBotEnvironment(): BotEnvironment {
   if(!['true','false'].includes(mutations))throw Error('Invalid development command mutation switch');
   if(mutations==='true'&&(!developmentBridgeToken||!developmentQueue||bridge!=='true'))throw Error('Development mutations require isolated command bridge configuration');
   const gatewayEnabled=process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing';
+  if(!gatewayEnabled&&bridge==='true'&&!developmentBridgeToken)throw Error('Isolated listener requires its development endpoint');
   return {
     gatewayEnabled,
     statusBridge:bridge==='true'?{token:bridgeToken,port,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
