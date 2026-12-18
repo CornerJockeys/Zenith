@@ -1,3 +1,5 @@
+import {createDevelopmentCommandExecutor} from './integrations/development-command-executor.js';
+import {PostgresDevelopmentCommandReceipts} from './persistence/development-command-receipts.js';
 import {createStatusBridge} from './integrations/status-bridge.js';
 import {TM_SCRIM_RULES} from './generated/scrim-rules.generated.js';
 import type {DevelopmentQueueConfig} from './config/development-queue.js';
@@ -33,7 +35,7 @@ export interface ScrimBotAppOptions {
   recordingCoordinator?: {token:string;seasonId:string};
   developmentQueue?: DevelopmentQueueConfig;
   roomAssignmentSyncEnabled?: boolean;
-  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string}};
+  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
@@ -60,7 +62,14 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     outbox,
   });
   const playerIdentityResolver = new TmLeagueApiPlayerResolver(options.apiBaseUrl,options.recordingCoordinator?.token);
-  const statusBridge=options.statusBridge?createStatusBridge({...options.statusBridge,leagueId:TM_LEAGUE_CONFIG.league.id,queuesEnabled:TM_SCRIM_RULES.enabled||Boolean(options.developmentQueue),resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),read:(leagueId,playerId,discordId)=>readPlayerSessionStatus(pool,leagueId,playerId,discordId)}):null;
+  const development=options.statusBridge?.development;
+  if(development?.mutationsEnabled&&(!options.developmentQueue||development.queueKey!==options.developmentQueue.queueKey))throw Error('Development mutations require the isolated configured queue');
+  const execute=development?.mutationsEnabled?createDevelopmentCommandExecutor({
+    leagueId:TM_LEAGUE_CONFIG.league.id,queueKey:development.queueKey,
+    receipts:new PostgresDevelopmentCommandReceipts(pool),queue:queueService,
+    resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),
+  }):undefined;
+  const statusBridge=options.statusBridge?createStatusBridge({...options.statusBridge,development:development?{...development,execute}:undefined,leagueId:TM_LEAGUE_CONFIG.league.id,queuesEnabled:TM_SCRIM_RULES.enabled||Boolean(options.developmentQueue),resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),read:(leagueId,playerId,discordId)=>readPlayerSessionStatus(pool,leagueId,playerId,discordId)}):null;
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,
