@@ -59,7 +59,7 @@ export interface BotEnvironment {
   recordingCoordinator?: {token:string;seasonId:string};
   developmentQueue?: DevelopmentQueueConfig;
   roomAssignmentSyncEnabled: boolean;
-  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
+  statusBridge?: {token:string;port:number;hostedBetaIngress?:boolean;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
@@ -92,9 +92,12 @@ export function loadBotEnvironment(): BotEnvironment {
   if(mutations==='true'&&(!developmentBridgeToken||!developmentQueue||bridge!=='true'))throw Error('Development mutations require isolated command bridge configuration');
   const gatewayEnabled=process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing';
   if(!gatewayEnabled&&bridge==='true'&&!developmentBridgeToken)throw Error('Isolated listener requires its development endpoint');
+  const hostedIngress=process.env.SCRIM_HOSTED_BETA_INGRESS_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(hostedIngress))throw Error('Invalid hosted beta ingress switch');
+  if(hostedIngress==='true'&&(gatewayEnabled||!developmentQueue||bridge!=='true'||!developmentBridgeToken||sync==='true'))throw Error('Hosted ingress requires the isolated headless beta command listener and no room sync');
   return {
     gatewayEnabled,
-    statusBridge:bridge==='true'?{token:bridgeToken,port,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
+    statusBridge:bridge==='true'?{token:bridgeToken,port,hostedBetaIngress:hostedIngress==='true',...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
     roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     developmentQueue,
