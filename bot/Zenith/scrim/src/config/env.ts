@@ -69,6 +69,8 @@ export function loadBotEnvironment(): BotEnvironment {
   let developmentQueue:DevelopmentQueueConfig|undefined;
   if(developmentMaps){
     if(process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing'||seasonId!=='sandbox-weekend'||!token)throw Error('Development scrim queue requires isolated testing and sandbox-weekend coordinator');
+    const endpoint=new URL(required('TM_LEAGUE_API_BASE_URL'));
+    if(endpoint.protocol!=='https:'||endpoint.hostname!=='zenith-api-test.zenithtrackmania.workers.dev'||endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash)throw Error('Development scrim queue must use the isolated Zenith testing Worker');
     if(developmentMaps.length>12000)throw Error('Development scrim map configuration too large');
     let parsed:unknown;
     try{parsed=JSON.parse(developmentMaps);}catch{throw Error('Invalid development scrim map JSON');}
