@@ -31,7 +31,9 @@ export type ScrimAdmissionCheck = (leagueId: LeagueId, queueKey: string, partici
 
 export type PreparedScrimPlan = {assignments:SideAssignment[];maps:PlannedScrimMap[];policyVersion:string};
 export type PrepareScrimActivation = (session:ScrimSession,selectMaps:()=>Promise<PlannedScrimMap[]>)=>Promise<PreparedScrimPlan|null>;
+export type ScrimOperationalState = 'enabled'|'paused'|'disabled';
 export interface QueueServiceDeps {
+  operationalState?: (leagueId:LeagueId)=>Promise<ScrimOperationalState>;
   // Explicit test-only configuration; not wired into production composition.
   developmentQueue?: DevelopmentQueueConfig;
   prepareActivation?:PrepareScrimActivation;
@@ -104,8 +106,14 @@ export class QueueService {
     if(!this.deps.developmentQueue&&(!Number.isSafeInteger(TM_SCRIM_RULES.queueSize)||TM_SCRIM_RULES.queueSize<2))throw Error('Scrim queues are not configured');
   }
 
+  private async state(leagueId:LeagueId):Promise<ScrimOperationalState>{
+    if(!this.deps.operationalState)return 'enabled';
+    try{const state=await this.deps.operationalState(leagueId);return state==='enabled'||state==='paused'?state:'disabled';}catch{return 'disabled';}
+  }
+
   async join(input: JoinQueueInput): Promise<QueueJoinResult> {
     this.assertQueueConfigured(input.queueKey);
+    if(await this.state(input.leagueId)!=='enabled')throw Error('Scrim queue is paused or disabled.');
     await this.deps.admissionCheck?.(input.leagueId,input.queueKey,[input]);
     const activeBefore = await this.deps.queueRepository.listActive(input.leagueId, input.queueKey);
     const duplicate = activeBefore.find((entry) => entry.playerId === input.playerId);
@@ -123,6 +131,7 @@ export class QueueService {
       joinedAt,
     };
 
+    if(await this.state(input.leagueId)!=='enabled')throw Error('Scrim queue is paused or disabled.');
     await this.deps.queueRepository.enqueue(entry);
     if (!this.deps.queueRepository.lifecycleEventsAtomic) await this.deps.outbox.publish({
       id: this.newId(),
@@ -151,6 +160,7 @@ export class QueueService {
   }
 
   private async tryFormation(leagueId: LeagueId, queueKey: string): Promise<ScrimSession | null> {
+    if(await this.state(leagueId)!=='enabled')return null;
     const formedAt = this.now();
     const formedScrim = await this.deps.scrimRepository.formFromQueue(
       leagueId,
@@ -216,6 +226,7 @@ export class QueueService {
       throw new Error(`Player ${playerId} is not a participant in scrim ${scrimId}`);
     }
     await this.deps.admissionCheck?.(scrim.leagueId,scrim.queueKey,[existingParticipant]);
+    if(await this.state(scrim.leagueId)==='disabled')throw Error('Scrim check-in is disabled.');
     const checkedInAt = this.now();
     // A previous all-ready attempt may have been deferred by an unavailable
     // admission service. Retrying check-in must be able to resume activation.
@@ -242,6 +253,7 @@ export class QueueService {
       // Recheck the entire field immediately before activation, including
       // participants who checked in earlier. Do not disclose another player's reason.
       await this.deps.admissionCheck?.(updated.leagueId,updated.queueKey,updated.participants);
+      if(await this.state(updated.leagueId)==='disabled')return updated;
       const activatedAt=this.now();
       const activated = await this.matchPlanRepository.activateWithPlan(
         scrimId,
@@ -367,12 +379,14 @@ export class QueueService {
       throw new Error('Check-in timeout must be a positive duration');
     }
 
+    if(await this.state(leagueId)==='disabled')return [];
     const cancelledAt = this.now();
     const cutoff = new Date(cancelledAt.getTime() - timeoutMs);
     const expired = await this.deps.scrimRepository.listCheckinBefore(leagueId, cutoff);
     const cancelled: ScrimSession[] = [];
 
     for (const scrim of expired) {
+      if(await this.state(leagueId)==='disabled')break;
       const wonCancellation = await this.deps.scrimRepository.cancelCheckin(scrim.id, cancelledAt, true);
       if (!wonCancellation) continue;
 
