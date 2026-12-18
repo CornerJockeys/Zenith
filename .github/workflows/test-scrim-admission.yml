@@ -43,7 +43,7 @@ jobs:
         run: npx vitest run --no-file-parallelism tests/player-resolver.test.ts tests/queue-service.test.ts tests/postgres-registered-activation.integration.test.ts tests/room-provisioning-orchestrator.test.ts tests/postgres-room-plan.integration.test.ts tests/room-event-payload.test.ts
       - name: Test isolated Discord command protocol and durable receipt fence
         working-directory: bot/Zenith/scrim
-        run: npx vitest run --no-file-parallelism tests/development-command-protocol.test.ts tests/development-command-bridge.test.ts tests/development-command-receipts.test.ts tests/status-bridge.test.ts
+        run: npx vitest run --no-file-parallelism tests/development-command-protocol.test.ts tests/development-command-bridge.test.ts tests/development-command-receipts.test.ts tests/development-command-executor.test.ts tests/status-bridge.test.ts
       - name: Typecheck scrim coordinator
         working-directory: bot/Zenith/scrim
         run: npm run build
