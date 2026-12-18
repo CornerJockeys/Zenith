@@ -153,6 +153,7 @@ export class QueueService {
   // a second entry, new timestamp, priority change or automatic requeue.
   async retryFormation(input: JoinQueueInput): Promise<ScrimSession | null> {
     this.assertQueueConfigured(input.queueKey);
+    if(await this.state(input.leagueId)!=='enabled')throw Error('Scrim queue is paused or disabled.');
     await this.deps.admissionCheck?.(input.leagueId,input.queueKey,[input]);
     const active=await this.deps.queueRepository.listActive(input.leagueId,input.queueKey);
     if(!active.some(e=>e.playerId===input.playerId&&e.discordUserId===input.discordUserId)) throw new Error('You are not currently queued with this identity.');
