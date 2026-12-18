@@ -1,6 +1,7 @@
 import { SlashCommandBuilder } from 'discord.js';
 import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
+import {DEVELOPMENT_QUEUE_KEY} from '../config/development-queue.js';
 
 function queueChoices(): Array<{ name: string; value: string }> {
   const divisionChoices: Array<{ name: string; value: string }> = TM_SCRIM_RULES.queueDivisionOrder.map((key) => ({
@@ -8,6 +9,10 @@ function queueChoices(): Array<{ name: string; value: string }> {
     value: key,
   }));
 
+  // Only an explicitly configured isolated test command inventory advertises the development queue.
+  if(process.env.ZENITH_COMPETITION_ENVIRONMENT==='testing'&&process.env.SCRIM_DEVELOPMENT_MAPS_JSON?.trim()){
+    divisionChoices.push({name:'Development 2v2 (testing only)',value:DEVELOPMENT_QUEUE_KEY});
+  }
   if (TM_SCRIM_RULES.casualQueue.enabled) {
     divisionChoices.push({
       name: TM_SCRIM_RULES.casualQueue.label,
