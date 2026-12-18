@@ -1,11 +1,11 @@
 import {createServer,type IncomingMessage,type ServerResponse} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
 import type {ResolvedPlayerIdentity} from '../core/player-identity.js';
-import {validateDevelopmentCommand,resolveDevelopmentActor,requiresDurableDeduplication} from './development-command-protocol.js';
+import {validateDevelopmentCommand,resolveDevelopmentActor,requiresDurableDeduplication,type DevelopmentCommand} from './development-command-protocol.js';
 import type {PlayerSessionStatus} from '../persistence/player-session-status.js';
 const key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v);
 const pos=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
-interface Options{token:string;port:number;leagueId:string;queuesEnabled:boolean;development?:{token:string;queueKey:string};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
+interface Options{token:string;port:number;leagueId:string;queuesEnabled:boolean;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
 const reply=(res:ServerResponse,status:number,value:unknown)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(value));};
 export function createStatusBridge(o:Options){
  if(!/^[a-f0-9]{64}$/.test(o.token)||!Number.isInteger(o.port)||o.port<0||o.port>65535||!key(o.leagueId))throw Error('Invalid status bridge configuration');
@@ -29,7 +29,10 @@ export function createStatusBridge(o:Options){
     const validation=validateDevelopmentCommand(b,{leagueId:o.leagueId,queueKey:o.development!.queueKey,environment:'testing'});
     if(!validation.ok){reply(res,400,{error:validation.error});return;}
     const command=validation.command;
-    if(requiresDurableDeduplication(command.action)){reply(res,503,{error:'durable_command_delivery_not_commissioned'});return;}
+    if(requiresDurableDeduplication(command.action)){
+     if(!o.development?.execute){reply(res,503,{error:'durable_command_delivery_not_commissioned'});return;}
+     const result=await o.development.execute(command);reply(res,result.status,result.body);return;
+    }
     const actor=await resolveDevelopmentActor(command,o.resolve);
     if(!actor){reply(res,403,{error:'identity_unconfirmed'});return;}
     const snapshot=await o.read(o.leagueId,actor.playerId,command.discordUserId);
