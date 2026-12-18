@@ -27,6 +27,7 @@ import {
 } from './persistence/postgres-repositories.js';
 
 export interface ScrimBotAppOptions {
+  gatewayEnabled?: boolean;
   discordToken: string;
   discordGuildIds: readonly string[];
   databaseUrl: string;
@@ -39,6 +40,8 @@ export interface ScrimBotAppOptions {
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
+  const gatewayEnabled=options.gatewayEnabled??!options.developmentQueue;
+  if(options.developmentQueue&&gatewayEnabled)throw Error('Isolated development queue must use the canonical Worker, not a Discord Gateway');
   if(options.roomAssignmentSyncEnabled&&!options.recordingCoordinator)throw Error('Room assignment synchronization requires recording coordinator configuration');
   const pool = createPool(options.databaseUrl);
   const queueRepository = new PostgresQueueRepository(pool);
@@ -152,7 +155,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
       checkinSweep = setInterval(() => void sweepExpiredCheckins(), 60_000);
       checkinSweep.unref();
       if (recordingSync) { sweepRecordings(); recordingSweep=setInterval(sweepRecordings,60_000); recordingSweep.unref(); }
-      await client.login(options.discordToken);
+      if(gatewayEnabled)await client.login(options.discordToken);
       if(statusBridge)await statusBridge.start();
     },
     async stop() {
@@ -162,7 +165,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
       recordingSweep=null;
       if(statusBridge)await statusBridge.stop();
       await recordingTask;
-      client.destroy();
+      if(gatewayEnabled)client.destroy();
       await pool.end();
     },
   };
