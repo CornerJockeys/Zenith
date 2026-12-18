@@ -58,7 +58,7 @@ export interface BotEnvironment {
   recordingCoordinator?: {token:string;seasonId:string};
   developmentQueue?: DevelopmentQueueConfig;
   roomAssignmentSyncEnabled: boolean;
-  statusBridge?: {token:string;port:number};
+  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string}};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
@@ -84,8 +84,10 @@ export function loadBotEnvironment(): BotEnvironment {
   if(!['true','false'].includes(bridge))throw Error('Invalid status bridge switch');
   const port=positiveInteger('SCRIM_STATUS_BRIDGE_PORT',8788);
   if(bridge==='true'&&(!token||!seasonId||!/^[a-f0-9]{64}$/.test(bridgeToken)||bridgeToken===token||bridgeToken===process.env.DISCORD_TOKEN?.trim()||port>65535))throw Error('Invalid status bridge configuration');
+  const developmentBridgeToken=process.env.SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN?.trim();
+  if(developmentBridgeToken&&(!developmentQueue||bridge!=='true'||!/^[a-f0-9]{64}$/.test(developmentBridgeToken)||developmentBridgeToken===bridgeToken||developmentBridgeToken===token||developmentBridgeToken===process.env.DISCORD_TOKEN?.trim()))throw Error('Invalid isolated development command bridge configuration');
   return {
-    statusBridge:bridge==='true'?{token:bridgeToken,port}:undefined,
+    statusBridge:bridge==='true'?{token:bridgeToken,port,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey}}:{})}:undefined,
     roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     developmentQueue,
