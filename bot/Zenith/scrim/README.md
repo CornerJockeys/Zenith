@@ -180,3 +180,37 @@ IE1b.2b transport coverage follow-up: local-only ephemeral port in test harness 
 The existing canonical signed-HTTP Discord Worker is still the command owner; the standalone scrim bot's Gateway command declarations are **not** registered. A separate, optional **read-only**, local-loopback command receiver now exists at `POST /internal/v1/development-command`, under the existing `SCRIM_STATUS_BRIDGE_ENABLED=true` listener, exclusively when `SCRIM_DEVELOPMENT_MAPS_JSON` enables the isolated four-player development queue. Set `SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN` to a unique **64-character lowercase hexadecimal** secret distinct from the ordinary status token, coordinator token and Discord token. All payloads require the current Discord actor, scoped league, UUID request ID, exact action and queue shape. The bot independently re-resolves identity before and after PostgreSQL reads. The endpoint listens on **127.0.0.1**, never directly on a public interface. Only `status` is currently executable; `join`, `leave`, `retry`, and `checkin` return 503 `durable_command_delivery_not_commissioned` until PostgreSQL-backed replay/deduplication and activation recovery are approved and tested.
 
 The canonical Worker has a **non-dispatched** source client at `backend/api/src/testing/development-queue-command-client.js`; to use it in a later approved command route, the **production-mode Discord Worker** must explicitly set `TEST_SCRIM_COMMAND_BRIDGE_ENABLED=true`, a distinct `TEST_SCRIM_COMMAND_BRIDGE_TOKEN` matching the receiver's development token and a reviewed HTTPS `TEST_SCRIM_COMMAND_BRIDGE_ORIGIN` that securely terminates at the loopback proxy. Do **not** assume a public tunnel exists: actual reachability, trust boundary, SSL termination, request rate limits, and authentication must be reviewed. No raw localhost, arbitrary Worker origin, or production status-token reuse is supported. That client is not connected to `/testing` or `/queue` and neither command manifest has been updated or registered; the planned command audit controls future UX. No new Worker secrets have been commissioned, and this feature is disabled by default. Tests: `tests/development-command-protocol.test.ts`, `tests/development-command-bridge.test.ts`, and `scripts/test-development-queue-command-client.mjs`.
+
+
+## Closed-beta operator start — 2026-12-18 (current, supersedes earlier Gateway/status-only notes)
+
+For the manual-room closed beta the canonical signed Worker owns the league-guild /testing queue subcommands. The coordinator is **headless** in testing: no Discord token, application or gateway login. The durable PG command executor is wired, but both Worker and coordinator mutation switches default false. The operational-state setting is an additional independent gate. Ordinary /queue and /checkin remain disabled/unregistered. Full commissioning and rollback checklist: [docs/commissioning-checklist.md](../../../docs/commissioning-checklist.md).
+
+### Optional local test database (Windows PC or a dedicated test host)
+Use the separate `compose.beta.yaml`, not the existing development compose. Its local-only port is 54330; the distinct project, container network and data volume isolate it from any existing MLE/Zenith deployment. The bootstrap DB owner is privileged inside **only this dedicated disposable PostgreSQL instance**, not suitable as a production/shared-database app role. Do not publish PostgreSQL, forward its port, or use a production DATABASE_URL. Keep the fresh password and test credentials locally in environment variables or ignored .env files; verify `git check-ignore .env` before creating any secret-bearing file. Never commit or paste secret values.
+
+Example Bash terminal, only after operator approval:
+```bash
+cd bot/Zenith/scrim
+export ZENITH_BETA_POSTGRES_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+docker compose -f compose.beta.yaml config --quiet
+docker compose -f compose.beta.yaml up -d
+docker compose -f compose.beta.yaml ps
+docker compose -f compose.beta.yaml exec -T postgres psql -U zenith_beta -d zenith_scrim_beta -c 'SELECT current_database(), current_user;'
+export DATABASE_URL="postgresql://zenith_beta:${ZENITH_BETA_POSTGRES_PASSWORD}@127.0.0.1:54330/zenith_scrim_beta"
+```
+
+Persist the password in a private store if the volume is retained; changing the environment variable after initialization does NOT rotate the database password. Never print resolved Compose config or inspect container environment in shared output. Confirm the above exact database/user and approved host before installing dependencies and running migrations:
+```bash
+npm install --no-audit --no-fund
+npm run db:migrate
+docker compose -f compose.beta.yaml exec -T postgres psql -U zenith_beta -d zenith_scrim_beta -c 'SELECT name FROM schema_migrations ORDER BY name;'
+npm run build
+```
+Confirm last applied migration 0099_development_command_receipts.sql. For a remote test DB, use separately verified test-only target credentials and privilege boundaries instead of Compose.
+
+Use existing .env.example and the commissioning checklist for other variables. Populate actual operator-selected map UID, private coordinator and bridge values, testing mode and exact sandbox URL; keep mutation flags false and room sync false. Start via `npm start` after successful build, with no Discord login. The listener binds loopback and in headless testing exposes only the exact development command route; all other routes return 404 even with the ordinary status token. Test the local URL first with a wrong/missing token (401) and wrong path (404); then an authorized status request with the sandbox-linked tester Discord ID and random request UUID. No PG writes for status. Check disabled scrims by default; no competitive credit.
+
+For an approved temporary HTTPS tunnel use only this headless listener (never the database, general status or another service). A temporary Cloudflare Quick Tunnel has no guaranteed uptime, randomly changes URL on restart and is publicly reachable; bearer authentication and the strict route guard remain mandatory. Keep the host awake while testing, do not forward router ports, and do not assume tunnel secrecy is authentication. Verify HTTPS, unauthorized 401, all non-beta paths 404, authorized read-only status, and no redirects before adding the reviewed HTTPS origin to the Worker. Stop the tunnel after testing. Do not start any tunnel without operator approval.
+
+Stop through the coordinator shutdown, close tunnel, then `docker compose -f compose.beta.yaml stop` if local; preserve the volume and evidence. Never use `down -v` or remove the volume as a routine rollback. This is preparation only, not evidence of actual deployment or connection.
