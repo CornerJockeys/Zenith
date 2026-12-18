@@ -246,6 +246,7 @@ export class QueueService {
     if (updated.status !== 'checkin') return updated;
 
     if (updated.participants.every((participant) => participant.checkedInAt !== null)) {
+      if(await this.state(updated.leagueId)==='disabled')return updated;
       const prepared=this.deps.prepareActivation
         ? await this.deps.prepareActivation(updated,()=>this.selectMaps(updated,checkedInAt))
         : {assignments:createSlotOrderAssignments(updated),maps:await this.selectMaps(updated,checkedInAt),policyVersion:SLOT_ORDER_POLICY_VERSION};
