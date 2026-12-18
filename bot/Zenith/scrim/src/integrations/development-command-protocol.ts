@@ -33,8 +33,8 @@ export function validateDevelopmentCommand(input:unknown,scope:DevelopmentComman
   if(Object.keys(v).sort().join(',')!=='action,discordUserId,leagueId,queueKey,requestId,schema'||
     v.schema!==DEVELOPMENT_COMMAND_SCHEMA||v.leagueId!==scope.leagueId||
     !snowflake(v.discordUserId)||!uuid(v.requestId)||
-    !['status','join','leave','retry','checkin'].includes(String(v.action))||
-    (['join','leave','retry'].includes(String(v.action))?v.queueKey!==scope.queueKey:v.queueKey!==null))
+    typeof v.action!=='string'||!['status','join','leave','retry','checkin'].includes(v.action)||
+    (['join','leave','retry'].includes(v.action)?v.queueKey!==scope.queueKey:v.queueKey!==null))
     return {ok:false,error:'invalid_command'};
   return {ok:true,command:v as unknown as DevelopmentCommand};
 }
