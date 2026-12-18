@@ -1,4 +1,5 @@
 import {handleSandboxPanel} from "./panel-http.js";
+import {handleTestingScrimCoordinator} from "./scrim-coordinator.js";
 import {dispatchRecorderData} from "../recorder-data-http.js";
 import {expireScheduleProposals} from "../scheduling/maintenance.js";
 import {handleCalendarAdmin,handleFixtureDraftAdmin} from "../scheduling/calendar-http.js";
@@ -26,6 +27,7 @@ export async function handleSandboxRecorder(request,url,raw,leagueId,ctx){
  const env={...isolated,TM_OPS_SESSION_SIGNING_SECRET:signing};
  try{
   const panel=await handleSandboxPanel(request,url,raw,env,leagueId);if(panel)return panel;
+  const scrim=await handleTestingScrimCoordinator(request,url,raw,env,leagueId);if(scrim)return scrim;
   if(url.pathname==="/v1/sandbox/fixtures/new-run"||url.pathname==="/v1/sandbox/fixtures/seed"||url.pathname==="/v1/sandbox/recovery/run"||url.pathname==="/v1/sandbox/scheduling/maintenance"){
    if(!await authorized(request,operator))return reply({error:"unauthorized"},401);
    if(request.method!=="POST")return reply({error:"method_not_allowed"},405);
