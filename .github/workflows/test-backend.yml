@@ -21,6 +21,7 @@ on:
       - "scripts/test-recorder-scrim-storage.mjs"
       - "scripts/test-testing-scrim-coordinator.mjs"
       - "scripts/test-zenith-recorder-real-capture.mjs"
+      - "scripts/test-development-queue-command-client.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
@@ -176,6 +177,9 @@ jobs:
 
       - name: Test active manual scrim room association
         run: node --disable-warning=ExperimentalWarning scripts/test-recorder-manual-room-discovery.mjs
+
+      - name: Test canonical Worker development queue bridge client
+        run: node scripts/test-development-queue-command-client.mjs
 
       - name: Test real Zenith Recorder journal fixture
         run: node scripts/test-zenith-recorder-real-capture.mjs
