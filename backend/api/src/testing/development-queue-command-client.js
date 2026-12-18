@@ -43,3 +43,39 @@ export async function readDevelopmentQueueCommand(env,scope,fetcher=fetch){
  return {schema:'zenith.development-queue-status.v1',asOf:data.asOf,queuesEnabled:data.queuesEnabled,
   truncated:data.truncated,queues:data.queues,sessions:data.sessions,competitiveCreditConfirmed:false};
 }
+
+ // Caller must authorize the signed Discord actor against the Test Team before
+ // invoking this adapter. No automatic retries: a timeout may follow a write.
+export async function executeDevelopmentQueueCommand(env,scope,fetcher=fetch){
+ if(env?.ZENITH_COMPETITION_ENVIRONMENT!=='production'||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET||
+  env.TEST_PANEL_ENABLED!=='true'||env.TEST_SCRIM_COMMAND_BRIDGE_ENABLED!=='true'||
+  env.TEST_SCRIM_COMMAND_MUTATIONS_ENABLED!=='true'||
+  !/^[a-f0-9]{64}$/.test(env.TEST_SCRIM_COMMAND_BRIDGE_TOKEN??'')||
+  !key(env.TEST_SCRIM_COMMAND_QUEUE_KEY)||!key(scope?.leagueId)||!snowflake(scope?.discordUserId)||
+  !uuid(scope?.requestId)||!['join','leave','retry','checkin'].includes(scope?.action))fail();
+ const origin=new URL(env.TEST_SCRIM_COMMAND_BRIDGE_ORIGIN??'');
+ if(origin.protocol!=='https:'||origin.username||origin.password||origin.port||
+    origin.pathname!=='/'||origin.search||origin.hash||origin.hostname==='localhost'||
+    /^\d+\.\d+\.\d+\.\d+$/.test(origin.hostname)||!origin.hostname.includes('.'))fail();
+ const action=scope.action;
+ const body={schema:'zenith.development-queue-command.v1',leagueId:scope.leagueId,
+  discordUserId:scope.discordUserId,requestId:scope.requestId,action,
+  queueKey:action==='checkin'?null:env.TEST_SCRIM_COMMAND_QUEUE_KEY};
+ const response=await fetcher(new URL('/internal/v1/development-command',origin),{
+  method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+  headers:{Authorization:'Bearer '+env.TEST_SCRIM_COMMAND_BRIDGE_TOKEN,'Content-Type':'application/json',Accept:'application/json'},
+  body:JSON.stringify(body)
+ });
+ if(!response.ok)fail();
+ const data=await boundedJson(response);
+ const fields={join:['formed','joined'],leave:['left'],retry:['formed'],checkin:['sessionStatus']}[action];
+ const expected=['schema','requestId','action','competitiveCreditConfirmed',...fields].sort().join(',');
+ if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join(',')!==expected||
+  data.schema!=='zenith.development-command-result.v1'||data.requestId!==scope.requestId||
+  data.action!==action||data.competitiveCreditConfirmed!==false||
+  (action==='join'&&(data.joined!==true||typeof data.formed!=='boolean'))||
+  (action==='leave'&&typeof data.left!=='boolean')||
+  (action==='retry'&&typeof data.formed!=='boolean')||
+  (action==='checkin'&&!['checkin','active','cancelled','submitted','completed'].includes(data.sessionStatus)))fail();
+ return data;
+}
