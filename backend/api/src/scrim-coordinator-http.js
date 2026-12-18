@@ -1,3 +1,4 @@
+import {getLeagueSetting} from "./league-config.js";
 import {readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import {recordManualScrimRoom} from "./scrim-manual-room-context.js";
 import {readPlayerEconomySummary} from "./scrim-player-economy.js";
@@ -13,7 +14,7 @@ import {resolveScrimIdentity,checkScrimAdmission} from "./scrim-admission.js";
 import {registerScrimSession,closeScrimSessionWithRoomFence} from "./scrim-session-coordinator.js";
 const reply=(body,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function handleScrimCoordinator(request,url,env,leagueId){
- const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|cancel|activate|room-read|room-report|room-sync|manual-room|room-interruption-authorization|participant-context|manual-recording|receipt-status|history|card|economy|room-availability)$/);
+ const route=url.pathname.match(/^\/v1\/internal\/scrim-intake\/([A-Za-z0-9._:-]{1,120})\/(register|close|resolve|check|operational-state|cancel|activate|room-read|room-report|room-sync|manual-room|room-interruption-authorization|participant-context|manual-recording|receipt-status|history|card|economy|room-availability)$/);
  if(!route||request.method!=="POST")return reply({error:"not_found"},404);
  const expected=env.SCRIM_COORDINATOR_TOKEN;
  if(typeof expected!=="string"||expected.length<32||!env.OPS_CONTROL_DB)return reply({error:"coordinator_unavailable"},503);
@@ -33,6 +34,11 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  if(!body||typeof body!=="object"||Array.isArray(body))throw Error();
  }catch{return reply({error:"invalid_request"},400);}
  try{
+ if(route[2]==="operational-state"){
+  if(route[1]!=="admission"||url.search||Object.keys(body).length)return reply({error:"invalid_request"},400);
+  const state=await getLeagueSetting(env.OPS_CONTROL_DB,leagueId,"scrim.operational_state");
+  return reply({schema:"zenith.scrim-operational-state.v1",leagueId,state:["enabled","paused"].includes(state)?state:"disabled",asOf:Math.floor(Date.now()/1000)});
+ }
  if(route[2]==="room-availability"){
   if(route[1]!=="participant"||url.search||Object.keys(body).length)return reply({error:"invalid_request"},400);
   return reply(await readRecorderRoomAvailability(env.OPS_CONTROL_DB,leagueId));
