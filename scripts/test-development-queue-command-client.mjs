@@ -9,7 +9,7 @@ const data={schema:'zenith.development-command-result.v1',requestId,action:'stat
 let calls=0;
 const good=async(url,init)=>{
  calls++;assert.equal(url.href,'https://scrim-test.example.org/internal/v1/development-command');
- assert.equal(init.method,'POST');assert.equal(init.redirect,'error');
+ assert.equal(init.method,'POST');assert.equal(init.redirect,'manual');
  assert.equal(init.headers.Authorization,'Bearer '+token);
  assert.deepEqual(JSON.parse(init.body),{schema:'zenith.development-queue-command.v1',leagueId:'Zenith',
   discordUserId,requestId,action:'status',queueKey:null});
@@ -44,7 +44,7 @@ for(const [action,outcome] of [['join',{joined:true,formed:false}],['leave',{lef
  const result={schema:'zenith.development-command-result.v1',requestId,action,competitiveCreditConfirmed:false,...outcome};
  let attempts=0;
  const transport=async(url,init)=>{
-  attempts++;assert.equal(url.href,'https://scrim-test.example.org/internal/v1/development-command');
+  attempts++;assert.equal(init.redirect,'manual');assert.equal(url.href,'https://scrim-test.example.org/internal/v1/development-command');
   assert.deepEqual(JSON.parse(init.body),{schema:'zenith.development-queue-command.v1',leagueId:'Zenith',discordUserId,requestId,action,queueKey:action==='checkin'?null:'development'});
   return Response.json(result);
  };
@@ -57,6 +57,11 @@ for(const [action,outcome] of [['join',{joined:true,formed:false}],['leave',{lef
  await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,command,async()=>{failures++;throw Error('timeout');}));
  assert.equal(failures,1);
 }
+let redirectCalls=0;
+const redirect=async(_url,init)=>{redirectCalls++;assert.equal(init.redirect,'manual');return Response.redirect('https://untrusted.example.org/',302);};
+await assert.rejects(()=>readDevelopmentQueueCommand(env,scope,redirect));
+await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,{...scope,action:'join'},redirect));
+assert.equal(redirectCalls,2,'Never follow or retry a redirect');
 console.log('Development mutation adapter validates all four actions, default denial, response scope and no retry.');
 
 import {handleDiscordTestingPanel} from '../backend/api/src/discord-testing-panel.js';
