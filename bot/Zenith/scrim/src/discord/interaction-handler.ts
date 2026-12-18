@@ -17,9 +17,11 @@ import type { PlayerProfileProvider } from '../core/player-profile.js';
 import { QueueService } from '../core/queue-service.js';
 import { TM_LEAGUE_CONFIG } from '../generated/league-config.generated.js';
 import { TM_SCRIM_RULES } from '../generated/scrim-rules.generated.js';
+import type {DevelopmentQueueConfig} from '../config/development-queue.js';
 
 export interface InteractionHandlerDeps {
   queueService: QueueService;
+  developmentQueue?: DevelopmentQueueConfig;
   recordingGuildIds: readonly string[];
   playerEconomy: (playerId:string,discordId:string,division:string|null)=>Promise<PlayerEconomySummary>;
   playerCard: (scrimId:string,playerId:string,discordId:string)=>Promise<ScrimPerformanceCard>;
@@ -155,7 +157,7 @@ export class InteractionHandler {
             return;
           }
           const snapshot = await this.deps.readPlayerSessionStatus(TM_LEAGUE_CONFIG.league.id, owner.playerId, interaction.user.id);
-          await interaction.editReply({content: formatPlayerSessionStatus(snapshot, TM_SCRIM_RULES.enabled), allowedMentions: {parse: []}});
+          await interaction.editReply({content: formatPlayerSessionStatus(snapshot, TM_SCRIM_RULES.enabled||Boolean(this.deps.developmentQueue)), allowedMentions: {parse: []}});
         } catch {
           console.error('Scrim player status unavailable');
           await interaction.editReply('Your scrim status is temporarily unavailable. Please try again.');
@@ -173,7 +175,7 @@ export class InteractionHandler {
       }
 
       if (interaction.commandName === 'queue') {
-        if (!TM_SCRIM_RULES.enabled) {
+        if (!TM_SCRIM_RULES.enabled&&!this.deps.developmentQueue) {
           await interaction.reply({
             content: 'Zenith scrim queues are not configured yet.',
             ephemeral: true,
@@ -183,10 +185,12 @@ export class InteractionHandler {
 
         const action = interaction.options.getSubcommand(true);
         const queueKey = interaction.options.getString('queue', true);
+        if(this.deps.developmentQueue&&queueKey!==this.deps.developmentQueue.queueKey){await interaction.reply({content:'Only the isolated development queue is available.',ephemeral:true});return;}
 
         if (action === 'join' || action === 'retry') {
           if (
-            queueKey !== TM_SCRIM_RULES.casualQueue.key
+            queueKey !== this.deps.developmentQueue?.queueKey
+            && queueKey !== TM_SCRIM_RULES.casualQueue.key
             && player.division
             && player.division !== queueKey
           ) {
@@ -237,7 +241,7 @@ export class InteractionHandler {
       }
 
       if (interaction.commandName === 'checkin') {
-        if (!TM_SCRIM_RULES.enabled) {
+        if (!TM_SCRIM_RULES.enabled&&!this.deps.developmentQueue) {
           await interaction.reply({
             content: 'Zenith scrim queues are not configured yet.',
             ephemeral: true,
