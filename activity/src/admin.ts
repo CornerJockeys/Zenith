@@ -254,6 +254,7 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
     .filter(([key, definition]) => definition.serverScope === 'league' && key !== 'discord.channel.scheduling')
     .map(([key, definition]) => {
     const value = config.settings[key] ?? definition.defaultValue ?? '';
+    const unavailable = key === 'scrim.beta_operational_state' && value === 'unavailable';
     return `
       <label class="config-row" data-setting-key="${escapeHtml(key)}">
         <span>
@@ -263,14 +264,14 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
         ${definition.type === 'boolean'
           ? `<input type="checkbox" data-setting-value ${value === true ? 'checked' : ''} />`
           : definition.type === 'choice'
-          ? `<select data-setting-value>${(definition.options??[]).map(option=>`<option value="${escapeHtml(option.value)}" ${value===option.value?'selected':''}>${escapeHtml(option.label)}</option>`).join('')}</select>`
+          ? `<select data-setting-value ${unavailable ? 'disabled' : ''}>${(definition.options??[]).map(option=>`<option value="${escapeHtml(option.value)}" ${value===option.value?'selected':''}>${escapeHtml(option.label)}</option>`).join('')}</select>`
           : `<input
           type="${definition.type === 'map_count' ? 'number' : 'text'}"
           value="${escapeHtml(String(value ?? ''))}"
           placeholder="Not configured"
           data-setting-value
         />`}
-        <button type="button" class="mini-action resolve" data-save-setting>Save</button>
+        <button type="button" class="mini-action resolve" data-save-setting ${unavailable ? 'disabled' : ''}>Save</button>
       </label>
     `;
     }).join('');
@@ -624,7 +625,7 @@ export function mountLeagueAdminPanel(
         const target = verificationSettings.querySelector('.config-list');
         discordSettings.querySelectorAll<HTMLElement>('[data-setting-key]').forEach(row => {
           const key = row.dataset.settingKey ?? '';
-          if (key.startsWith('match.') || key.startsWith('verification.') || key.startsWith('competition.')) target?.append(row);
+          if (key.startsWith('match.') || key.startsWith('verification.') || key.startsWith('competition.') || key.startsWith('scrim.')) target?.append(row);
         });
         panel.append(verificationSettings);
       }
