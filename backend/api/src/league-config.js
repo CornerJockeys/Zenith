@@ -1,4 +1,5 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "scrim.operational_state": {serverScope:"league",label:"Scrim operations",type:"choice",defaultValue:"disabled",options:[{value:"enabled",label:"Enabled"},{value:"paused",label:"Paused — finish existing scrims"},{value:"disabled",label:"Disabled — emergency stop"}]},
   "match.format.mode": { serverScope: "league", label: "Expected room mode", type: "match_mode", defaultValue: "Cup" },
   "match.cup.finalist_threshold": { serverScope:"league", label:"Cup finalist points threshold", type:"positive_integer", defaultValue:120 },
   "match.cup.points_distribution": { serverScope:"league", label:"Cup points distribution (comma-separated)", type:"points_distribution", defaultValue:"10,6,4,3" },
@@ -293,6 +294,13 @@ export async function upsertLeagueSetting(
   }
 
   const now = Math.floor(Date.now() / 1000);
+  if(key==="scrim.operational_state"){
+    await db.batch([
+      db.prepare("INSERT INTO league_settings (league_id,setting_key,setting_json,updated_by_tmid_number,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json=excluded.setting_json,updated_by_tmid_number=excluded.updated_by_tmid_number,updated_at=excluded.updated_at").bind(leagueId,key,JSON.stringify(validation.value),actorTmidNumber,now),
+      db.prepare("INSERT INTO ops_audit_events (event_id,league_id,event_type,event_at,actor_tmid_number,source,request_json,result_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),leagueId,"admin.scrim.operational_state_changed",now,actorTmidNumber,"activity",JSON.stringify({value:validation.value}),JSON.stringify({status:"ok"}),now)
+    ]);
+    return jsonNoStore({status:"ok",settingKey:key,value:validation.value});
+  }
   await db
     .prepare(
       `INSERT INTO league_settings (
