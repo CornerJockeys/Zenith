@@ -165,27 +165,31 @@ export class InteractionHandler {
         return;
       }
 
+      // A queue/check-in may perform multiple PostgreSQL and coordinator reads.
+      // Acknowledge the interaction before network I/O to avoid Discord's 3s expiry.
+      // Formation deliberately remains public (restricted explicit participant mentions);
+      // leave and check-in stay private.
+      const queueAction=interaction.commandName==='queue'?interaction.options.getSubcommand(true):null;
+      await interaction.deferReply({ephemeral:interaction.commandName==='checkin'||queueAction==='leave'});
       const player = await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
       if (!player||player.discordId!==interaction.user.id) {
-        await interaction.reply({
+        await interaction.editReply({
           content: 'I could not find a Zenith Trackmania profile linked to your Discord account.',
-          ephemeral: true,
         });
         return;
       }
 
       if (interaction.commandName === 'queue') {
         if (!TM_SCRIM_RULES.enabled&&!this.deps.developmentQueue) {
-          await interaction.reply({
+          await interaction.editReply({
             content: 'Zenith scrim queues are not configured yet.',
-            ephemeral: true,
           });
           return;
         }
 
         const action = interaction.options.getSubcommand(true);
         const queueKey = interaction.options.getString('queue', true);
-        if(this.deps.developmentQueue&&queueKey!==this.deps.developmentQueue.queueKey){await interaction.reply({content:'Only the isolated development queue is available.',ephemeral:true});return;}
+        if(this.deps.developmentQueue&&queueKey!==this.deps.developmentQueue.queueKey){await interaction.editReply({content:'Only the isolated development queue is available.'});return;}
 
         if (action === 'join' || action === 'retry') {
           if (
@@ -194,10 +198,9 @@ export class InteractionHandler {
             && player.division
             && player.division !== queueKey
           ) {
-            await interaction.reply({
+            await interaction.editReply({
               content: `Your current division is ${player.division}. Join that division queue or the Casual queue.`,
-              ephemeral: true,
-            });
+              });
             return;
           }
 
@@ -207,17 +210,16 @@ export class InteractionHandler {
             : (await this.deps.queueService.join(input)).formedScrim;
 
           if (!formed) {
-            await interaction.reply({
+            await interaction.editReply({
               content: action==='retry' ? 'No scrim formed. Use /queue status to check your existing entry.' : `${player.leagueName} joined the ${queueKey} queue.`,
-              ephemeral: true,
-            });
+              });
             return;
           }
 
           const mentions = formed.participants
             .map((participant) => `<@${participant.discordUserId}>`)
             .join(' ');
-          await interaction.reply({
+          await interaction.editReply({
             content: `Scrim formed for ${queueKey}: ${mentions}\nUse /checkin to confirm your spot.`,
             allowedMentions: {parse: [],users:formed.participants.map(p=>p.discordUserId)},
           });
@@ -230,11 +232,10 @@ export class InteractionHandler {
             queueKey,
             player.playerId,
           );
-          await interaction.reply({
+          await interaction.editReply({
             content: removed
               ? `${player.leagueName} left the ${queueKey} queue.`
               : `You are not currently in the ${queueKey} queue.`,
-            ephemeral: true,
           });
           return;
         }
@@ -242,9 +243,8 @@ export class InteractionHandler {
 
       if (interaction.commandName === 'checkin') {
         if (!TM_SCRIM_RULES.enabled&&!this.deps.developmentQueue) {
-          await interaction.reply({
+          await interaction.editReply({
             content: 'Zenith scrim queues are not configured yet.',
-            ephemeral: true,
           });
           return;
         }
@@ -255,7 +255,7 @@ export class InteractionHandler {
           interaction.user.id,
         );
 
-        await interaction.reply({
+        await interaction.editReply({
           content: scrim.status === 'active'
             ? `Checked in. All players are ready and scrim ${scrim.id} is active in the coordinator.`
             : scrim.status === 'cancelled'
@@ -263,7 +263,6 @@ export class InteractionHandler {
               : scrim.status === 'checkin' && scrim.participants.some(p => p.playerId === player.playerId && p.checkedInAt)
                 ? `Checked in to scrim ${scrim.id}.`
                 : 'Check-in could not be confirmed. Use /queue status.',
-          ephemeral: true,
         });
         return;
       }
