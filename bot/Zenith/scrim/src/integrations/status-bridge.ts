@@ -5,10 +5,11 @@ import {validateDevelopmentCommand,resolveDevelopmentActor,requiresDurableDedupl
 import type {PlayerSessionStatus} from '../persistence/player-session-status.js';
 const key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v);
 const pos=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
-interface Options{developmentOnly?:boolean;token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
+interface Options{developmentOnly?:boolean;hostedBetaIngress?:boolean;token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
 const reply=(res:ServerResponse,status:number,value:unknown)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(value));};
 export function createStatusBridge(o:Options){
  if(!/^[a-f0-9]{64}$/.test(o.token)||!Number.isInteger(o.port)||o.port<0||o.port>65535||!key(o.leagueId))throw Error('Invalid status bridge configuration');
+ if(o.hostedBetaIngress&&(!o.developmentOnly||!o.development))throw Error('Hosted ingress requires an isolated development-only listener');
  if(o.developmentOnly&&!o.development)throw Error('Isolated listener requires its development endpoint');
  if(o.development&&(!/^[a-f0-9]{64}$/.test(o.development.token)||o.development.token===o.token||!key(o.development.queueKey)))throw Error('Invalid development bridge credentials');
  const secret=Buffer.from('Bearer '+o.token),developmentSecret=o.development?Buffer.from('Bearer '+o.development.token):null;let active=0;
@@ -58,5 +59,5 @@ export function createStatusBridge(o:Options){
  };
  const server=createServer({requestTimeout:5000,headersTimeout:4000,maxHeaderSize:4096},(req,res)=>{res.setTimeout(12000,()=>res.destroy());void handle(req,res);});
  server.maxConnections=16;server.maxRequestsPerSocket=1;
- return {start:()=>new Promise<number>((resolve,reject)=>{server.once('error',reject);server.listen(o.port,'127.0.0.1',()=>{server.removeListener('error',reject);const address=server.address();if(!address||typeof address==='string'){reject(Error('Invalid listener address'));return;}resolve(address.port);});}),stop:()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();})};
+ return {start:()=>new Promise<number>((resolve,reject)=>{server.once('error',reject);server.listen(o.port,o.hostedBetaIngress?'0.0.0.0':'127.0.0.1',()=>{server.removeListener('error',reject);const address=server.address();if(!address||typeof address==='string'){reject(Error('Invalid listener address'));return;}resolve(address.port);});}),stop:()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();})};
 }
