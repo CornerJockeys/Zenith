@@ -37,3 +37,20 @@ it('rejects token reuse across production and isolated command bridge',()=>{
   development:{token,queueKey:'development'},resolve:async()=>null,read:async()=>({queues:[],sessions:[],truncated:false})
  })).toThrow(/Invalid development bridge credentials/);
 });
+
+it('headless beta listener exposes only the exact development route, even with ordinary credentials',async()=>{
+ let reads=0;
+ const bridge=createStatusBridge({token,port:0,leagueId:'Zenith',queuesEnabled:false,developmentOnly:true,
+  development:{token:developmentToken,queueKey:'development'},resolve:async id=>({playerId:'TM1',leagueName:'Test',discordId:id,division:null}),read:async()=>{reads++;return {queues:[],sessions:[],truncated:false};}});
+ const port=await bridge.start();
+ const call=(path:string,auth:string,method='POST')=>fetch('http://127.0.0.1:'+port+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+auth},...(method==='POST'?{body:JSON.stringify(command)}:{})});
+ try{
+  for(const path of ['/','/internal/v1/player-status','/internal/v1/development-command?x=1','/internal/v1/development-command/'])expect((await call(path,token)).status).toBe(404);
+  expect((await call('/internal/v1/player-status',developmentToken)).status).toBe(404);
+  expect((await call('/internal/v1/development-command',token)).status).toBe(401);
+  expect((await call('/internal/v1/development-command',developmentToken,'GET')).status).toBe(405);
+  expect(reads).toBe(0);
+  const result=await call('/internal/v1/development-command',developmentToken);
+  expect(result.status).toBe(200);expect((await result.json()).queuesEnabled).toBe(false);expect(reads).toBe(1);
+ }finally{await bridge.stop();}
+});
