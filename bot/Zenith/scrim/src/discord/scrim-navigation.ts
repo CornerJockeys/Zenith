@@ -77,12 +77,12 @@ export async function showScrimView(interaction:ChatInputCommandInteraction|Butt
   lines=['**Your scrim performance**','Scrim: '+v.sessionId,'Status: '+formatScrimState(v.state)];
   if(v.performance){
    const selected=map===null?null:v.performance.maps[map-1],totals=selected?.sidePoints??v.performance.sidePoints;
-   lines.push('Reviewed candidate (not official)',(selected?'Map '+map+' — ':'')+'Team A: '+totals.A+' · Team B: '+totals.B);
+   lines.push(v.state==='development_observations'?'Development observations (not verified scoring)':'Reviewed candidate (not official)',(selected?'Map '+map+' — ':'')+'Team A individual awards: '+totals.A+' · Team B individual awards: '+totals.B);
    const own=(selected?.players??v.performance.players).find(p=>p.tmidNumber===actor);if(own)lines.push((selected?'Personal map score: ':'Personal scrim score: ')+own.points+' pts');
    const maps=map===null?v.performance.maps.slice(0,12):v.performance.maps.slice(map-1,map);
    for(const m of maps){const p=m.players.find(x=>x.tmidNumber===actor);if(p)lines.push('Map '+(m.mapIndex+1)+': '+p.points+' pts · Best reported time: '+time(p.bestTimeMs));}
    if(map===null&&v.performance.maps.length>maps.length)lines.push('Open a map card for additional detail.');
-   try{png=await renderScrimCardPng(v,actor,map);}catch{lines.push('Graphical card unavailable; text summary shown.');}
+   if(v.state==='reviewed_candidate'){try{png=await renderScrimCardPng(v,actor,map);}catch{lines.push('Graphical card unavailable; text summary shown.');}}
   }else lines.push('Performance statistics not currently available.');
   lines.push('No official scoring or competitive credit confirmed.');
   targets=cardTargets(v,view);
