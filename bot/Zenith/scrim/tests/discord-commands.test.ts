@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commandDefinitions } from '../src/discord/commands.js';
+import { TM_SCRIM_RULES } from '../src/generated/scrim-rules.generated.js';
 
 function queueChoiceValues(): string[] {
   const queue = commandDefinitions.find((command) => command.name === 'queue') as any;
@@ -13,8 +14,9 @@ describe('Discord command definitions', () => {
     expect(commandDefinitions.map((command) => command.name)).toEqual(['queue', 'checkin', 'player']);
   });
 
-  it('uses configured MLE queue keys', () => {
-    expect(queueChoiceValues()).toEqual(['AL', 'CL', 'ML', 'Casual']);
+  it('does not advertise inherited MLE queues when Zenith rules are disabled', () => {
+    expect(TM_SCRIM_RULES.enabled).toBe(false);
+    expect(queueChoiceValues()).toEqual([]);
   });
 
   it('makes player name required and autocomplete-enabled', () => {
