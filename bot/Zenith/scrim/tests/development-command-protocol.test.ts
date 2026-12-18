@@ -1,12 +1,12 @@
 import {describe,it,expect,vi} from 'vitest';
 import {
  DEVELOPMENT_COMMAND_SCHEMA,validateDevelopmentCommand,resolveDevelopmentActor,
- requiresDurableDeduplication
+ requiresDurableDeduplication,type DevelopmentCommand
 } from '../src/integrations/development-command-protocol.js';
 const leagueId='Zenith',queueKey='development',discordUserId='123456789012345678';
 const requestId='12345678-1234-4234-8234-123456789012';
 const scope={leagueId,queueKey,environment:'testing' as const};
-const base={schema:DEVELOPMENT_COMMAND_SCHEMA,leagueId,discordUserId,requestId,action:'status',queueKey:null};
+const base:DevelopmentCommand={schema:DEVELOPMENT_COMMAND_SCHEMA,leagueId,discordUserId,requestId,action:'status',queueKey:null};
 describe('isolated one-app scrim command bridge contract',()=>{
  it('accepts only a strict bounded testing envelope',()=>{
   expect(validateDevelopmentCommand(base,scope)).toEqual({ok:true,command:base});
