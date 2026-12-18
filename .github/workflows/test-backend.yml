@@ -19,6 +19,8 @@ on:
       - "scripts/test-applications.mjs"
       - "scripts/test-match-scheduling.mjs"
       - "scripts/test-recorder-scrim-storage.mjs"
+      - "scripts/test-testing-scrim-coordinator.mjs"
+      - "scripts/test-zenith-recorder-real-capture.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
