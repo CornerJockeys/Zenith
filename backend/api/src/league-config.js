@@ -1,5 +1,5 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
-  "scrim.operational_state": {serverScope:"league",label:"Scrim operations",type:"choice",defaultValue:"disabled",options:[{value:"enabled",label:"Enabled"},{value:"paused",label:"Paused — finish existing scrims"},{value:"disabled",label:"Disabled — emergency stop"}]},
+  "scrim.operational_state": {serverScope:"league",label:"Production scrim operations",type:"choice",defaultValue:"disabled",options:[{value:"enabled",label:"Enabled"},{value:"paused",label:"Paused — finish existing scrims"},{value:"disabled",label:"Disabled — emergency stop"}]},
   "match.format.mode": { serverScope: "league", label: "Expected room mode", type: "match_mode", defaultValue: "Cup" },
   "match.cup.finalist_threshold": { serverScope:"league", label:"Cup finalist points threshold", type:"positive_integer", defaultValue:120 },
   "match.cup.points_distribution": { serverScope:"league", label:"Cup points distribution (comma-separated)", type:"points_distribution", defaultValue:"10,6,4,3" },
