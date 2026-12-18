@@ -73,7 +73,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
     receipts:new PostgresDevelopmentCommandReceipts(pool),queue:queueService,
     resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),
   }):undefined;
-  const statusBridge=options.statusBridge?createStatusBridge({...options.statusBridge,development:development?{...development,execute}:undefined,leagueId:TM_LEAGUE_CONFIG.league.id,queuesEnabled:TM_SCRIM_RULES.enabled||Boolean(options.developmentQueue),operationalState:()=>coordinator.operationalState(TM_LEAGUE_CONFIG.league.id),resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),read:(leagueId,playerId,discordId)=>readPlayerSessionStatus(pool,leagueId,playerId,discordId)}):null;
+  const statusBridge=options.statusBridge?createStatusBridge({...options.statusBridge,developmentOnly:!gatewayEnabled,development:development?{...development,execute}:undefined,leagueId:TM_LEAGUE_CONFIG.league.id,queuesEnabled:TM_SCRIM_RULES.enabled||Boolean(options.developmentQueue),operationalState:()=>coordinator.operationalState(TM_LEAGUE_CONFIG.league.id),resolve:playerIdentityResolver.resolveByDiscordId.bind(playerIdentityResolver),read:(leagueId,playerId,discordId)=>readPlayerSessionStatus(pool,leagueId,playerId,discordId)}):null;
   const playerProfileProvider = new TmLeagueApiPlayerProfileProvider(options.apiBaseUrl);
   const interactionHandler = new InteractionHandler({
     queueService,
