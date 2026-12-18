@@ -53,8 +53,9 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
   if(queueAction){
    const token=interaction.token,id=interaction.id;
    if(env.TEST_SCRIM_COMMAND_BRIDGE_ENABLED!=="true"||!ctx?.waitUntil||typeof token!=="string"||!/^[A-Za-z0-9._-]{1,512}$/.test(token)||typeof id!=="string"||!/^\d{17,20}$/.test(id))return unavailable();
+   if(BigInt(id)>0xffffffffffffffffn)return unavailable();
    const hex=BigInt(id).toString(16).padStart(16,"0");
-   const requestId="00000000-0000-4000-"+hex.slice(0,4)+"-"+hex.slice(4);
+   const requestId="00000000-"+hex.slice(0,4)+"-4000-8000-"+hex.slice(4);
    ctx.waitUntil((async()=>{
     let content="Queue action could not be confirmed. Check queue status before retrying.";
     try{
@@ -70,7 +71,7 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
       }else content="Testing access revoked. Any already accepted action may have completed.";
      }else content="Testing panel access denied.";
     }catch{}
-    try{await fetchWithoutRedirect(fetcher,"https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated queue**\\n"+content+"\\nNo competitive credit.",allowed_mentions:{parse:[]}})});}catch{}
+    try{await fetchWithoutRedirect(fetcher,"https://discord.com/api/v10/webhooks/"+DISCORD_APPLICATION_ID+"/"+token+"/messages/@original",{method:"PATCH",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({content:"**Zenith Testing — isolated queue**\n"+content+"\nNo competitive credit.",allowed_mentions:{parse:[]}})});}catch{}
    })());
    return Response.json({type:5,data:{flags:64}});
   }
