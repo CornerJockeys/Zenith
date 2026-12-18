@@ -58,3 +58,25 @@ for(const [action,outcome] of [['join',{joined:true,formed:false}],['leave',{lef
  assert.equal(failures,1);
 }
 console.log('Development mutation adapter validates all four actions, default denial, response scope and no retry.');
+
+import {handleDiscordTestingPanel} from '../backend/api/src/discord-testing-panel.js';
+import {DISCORD_APPLICATION_ID,LEAGUE_GUILD_ID,STAFF_GUILD_ID} from '../backend/api/src/discord-platform.js';
+const role='123456789012345679';
+const panelEnv={...writeEnv,DISCORD_BOT_TOKEN:'synthetic',OPS_CONTROL_DB:{prepare:()=>({bind:()=>({all:async()=>({results:[{setting_key:'discord.role.testing',setting_json:JSON.stringify(role)}]})})})}};
+const interaction={type:2,id:'123456789012345680',token:'synthetic',application_id:DISCORD_APPLICATION_ID,guild_id:LEAGUE_GUILD_ID,member:{user:{id:discordUserId},roles:[role]},data:{name:'testing',options:[{type:1,name:'queue-join'}]}};
+for(const variant of [{...interaction,member:{...interaction.member,roles:[]}},{...interaction,guild_id:STAFF_GUILD_ID},{...interaction,application_id:'wrong'}]){
+ const response=await handleDiscordTestingPanel(variant,panelEnv,'Zenith',()=>assert.fail('unauthorized network'),{waitUntil:()=>assert.fail('unauthorized dispatch')});
+ const reply=await response.json();assert.equal(reply.data.flags,64);assert.match(reply.data.content,/denied/i);
+}
+let tasks=[],bridgeCalls=0,patches=0,memberCalls=0;
+const panelFetch=async(url,init)=>{
+ const target=String(url);
+ if(target.includes('/members/')){memberCalls++;return Response.json({user:{id:discordUserId},roles:[role]});}
+ if(target.includes('/internal/v1/development-command')){bridgeCalls++;const body=JSON.parse(init.body);assert.equal(body.discordUserId,discordUserId);assert.equal(body.action,'join');return Response.json({schema:'zenith.development-command-result.v1',requestId:body.requestId,action:'join',competitiveCreditConfirmed:false,joined:true,formed:false});}
+ if(target.includes('/webhooks/')){patches++;assert.match(JSON.parse(init.body).content,/Joined queue/);return Response.json({});}
+ assert.fail('unexpected network');
+};
+const deferred=await handleDiscordTestingPanel(interaction,panelEnv,'Zenith',panelFetch,{waitUntil:p=>tasks.push(p)});
+assert.deepEqual(await deferred.json(),{type:5,data:{flags:64}});
+await Promise.all(tasks);assert.equal(bridgeCalls,1);assert.equal(patches,1);assert.equal(memberCalls,3);
+console.log('Test Team queue panel rejects unauthorized scope and defers authorized private execution.');
