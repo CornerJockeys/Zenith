@@ -5,15 +5,17 @@ import {validateDevelopmentCommand,resolveDevelopmentActor,requiresDurableDedupl
 import type {PlayerSessionStatus} from '../persistence/player-session-status.js';
 const key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v);
 const pos=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
-interface Options{token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
+interface Options{developmentOnly?:boolean;token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
 const reply=(res:ServerResponse,status:number,value:unknown)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(value));};
 export function createStatusBridge(o:Options){
  if(!/^[a-f0-9]{64}$/.test(o.token)||!Number.isInteger(o.port)||o.port<0||o.port>65535||!key(o.leagueId))throw Error('Invalid status bridge configuration');
+ if(o.developmentOnly&&!o.development)throw Error('Isolated listener requires its development endpoint');
  if(o.development&&(!/^[a-f0-9]{64}$/.test(o.development.token)||o.development.token===o.token||!key(o.development.queueKey)))throw Error('Invalid development bridge credentials');
  const secret=Buffer.from('Bearer '+o.token),developmentSecret=o.development?Buffer.from('Bearer '+o.development.token):null;let active=0;
  const available=async()=>{if(!o.queuesEnabled)return false;if(!o.operationalState)return true;try{return await o.operationalState()==='enabled';}catch{return false;}};
  const handle=async(req:IncomingMessage,res:ServerResponse)=>{
   const development=req.url==='/internal/v1/development-command';
+  if(o.developmentOnly&&!development){reply(res,404,{error:'not_found'});return;}
   const expected=development?developmentSecret:secret;
   const provided=Buffer.from(req.headers.authorization??'');
   if(!expected||provided.length!==expected.length||!timingSafeEqual(provided,expected)){reply(res,401,{error:'unauthorized'});return;}
