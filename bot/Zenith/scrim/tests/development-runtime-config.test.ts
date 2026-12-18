@@ -6,7 +6,7 @@ const fields={
  DISCORD_APPLICATION_ID:'123456789012345678',
  DISCORD_GUILD_ID:'123456789012345679',
  DATABASE_URL:'postgres://localhost/test',
- TM_LEAGUE_API_BASE_URL:'https://zenith-api-test.example.test',
+ TM_LEAGUE_API_BASE_URL:'https://zenith-api-test.zenithtrackmania.workers.dev',
  SCRIM_COORDINATOR_TOKEN:'a'.repeat(64),
  SCRIM_RECORDING_SEASON_ID:'sandbox-weekend',
  ZENITH_COMPETITION_ENVIRONMENT:'testing',
@@ -31,7 +31,9 @@ it('denies non-testing, non-sandbox and unauthenticated coordinator configuratio
  for(const overrides of [
   {ZENITH_COMPETITION_ENVIRONMENT:'production'},
   {SCRIM_RECORDING_SEASON_ID:'season-one'},
-  {SCRIM_COORDINATOR_TOKEN:undefined}
+  {SCRIM_COORDINATOR_TOKEN:undefined},
+  {TM_LEAGUE_API_BASE_URL:'https://zenith-api.zenithtrackmania.workers.dev'},
+  {TM_LEAGUE_API_BASE_URL:'https://zenith-api-test.zenithtrackmania.workers.dev/other'}
  ]){
   expect(()=>env(overrides)).toThrow();
   vi.unstubAllEnvs();
