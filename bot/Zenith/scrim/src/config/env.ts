@@ -49,6 +49,7 @@ function positiveInteger(name: string, fallback: number): number {
 }
 
 export interface BotEnvironment {
+  gatewayEnabled: boolean;
   discordToken: string;
   discordApplicationId: string;
   discordGuildIds: string[];
@@ -89,14 +90,16 @@ export function loadBotEnvironment(): BotEnvironment {
   const mutations=process.env.SCRIM_DEVELOPMENT_COMMAND_MUTATIONS_ENABLED?.trim()||'false';
   if(!['true','false'].includes(mutations))throw Error('Invalid development command mutation switch');
   if(mutations==='true'&&(!developmentBridgeToken||!developmentQueue||bridge!=='true'))throw Error('Development mutations require isolated command bridge configuration');
+  const gatewayEnabled=process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing';
   return {
+    gatewayEnabled,
     statusBridge:bridge==='true'?{token:bridgeToken,port,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
     roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     developmentQueue,
-    discordToken: required('DISCORD_TOKEN'),
-    discordApplicationId: required('DISCORD_APPLICATION_ID'),
-    discordGuildIds: discordGuildIds(),
+    discordToken: gatewayEnabled?required('DISCORD_TOKEN'):'',
+    discordApplicationId: gatewayEnabled?required('DISCORD_APPLICATION_ID'):'',
+    discordGuildIds: gatewayEnabled?discordGuildIds():[],
     databaseUrl: required('DATABASE_URL'),
     apiBaseUrl: required('TM_LEAGUE_API_BASE_URL'),
     checkinTimeoutMinutes: positiveInteger('CHECKIN_TIMEOUT_MINUTES', 10),
