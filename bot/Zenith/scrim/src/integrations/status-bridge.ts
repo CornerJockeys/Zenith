@@ -5,12 +5,13 @@ import {validateDevelopmentCommand,resolveDevelopmentActor,requiresDurableDedupl
 import type {PlayerSessionStatus} from '../persistence/player-session-status.js';
 const key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v);
 const pos=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
-interface Options{token:string;port:number;leagueId:string;queuesEnabled:boolean;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
+interface Options{token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
 const reply=(res:ServerResponse,status:number,value:unknown)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(value));};
 export function createStatusBridge(o:Options){
  if(!/^[a-f0-9]{64}$/.test(o.token)||!Number.isInteger(o.port)||o.port<0||o.port>65535||!key(o.leagueId))throw Error('Invalid status bridge configuration');
  if(o.development&&(!/^[a-f0-9]{64}$/.test(o.development.token)||o.development.token===o.token||!key(o.development.queueKey)))throw Error('Invalid development bridge credentials');
  const secret=Buffer.from('Bearer '+o.token),developmentSecret=o.development?Buffer.from('Bearer '+o.development.token):null;let active=0;
+ const available=async()=>{if(!o.queuesEnabled)return false;if(!o.operationalState)return true;try{return await o.operationalState()==='enabled';}catch{return false;}};
  const handle=async(req:IncomingMessage,res:ServerResponse)=>{
   const development=req.url==='/internal/v1/development-command';
   const expected=development?developmentSecret:secret;
@@ -38,7 +39,7 @@ export function createStatusBridge(o:Options){
     const snapshot=await o.read(o.leagueId,actor.playerId,command.discordUserId);
     const actorAfter=await resolveDevelopmentActor(command,o.resolve);
     if(!actorAfter||actorAfter.playerId!==actor.playerId){reply(res,403,{error:'identity_unconfirmed'});return;}
-    const data={schema:'zenith.development-command-result.v1',requestId:command.requestId,action:'status',asOf:Math.floor(Date.now()/1000),queuesEnabled:o.queuesEnabled,truncated:snapshot.truncated,
+    const data={schema:'zenith.development-command-result.v1',requestId:command.requestId,action:'status',asOf:Math.floor(Date.now()/1000),queuesEnabled:await available(),truncated:snapshot.truncated,
      queues:snapshot.queues.slice(0,10).map(q=>({queueKey:q.queueKey,joinedAt:Math.floor(q.joinedAt.getTime()/1000)})),
      sessions:snapshot.sessions.slice(0,10).map(s=>({id:s.id,queueKey:s.queueKey,status:s.status,checkedIn:s.checkedIn,readyCount:s.readyCount,participantCount:s.participantCount}))};
     reply(res,200,data);return;
@@ -50,7 +51,7 @@ export function createStatusBridge(o:Options){
    if(!await owns()){reply(res,403,{error:'identity_unconfirmed'});return;}
    const queues=snapshot.queues.map(q=>({queueKey:q.queueKey,joinedAt:Math.floor(new Date(q.joinedAt).getTime()/1000)}));
    const sessions=snapshot.sessions.map(s=>({id:s.id,queueKey:s.queueKey,status:s.status,checkedIn:s.checkedIn,readyCount:s.readyCount,participantCount:s.participantCount}));
-   reply(res,200,{schema:'zenith.coordinator-player-status.v1',requestId:b.requestId,asOf,queuesEnabled:o.queuesEnabled,truncated:snapshot.truncated,queues,sessions});
+   reply(res,200,{schema:'zenith.coordinator-player-status.v1',requestId:b.requestId,asOf,queuesEnabled:await available(),truncated:snapshot.truncated,queues,sessions});
   }catch{reply(res,503,{error:'status_unavailable'});}finally{active--;}
  };
  const server=createServer({requestTimeout:5000,headersTimeout:4000,maxHeaderSize:4096},(req,res)=>{res.setTimeout(12000,()=>res.destroy());void handle(req,res);});
