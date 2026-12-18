@@ -1,6 +1,6 @@
+import {fetchWithoutRedirect} from "./no-redirect-fetch.js";
 // Source-only HTTP adapter for the single canonical Discord Worker.
-// Not wired to any slash command until the ownership audit and live transport
-// topology are verified. Never access a raw local/private URL from the Worker.
+// Signed Test Team panel dispatches here; transport commissioning remains gated. Never access a raw local/private URL from the Worker.
 const fail=()=>{throw Error('development_queue_bridge_unavailable');};
 const snowflake=x=>typeof x==='string'&&/^\d{17,20}$/.test(x);
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(x)&&x!=='.'&&x!=='..';
@@ -24,8 +24,8 @@ export async function readDevelopmentQueueCommand(env,scope,fetcher=fetch){
     /^\d+\.\d+\.\d+\.\d+$/.test(origin.hostname)||!origin.hostname.includes('.'))fail();
  const body={schema:'zenith.development-queue-command.v1',leagueId:scope.leagueId,
   discordUserId:scope.discordUserId,requestId:scope.requestId,action:'status',queueKey:null};
- const response=await fetcher(new URL('/internal/v1/development-command',origin),{
-  method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+ const response=await fetchWithoutRedirect(fetcher,new URL('/internal/v1/development-command',origin),{
+  method:'POST',signal:AbortSignal.timeout(10000),
   headers:{Authorization:'Bearer '+env.TEST_SCRIM_COMMAND_BRIDGE_TOKEN,'Content-Type':'application/json',Accept:'application/json'},
   body:JSON.stringify(body)
  });
@@ -61,8 +61,8 @@ export async function executeDevelopmentQueueCommand(env,scope,fetcher=fetch){
  const body={schema:'zenith.development-queue-command.v1',leagueId:scope.leagueId,
   discordUserId:scope.discordUserId,requestId:scope.requestId,action,
   queueKey:action==='checkin'?null:env.TEST_SCRIM_COMMAND_QUEUE_KEY};
- const response=await fetcher(new URL('/internal/v1/development-command',origin),{
-  method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+ const response=await fetchWithoutRedirect(fetcher,new URL('/internal/v1/development-command',origin),{
+  method:'POST',signal:AbortSignal.timeout(10000),
   headers:{Authorization:'Bearer '+env.TEST_SCRIM_COMMAND_BRIDGE_TOKEN,'Content-Type':'application/json',Accept:'application/json'},
   body:JSON.stringify(body)
  });
