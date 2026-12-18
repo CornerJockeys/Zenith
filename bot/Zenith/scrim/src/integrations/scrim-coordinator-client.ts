@@ -9,7 +9,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(path.split('/').some(part=>part==='.'||part==='..')||!/^(identity\/resolve|admission\/check|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(path.split('/').some(part=>part==='.'||part==='..')||!/^(identity\/resolve|admission\/(check|operational-state)|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
@@ -100,6 +100,13 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Scrim cancellation could not be confirmed.');
     const result=await response.json() as {scrimId?:string;status?:string};
     if(result.scrimId!==scrimId||result.status!=='cancelled')throw Error('Scrim cancellation acknowledgment could not be confirmed.');
+  }
+  async operationalState(leagueId:string):Promise<'enabled'|'paused'|'disabled'>{
+    const response=await this.request('admission/operational-state',{});
+    if(!response.ok)throw Error('Scrim operational state unavailable.');
+    const data=await response.json();
+    if(data.schema!=='zenith.scrim-operational-state.v1'||data.leagueId!==leagueId||!['enabled','paused','disabled'].includes(data.state)||!Number.isSafeInteger(data.asOf)||Math.abs(Date.now()/1000-data.asOf)>30)throw Error('Scrim operational state unavailable.');
+    return data.state;
   }
   admissionCheck(leagueId:string,seasonId:string):ScrimAdmissionCheck {
     return async (requestedLeague,queueKey,participants)=>{
