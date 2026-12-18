@@ -33,7 +33,7 @@ export interface ScrimBotAppOptions {
   recordingCoordinator?: {token:string;seasonId:string};
   developmentQueue?: DevelopmentQueueConfig;
   roomAssignmentSyncEnabled?: boolean;
-  statusBridge?: {token:string;port:number};
+  statusBridge?: {token:string;port:number;development?:{token:string;queueKey:string}};
 }
 
 export function createScrimBotApp(options: ScrimBotAppOptions) {
