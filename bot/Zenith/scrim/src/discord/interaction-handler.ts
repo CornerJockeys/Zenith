@@ -167,10 +167,9 @@ export class InteractionHandler {
 
       // A queue/check-in may perform multiple PostgreSQL and coordinator reads.
       // Acknowledge the interaction before network I/O to avoid Discord's 3s expiry.
-      // Formation deliberately remains public (restricted explicit participant mentions);
-      // leave and check-in stay private.
-      const queueAction=interaction.commandName==='queue'?interaction.options.getSubcommand(true):null;
-      await interaction.deferReply({ephemeral:interaction.commandName==='checkin'||queueAction==='leave'});
+      // The acknowledgement and ordinary errors remain private. A successfully
+      // formed scrim gets a separate bounded public follow-up for participants.
+      await interaction.deferReply({ephemeral:true});
       const player = await this.deps.playerIdentityResolver.resolveByDiscordId(interaction.user.id);
       if (!player||player.discordId!==interaction.user.id) {
         await interaction.editReply({
@@ -219,10 +218,10 @@ export class InteractionHandler {
           const mentions = formed.participants
             .map((participant) => `<@${participant.discordUserId}>`)
             .join(' ');
-          await interaction.editReply({
-            content: `Scrim formed for ${queueKey}: ${mentions}\nUse /checkin to confirm your spot.`,
-            allowedMentions: {parse: [],users:formed.participants.map(p=>p.discordUserId)},
-          });
+          await interaction.editReply({content:`Scrim ${formed.id} formed. Use /checkin to confirm your spot.`,allowedMentions:{parse:[]}});
+          try {
+            await interaction.followUp({content:`Scrim formed for ${queueKey}: ${mentions}\nUse /checkin to confirm your spot.`,ephemeral:false,allowedMentions:{parse:[],users:formed.participants.map(p=>p.discordUserId)}});
+          } catch {console.error('Scrim formation notice unavailable; session remains formed.');}
           return;
         }
 
