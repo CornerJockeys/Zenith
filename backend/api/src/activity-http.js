@@ -1,3 +1,4 @@
+import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
 import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
@@ -1567,9 +1568,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "GET") return methodNotAllowed();
 
-    return jsonNoStore(
-      await getAdminLeagueConfig(requireDb(env), leagueId),
-    );
+    const config = await getAdminLeagueConfig(requireDb(env), leagueId);
+    const betaState = await sandboxScrimAdmin(env,leagueId,auth.principal.userId,auth.tmidNumber);
+    config.settings[BETA_SCRIM_SETTING]=betaState??"unavailable";
+    config.settingDefinitions={...config.settingDefinitions,[BETA_SCRIM_SETTING]:{...config.settingDefinitions["scrim.operational_state"],label:"Closed beta scrim operations (isolated sandbox)",defaultValue:"unavailable",options:[...(betaState===null?[{value:"unavailable",label:"Unavailable — state not confirmed"}]:[]),...config.settingDefinitions["scrim.operational_state"].options]}};
+    return jsonNoStore(config);
   }
 
   const adminSetting = url.pathname.match(
@@ -1587,6 +1590,12 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonError("invalid_setting_key", 400);
     }
 
+    if(settingKey===BETA_SCRIM_SETTING){
+      let body;try{body=await request.json();}catch{return jsonError("invalid_json",400);}
+      if(!body||Object.keys(body).join(",")!=="value"||!["enabled","paused","disabled"].includes(body.value))return jsonError("invalid_setting_choice",400);
+      const state=await sandboxScrimAdmin(env,leagueId,auth.principal.userId,auth.tmidNumber,body.value);
+      return state===null?jsonError("beta_scrim_state_unconfirmed",503):jsonNoStore({status:"ok",settingKey,value:state});
+    }
     const db = requireDb(env);
     const previousValue = await getLeagueSetting(
       db,
