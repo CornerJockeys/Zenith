@@ -33,7 +33,8 @@ export function createStatusBridge(o:Options){
     const actor=await resolveDevelopmentActor(command,o.resolve);
     if(!actor){reply(res,403,{error:'identity_unconfirmed'});return;}
     const snapshot=await o.read(o.leagueId,actor.playerId,command.discordUserId);
-    if(!await resolveDevelopmentActor(command,o.resolve)){reply(res,403,{error:'identity_unconfirmed'});return;}
+    const actorAfter=await resolveDevelopmentActor(command,o.resolve);
+    if(!actorAfter||actorAfter.playerId!==actor.playerId){reply(res,403,{error:'identity_unconfirmed'});return;}
     const data={schema:'zenith.development-command-result.v1',requestId:command.requestId,action:'status',asOf:Math.floor(Date.now()/1000),queuesEnabled:o.queuesEnabled,truncated:snapshot.truncated,
      queues:snapshot.queues.slice(0,10).map(q=>({queueKey:q.queueKey,joinedAt:Math.floor(q.joinedAt.getTime()/1000)})),
      sessions:snapshot.sessions.slice(0,10).map(s=>({id:s.id,queueKey:s.queueKey,status:s.status,checkedIn:s.checkedIn,readyCount:s.readyCount,participantCount:s.participantCount}))};
