@@ -1,3 +1,4 @@
+import {mountMyAvailability} from './availability';
 import {mountLiveScrimStatus} from './live-scrim-status';
 import {mountScrimHistory} from './scrim-history';
 import { DiscordSDK } from '@discord/embedded-app-sdk';
@@ -30,6 +31,7 @@ type StaffAssignment = {
 };
 
 type ActivityContext = {
+  availabilityEnabled?:boolean;
   guildId: string;
   serverScope: 'league' | 'staff' | 'unknown';
   userId: string;
@@ -591,6 +593,10 @@ function renderView(viewId: string): void {
       const live=document.createElement('section');live.className='subsection';panel.append(live);mountLiveScrimStatus(live,api);
       const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
       mountScrimHistory(scrims,api,context.player.tmid);
+    }
+    if (context?.availabilityEnabled && context.player?.membershipStatus==='active' && context.activeSeason) {
+      const availability=document.createElement('section');availability.className='subsection';panel.append(availability);
+      mountMyAvailability(availability,api,context.activeSeason.seasonId);
     }
     if (context?.player?.tmid && context.activeSeason) {
       const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);
