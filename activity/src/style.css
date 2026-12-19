@@ -869,3 +869,11 @@ button[aria-busy="true"] {
 #view-panel .scrim-own-row td:first-child { border-inline-start: 3px solid #79c8ff; }
 #view-panel table:has(.scrim-own-row) { border-collapse: collapse; width: 100%; margin-block: .5rem 1rem; }
 #view-panel table:has(.scrim-own-row) th, #view-panel table:has(.scrim-own-row) td { text-align: left; padding: .45rem .6rem; white-space: nowrap; border-bottom: 1px solid rgba(128,128,128,.25); }
+
+/* Availability uses actual local day boundaries and accessible labelled states. */
+.availability-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:6px;margin:12px 0;}
+.availability-grid button,.availability-cell{padding:8px;min-height:36px;border-radius:6px;text-align:center;}
+.availability-grid button[data-availability-state="1"]{background:#245e49;color:#fff;}
+.availability-grid button[data-availability-state="2"]{background:#397aa9;color:#fff;}
+.availability-grid button[data-availability-state="0"]{opacity:.85;}
+.availability-cell{border:1px solid #68707855;}
