@@ -1,0 +1,839 @@
+// Experimental, read-only adapter. Uses documented MLFeed V4 data, not MLE implementation.
+// All observations are client-side evidence; never decide official results here.
+namespace GameplayCapture {
+    bool windowOpen = false;
+    bool armed = false;
+    string sessionLabel = "";
+    string sessionMode = "matches";
+    string expectedServerLogin = "";
+    string operatorObservedRoomName = "";
+    string status = "Idle";
+    string currentMap = "";
+    string currentServer = "";
+    uint64 nextPoll = 0;
+    uint64 missingSince = 0;
+    bool feedMissing = false;
+    int lastSequence = -1;
+    uint pollCount = 0;
+    bool mapIdentityMissing = false;
+    dictionary lastPlayerSnapshots;
+    dictionary lastPlayerSnapshotAt;
+    const uint64 PlayerHeartbeatMs = 15000;
+    dictionary presentPlayers;
+    dictionary lastWaypointSignatures;
+    string lastTeamSnapshot = "";
+    dictionary finishSignatures;
+    dictionary roundAttempts;
+    dictionary finishByIdentity;
+    dictionary lastFinishScores;
+    dictionary finishAttempts;
+    dictionary explicitFinishSignals;
+    dictionary lastRespawnSignatures;
+    dictionary speedRespawnCounts;
+    int previousRaceSignal = -123;
+    int previousRulesStart = -123;
+    string previousTeamMap = "";
+    bool lastWarmupSignal = false;
+    bool haveTeamSignal = false;
+    string lastReportedOrder = "";
+    uint mapOccurrence = 0;
+    uint finishObservations = 0;
+    uint64 lastFinishSaveAt = 0;
+    uint maxObservedPlayers = 128;
+    bool truncatedFeed = false;
+    dictionary roundParticipants;
+    dictionary rosterObservations;
+    // Session lifetime, deliberately not cleared by ResetPlayers (round/map changes).
+    dictionary observedSpectatorAccounts;
+    dictionary spectateRequests;
+    dictionary spectateRequestSampleAt;
+    uint64 lastRosterObservationAt = 0;
+    string lastRosterSnapshot = "";
+
+    void ResetPlayers() {
+        lastPlayerSnapshots.DeleteAll();
+        lastPlayerSnapshotAt.DeleteAll();
+        presentPlayers.DeleteAll();
+        lastWaypointSignatures.DeleteAll();
+        lastTeamSnapshot = "";
+        roundAttempts.DeleteAll();
+        finishByIdentity.DeleteAll();
+        lastFinishScores.DeleteAll();
+        finishAttempts.DeleteAll();
+        lastRespawnSignatures.DeleteAll();
+        speedRespawnCounts.DeleteAll();
+        roundParticipants.DeleteAll();
+        rosterObservations.DeleteAll();
+        spectateRequests.DeleteAll();
+        spectateRequestSampleAt.DeleteAll();
+        lastRosterSnapshot = "";
+        lastRosterObservationAt = 0;
+        CheckpointSpeed::Reset();
+    }
+
+    string ObservedServerLogin() {
+        auto app = cast<CTrackMania>(GetApp());
+        if (app is null) return "";
+        auto net = cast<CTrackManiaNetwork>(app.Network);
+        if (net is null) return "";
+        auto info = cast<CTrackManiaNetworkServerInfo>(net.ServerInfo);
+        return info is null ? "" : info.ServerLogin;
+    }
+
+    string ObservedServerName() {
+        try {
+            auto app = cast<CTrackMania>(GetApp());
+            if (app is null || app.Network is null || app.Network.ServerInfo is null) return "";
+            auto info = cast<CTrackManiaNetworkServerInfo>(app.Network.ServerInfo);
+            if (info is null) return "";
+            string serverName = info.ServerName;
+            return serverName;
+        } catch { return ""; }
+    }
+
+    // Read-only native club identity probe, adapted from Better Room Manager 0.3.8
+    // (XertroV, Unlicense), WatchForServerJoin.as. No API calls or authorization.
+    string identityVisit = "";
+    int observedClubId = -1;
+    uint64 identityStarted = 0;
+    uint64 identityNext = 0;
+    string identityStatus = "Waiting for server";
+
+    void ProbeClubIdentity() {
+        if (!ZR_Enabled) {
+            identityVisit = ""; observedClubId = -1; identityStatus = "Disabled";
+            return;
+        }
+        if (Time::Now < identityNext) return;
+        identityNext = Time::Now + 1000;
+        try {
+            auto app = cast<CTrackMania>(GetApp());
+            string login = "";
+            if (app !is null && app.ManiaPlanetScriptAPI !is null)
+                login = app.ManiaPlanetScriptAPI.CurrentServerLogin;
+            if (login != identityVisit) {
+                identityVisit = login; observedClubId = -1; identityStarted = Time::Now;
+                identityStatus = "Waiting for club declaration";
+            }
+            if (login.Length == 0) { identityStatus = "Waiting for server"; return; }
+            if (observedClubId > 0) return;
+            if (Time::Now - identityStarted >= 60000) { identityStatus = "Club declaration not found within 60s"; return; }
+            if (app.Network is null || app.Network.ClientManiaAppPlayground is null) return;
+            auto si = cast<CTrackManiaNetworkServerInfo>(app.Network.ServerInfo);
+            if (si is null || si.TeamProfile1 is null) return;
+            string vars = string(app.Network.ClientManiaAppPlayground.Dbg_DumpDeclareForVariables(si.TeamProfile1, false));
+            auto parts = vars.Split("Net_TMGame_DecoImage_ClubId = ");
+            if (parts.Length != 2) return;
+            int id = Text::ParseInt(parts[1].Split("\n")[0]);
+            if (id <= 0 || app.ManiaPlanetScriptAPI.CurrentServerLogin != login) return;
+            observedClubId = id;
+            identityStatus = "Native club declaration observed (diagnostic only)";
+        } catch { identityStatus = "Native club declaration unavailable"; }
+    }
+
+    void LogState(const string &in kind, const string &in reason) {
+        auto d = RaceEvents::Context();
+        d["reason"] = reason;
+        d["observedServerLogin"] = currentServer;
+        CaptureJournal::Append(kind, d);
+    }
+
+    void Stop(const string &in reason) {
+        armed = false;
+        if (reason == "operator_stop") InstanceValidation::SuppressVisit();
+        if (CaptureJournal::sessionId.Length > 0 && !CaptureJournal::closingRequested)
+            RaceEvents::Stop(reason);
+        ResetPlayers();
+        status = CaptureJournal::closingRequested ? "Finalizing - disk retry pending" : "Capture stopped; inspect recordings";
+    }
+
+    bool Arm(const string &in trigger = "manual") {
+        if (!ZR_Enabled || armed || CaptureJournal::sessionId.Length > 0) return false;
+        string login = ObservedServerLogin();
+        auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
+        if (login.Length == 0 || pg is null || pg.Map is null || pg.GameTerminals.Length == 0) {
+            status = "Join an online room before arming";
+            return false;
+        }
+        if (sessionLabel.Length == 0 || sessionLabel.Length > 120 || expectedServerLogin.Length > 120 || operatorObservedRoomName.Length > 256) {
+            status = "Enter a session label (1-120 characters)";
+            return false;
+        }
+        if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) {
+            status = "Refresh selected session context or explicitly switch to manual capture"; return false;
+        }
+        bool bound = RoomContext::Fresh(sessionMode, sessionLabel);
+        string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
+        if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered", bound ? sessionMode : "")) return false;
+        auto context = Json::Object();
+        context["captureTrigger"] = trigger;
+        context["recorderVersion"] = InstanceValidation::Version;
+        context["instanceValidation"] = InstanceValidation::EvidenceState(login);
+        context["sessionType"] = sessionMode;
+        context["requestedSessionId"] = sessionLabel;
+        context["backendContextAvailable"] = bound;
+        if (bound) context["backendContext"] = RoomContext::snapshot;
+        else context["backendContext"] = Json::Value();
+        context["manualExpectedLogin"] = expectedServerLogin;
+        context["observedServerLogin"] = login;
+        string expectedName = bound ? RoomContext::RoomName() : "";
+        if (expectedName.Length > 0) context["expectedRoomName"] = expectedName;
+        else context["expectedRoomName"] = Json::Value();
+        if (bound && RoomContext::ManualRoomNumber().Length > 0) context["manualRoomNumber"] = RoomContext::ManualRoomNumber();
+        else context["manualRoomNumber"] = Json::Value();
+        // An operator transcription is not a native observation or an authoritative room identity.
+        if (operatorObservedRoomName.Length > 0) context["operatorObservedRoomName"] = operatorObservedRoomName;
+        else context["operatorObservedRoomName"] = Json::Value();
+        string nativeName = ObservedServerName();
+        if (nativeName.Length > 0) context["observedRoomName"] = nativeName;
+        else context["observedRoomName"] = Json::Value();
+        string comparisonName = nativeName.Length > 0 ? nativeName : operatorObservedRoomName;
+        context["roomNameComparison"] = expectedName.Length == 0 || comparisonName.Length == 0 ? "unknown" : expectedName == comparisonName ? "matches" : "mismatch";
+        context["roomNameComparisonSource"] = nativeName.Length > 0 ? "native_server_info" : "operator_transcription";
+        CaptureJournal::Append("room_context", context);
+        CaptureJournal::Flush();
+        currentServer = login;
+        currentMap = "";
+        lastSequence = -1;
+        missingSince = 0;
+        feedMissing = false;
+        truncatedFeed = false;
+        ResetPlayers();
+        observedSpectatorAccounts.DeleteAll();
+        finishSignatures.DeleteAll();
+        explicitFinishSignals.DeleteAll();
+        previousRaceSignal = -123;
+        previousRulesStart = -123;
+        previousTeamMap = "";
+        haveTeamSignal = false;
+        lastReportedOrder = "";
+        finishObservations = 0;
+        mapOccurrence = 0;
+        lastFinishSaveAt = 0;
+        nextPoll = 0;
+        pollCount = 0;
+        mapIdentityMissing = false;
+        armed = true;
+        status = "Armed; awaiting gameplay observations";
+        return true;
+    }
+
+    // A terminal waypoint observation is current-run evidence, never the map best.
+    // Retain deduplication across UI round transitions and player disappearance.
+    void ObserveFinish(const string &in mapUid, const string &in key, const MLFeed::PlayerCpInfo_V4@ p, uint required, int phase, Json::Value@ times) {
+        string attempt = tostring(p.StartTime) + ":" + tostring(p.SpawnIndex);
+        string priorAttempt;
+        bool knownAttempt = roundAttempts.Get(key, priorAttempt) && priorAttempt == attempt;
+        if (RaceEvents::active && p.PlayerIsRacing && !p.IsFinished && !p.Eliminated) {
+            roundAttempts.Set(key, attempt);
+        }
+        bool explicitFinish = p.IsFinished && p.FinishTime > 0;
+        int terminalTime = -1;
+        string source = "mlfeed_explicit_finish";
+        if (explicitFinish) terminalTime = p.FinishTime;
+        else {
+            // Retain conservative waypoint evidence if explicit finish is not yet visible.
+            if (p.Eliminated || required == 0 || required >= 512 || p.CpCount < 0 ||
+                uint(p.CpCount) != required || times.Length <= required || p.LastCpTime <= 0) return;
+            terminalTime = int(times[required]);
+            if (terminalTime <= 0 || terminalTime != p.LastCpTime) return;
+            source = "mlfeed_current_run_terminal_waypoint";
+        }
+        // Prefer login when available: a delayed account-ID resolution must not duplicate this finish.
+        string stableIdentity = p.Login.Length > 0 ? "login:" + p.Login : key;
+        string signature = tostring(mapOccurrence) + "|" + mapUid + "|" + stableIdentity + "|" + attempt + "|" + tostring(terminalTime);
+        string existingEvidence;
+        if (finishSignatures.Get(signature, existingEvidence)) {
+            if (explicitFinish && !explicitFinishSignals.Exists(signature)) {
+                auto confirmation = RaceEvents::Context();
+                confirmation["identityKey"] = key;
+                confirmation["finishEvidenceId"] = existingEvidence;
+                confirmation["finishTimeMs"] = terminalTime;
+                confirmation["source"] = "mlfeed_explicit_finish";
+                CaptureJournal::Append("finish_confirmation", confirmation);
+                explicitFinishSignals.Set(signature, true);
+            }
+            return;
+        }
+        auto d = RaceEvents::Context();
+        d["identityKey"] = key;
+        if (p.WebServicesUserId.Length > 0) d["accountId"] = p.WebServicesUserId;
+        else d["accountId"] = Json::Value();
+        d["login"] = p.Login;
+        d["displayName"] = p.Name;
+        d["teamNumber"] = p.TeamNum;
+        d["raceStartTime"] = p.StartTime;
+        d["spawnIndex"] = p.SpawnIndex;
+        d["finishTimeMs"] = terminalTime;
+        d["finishPosition"] = Json::Value();
+        d["checkpointTimes"] = times;
+        d["checkpointCount"] = p.CpCount;
+        d["waypointsToFinish"] = required;
+        d["respawnRequests"] = p.NbRespawnsRequested;
+        d["roundPoints"] = p.RoundPoints;
+        d["totalPoints"] = p.Points;
+        d["phase"] = phase;
+        d["source"] = source;
+        d["explicitFinish"] = explicitFinish;
+        d["reportedRaceRank"] = int(p.RaceRank);
+        d["reportedRespawnRank"] = int(p.RaceRespawnRank);
+        d["feedLatencyEstimateMs"] = p.latencyEstimate;
+        d["feedGameTime"] = MLFeed::GameTime;
+        d["currentLap"] = p.CurrentLap;
+        d["attemptObservedInRound"] = knownAttempt;
+        d["roundAssociation"] = knownAttempt && RaceEvents::roundIndex >= 0 ? "observed_attempt" : "uncertain";
+        d["finishEvidenceId"] = tostring(CaptureJournal::nextSequence);
+        string evidenceId = tostring(CaptureJournal::nextSequence);
+        // Append and synchronously checkpoint before processing another player.
+        CaptureJournal::Append("finish_observation", d);
+        finishSignatures.Set(signature, evidenceId);
+        if (explicitFinish) explicitFinishSignals.Set(signature, true);
+        finishByIdentity.Set(key, evidenceId);
+        finishAttempts.Set(key, attempt);
+        lastFinishScores.Set(key, tostring(p.RoundPoints) + ":" + tostring(p.Points) + ":" + tostring(p.TeamNum));
+        finishObservations++;
+        if (!CaptureJournal::diskError) lastFinishSaveAt = Time::Now;
+    }
+
+    void ObserveFinishScore(const string &in key, const MLFeed::PlayerCpInfo_V4@ p) {
+        string evidenceId;
+        if (!finishByIdentity.Get(key, evidenceId)) return;
+        string attempt;
+        if (!finishAttempts.Get(key, attempt) || attempt != tostring(p.StartTime) + ":" + tostring(p.SpawnIndex)) return;
+        string score = tostring(p.RoundPoints) + ":" + tostring(p.Points) + ":" + tostring(p.TeamNum);
+        string last;
+        if (lastFinishScores.Get(key, last) && last == score) return;
+        auto d = RaceEvents::Context();
+        d["identityKey"] = key;
+        d["finishEvidenceId"] = evidenceId;
+        d["roundPoints"] = p.RoundPoints;
+        d["totalPoints"] = p.Points;
+        d["teamNumber"] = p.TeamNum;
+        d["source"] = "mlfeed_score_observed_after_finish";
+        CaptureJournal::Append("finish_score_observation", d);
+        lastFinishScores.Set(key, score);
+    }
+
+    Json::Value@ CopyIntObservations(const array<int>@ values) {
+        auto observations = Json::Array();
+        if (values !is null) {
+            for (uint i = 0; i < values.Length && i < 512; i++) observations.Add(values[i]);
+        }
+        return observations;
+    }
+
+    // MLFeed's own source reads CSmScriptPlayer.RequestsSpectate. Read the
+    // native property when present so a missing handle cannot be mistaken for false.
+    void AttachSpectateRequest(Json::Value@ data, const string &in key, const MLFeed::PlayerCpInfo_V4@ p) {
+        uint64 last = 0;
+        string value = "unknown";
+        bool known = spectateRequestSampleAt.Get(key, last);
+        if (!known || Time::Now - last >= 500) {
+            try {
+                auto player = p.FindCSmPlayer();
+                if (player !is null && player.ScriptAPI !is null) {
+                    auto script = cast<CSmScriptPlayer>(player.ScriptAPI);
+                    if (script !is null) value = script.RequestsSpectate ? "yes" : "no";
+                }
+            } catch {}
+            spectateRequests.Set(key, value);
+            spectateRequestSampleAt.Set(key, Time::Now);
+        } else {
+            spectateRequests.Get(key, value);
+        }
+        if (value == "unknown") data["requestsSpectate"] = Json::Value();
+        else data["requestsSpectate"] = value == "yes";
+        data["spectateRequestSource"] = value == "unknown" ? "unavailable" : "native_script_player";
+        // A request is not proof that a player was a spectator for the entire round.
+        data["spectatorStatus"] = Json::Value();
+    }
+
+    void ObservePlayers(const string &in mapUid, int phase, bool boundary) {
+        auto feed = MLFeed::GetRaceData_V4();
+        if (feed is null || feed.Map != mapUid || feed.SortedPlayers_Race_Respawns is null) {
+            if (!feedMissing) LogState("feed_unavailable", "missing_or_different_map");
+            feedMissing = true;
+            return;
+        }
+        if (feedMissing) LogState("feed_resumed", "matching_map");
+        feedMissing = false;
+        dictionary seen;
+        auto list = feed.SortedPlayers_Race_Respawns;
+        uint count = list.Length < maxObservedPlayers ? list.Length : maxObservedPlayers;
+        if (list.Length > count && !truncatedFeed) LogState("feed_truncated", "player_limit");
+        if (list.Length <= count && truncatedFeed) LogState("feed_resumed_full_roster", "player_limit_no_longer_exceeded");
+        truncatedFeed = list.Length > count;
+        for (uint i = 0; i < count; i++) {
+            auto p = cast<const MLFeed::PlayerCpInfo_V4>(list[i]);
+            if (p is null) continue;
+            string account = p.WebServicesUserId;
+            // Never merge unidentified players by display name.
+            string key = p.Login.Length > 0 ? "login:" + p.Login : account.Length > 0 ? "account:" + account : "";
+            if (key.Length == 0) {
+                if (boundary) LogState("identity_unavailable", "feed_player_missing_account_and_login");
+                continue;
+            }
+            if (seen.Exists(key)) {
+                if (boundary) LogState("identity_ambiguous", "duplicate_feed_identity");
+                continue;
+            }
+            seen.Set(key, true);
+            auto d = RaceEvents::Context();
+            if (account.Length > 0) d["accountId"] = account;
+            else d["accountId"] = Json::Value();
+            d["login"] = p.Login;
+            d["displayName"] = p.Name;
+            d["identityKey"] = key;
+            d["localPlayer"] = p.IsLocalPlayer;
+            d["currentLap"] = p.CurrentLap;
+            d["spawnStatus"] = int(p.SpawnStatus);
+            // Being unspawned is not sufficient to classify a spectator or DNF.
+            d["spectatorStatus"] = Json::Value();
+            if (RaceEvents::active && p.PlayerIsRacing && !p.IsFinished && !p.Eliminated) roundParticipants.Set(key, true);
+            d["participantEvidence"] = roundParticipants.Exists(key) ? "race_activity_observed_in_segment" : p.IsFinished || p.CpCount > 0 ? "progress_or_finish_signal_unassociated" : "unconfirmed";
+            // No negative inference: the race feed does not establish a complete spectator roster.
+            auto role = Json::Object();
+            role["identityKey"] = key;
+            role["accountId"] = d["accountId"];
+            role["login"] = p.Login;
+            role["teamNumber"] = p.TeamNum;
+            role["racingSignal"] = p.PlayerIsRacing;
+            role["finishedSignal"] = p.IsFinished;
+            role["eliminatedSignal"] = p.Eliminated;
+            role["participationObservedInSegment"] = roundParticipants.Exists(key);
+            AttachSpectateRequest(role, key, p);
+            string spectateRequest;
+            spectateRequests.Get(key, spectateRequest);
+            // Positive native request plus no competing race evidence. A request is
+            // observational, not proof of a complete spectator roster or actual role.
+            // Unknown identities/status and any race evidence retain normal capture.
+            if (InstanceValidation::ValidIdentifier(account) && spectateRequest == "yes" &&
+                !roundParticipants.Exists(key) && !p.PlayerIsRacing && !p.IsSpawned &&
+                !p.IsFinished && !p.Eliminated && p.CpCount == 0 &&
+                p.NbRespawnsRequested == 0 && p.RoundPoints == 0 && p.Points == 0 &&
+                !roundAttempts.Exists(key) && !finishByIdentity.Exists(key)) {
+                if (!observedSpectatorAccounts.Exists(account)) {
+                    auto spectator = RaceEvents::Context();
+                    spectator["accountId"] = account;
+                    spectator["login"] = p.Login;
+                    spectator["displayName"] = p.Name;
+                    spectator["source"] = "native_spectate_request_without_race_evidence";
+                    spectator["requestsSpectate"] = true;
+                    spectator["spectatorStatus"] = Json::Value();
+                    CaptureJournal::Append("spectator_observation", spectator);
+                    observedSpectatorAccounts.Set(account, true);
+                }
+                rosterObservations.Delete(key);
+                // Do not erase or suppress an earlier racer observation. Only skip
+                // repetitive telemetry for the presently non-racing requester.
+                if (!presentPlayers.Exists(key)) continue;
+            }
+            rosterObservations.Set(key, Json::Write(role));
+            d["playerIsRacing"] = p.PlayerIsRacing;
+            d["reportedFinished"] = p.IsFinished;
+            d["reportedEliminated"] = p.Eliminated;
+            if (p.IsFinished && p.FinishTime > 0) d["reportedFinishTimeMs"] = p.FinishTime;
+            else d["reportedFinishTimeMs"] = Json::Value();
+            d["reportedRaceRank"] = int(p.RaceRank);
+            d["reportedRespawnRank"] = int(p.RaceRespawnRank);
+            d["totalRespawnLossMs"] = int(p.TimeLostToRespawns);
+            d["teamNumber"] = p.TeamNum;
+            d["spawned"] = p.IsSpawned;
+            d["spawnIndex"] = p.SpawnIndex;
+            d["raceStartTime"] = p.StartTime;
+            d["checkpointCount"] = p.CpCount;
+            d["lastCheckpointTimeMs"] = p.LastCpTime;
+            d["waypointsToFinish"] = feed.CPsToFinish;
+            d["respawnRequests"] = p.NbRespawnsRequested;
+            d["lastRespawnCheckpoint"] = p.LastRespawnCheckpoint;
+            d["lastRespawnRaceTimeMs"] = p.LastRespawnRaceTime;
+            d["roundPoints"] = p.RoundPoints;
+            d["totalPoints"] = p.Points;
+            d["bestTimeMs"] = p.BestTime;
+            auto times = Json::Array();
+            if (p.CpTimes !is null) {
+                uint timeCount = p.CpTimes.Length < 512 ? p.CpTimes.Length : 512;
+                for (uint j = 0; j < timeCount; j++) times.Add(p.CpTimes[j]);
+                d["checkpointTimesTruncated"] = p.CpTimes.Length > timeCount;
+            }
+            d["checkpointTimes"] = times;
+            d["respawnTimesMs"] = CopyIntObservations(p.RespawnTimes);
+            d["respawnsByCheckpoint"] = CopyIntObservations(p.NbRespawnsByCp);
+            d["respawnLossByCheckpointMs"] = CopyIntObservations(p.TimeLostToRespawnByCp);
+            // Capture the finish before any optional telemetry lookup or general snapshot.
+            ObserveFinish(mapUid, key, p, feed.CPsToFinish, phase, times);
+            ObserveFinishScore(key, p);
+            d["checkpointSpeedKph"] = Json::Value();
+            d["speedProvenance"] = "unavailable";
+            // A complete waypoint history is a candidate finish, not authoritative placement.
+            d["finishCandidate"] = feed.CPsToFinish > 0 && p.CpCount >= int(feed.CPsToFinish) && times.Length > 0;
+            d["finishPosition"] = Json::Value();
+            d["phase"] = phase;
+            // The theoretical clock advances continuously, including after finish.
+            // Compare material state, but preserve the clock in every emitted observation.
+            string serialized = Json::Write(d);
+            string previous;
+            uint64 previousAt = 0;
+            uint64 now = Time::Now;
+            bool known = lastPlayerSnapshots.Get(key, previous);
+            bool timed = lastPlayerSnapshotAt.Get(key, previousAt);
+            if (!known || previous != serialized || boundary || !presentPlayers.Exists(key) ||
+                !timed || now - previousAt >= PlayerHeartbeatMs) {
+                d["theoreticalRaceTimeMs"] = p.TheoreticalRaceTime;
+                CaptureJournal::Append("player_observation", d);
+                lastPlayerSnapshots.Set(key, serialized);
+                lastPlayerSnapshotAt.Set(key, now);
+            }
+            presentPlayers.Set(key, true);
+            string attempt = tostring(p.StartTime) + ":" + tostring(p.SpawnIndex);
+            // Sample all available participating cars, including remote cars. Never delay finish persistence.
+            uint priorRespawnCount;
+            if (speedRespawnCounts.Get(key, priorRespawnCount) && priorRespawnCount != p.NbRespawnsRequested) CheckpointSpeed::Forget(key);
+            speedRespawnCounts.Set(key, p.NbRespawnsRequested);
+            try { CheckpointSpeed::Observe(key, attempt, p); } catch {}
+            string signature = attempt + ":" + tostring(p.CpCount) + ":" + tostring(p.LastCpTime);
+            string lastSignature;
+            bool hadSignature = lastWaypointSignatures.Get(key, lastSignature);
+            if (RaceEvents::active && p.CpCount > 0 && p.LastCpTime >= 0 && (!hadSignature || lastSignature != signature)) {
+                auto sample = RaceEvents::Context();
+                sample["identityKey"] = key;
+                sample["raceStartTime"] = p.StartTime;
+                sample["spawnIndex"] = p.SpawnIndex;
+                sample["checkpointCount"] = p.CpCount;
+                sample["checkpointTimeMs"] = p.LastCpTime;
+                sample["initialObservation"] = !hadSignature;
+                sample["feedLatencyEstimateMs"] = p.latencyEstimate;
+                sample["feedGameTime"] = MLFeed::GameTime;
+                CheckpointSpeed::Attach(sample, key, attempt, p.LastCpTime, p.IsLocalPlayer);
+                CaptureJournal::Append("checkpoint_observation", sample);
+            }
+            string respawnSignature = attempt + ":" + tostring(p.NbRespawnsRequested) + ":" + tostring(p.LastRespawnRaceTime);
+            string lastRespawn;
+            if (p.NbRespawnsRequested > 0 && (!lastRespawnSignatures.Get(key, lastRespawn) || lastRespawn != respawnSignature)) {
+                auto respawn = RaceEvents::Context();
+                respawn["identityKey"] = key;
+                respawn["raceStartTime"] = p.StartTime;
+                respawn["spawnIndex"] = p.SpawnIndex;
+                respawn["respawnRequests"] = p.NbRespawnsRequested;
+                respawn["lastRespawnCheckpoint"] = p.LastRespawnCheckpoint;
+                respawn["lastRespawnRaceTimeMs"] = p.LastRespawnRaceTime;
+                respawn["respawnTimesMs"] = CopyIntObservations(p.RespawnTimes);
+                respawn["respawnsByCheckpoint"] = CopyIntObservations(p.NbRespawnsByCp);
+                respawn["respawnLossByCheckpointMs"] = CopyIntObservations(p.TimeLostToRespawnByCp);
+                CaptureJournal::Append("respawn_observation", respawn);
+            }
+            lastRespawnSignatures.Set(key, respawnSignature);
+            lastWaypointSignatures.Set(key, signature);
+        }
+        // Absence in this feed is an observation, not a confirmed disconnect or DNF.
+        if (list.Length <= count) {
+            auto keys = presentPlayers.GetKeys();
+            for (uint i = 0; i < keys.Length; i++) {
+                if (seen.Exists(keys[i])) continue;
+                auto d = RaceEvents::Context();
+                d["identityKey"] = keys[i];
+                d["reason"] = "not_in_current_feed";
+                string finishId;
+                if (finishByIdentity.Get(keys[i], finishId)) d["lastFinishEvidenceId"] = finishId;
+                CaptureJournal::Append("player_not_observed", d);
+                presentPlayers.Delete(keys[i]);
+                lastPlayerSnapshotAt.Delete(keys[i]);
+                rosterObservations.Delete(keys[i]);
+                spectateRequests.Delete(keys[i]);
+                spectateRequestSampleAt.Delete(keys[i]);
+                lastWaypointSignatures.Delete(keys[i]);
+                CheckpointSpeed::Forget(keys[i]);
+                speedRespawnCounts.Delete(keys[i]);
+            }
+        }
+    }
+
+    void ObserveRoster(bool boundary) {
+        if (feedMissing || (!boundary && Time::Now - lastRosterObservationAt < 500)) return;
+        lastRosterObservationAt = Time::Now;
+        auto keys = rosterObservations.GetKeys();
+        keys.SortAsc();
+        auto members = Json::Array();
+        for (uint i = 0; i < keys.Length; i++) {
+            string raw;
+            if (rosterObservations.Get(keys[i], raw)) members.Add(Json::Parse(raw));
+        }
+        auto d = RaceEvents::Context();
+        d["source"] = "mlfeed_race_observed_roster";
+        d["observedPlayers"] = members;
+        d["rosterComplete"] = false;
+        d["spectatorListAvailable"] = false;
+        d["truncated"] = truncatedFeed;
+        d["positiveParticipantCount"] = roundParticipants.GetSize();
+        string serialized = Json::Write(d);
+        if (serialized != lastRosterSnapshot || boundary) {
+            CaptureJournal::Append("roster_observation", d);
+            lastRosterSnapshot = serialized;
+        }
+    }
+
+    // Keep source counters alongside UI lifecycle. Both may be delayed or reset.
+    // Only a corroborated change in race counter AND rules clock splits a still-playing segment.
+    void ObserveRaceBoundary(const string &in uid, bool playing) {
+        try {
+            auto feed = MLFeed::GetRaceData_V4();
+            auto teams = MLFeed::GetTeamsMMData_V1();
+            if (feed is null || teams is null || feed.Map != uid) return;
+            int signal = teams.StartNewRace;
+            int rules = int(feed.Rules_StartTime);
+            bool warmup = teams.WarmUpIsActive;
+            bool newMap = previousTeamMap != uid;
+            bool changed = !haveTeamSignal || newMap || signal != previousRaceSignal ||
+                rules != previousRulesStart || warmup != lastWarmupSignal;
+            if (!changed) return;
+            bool nextRace = haveTeamSignal && !newMap && signal > 0 && signal != previousRaceSignal &&
+                rules > 0 && rules != previousRulesStart;
+            if (nextRace && RaceEvents::active && playing) {
+                RaceEvents::EndRound("new_feed_race_and_rules_clock", true);
+                ResetPlayers();
+                RaceEvents::BeginRound(uid, true);
+            }
+            auto data = RaceEvents::Context();
+            data["source"] = "mlfeed_race_and_teams_counters";
+            data["startNewRace"] = signal;
+            data["rulesStartTimeMs"] = rules;
+            data["rulesEndTimeMs"] = int(feed.Rules_EndTime);
+            data["roundNumber"] = teams.RoundNumber;
+            data["warmupSignal"] = warmup;
+            data["competitionModeValidated"] = false;
+            data["corroboratedTransition"] = nextRace;
+            CaptureJournal::Append("race_context_observation", data);
+            previousTeamMap = uid;
+            previousRaceSignal = signal;
+            previousRulesStart = rules;
+            lastWarmupSignal = warmup;
+            haveTeamSignal = true;
+        } catch {}
+    }
+
+    // Matchmaking feed is supplemental: its semantics in Competition Tool rooms are unverified.
+    void ObserveTeamContext() {
+        try {
+            auto teams = MLFeed::GetTeamsMMData_V1();
+            if (teams is null) return;
+            auto d = RaceEvents::Context();
+            d["source"] = "mlfeed_teams_mm_v1";
+            d["competitionModeValidated"] = false;
+            d["warmupSignal"] = teams.WarmUpIsActive;
+            d["roundNumber"] = teams.RoundNumber;
+            d["startNewRace"] = teams.StartNewRace;
+            d["roundWinningClan"] = teams.RoundWinningClan;
+            d["rankingMode"] = teams.RankingMode;
+            d["pointsLimit"] = teams.PointsLimit;
+            d["playersFinishedUpdate"] = teams.PlayerFinishedRaceUpdate;
+            d["teamsUnbalanced"] = teams.TeamsUnbalanced;
+            auto scores = Json::Array();
+            if (teams.ClanScores !is null) {
+                for (uint i = 0; i < teams.ClanScores.Length && i < 31; i++) scores.Add(teams.ClanScores[i]);
+            }
+            d["clanScores"] = scores;
+            auto finishOrder = Json::Array();
+            if (teams.PlayersFinishedLogins !is null) {
+                for (uint i = 0; i < teams.PlayersFinishedLogins.Length && i < maxObservedPlayers; i++) finishOrder.Add(teams.PlayersFinishedLogins[i]);
+            }
+            d["reportedFinishOrder"] = finishOrder;
+            d["pointsRepartition"] = CopyIntObservations(teams.PointsRepartition);
+            // Associate order by login only. Never derive a position from poll ordering.
+            string order = tostring(teams.StartNewRace) + ":" + Json::Write(finishOrder);
+            if (order != lastReportedOrder && finishOrder.Length > 0) {
+                auto placement = RaceEvents::Context();
+                placement["source"] = "mlfeed_reported_finish_order";
+                placement["startNewRace"] = teams.StartNewRace;
+                placement["warmupSignal"] = teams.WarmUpIsActive;
+                placement["reportedFinishOrder"] = finishOrder;
+                placement["competitionModeValidated"] = false;
+                CaptureJournal::Append("finish_order_observation", placement);
+                lastReportedOrder = order;
+            }
+            string serialized = Json::Write(d);
+            if (serialized != lastTeamSnapshot) {
+                CaptureJournal::Append("team_context_observation", d);
+                // Context transitions may contain scoring information no longer present on rollover.
+                CaptureJournal::Flush();
+                lastTeamSnapshot = serialized;
+            }
+        } catch {
+            // Optional context must never stop or replace current-run finish capture.
+        }
+    }
+
+    void Poll() {
+        if (!armed) return;
+        if (!ZR_Enabled) { Stop("capture_disabled"); return; }
+        if (Time::Now < nextPoll) return;
+        nextPoll = Time::Now + 25;
+        pollCount++;
+        auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
+        string login = ObservedServerLogin();
+        if (login.Length > 0 && login != currentServer) { Stop("observed_server_changed"); return; }
+        if (pg is null || pg.Map is null || pg.GameTerminals.Length == 0 || login.Length == 0) {
+            if (missingSince == 0) {
+                missingSince = Time::Now;
+                LogState("observation_gap", "playground_or_room_unavailable");
+                RaceEvents::EndRound("observation_gap", true);
+                ResetPlayers();
+                lastSequence = -1;
+            }
+            // A map-loading gap is normal; preserve the session while the server identity is stable.
+            // If the login disappears, allow up to 60s for recovery before finalizing.
+            if (Time::Now - missingSince >= (login == currentServer ? 120000 : 60000)) Stop("playground_unavailable_timeout");
+            return;
+        }
+        if (missingSince != 0) { LogState("observation_resumed", "playground_available"); missingSince = 0; }
+        // PROD uses the canonical MapInfo.MapUid, which matches the race-feed map key.
+        auto app = cast<CTrackMania>(GetApp());
+        string uid = "";
+        if (app !is null && app.RootMap !is null && app.RootMap.MapInfo !is null)
+            uid = app.RootMap.MapInfo.MapUid;
+        // The canonical object may exist before its UID is populated.
+        if (uid.Length == 0) uid = pg.Map.IdName;
+        if (uid.Length == 0) {
+            if (!mapIdentityMissing) {
+                LogState("observation_gap", "map_identity_unavailable");
+                RaceEvents::EndRound("map_identity_unavailable", true);
+                ResetPlayers();
+                lastSequence = -1;
+                mapIdentityMissing = true;
+            }
+            status = "Capture waiting - map identity unavailable";
+            return;
+        }
+        if (mapIdentityMissing) {
+            LogState("observation_resumed", "map_identity_available");
+            mapIdentityMissing = false;
+        }
+        auto seq = pg.GameTerminals[0].UISequence_Current;
+        int phase = int(seq);
+        if (uid != currentMap) {
+            RaceEvents::EndRound("map_changed", true);
+            currentMap = uid;
+            mapOccurrence++;
+            RaceEvents::mapUid = uid;
+            ResetPlayers();
+            lastSequence = -1;
+            LogState("map_observed", "map_identity_changed");
+        }
+        bool transition = phase != lastSequence;
+        bool playing = seq == CGamePlaygroundUIConfig::EUISequence::Playing;
+        bool endRound = seq == CGamePlaygroundUIConfig::EUISequence::EndRound;
+        bool podium = seq == CGamePlaygroundUIConfig::EUISequence::Podium;
+        if (playing && !RaceEvents::active) {
+            RaceEvents::BeginRound(uid, lastSequence < 0);
+            ResetPlayers();
+            transition = true;
+        }
+        if (transition) {
+            auto d = RaceEvents::Context();
+            d["phase"] = phase;
+            d["playing"] = playing;
+            d["endRound"] = endRound;
+            d["podium"] = podium;
+            CaptureJournal::Append("ui_phase_observed", d);
+        }
+        ObserveRaceBoundary(uid, playing);
+        ObservePlayers(uid, phase, transition);
+        ObserveRoster(transition);
+        ObserveTeamContext();
+        if (endRound || podium) RaceEvents::EndRound(podium ? "ui_podium" : "ui_end_round", false);
+        if (podium && transition) {
+            auto d = RaceEvents::Context();
+            d["source"] = "client_ui_and_player_feed";
+            d["officialPodium"] = Json::Value();
+            try {
+                auto teams = MLFeed::GetTeamsMMData_V1();
+                if (teams !is null) {
+                    auto scores = Json::Array();
+                    if (teams.ClanScores !is null) for (uint i = 0; i < teams.ClanScores.Length && i < 31; i++) scores.Add(teams.ClanScores[i]);
+                    d["reportedClanScores"] = scores;
+                    d["reportedWinningClan"] = teams.RoundWinningClan;
+                    d["reportedRoundNumber"] = teams.RoundNumber;
+                    d["warmupSignal"] = teams.WarmUpIsActive;
+                    d["competitionModeValidated"] = false;
+                }
+            } catch {}
+            CaptureJournal::Append("podium", d);
+        }
+        lastSequence = phase;
+        status = feedMissing ? "Capturing - multiplayer feed unavailable" : "Capturing read-only observations";
+    }
+
+    void Tick() {
+        ProbeClubIdentity();
+        if (!armed) return;
+        try { Poll(); }
+        catch {
+            // An API exception is not a round end or proof that a player disconnected.
+            LogState("adapter_error", "capture_poll_failed");
+            Stop("adapter_error");
+        }
+    }
+
+    void Draw() {
+        if (!windowOpen) return;
+        if (UI::Begin("Zenith Recorder - Capture", windowOpen)) {
+            UI::Text("Development capture - sandbox only");
+            UI::Text(status);
+            UI::Text("Server login: " + ObservedServerLogin());
+            UI::TextWrapped("Observed room name: " + ObservedServerName());
+            UI::Text("Observed club ID: " + (observedClubId > 0 ? tostring(observedClubId) : "unknown"));
+            UI::TextWrapped("Room identity probe: " + identityStatus);
+            UI::Text("Storage: " + CaptureJournal::status);
+            InstanceValidation::Draw();
+            if (!armed && CaptureJournal::sessionId.Length == 0) {
+                SessionDiscovery::Draw();
+                if (RoomContext::discovered && !RoomContext::busy && UI::Button("Use manual capture instead")) {
+                    RoomContext::Clear(); expectedServerLogin = ""; operatorObservedRoomName = "";
+                }
+                if (UI::Button(sessionMode == "matches" ? "Type: Match" : "Type: Scrim") && !RoomContext::busy) {
+                    sessionMode = sessionMode == "matches" ? "scrims" : "matches";
+                    RoomContext::Clear();
+                }
+                string editedLabel = UI::InputText("Session ID / local label", sessionLabel);
+                if (!RoomContext::busy && editedLabel != sessionLabel) { sessionLabel = editedLabel; RoomContext::Clear(); expectedServerLogin = ""; operatorObservedRoomName = ""; }
+                if (RecorderPairing::IsLinked() && !RoomContext::busy && UI::Button("Load backend room context")) startnew(RoomContext::Fetch);
+                UI::TextWrapped(RoomContext::status);
+                if (RoomContext::Fresh(sessionMode, sessionLabel)) {
+                    UI::TextWrapped("Scope: " + (RoomContext::Scope().Length > 0 ? RoomContext::Scope() : "unknown / no frozen plan"));
+                    UI::TextWrapped("Room assignment: " + RoomContext::RoomState() + " (not admission authority)");
+                    if (RoomContext::RoomName().Length > 0) UI::TextWrapped("Expected room name: " + RoomContext::RoomName());
+                    if (RoomContext::ManualRoomNumber().Length > 0) UI::TextWrapped("Scheduled room number: " + RoomContext::ManualRoomNumber());
+                }
+                operatorObservedRoomName = UI::InputText("Observed room name (optional manual entry)", operatorObservedRoomName);
+                string observedName = ObservedServerName();
+                if (observedName.Length == 0) observedName = operatorObservedRoomName;
+                if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::RoomName().Length > 0 && observedName.Length > 0 && RoomContext::RoomName() != observedName) UI::TextWrapped("WARNING: observed room name differs from assigned name. Name comparison is advisory.");
+                if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::ServerLogin().Length > 0 && RoomContext::ServerLogin() != ObservedServerLogin()) UI::TextWrapped("WARNING: observed room differs from backend expected server login. Evidence will be retained with mismatch.");
+                expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
+                UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
+                if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) UI::TextWrapped("Selected session needs fresh context; refresh or explicitly choose manual capture.");
+                if (!ZR_Enabled) UI::TextWrapped("Enable experimental capture in Zenith Recorder settings to arm.");
+                else if (sessionLabel.Length == 0) UI::TextWrapped("A session ID or local label is required to arm manual recording.");
+                else if (ObservedServerLogin().Length == 0) UI::TextWrapped("Join an online room before arming.");
+                if (ZR_Enabled && !RoomContext::busy && !SessionDiscovery::busy && UI::Button("Arm recording")) Arm();
+            }
+            if (armed && UI::Button("Stop and save")) Stop("operator_stop");
+            if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
+            UI::Text("Capture polls: " + tostring(pollCount));
+            UI::Text("Events: " + tostring(CaptureJournal::records.Length));
+            UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));
+            UI::Text("Latest checkpoint: " + tostring(CaptureJournal::lastSavedBytes) + " bytes");
+            UI::TextWrapped("Recording folder: ZenithRecorder/" + CaptureJournal::captureFolder);
+            if (CaptureJournal::fileName.Length > 0) {
+                UI::TextWrapped("Last saved: " + CaptureJournal::fileName);
+                if (UI::Button("Copy saved recording path")) IO::SetClipboard(IO::FromStorageFolder(CaptureJournal::fileName));
+            }
+            if (CaptureJournal::finalized && currentMap.Length == 0) UI::TextWrapped("WARNING: recording closed without observing a map; do not treat as gameplay evidence.");
+            UI::Text("Total checkpoint bytes written: " + tostring(CaptureJournal::totalWrittenBytes));
+            if (CaptureJournal::lastSavedBytes >= RecordingDelivery::UploadWarning) UI::TextWrapped("Recording is approaching or exceeds the 5 MiB upload limit. All evidence stays local; no truncation.");
+            UI::Text("Finish observations: " + tostring(finishObservations));
+            if (CaptureJournal::diskError) UI::TextWrapped("WARNING: Some evidence is not yet saved. Keep the recorder open until disk recovery succeeds.");
+            UI::Text("Upload requires separate consent in Recordings.");
+        }
+        UI::End();
+    }
+}

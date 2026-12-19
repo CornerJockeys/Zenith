@@ -8,8 +8,10 @@ import type { QueueEntry, ScrimSession, ScrimStatus } from '../src/core/types.js
 class QueueRepo implements QueueRepository {
   entries: QueueEntry[] = [];
   async enqueue(entry: QueueEntry): Promise<void> { this.entries.push(entry); }
-  async remove(entryId: string, _leftAt: Date): Promise<void> {
+  async remove(entryId: string, _leftAt: Date): Promise<boolean> {
+    const before = this.entries.length;
     this.entries = this.entries.filter((entry) => entry.id !== entryId);
+    return this.entries.length !== before;
   }
   async listActive(leagueId: string, queueKey: string): Promise<QueueEntry[]> {
     return this.entries.filter((entry) => entry.leagueId === leagueId && entry.queueKey === queueKey);
@@ -56,9 +58,11 @@ class ScrimRepo implements ScrimRepository {
     this.session.status = status;
     if (status === 'active') this.session.startedAt = at;
   }
-  async checkIn(_scrimId: string, playerId: string, checkedInAt: Date): Promise<void> {
+  async checkIn(_scrimId: string, playerId: string, checkedInAt: Date): Promise<boolean> {
     const participant = this.session?.participants.find((candidate) => candidate.playerId === playerId);
-    if (participant) participant.checkedInAt = checkedInAt;
+    if (this.session?.status !== 'checkin' || !participant || participant.checkedInAt) return false;
+    participant.checkedInAt = checkedInAt;
+    return true;
   }
 }
 
@@ -170,8 +174,9 @@ describe('scrim room execution lifecycle', () => {
       provider: 'nadeo-club',
       apiRoomId: '1163159',
       internalRoomId: '466491',
-      joinLink: 'join-link',
+      joinAuthorized: false,
     });
+    expect(ready?.payload).not.toHaveProperty('joinLink');
     expect(outbox.events.some((event) => event.topic === 'scrim.started')).toBe(true);
   });
 
@@ -182,7 +187,7 @@ describe('scrim room execution lifecycle', () => {
 
     const failed = outbox.events.find((event) => event.topic === 'scrim.room_failed');
     expect(failed?.aggregateId).toBe(scrimId);
-    expect(failed?.payload).toMatchObject({ message: 'Nadeo unavailable' });
+    expect(failed?.payload).toMatchObject({ message: 'Room provisioning requires review' });
     expect(outbox.events.some((event) => event.topic === 'scrim.room_ready')).toBe(false);
     expect(outbox.events.some((event) => event.topic === 'scrim.started')).toBe(true);
   });

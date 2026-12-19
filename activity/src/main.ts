@@ -1,3 +1,5 @@
+import {mountLiveScrimStatus} from './live-scrim-status';
+import {mountScrimHistory} from './scrim-history';
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountLeagueAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
@@ -5,6 +7,7 @@ import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
 import { mountTeamsPanel } from './teams';
+import { mountEligibilityPanel } from './eligibility-panel';
 import { mountStaffAdminPanel } from './staff-admin-panel';
 import {
   requireSecondClick,
@@ -93,7 +96,6 @@ type BetaView = {
 
 const allViews: BetaView[] = [
   { id: 'me', label: 'My Zenith' },
-  { id: 'apply', label: 'Apply', serverScope: 'league' },
   { id: 'registration', label: 'Season Registration', serverScope: 'league' },
   { id: 'teams', label: 'Teams', serverScope: 'league' },
   { id: 'matches', label: 'Matches', serverScope: 'league' },
@@ -187,82 +189,6 @@ function availableViews(): BetaView[] {
 }
 
 
-function registrationMarkup(): string {
-  const season = context?.activeSeason;
-  if (!season) {
-    return '<p>There is no active Zenith season to register for yet.</p>';
-  }
-
-  if (!context?.player) {
-    return '<p>Your Zenith player identity must be registered before you can enter a season.</p>';
-  }
-
-  if (context.player.membershipStatus !== 'active') {
-    return '<p>Your Zenith identity is linked, but League Membership must be active before you can register for a season.</p>';
-  }
-
-  if (context.registration?.status === 'active') {
-    return `
-      <div class="action-card">
-        <p>You are registered to play in <strong>${escapeHtml(season.name)}</strong>.</p>
-        <button type="button" class="action secondary" id="withdraw-season">Withdraw from Season</button>
-        <p class="hint">Withdrawing from the season does not remove your Zenith membership.</p>
-      </div>
-    `;
-  }
-
-  if (context.registrationWindow === 'not_open') {
-    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> has not opened yet.</p>`;
-  }
-
-  if (context.registrationWindow === 'closed') {
-    return `<p>Registration for <strong>${escapeHtml(season.name)}</strong> is closed.</p>`;
-  }
-
-  return `
-    <div class="action-card">
-      <p>Register to play in <strong>${escapeHtml(season.name)}</strong>.</p>
-      <button type="button" class="action primary" id="register-season">Register to Play</button>
-    </div>
-  `;
-}
-
-async function refreshContext(): Promise<void> {
-  context = await api<ActivityContext>('/api/activity/context');
-}
-
-function wireRegistrationControls(): void {
-  const register = document.querySelector<HTMLButtonElement>('#register-season');
-  register?.addEventListener('click', async () => {
-    await runButtonAction(
-      register,
-      'Registering…',
-      async () => {
-        await api('/api/activity/registration', { method: 'PUT' });
-        await refreshContext();
-        renderView('registration');
-      },
-      { scope: register },
-    );
-  });
-
-  const withdraw = document.querySelector<HTMLButtonElement>('#withdraw-season');
-  withdraw?.addEventListener('click', async () => {
-    if (!requireSecondClick(withdraw, 'Click again to withdraw')) return;
-
-    await runButtonAction(
-      withdraw,
-      'Withdrawing…',
-      async () => {
-        await api('/api/activity/registration', { method: 'DELETE' });
-        await refreshContext();
-        renderView('registration');
-      },
-      { scope: withdraw },
-    );
-  });
-}
-
 
 function hasSecurityAccess(): boolean {
   if (context?.staff.isAdmin) return true;
@@ -284,7 +210,7 @@ function inboxItemMarkup(item: StaffInboxItem): string {
     <article class="queue-item" data-item-id="${escapeHtml(item.itemId)}">
       <div class="queue-heading">
         <div>
-          <span class="queue-meta">${escapeHtml(item.ownerDepartment)} · ${escapeHtml(item.category)} · ${escapeHtml(item.urgency)}</span>
+          <span class="queue-meta">${escapeHtml(item.ownerDepartment === 'all_staff' ? 'All staff' : item.ownerDepartment)} · ${escapeHtml(item.ownerDepartment === 'all_staff' && item.category === 'applications' ? 'Season registration' : item.category)} · ${escapeHtml(item.urgency)}</span>
           <h3>${escapeHtml(item.title)}</h3>
         </div>
         <span class="queue-status">${escapeHtml(item.status)}</span>
@@ -597,6 +523,19 @@ function renderView(viewId: string): void {
           <dd>${context?.registration?.status === 'active' ? 'Playing' : 'Not registered'}</dd>
         </div>
       </dl>
+      ${player?.tmid ? `
+        <div class="subsection">
+          <h3>Link Zenith Recorder</h3>
+          <p>Only approve a code displayed in your own recorder. Never approve a code sent by another person.</p>
+          <form id="recorder-pairing-form" class="inline-form">
+            <label>Pairing code <input name="code" autocomplete="off" spellcheck="false" maxlength="19" required placeholder="XXXX-XXXX-XXXX-XXXX" /></label>
+            <button type="submit" class="action primary">Approve recorder</button>
+          </form>
+          <h3>Linked Devices</h3>
+          <p id="recorder-devices">Loading devices…</p>
+          <button type="button" class="action secondary" id="refresh-recorder-devices">Refresh devices</button>
+        </div>
+      ` : ''}
       ${context?.staff.canBootstrapAdmin ? `
         <div class="subsection">
           <h3>Initial league setup</h3>
@@ -621,10 +560,8 @@ function renderView(viewId: string): void {
         </div>
       ` : ''}
     `;
-  } else if (view.id === 'apply') {
-    body = '<p>Loading your application…</p>';
   } else if (view.id === 'registration') {
-    body = registrationMarkup();
+    body = '<p>Loading registration…</p>';
   } else if (view.id === 'teams') {
     body = '<p>Loading franchises…</p>';
   } else if (view.id === 'staff-inbox') {
@@ -641,12 +578,20 @@ function renderView(viewId: string): void {
 
   if (view.id === 'me') {
     wireBootstrapAdmin();
-  }
-  if (view.id === 'apply') {
-    mountApplicationPanel(panel, api);
+    wireRecorderPairing();
+    wireRecorderDevices();
+    if(context?.player?.tmid&&context.serverScope==='league'){
+      const live=document.createElement('section');live.className='subsection';panel.append(live);mountLiveScrimStatus(live,api);
+      const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
+      mountScrimHistory(scrims,api,context.player.tmid);
+    }
+    if (context?.player?.tmid && context.activeSeason) {
+      const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);
+      mountEligibilityPanel(eligibility,api,context.activeSeason.seasonId,'player');
+    }
   }
   if (view.id === 'registration') {
-    wireRegistrationControls();
+    mountApplicationPanel(panel, api);
   }
   if (view.id === 'teams') {
     mountTeamsPanel(panel, api);
@@ -753,6 +698,10 @@ async function setupDiscord(): Promise<void> {
   guildId = discord.guildId ?? '';
   if (!guildId) throw new Error('Open Zenith from inside a configured Zenith Discord server.');
 
+  await refreshContext();
+}
+
+async function refreshContext(): Promise<void> {
   context = await api<ActivityContext>('/api/activity/context');
 }
 
@@ -785,3 +734,59 @@ async function start(): Promise<void> {
 }
 
 void start();
+
+function wireRecorderPairing(): void {
+  const form=document.querySelector<HTMLFormElement>('#recorder-pairing-form');
+  form?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const button=event.submitter as HTMLButtonElement|null;
+    if(!button)return;
+    const code=String(new FormData(form).get('code')??'').trim().toUpperCase().replace(/-/g,'');
+    if(!/^[0-9A-F]{16}$/.test(code)){
+      showActionMessage(form,'Enter the 16-character code shown in your recorder.','error');
+      return;
+    }
+    if(!requireSecondClick(button,'Click again to authorize your recorder'))return;
+    await runButtonAction(button,'Authorizing…',async()=>{
+      await api('/api/activity/recorder/pairing/approve',{method:'POST',headers:{'X-Zenith-Pairing-Code':code}});
+      form.reset();
+      void loadRecorderDevices();
+      showActionMessage(form,'Recorder approved. Return to Trackmania to finish linking.');
+    },{scope:form});
+  });
+}
+
+type RecorderDevice={deviceId:string;createdAt:number;lastUsedAt:number|null;revokedAt:number|null};
+async function loadRecorderDevices():Promise<void>{
+ const host=document.querySelector<HTMLElement>('#recorder-devices');
+ if(!host)return;
+ try{
+  const {devices}=await api<{devices:RecorderDevice[]}>('/api/activity/recorder/devices');
+  if(!host.isConnected)return;
+  host.replaceChildren();
+  const date=(t:number|null)=>t===null?'Never':new Date(t*1000).toLocaleString();
+  if(!devices.length){host.textContent='No linked recorder installations.';return;}
+  for(const device of devices){
+   const row=document.createElement('span');
+   row.style.display='block';
+   row.textContent='Device '+device.deviceId.slice(0,8)+' · Authorized '+date(device.createdAt)+' · Last used '+date(device.lastUsedAt)+' · '+(device.revokedAt===null?'Active':'Revoked');
+   host.append(row);
+   if(device.revokedAt!==null)continue;
+   const button=document.createElement('button');
+   button.type='button';button.className='action secondary';button.textContent='Revoke device';
+   row.append(' ',button);
+   button.addEventListener('click',async()=>{
+    if(!requireSecondClick(button,'Confirm revocation'))return;
+    await runButtonAction(button,'Revoking…',async()=>{
+     await api('/api/activity/recorder/devices/'+encodeURIComponent(device.deviceId)+'/revoke',{method:'POST'});
+     await loadRecorderDevices();
+     showActionMessage(host,'Recorder authorization revoked.','success');
+    },{scope:host});
+   });
+  }
+ }catch(error){if(host.isConnected)host.textContent='Could not load devices: '+readableError(error);}
+}
+function wireRecorderDevices():void{
+ document.querySelector('#refresh-recorder-devices')?.addEventListener('click',()=>void loadRecorderDevices());
+ void loadRecorderDevices();
+}

@@ -32,7 +32,7 @@ Most restricted commands support both styles: run the bare command for dropdowns
 
 `z.help` uses a Discord select menu and groups commands into the standard Zenith categories: `LO`, `Admissions`, `Scrims`, `Dev`, and `Media`. Empty or inaccessible categories are not shown. Current player-management commands live under `Admissions`; TMID, access diagnostics, and status live under `Dev`. New restricted commands should be added to the same command registry with a category and access predicate so help automatically stays permission-aware.
 
-For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns or validates the requested league TMID, and persists the record in D1. A specific TMID cannot replace an active player's TMID. If a specific TMID is at or beyond the current sequence, the sequence advances past it; lower unused values can be backfilled without moving the sequence backward.
+For registration, the bot supplies Discord identity data to the backend. The backend parses the Trackmania.io profile link, extracts the Trackmania account ID, asks Trackmania.io for the current display name, assigns or validates the requested league TMID, and persists the record in D1. A specific TMID cannot replace any existing player's TMID, including inactive records. If a specific TMID is at or beyond the current sequence, the sequence advances past it; lower unused values can be backfilled without moving the sequence backward.
 
 Successful new registrations and all unregistrations are written to the configured public registration log channel. New registrations ping the player when they are a member of the configured registration guild. The bot also adds the configured registered-player role and changes the member's league-server nickname to the Trackmania display name during registration. If the player is not in that guild, the database operation still succeeds and the public log falls back to the stored Discord name and ID with a note that no role or nickname change occurred.
 
@@ -40,7 +40,7 @@ Successful new registrations and all unregistrations are written to the configur
 
 Self-registration and self-nickname refresh remain public. Restricted player-management commands currently require membership in the configured staff guild plus one of the configured manager roles. Zenith currently authorizes the Admin and Dev Team roles from the staff server; permissions or roles in the public league server do not grant these operations.
 
-When the highest currently assigned TMID is unregistered, the sequence safely rewinds so that tail TMIDs can be reused. Staff can also explicitly set the next value with `z.tmid set-next`; the backend refuses values that would collide with an active TMID.
+Unregistering deactivates membership while preserving the permanent player record and TMID. The current backend checks the maximum TMID across all player records (including inactive), and explicit assignments refuse existing TMIDs. Staff can request a next value with `z.tmid set-next`, but the backend rejects values below the maximum existing TMID plus one. Do not recycle assigned identities.
 
 The backend API URL, Discord destination, registered-player role, staff authorization guild, and player-management role IDs are configured in `config/leagues/Zenith/platform.json`.
 
@@ -82,3 +82,9 @@ Planned Discord surface:
 - `/rooms provision` - later provider-backed action; must not bypass successful planning/review.
 
 Provider authentication, Nadeo room creation, join-link polling, persistence, Discord audit logging, and fallback-room handling are deliberately not part of the first planner slice.
+
+### Integration boundary (2026-11-29)
+
+The above command inventory describes this standalone workspace, not the entire current Discord surface. The Worker /interactions owns match/schedule/replay and league interactions; the standalone scrim coordinator has separate PostgreSQL state. Audit actual command registration/deployment ownership before adding or replacing commands; share backend domain services and preserve permanent TMIDs. See [integration roadmap](../../../docs/client-integration-roadmap.md). No live bot deployment or command registration performed.
+
+IC1 ownership warning: this legacy bulk guild registration targets the same configured application/guilds as the Worker. Do not run deploy:commands until ownership is reconciled; see [audit](../../../docs/discord-command-ownership.md) and IG-CLIENT-01a. Staff prefix functionality remains unchanged.

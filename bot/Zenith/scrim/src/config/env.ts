@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {parseDevelopmentQueueConfig,type DevelopmentQueueConfig} from './development-queue.js';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -48,19 +49,61 @@ function positiveInteger(name: string, fallback: number): number {
 }
 
 export interface BotEnvironment {
+  gatewayEnabled: boolean;
   discordToken: string;
   discordApplicationId: string;
   discordGuildIds: string[];
   databaseUrl: string;
   apiBaseUrl: string;
   checkinTimeoutMinutes: number;
+  recordingCoordinator?: {token:string;seasonId:string};
+  developmentQueue?: DevelopmentQueueConfig;
+  roomAssignmentSyncEnabled: boolean;
+  statusBridge?: {token:string;port:number;hostedBetaIngress?:boolean;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
+  const token=process.env.SCRIM_COORDINATOR_TOKEN?.trim();
+  const seasonId=process.env.SCRIM_RECORDING_SEASON_ID?.trim();
+  if(Boolean(token)!==Boolean(seasonId))throw new Error('SCRIM_COORDINATOR_TOKEN and SCRIM_RECORDING_SEASON_ID must be configured together');
+  const developmentMaps=process.env.SCRIM_DEVELOPMENT_MAPS_JSON?.trim();
+  let developmentQueue:DevelopmentQueueConfig|undefined;
+  if(developmentMaps){
+    if(process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing'||seasonId!=='sandbox-weekend'||!token)throw Error('Development scrim queue requires isolated testing and sandbox-weekend coordinator');
+    const endpoint=new URL(required('TM_LEAGUE_API_BASE_URL'));
+    if(endpoint.protocol!=='https:'||endpoint.hostname!=='zenith-api-test.zenithtrackmania.workers.dev'||endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash)throw Error('Development scrim queue must use the isolated Zenith testing Worker');
+    if(developmentMaps.length>12000)throw Error('Development scrim map configuration too large');
+    let parsed:unknown;
+    try{parsed=JSON.parse(developmentMaps);}catch{throw Error('Invalid development scrim map JSON');}
+    developmentQueue=parseDevelopmentQueueConfig(parsed);
+  }
+  const sync=process.env.SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(sync))throw Error('SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED must be true or false');
+  if(sync==='true'&&(!token||!seasonId))throw Error('Room assignment synchronization requires recording coordinator configuration');
+  const bridge=process.env.SCRIM_STATUS_BRIDGE_ENABLED?.trim()||'false';
+  const bridgeToken=process.env.SCRIM_STATUS_BRIDGE_TOKEN?.trim()||'';
+  if(!['true','false'].includes(bridge))throw Error('Invalid status bridge switch');
+  const port=positiveInteger('SCRIM_STATUS_BRIDGE_PORT',8788);
+  if(bridge==='true'&&(!token||!seasonId||!/^[a-f0-9]{64}$/.test(bridgeToken)||bridgeToken===token||bridgeToken===process.env.DISCORD_TOKEN?.trim()||port>65535))throw Error('Invalid status bridge configuration');
+  const developmentBridgeToken=process.env.SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN?.trim();
+  if(developmentBridgeToken&&(!developmentQueue||bridge!=='true'||!/^[a-f0-9]{64}$/.test(developmentBridgeToken)||developmentBridgeToken===bridgeToken||developmentBridgeToken===token||developmentBridgeToken===process.env.DISCORD_TOKEN?.trim()))throw Error('Invalid isolated development command bridge configuration');
+  const mutations=process.env.SCRIM_DEVELOPMENT_COMMAND_MUTATIONS_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(mutations))throw Error('Invalid development command mutation switch');
+  if(mutations==='true'&&(!developmentBridgeToken||!developmentQueue||bridge!=='true'))throw Error('Development mutations require isolated command bridge configuration');
+  const gatewayEnabled=process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing';
+  if(!gatewayEnabled&&bridge==='true'&&!developmentBridgeToken)throw Error('Isolated listener requires its development endpoint');
+  const hostedIngress=process.env.SCRIM_HOSTED_BETA_INGRESS_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(hostedIngress))throw Error('Invalid hosted beta ingress switch');
+  if(hostedIngress==='true'&&(gatewayEnabled||!developmentQueue||bridge!=='true'||!developmentBridgeToken||sync==='true'))throw Error('Hosted ingress requires the isolated headless beta command listener and no room sync');
   return {
-    discordToken: required('DISCORD_TOKEN'),
-    discordApplicationId: required('DISCORD_APPLICATION_ID'),
-    discordGuildIds: discordGuildIds(),
+    gatewayEnabled,
+    statusBridge:bridge==='true'?{token:bridgeToken,port,hostedBetaIngress:hostedIngress==='true',...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
+    roomAssignmentSyncEnabled:sync==='true',
+    recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
+    developmentQueue,
+    discordToken: gatewayEnabled?required('DISCORD_TOKEN'):'',
+    discordApplicationId: gatewayEnabled?required('DISCORD_APPLICATION_ID'):'',
+    discordGuildIds: gatewayEnabled?discordGuildIds():[],
     databaseUrl: required('DATABASE_URL'),
     apiBaseUrl: required('TM_LEAGUE_API_BASE_URL'),
     checkinTimeoutMinutes: positiveInteger('CHECKIN_TIMEOUT_MINUTES', 10),

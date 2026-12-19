@@ -3,10 +3,12 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  checkCommunityMembership,
   processExpiredAssignments,
   reconcileRoleMappingChange,
   syncFranchiseAssignmentRoles,
   syncLeagueMemberRole,
+  syncRegisteredRole,
   syncStaffAssignmentRoles,
 } from '../backend/api/src/discord-role-sync.js';
 import {
@@ -21,7 +23,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0108_community_membership_observations.sql', '0110_registered_role_sync_state.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -256,98 +258,18 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 try {
-  await syncLeagueMemberRole(env, db, 'Zenith', 7, true);
-  await syncLeagueMemberRole(env, db, 'Zenith', 7, false);
-
-  assert(
-    calls.some((call) =>
-      call.method === 'PUT' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612102')
-    ),
-    'League Member role was not added',
-  );
-  assert(
-    calls.some((call) =>
-      call.method === 'DELETE' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612102')
-    ),
-    'League Member role was not removed',
-  );
-
-  const stableFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init = {}) => {
-    const requestUrl = String(url);
-    const method = String(init.method ?? 'GET');
-
-    if (
-      method === 'PUT' &&
-      requestUrl.includes('/roles/1551850500184612102')
-    ) {
-      return Response.json(
-        { message: 'Missing Permissions', code: 50013 },
-        { status: 403 },
-      );
-    }
-
-    return stableFetch(url, init);
-  };
-
-  const failedRoleSync = await syncLeagueMemberRole(
-    env,
-    db,
-    'Zenith',
-    7,
-    true,
-  );
-  assert(
-    failedRoleSync?.failed === true,
-    'Discord role failure was not returned as a failed sync result',
-  );
-
-  const syncFailureInbox = sqlite.prepare(
-    `SELECT category, status
-     FROM staff_inbox_items
-     WHERE item_id = ?`,
-  ).get(
-    'role-sync:player:TM7:1551850500184612102:add',
-  );
-
-  globalThis.fetch = stableFetch;
-
-  assert(
-    syncFailureInbox?.category === 'system' &&
-      syncFailureInbox?.status === 'open',
-    'Discord role failure was not recorded in the system Staff Inbox',
-  );
-
-  const callsBeforeMigration = calls.length;
-  await reconcileRoleMappingChange(
-    env,
-    db,
-    'Zenith',
-    'discord.role.league_member',
-    '1551850500184612102',
-    '1551850500184612199',
-  );
-
-  assert(
-    calls.slice(callsBeforeMigration).some((call) =>
-      call.method === 'DELETE' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612102')
-    ),
-    'old League Member mapping was not removed during migration',
-  );
-  assert(
-    calls.slice(callsBeforeMigration).some((call) =>
-      call.method === 'PUT' &&
-      call.url.includes(`/guilds/${LEAGUE_GUILD_ID}/members/`) &&
-      call.url.includes('/roles/1551850500184612199')
-    ),
-    'new League Member mapping was not added during migration',
-  );
+  const beforeMemberSync = calls.length;
+  const addMember = await syncLeagueMemberRole(env, db, 'Zenith', 7, true);
+  const removeMember = await syncLeagueMemberRole(env, db, 'Zenith', 7, false);
+  assert(addMember.externallyManaged && removeMember.externallyManaged, 'Member must be externally managed');
+  await reconcileRoleMappingChange(env, db, 'Zenith', 'discord.role.league_member', '1551850500184612102', '1551850500184612199');
+  assert(calls.length === beforeMemberSync, 'Member role must never be mutated');
+  const memberCheck = (roles, pending = false) => checkCommunityMembership(env, db, 'Zenith', '100000000000000007', async () => Response.json({roles, pending}));
+  assert((await memberCheck(['1551850500184612102'])).member, 'Configured Member role must grant access');
+  assert(!(await memberCheck([])).member, 'Missing Member role must deny access');
+  assert(!(await memberCheck(['1551850500184612102'], true)).member, 'Pending rules acceptance must deny access');
+  const unavailable = await checkCommunityMembership(env, db, 'Zenith', '100000000000000007', async () => new Response(null, {status: 429}));
+  assert(!unavailable.ok && !unavailable.member, 'Discord failure must fail closed');
 
   const unconfiguredRole = await ensureFranchiseDiscordRole(
     env,
@@ -475,6 +397,35 @@ try {
     franchiseMemberNick === 'Role Test',
     'original nickname was not restored after final affiliation ended',
   );
+
+  // Registered is a derived free-agent role, not the externally managed Member role.
+  const registeredRole='1552991795913433248';
+  const memberRole='1551850500184612102';
+  const productionEnv={...env,ZENITH_COMPETITION_ENVIRONMENT:'production'};
+  sqlite.prepare("INSERT INTO seasons(league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at) VALUES('Zenith','registration-test','Registration test','active',7,?,?)").run(now,now);
+  sqlite.prepare("INSERT INTO season_registrations(league_id,season_id,tmid_number,status,registered_at,updated_at) VALUES('Zenith','registration-test',7,'active',?,?)").run(now,now);
+  franchiseMemberRoles.add(memberRole);
+  const startRegistered=calls.length;
+  const added=await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(added.changed&&franchiseMemberRoles.has(registeredRole),'registered free agent did not receive Registered');
+  const matched=await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(matched.matched&&!matched.changed,'matching Registered role not recognized');
+  assert(calls.slice(startRegistered).filter(c=>c.method==='PUT'&&c.url.endsWith('/roles/'+registeredRole)).length===1,'matching role was written again');
+  sqlite.prepare("UPDATE season_registrations SET status='withdrawn',withdrawn_at=?,updated_at=? WHERE league_id='Zenith' AND season_id='registration-test' AND tmid_number=7").run(now,now);
+  const removed=await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(removed.changed&&!franchiseMemberRoles.has(registeredRole),'withdrawn player retained Registered');
+  assert(franchiseMemberRoles.has(memberRole),'Registered reconciliation removed Member');
+  sqlite.prepare("UPDATE season_registrations SET status='active',withdrawn_at=NULL WHERE league_id='Zenith' AND season_id='registration-test' AND tmid_number=7").run();
+  await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(franchiseMemberRoles.has(registeredRole),'re-registration did not restore Registered');
+  sqlite.prepare("INSERT INTO season_roster_memberships(membership_id,league_id,season_id,franchise_key,tmid_number,status,joined_at,assigned_by_tmid_number,created_at,updated_at) VALUES('registered-test-roster','Zenith','registration-test','summit',7,'active',?,7,?,?)").run(now,now,now);
+  const beforeSigned=calls.length;
+  const signed=await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(signed.transactionDeferred&&calls.length===beforeSigned,'signed player role transition was not deferred');
+  const beforeSandbox=calls.length;
+  assert((await syncRegisteredRole({...productionEnv,ZENITH_COMPETITION_ENVIRONMENT:'testing'},db,'Zenith',7)).skipped&&calls.length===beforeSandbox,'testing role reconciliation reached Discord');
+  assert(calls.slice(startRegistered).filter(c=>['PUT','DELETE'].includes(c.method)).every(c=>c.url.endsWith('/roles/'+registeredRole)),'registration touched a role other than Registered');
+  console.log('- Registered add, no redundant writes, withdrawal, restore and signed deferral: verified');
 
   console.log('Discord role synchronization contract checks passed.');
   console.log('- League Member add/remove: verified');

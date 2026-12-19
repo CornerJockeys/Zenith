@@ -32,3 +32,5 @@ export const STAFF_GUILD_ID = String(
     platform?.discord?.playerRegistration?.managerGuildId ??
     "",
 ).trim();
+
+export const SEASON_REGISTRATION_NOTICE_CONFIG = platform?.discord?.seasonRegistrationNotices ?? null;

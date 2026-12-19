@@ -1,3 +1,4 @@
+import {parseRecorderJournal} from "./recorder-journal-parser.js";
 // Derived parser for structured Trackmania exports. Preserve the original upload separately.
 const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
 const progress = p => Boolean(p?.finished || num(p?.roundPoints)>0 || num(p?.nbRespawns)>0 || (p?.respawnTimes??[]).length || (p?.cpTimes??[]).some(x=>num(x)>0));
@@ -69,4 +70,9 @@ export function parseMatchExport(input,config={}) {
       finalPodium:(podium?.players??[]).map(p=>({...identities.get(p.name),points:p.points??null})),finalTeamScores:podium?.teamScores??null,warnings};
   });
   return {format:"zenith.match-export.v2",sourceName:input.name??null,createdTs:input.createdTs??null,gameMode:config.mode??input.gameMode??null,maps,warnings:maps.flatMap(m=>m.warnings.map(code=>({mapIndex:m.mapIndex,code})))};
+}
+
+// Match-only format dispatch. Scrim processing stays unchanged until its milestone.
+export function parseMatchEvidence(input,config={}) {
+  return input?.source==="zenith-recorder"?parseRecorderJournal(input):parseMatchExport(input,config);
 }

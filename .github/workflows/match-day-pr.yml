@@ -5,8 +5,32 @@ on:
     paths:
       - "backend/api/**"
       - "activity/**"
+      - "scripts/test-submission-timing.mjs"
+      - "scripts/test-recorder-auth.mjs"
+      - "scripts/test-competition-environment.mjs"
       - "scripts/test-match-day.mjs"
+      - "scripts/inspect-discord-ownership.mjs"
+      - "scripts/test-discord-ownership.mjs"
+      - "scripts/test-discord-player-identity.mjs"
+      - "scripts/test-replay-r2-archive.mjs"
+      - "scripts/test-replay-derived-storage.mjs"
+      - "scripts/test-match-submission-processing.mjs"
+      - "scripts/test-recorder-journal-parser.mjs"
+      - "scripts/test-round-context-classifier.mjs"
+      - "scripts/test-recorder-performance-reconstruction.mjs"
+      - "scripts/test-cross-format-comparison.mjs"
+      - "scripts/test-match-evidence-identity.mjs"
+      - "scripts/test-match-submission-reconciliation.mjs"
+      - "scripts/test-match-verification-pipeline.mjs"
+      - "scripts/test-verification-revisions.mjs"
+      - "scripts/test-competition-standings.mjs"
+      - "scripts/test-competition-statistics.mjs"
+      - "scripts/test-competition-usage.mjs"
+      - "scripts/test-competition-eligibility.mjs"
+      - "scripts/test-competition-permissions.mjs"
+      - "scripts/test-replay-manual-interactions.mjs"
       - "scripts/test-match-scheduling.mjs"
+      - "scripts/test-season-calendar.mjs"
       - "scripts/validate-beta-operations-migration.mjs"
       - ".github/workflows/match-day-pr.yml"
 
@@ -25,12 +49,31 @@ jobs:
           node --check backend/api/src/activity-http.js
           node --check backend/api/src/discord-interactions.js
           node --check scripts/register-beta-commands.mjs
+          node scripts/register-beta-commands.mjs --dry-run > /tmp/zenith-command-inventory.json
+          if node scripts/register-beta-commands.mjs; then echo "Registration must remain blocked"; exit 1; fi
+      - name: Test Discord read-only ownership inventory
+        run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs
+      - name: Test competition environment isolation
+        run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema
         run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+      - name: Test season calendar and fixture generation
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-calendar.mjs
       - name: Test scheduling and bilateral NCP
         run: |
           node --disable-warning=ExperimentalWarning scripts/test-match-scheduling.mjs
           node --disable-warning=ExperimentalWarning scripts/test-match-day.mjs
+      - name: Test replay R2 archive and manual intake
+        run: |
+          node --check backend/api/src/replay-r2-archive.js
+          node --check backend/api/src/replay-manual-interactions.js
+          node --disable-warning=ExperimentalWarning --test scripts/test-replay-r2-archive.mjs scripts/test-replay-manual-interactions.mjs scripts/test-replay-derived-storage.mjs scripts/test-match-submission-processing.mjs scripts/test-recorder-journal-parser.mjs scripts/test-round-context-classifier.mjs scripts/test-recorder-performance-reconstruction.mjs scripts/test-cross-format-comparison.mjs scripts/test-match-evidence-identity.mjs scripts/test-match-verifier.mjs
+      - name: Test independent verification and case revisions
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-match-submission-reconciliation.mjs scripts/test-match-verification-pipeline.mjs scripts/test-verification-revisions.mjs scripts/test-competition-standings.mjs scripts/test-competition-statistics.mjs scripts/test-competition-usage.mjs scripts/test-competition-eligibility.mjs scripts/test-competition-permissions.mjs
+      - name: Test submission timing and completion corrections
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-submission-timing.mjs
+      - name: Test recorder authentication
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-recorder-auth.mjs
       - name: Typecheck Activity
         run: |
           npm install --prefix activity

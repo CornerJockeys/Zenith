@@ -1,0 +1,6 @@
+# Local coordinator and database credentials must never enter Git.
+.env
+.env.*
+!.env.example
+node_modules/
+dist/

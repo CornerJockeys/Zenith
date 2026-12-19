@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,13 +6,22 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 
+const migrationNames = (await readdir(migrationsDir)).filter(name => /^\d+_.*\.sql$/.test(name)).sort();
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql']
+  migrationNames
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
 const db = new DatabaseSync(':memory:');
-for (const migration of migrations) db.exec(migration);
+db.exec('PRAGMA foreign_keys = ON');
+for (const [index, migration] of migrations.entries()) {
+  try { db.exec(migration); } catch (error) {
+    throw new Error(`Migration failed: ${migrationNames[index]}`, { cause: error });
+  }
+}
+const violations = db.prepare('PRAGMA foreign_key_check').all();
+if (violations.length) throw new Error(`Migration foreign key violations: ${JSON.stringify(violations)}`);
+console.log(`Validated ${migrationNames.length} migrations on a fresh database.`);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);

@@ -9,42 +9,53 @@ export class NadeoRoomProvisioner {
         this.attempts = options.joinPollAttempts ?? 15;
         this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     }
-    async provision(plan) {
+    async provision(plan, onCreated) {
         this.validatePlan(plan);
         const created = await this.options.client.createClubRoom(plan.clubId, this.toCreatePayload(plan));
-        const apiRoomId = created.activityId || created.id;
-        if (!apiRoomId)
-            throw new Error("Nadeo room creation response did not include an API room/activity ID");
-        // Read-back is intentional: it proves the API-facing activity ID is usable before we publish the room.
-        await this.options.client.getClubRoom(plan.clubId, apiRoomId);
+        const apiRoomId = created?.activityId || created?.id;
+        if (!Number.isSafeInteger(apiRoomId) || apiRoomId <= 0) throw new Error("Nadeo room creation response did not include an API room/activity ID");
+        const identity = { provider: "nadeo-club", clubId: plan.clubId, apiRoomId: String(apiRoomId), internalRoomId: Number.isSafeInteger(created.roomId) && created.roomId > 0 ? String(created.roomId) : undefined, name: created.name || plan.roomName, source: "automatic" };
+        if (onCreated) await onCreated(identity);
+        return this.resume(plan, identity);
+    }
+    async resume(plan, room) {
+        this.validatePlan(plan);
+        const apiRoomId = Number(room.apiRoomId);
+        if (room.provider !== "nadeo-club" || room.clubId !== plan.clubId || !Number.isSafeInteger(apiRoomId) || apiRoomId <= 0 || String(apiRoomId) !== room.apiRoomId || room.source !== "automatic") throw new Error("Invalid persisted provider identity");
+        const observed = await this.options.client.getClubRoom(plan.clubId, apiRoomId);
+        if (!observed || (observed.activityId ?? observed.id) !== apiRoomId || (observed.roomId != null && room.internalRoomId != null && String(observed.roomId) !== room.internalRoomId)) throw new Error("Nadeo room readback identity mismatch");
         let joinLink;
         for (let attempt = 0; attempt < this.attempts; attempt += 1) {
             const join = await this.options.client.joinClubRoom(plan.clubId, apiRoomId);
-            if (join.joinLink) {
-                joinLink = join.joinLink;
-                break;
-            }
-            if (!join.starting)
-                break;
-            if (attempt < this.attempts - 1)
-                await this.sleep(this.intervalMs);
+            if (join.joinLink) { joinLink = join.joinLink; break; }
+            if (!join.starting) break;
+            if (attempt < this.attempts - 1) await this.sleep(this.intervalMs);
         }
-        const password = plan.password
-            ? await this.options.client.getRoomPassword(plan.clubId, apiRoomId)
-            : undefined;
-        return {
-            provider: "nadeo-club",
-            clubId: plan.clubId,
-            apiRoomId: String(apiRoomId),
-            internalRoomId: created.roomId ? String(created.roomId) : undefined,
-            name: created.name || plan.roomName,
-            joinLink,
-            password,
-            source: "automatic",
-        };
+        if (!joinLink) throw new Error("Nadeo room join readiness unconfirmed");
+        const password = plan.password ? await this.options.client.getRoomPassword(plan.clubId, apiRoomId) : undefined;
+        if (plan.password && !password) throw new Error("Nadeo room password unavailable");
+        return {...room, joinLink, password};
     }
     async deactivate(room) {
         await this.options.client.deactivateClubRoom(room.clubId, Number(room.apiRoomId));
+    }
+    async readActivityState(room) {
+        const apiRoomId=Number(room.apiRoomId);
+        if(room.provider!=="nadeo-club"||room.source!=="automatic"||!Number.isSafeInteger(room.clubId)||room.clubId<=0||!Number.isSafeInteger(apiRoomId)||apiRoomId<=0||String(apiRoomId)!==room.apiRoomId)throw Error("Invalid persisted provider identity");
+        const response=await this.options.client.listClubActivities(room.clubId);
+        if(!Array.isArray(response?.activityList))return "unknown";
+        const matches=response.activityList.filter(a=>a?.id===apiRoomId||a?.activityId===apiRoomId);
+        if(matches.length!==1)return "unknown";
+        const a=matches[0];
+        if(a.clubId!==room.clubId||a.id!==apiRoomId||a.activityType!=="room"||typeof a.active!=="boolean")return "unknown";
+        return a.active?"active":"inactive";
+    }
+    async deactivateConfirmed(room) {
+        const before=await this.readActivityState(room);
+        if(before==="inactive")return;
+        if(before!=="active")throw Error("Nadeo activity state unconfirmed");
+        await this.deactivate(room);
+        if(await this.readActivityState(room)!=="inactive")throw Error("Nadeo deactivation readback unconfirmed");
     }
     toCreatePayload(plan) {
         return {

@@ -1,10 +1,14 @@
 export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
+  "scrim.operational_state": {serverScope:"league",label:"Production scrim operations",type:"choice",defaultValue:"disabled",options:[{value:"enabled",label:"Enabled"},{value:"paused",label:"Paused — finish existing scrims"},{value:"disabled",label:"Disabled — emergency stop"}]},
   "match.format.mode": { serverScope: "league", label: "Expected room mode", type: "match_mode", defaultValue: "Cup" },
   "match.cup.finalist_threshold": { serverScope:"league", label:"Cup finalist points threshold", type:"positive_integer", defaultValue:120 },
   "match.cup.points_distribution": { serverScope:"league", label:"Cup points distribution (comma-separated)", type:"points_distribution", defaultValue:"10,6,4,3" },
   "match.cup.finish_timeout": { serverScope:"league", label:"Cup finish timeout (seconds)", type:"nonnegative_integer", defaultValue:20 },
   "match.cup.winners_required": { serverScope:"league", label:"Cup finalists required to win", type:"positive_integer", defaultValue:1 },
   "match.format.map_count": { serverScope: "league", label: "Maps per match", type: "map_count", defaultValue: 5 },
+  "competition.slot_usage_inheritance": { serverScope:"league", label:"Replacement usage inheritance (future season policy)", type:"choice", defaultValue:"unconfigured", options:[{value:"unconfigured",label:"Not decided"},{value:"inherit_slot",label:"Retain existing slot usage"},{value:"fresh",label:"Start fresh usage"}] },
+  "competition.slot_eligibility_inheritance": { serverScope:"league", label:"Replacement eligibility inheritance (future season policy)", type:"choice", defaultValue:"unconfigured", options:[{value:"unconfigured",label:"Not decided"},{value:"inherit_slot",label:"Retain existing slot eligibility"},{value:"recalculate",label:"Recalculate for incoming player"}] },
+  "verification.auto_publish": { serverScope: "league", label: "Allow automatic publication (requires commissioned parser and deployment switch)", type: "boolean", defaultValue: false },
   "verification.enforce_eligibility": { serverScope: "league", label: "Enforce player eligibility", type: "boolean", defaultValue: false },
   "verification.enforce_usage": { serverScope: "league", label: "Enforce player usage limits", type: "boolean", defaultValue: false },
   "verification.enforce_skill_divisions": {
@@ -13,6 +17,7 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
     type: "boolean",
     defaultValue: false,
   },
+  "match.submission_window_seconds": {serverScope:"league",label:"Expected submission window (seconds)",type:"nonnegative_integer",defaultValue:300},
   "match.checkin_grace_minutes": {
     serverScope: "league",
     label: "Match check-in grace (minutes)",
@@ -25,6 +30,12 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
     type: "discord_channel_id",
     defaultValue: "",
   },
+  "discord.role.testing": {
+    serverScope: "league",
+    label: "Tester role ID (league server; sandbox access only)",
+    type: "discord_role_id",
+    defaultValue: "",
+  },
   "discord.role.quarantine": {
     serverScope: "league",
     label: "Quarantine role ID",
@@ -33,9 +44,15 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
   },
   "discord.role.league_member": {
     serverScope: "league",
-    label: "League Member role ID",
+    label: "Member role ID (rules bot; read only by Zenith)",
     type: "discord_role_id",
-    defaultValue: "",
+    defaultValue: "1551675104575098940",
+  },
+  "discord.role.registered": {
+    serverScope: "league",
+    label: "Registered / Free Agent role ID",
+    type: "discord_role_id",
+    defaultValue: "1552991795913433248",
   },
   "discord.role.staff.member": {
     serverScope: "staff",
@@ -219,6 +236,10 @@ function validateRuntimeSetting(key, value) {
     return { ok: true, value: normalized };
   }
 
+  if (definition.type === "choice") {
+    if(typeof value!=="string"||!definition.options?.some(option=>option.value===value))return {ok:false,error:"invalid_setting_choice"};
+    return {ok:true,value};
+  }
   if (definition.type === "boolean") {
     if (typeof value !== "boolean") return { ok: false, error: "invalid_boolean_setting" };
     return { ok: true, value };
@@ -263,6 +284,7 @@ export async function upsertLeagueSetting(
     return jsonError("unknown_setting_key", 404);
   }
 
+  if(key==="discord.channel.scheduling")return jsonError("use_discord_destination_admin",409);
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
 
@@ -272,6 +294,13 @@ export async function upsertLeagueSetting(
   }
 
   const now = Math.floor(Date.now() / 1000);
+  if(key==="scrim.operational_state"){
+    await db.batch([
+      db.prepare("INSERT INTO league_settings (league_id,setting_key,setting_json,updated_by_tmid_number,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(league_id,setting_key) DO UPDATE SET setting_json=excluded.setting_json,updated_by_tmid_number=excluded.updated_by_tmid_number,updated_at=excluded.updated_at").bind(leagueId,key,JSON.stringify(validation.value),actorTmidNumber,now),
+      db.prepare("INSERT INTO ops_audit_events (event_id,league_id,event_type,event_at,actor_tmid_number,source,request_json,result_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),leagueId,"admin.scrim.operational_state_changed",now,actorTmidNumber,"activity",JSON.stringify({value:validation.value}),JSON.stringify({status:"ok"}),now)
+    ]);
+    return jsonNoStore({status:"ok",settingKey:key,value:validation.value});
+  }
   await db
     .prepare(
       `INSERT INTO league_settings (

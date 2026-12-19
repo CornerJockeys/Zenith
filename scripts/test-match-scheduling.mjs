@@ -5,12 +5,15 @@ import { fileURLToPath } from 'node:url';
 import {
   createScheduleProposal,
   respondToScheduleProposal,
+  listMatchesForActor,
+  forceScheduleMatch,
+  postponeScheduledMatch,
 } from '../backend/api/src/match-scheduling.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -26,6 +29,7 @@ function createD1Adapter(db) {
     prepare(sql) {
       return {
         bind(...values) {
+          assert(values.length<=100,"D1 statement exceeds binding limit");
           return {
             async run() {
               const result = db.prepare(sql).run(...values);
@@ -42,11 +46,8 @@ function createD1Adapter(db) {
       };
     },
     async batch(statements) {
-      const results = [];
-      for (const statement of statements) {
-        results.push(await statement.run());
-      }
-      return results;
+      db.exec("BEGIN");
+      try { const results = []; for (const statement of statements) results.push(await statement.run()); db.exec("COMMIT"); return results; } catch(error) { db.exec("ROLLBACK"); throw error; }
     },
   };
 }
@@ -230,3 +231,123 @@ console.log('- TMID-backed proposal actor: verified');
 console.log('- one acceptance does not commit: verified');
 console.log('- two franchise acceptances commit: verified');
 console.log('- official UTC timestamp and schedule version: verified');
+
+const addMatch=sqlite.prepare("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,created_at,updated_at) VALUES('Zenith',?,'beta','regular','week-2','2v2','home','away','proposal_open',?,?)");
+const addProposal=sqlite.prepare("INSERT INTO match_schedule_proposals(proposal_id,league_id,match_id,proposed_start_at,proposed_by_tmid_number,proposer_team_key,base_schedule_version,status,created_at) VALUES(?,'Zenith',?,?,10,'home',0,'open',?)");
+const addAck=sqlite.prepare("INSERT INTO match_schedule_acknowledgements(league_id,proposal_id,team_key,tmid_number,response,responded_at) VALUES('Zenith',?,'home',10,'accepted',?)");
+for(let i=0;i<105;i++){
+ const matchId="bulk-match-"+i,id="bulk-proposal-"+i;
+ addMatch.run(matchId,now,now);addProposal.run(id,matchId,proposedStartAt,now);addAck.run(id,now);
+}
+const listed=await (await listMatchesForActor(db,"Zenith","100000000000000010",new URL("https://zenith.test/matches?season=beta"))).json();
+assert(listed.matches.length===106,"large schedule dropped fixtures");
+assert(listed.matches.every(m=>m.originalCompetitiveWeek===m.roundKey&&m.proposals.length===1&&m.proposals[0].acknowledgements.length>=1),"large schedule lost week/proposal/ack data");
+console.log("- large schedule read respects D1 bind limit: verified");
+
+const post=body=>new Request("https://zenith.test/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+const home="100000000000000010",away="100000000000000011";
+const propose=async (id,t=proposedStartAt)=>{const p=await createScheduleProposal(post({proposedStartAt:t}),env,db,"Zenith",home,id);assert(p.status===201,"proposal failed "+p.status);return (await p.json()).proposal.proposalId;};
+const respond=(id,actor,teamKey,response="accepted")=>respondToScheduleProposal(post({response,teamKey}),env,db,"Zenith",actor,id);
+const state=id=>sqlite.prepare("SELECT status,schedule_version,scheduled_start_at FROM matches WHERE match_id=?").get(id);
+const pstate=id=>sqlite.prepare("SELECT status FROM match_schedule_proposals WHERE proposal_id=?").get(id).status;
+addMatch.run("negotiation-1",now,now);
+const p1=await propose("negotiation-1"),p2=await propose("negotiation-1",proposedStartAt+600);
+assert((await respond(p1,home,"away")).status===403,"home impersonated away");
+assert((await respond(p1,home,"home","rejected")).ok,"rejection failed");
+assert(pstate(p1)==="rejected"&&pstate(p2)==="open"&&state("negotiation-1").status==="proposal_open","rejection lost alternative proposal");
+assert((await respond(p2,home,"home")).ok,"home response failed");
+assert((await respond(p2,away,"away")).ok,"away response failed");
+assert(state("negotiation-1").schedule_version===1&&pstate(p2)==="accepted","accepted alternative not committed");
+assert((await respond(p1,away,"away")).status===409,"resolved proposal accepted");
+addMatch.run("negotiation-2",now,now);
+const expired=await propose("negotiation-2");
+sqlite.prepare("UPDATE match_schedule_proposals SET proposed_start_at=? WHERE proposal_id=?").run(now-1,expired);
+assert((await respond(expired,away,"away")).status===409,"expired proposal accepted");
+const stale=await propose("negotiation-2");
+sqlite.prepare("UPDATE matches SET schedule_version=1 WHERE match_id='negotiation-2'").run();
+assert((await respond(stale,away,"away")).status===409,"stale proposal accepted");
+const pending=await propose("negotiation-2");
+sqlite.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES('Zenith',10,'active',10,'fixture',?,?)").run(now,now);
+assert((await respond(pending,home,"away")).ok,"admin assistance rejected");
+assert((await respond(pending,home,"home")).status===409,"single admin supplied both votes");
+const force=(body)=>forceScheduleMatch(post(body),env,db,"Zenith",home,"negotiation-2");
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:1})).status===400,"override without confirmation allowed");
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:0,confirm:true})).status===409,"stale override allowed");
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:1,confirm:true})).ok,"confirmed override failed");
+assert(pstate(pending)==="superseded"&&state("negotiation-2").schedule_version===2,"override lost version/supersession");
+sqlite.prepare("UPDATE matches SET status='played' WHERE match_id='negotiation-2'").run();
+assert((await force({scheduledStartAt:proposedStartAt,reason:"test",expectedScheduleVersion:2,confirm:true})).status===409,"played match overwritten");
+console.log("- independent team authority, rejection, stale/expired proposals and guarded overrides: verified");
+
+addMatch.run("admin-negotiation",now,now);
+const adminProposal=await propose("admin-negotiation");
+sqlite.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES('Zenith',11,'active',10,'fixture',?,?)").run(now,now);
+sqlite.prepare("UPDATE franchise_staff_assignments SET status='ended',ends_at=? WHERE league_id='Zenith'").run(now);
+assert((await respond(adminProposal,home,"home")).ok,"first independent admin vote failed");
+assert((await respond(adminProposal,home,"away")).status===409,"same admin voted twice");
+assert((await respond(adminProposal,away,"away")).ok,"second independent admin vote failed");
+assert(pstate(adminProposal)==="accepted","two independent admins did not commit");
+const authorities=sqlite.prepare("SELECT authority,tmid_number FROM match_schedule_acknowledgements WHERE proposal_id=? ORDER BY tmid_number").all(adminProposal);
+assert(authorities.length===2&&authorities.every(a=>a.authority==="administrator")&&authorities[0].tmid_number!==authorities[1].tmid_number,"admin assistance not attributed");
+const votesAudit=sqlite.prepare("SELECT actor_tmid_number,request_json FROM ops_audit_events WHERE event_type='match.schedule.responded' AND json_extract(request_json,'$.proposalId')=? ORDER BY actor_tmid_number").all(adminProposal);
+assert(votesAudit.length===2&&votesAudit.every(a=>JSON.parse(a.request_json).authority==="administrator"),"admin vote audit missing or duplicate actor request recorded");
+console.log("- two distinct admins can accept on opposing sides: verified");
+
+const day=offset=>new Date((now+offset*86400)*1000).toISOString().slice(0,10);
+const {saveSeasonCalendar}=await import("../backend/api/src/scheduling/calendar-service.js");
+const {easternMidnight}=await import("../backend/api/src/scheduling/season-structure.js");
+await saveSeasonCalendar(db,"Zenith","beta",10,{expectedRevision:0,confirm:true,config:{weeks:[{key:"week-2",kind:"regular",startDate:day(2),endDate:day(9),deadlineDate:day(4)}],divisions:[{key:"2v2",teams:[{key:"home",conference:"test"},{key:"away",conference:"test"}],weeklyQuotas:{"week-2":{default:1}},constraints:{sameConference:{min:1,max:1},crossConference:{min:0,max:0},crossConferenceGames:{min:0,max:0},maxByeWeeks:0,minUniqueOpponents:1}}]}});
+addMatch.run("postpone-1",now,now);
+const originalStart=easternMidnight(day(3))+3600;
+const outside=easternMidnight(day(10))+3600;
+assert((await createScheduleProposal(post({proposedStartAt:outside}),env,db,"Zenith",home,"postpone-1")).status===409,"outside-window proposal allowed");
+const before=await propose("postpone-1",originalStart);
+await respond(before,home,"home");await respond(before,away,"away");
+assert(state("postpone-1").scheduled_start_at===originalStart,"within-window proposal not accepted");
+const postponed=body=>postponeScheduledMatch(post(body),env,db,"Zenith",home,"postpone-1");
+const extension={startDate:day(9),endDate:day(16),deadlineDate:day(11),reason:"synthetic extension",expectedScheduleVersion:1,confirm:true};
+assert((await postponed({...extension,expectedScheduleVersion:0})).status===409,"stale postponement accepted");
+assert((await postponed({...extension,confirm:false})).status===400,"unconfirmed postponement accepted");
+const result=await postponed(extension);assert(result.ok,"postponement failed "+result.status);
+const body=await result.json();
+assert(body.match.originalCompetitiveWeek==="week-2"&&body.match.scheduleVersion===2&&body.match.scheduledStartAt===null&&body.schedulingWindow.postponed,"postponement changed week or retained obsolete time");
+const recorded=sqlite.prepare("SELECT previous_start_at,actor_tmid_number,reason FROM match_schedule_postponements WHERE match_id='postpone-1'").get();
+assert(recorded.previous_start_at===originalStart&&recorded.actor_tmid_number===10&&recorded.reason===extension.reason,"postponement history missing");
+assert((await createScheduleProposal(post({proposedStartAt:originalStart}),env,db,"Zenith",home,"postpone-1")).status===409,"old window still permitted");
+const after=await propose("postpone-1",outside);
+await respond(after,home,"home");await respond(after,away,"away");
+assert(state("postpone-1").scheduled_start_at===outside&&state("postpone-1").schedule_version===3,"postponed match not rescheduled");
+assert(sqlite.prepare("SELECT round_key FROM matches WHERE match_id='postpone-1'").get().round_key==="week-2","reschedule changed competitive week");
+const {schedulingWindow}=await import("../backend/api/src/scheduling/windows.js");
+assert(schedulingWindow({stage:"regular",round_key:"week-2",status:"unscheduled"}, {weeks:[{key:"week-2",kind:"regular",startsAt:1,endsAt:100,deadlineAt:40}]},null,40).state==="overdue","deadline boundary not detected");
+console.log("- effective calendar windows, deadline status and immutable postponement history: verified");
+
+const {expireScheduleProposals}=await import("../backend/api/src/scheduling/maintenance.js");
+const {deliverScheduleNotices,queueOverdueSchedules}=await import("../backend/api/src/scheduling/notification-outbox.js");
+addMatch.run("expiry-only",now,now);
+const exp=await propose("expiry-only",originalStart);
+sqlite.prepare("UPDATE match_schedule_proposals SET proposed_start_at=? WHERE proposal_id=?").run(now-10,exp);
+const swept=await expireScheduleProposals(db,"Zenith",now);
+assert(swept.expired>=1&&pstate(exp)==="superseded"&&state("expiry-only").status==="unscheduled","expired proposal not retired");
+const queue=sqlite.prepare("SELECT event_id,state,attempts,kind FROM schedule_notification_outbox WHERE match_id='postpone-1' AND kind='committed' ORDER BY schedule_version").all();
+assert(queue.length===2&&queue.every(r=>r.state==="pending"),"schedule commit notice not durable");
+sqlite.prepare("UPDATE schedule_notification_outbox SET state='skipped' WHERE match_id<>'postpone-1'").run();
+const delivered=[];
+const send=async(kind,payload)=>{delivered.push({kind,payload});return {posted:false};};
+const deliveryNow=Math.floor(Date.now()/1000)+10;
+const retry=await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow,send});
+assert(retry.retried===1&&retry.skipped>=1&&delivered.length===1&&delivered[0].kind==="committed","stale notice not suppressed or failed delivery not retained");
+assert(delivered[0].payload.administratorAssisted&&delivered[0].payload.acceptedByTmidNumbers.length===2,"committed notice missing admin actors");
+assert((await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow,send})).retried===0,"retry ignored due timestamp");
+const success=await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow+60,send:async()=>({posted:true})});
+assert(success.sent===1,"due retry not delivered");
+assert((await deliverScheduleNotices(env,db,"Zenith",{now:deliveryNow+600,send})).sent===0,"sent notice delivered again");
+const overdue=await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)));
+assert(overdue.queued>0,"overdue notices not generated");
+const firstOverdue=sqlite.prepare("SELECT COUNT(*) n FROM schedule_notification_outbox WHERE kind='overdue'").get().n;
+for(let i=0;i<10;i++)if((await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)))).queued===0)break;
+assert((await queueOverdueSchedules(db,"Zenith",easternMidnight(day(5)))).queued===0,"overdue notices repeatedly enqueued");
+assert(sqlite.prepare("SELECT COUNT(DISTINCT event_id) n FROM schedule_notification_outbox WHERE kind='overdue'").get().n>=firstOverdue,"overdue identities not retained");
+const sandboxDelivery=await deliverScheduleNotices({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,"Zenith",{now:now+1000000,send:async()=>{throw Error("sandbox delivery must not run");}});
+assert(sandboxDelivery.sent===0&&sandboxDelivery.retried===0,"sandbox attempted notification delivery");
+console.log("- stale notice suppression, persistent retry and bounded overdue notices: verified");

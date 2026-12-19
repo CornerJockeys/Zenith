@@ -1,3 +1,4 @@
+import {mountEligibilityPanel} from './eligibility-panel';
 export type ActivityApi = <T>(
   path: string,
   init?: RequestInit,
@@ -141,6 +142,7 @@ export function mountTeamsPanel(
             : '<p>No franchises are configured yet.</p>'}
         </div>
       `;
+      if(overview.activeSeason){const eligibility=document.createElement('section');eligibility.className='subsection';panel.append(eligibility);mountEligibilityPanel(eligibility,api,overview.activeSeason.seasonId,'team');}
     } catch (error) {
       panel.innerHTML = `
         <h2>Teams</h2>

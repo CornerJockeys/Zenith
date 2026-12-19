@@ -1,0 +1,68 @@
+name: Test Zenith Scrim Admission
+on:
+  pull_request:
+    paths:
+      - "bot/Zenith/scrim/**"
+      - "backend/api/src/scrim-admission.js"
+      - "backend/api/src/scrim-coordinator-http.js"
+      - "shared/room-provisioning/**"
+      - ".github/workflows/test-scrim-admission.yml"
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: scrim_test
+          POSTGRES_PASSWORD: scrim_test
+          POSTGRES_DB: scrim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scrim_test -d scrim_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://scrim_test:scrim_test@localhost:5432/scrim_test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Install scrim bot dependencies
+        working-directory: bot/Zenith/scrim
+        run: npm install --no-audit --no-fund
+      - name: Apply isolated PostgreSQL migrations
+        working-directory: bot/Zenith/scrim
+        run: npm run db:migrate
+      - name: Test canonical identity and queue admission
+        working-directory: bot/Zenith/scrim
+        run: npx vitest run --no-file-parallelism tests/player-resolver.test.ts tests/queue-service.test.ts tests/postgres-registered-activation.integration.test.ts tests/room-provisioning-orchestrator.test.ts tests/postgres-room-plan.integration.test.ts tests/room-event-payload.test.ts
+      - name: Test isolated Discord command protocol and durable receipt fence
+        working-directory: bot/Zenith/scrim
+        run: npx vitest run --no-file-parallelism tests/development-runtime-config.test.ts tests/development-command-protocol.test.ts tests/development-command-bridge.test.ts tests/development-command-receipts.test.ts tests/development-command-executor.test.ts tests/status-bridge.test.ts
+      - name: Typecheck scrim coordinator
+        working-directory: bot/Zenith/scrim
+        run: npm run build
+      - name: Build hosted beta image
+        run: docker build -f bot/Zenith/scrim/Dockerfile.beta -t zenith-scrim-beta:ci .
+      - name: Verify hosted beta migration preflight with isolated non-superuser
+        working-directory: bot/Zenith/scrim
+        run: |
+          node --input-type=module <<'NODE'
+          import pg from 'pg';
+          const client=new pg.Client({connectionString:process.env.DATABASE_URL});
+          await client.connect();
+          try{
+            await client.query("CREATE ROLE hosted_beta LOGIN PASSWORD 'hosted_beta_ci' NOSUPERUSER");
+            await client.query("CREATE DATABASE hosted_beta OWNER hosted_beta");
+          }finally{await client.end();}
+          NODE
+          docker run --rm --network host --env ZENITH_COMPETITION_ENVIRONMENT=testing --env SCRIM_BETA_EXPECTED_DATABASE=hosted_beta --env DATABASE_URL=postgresql://hosted_beta:hosted_beta_ci@localhost:5432/hosted_beta zenith-scrim-beta:ci node scripts/start-beta-host.mjs --inspect
+          docker run --rm --network host --env ZENITH_COMPETITION_ENVIRONMENT=testing --env SCRIM_BETA_EXPECTED_DATABASE=hosted_beta --env DATABASE_URL=postgresql://hosted_beta:hosted_beta_ci@localhost:5432/hosted_beta --env SCRIM_BETA_MIGRATION_APPROVED=true zenith-scrim-beta:ci node scripts/start-beta-host.mjs --migrate
+      - name: Test shared Nadeo provider recovery
+        working-directory: shared/room-provisioning
+        run: npm install --no-audit --no-fund && node ./node_modules/vitest/vitest.mjs run && node ./node_modules/typescript/bin/tsc -p tsconfig.json

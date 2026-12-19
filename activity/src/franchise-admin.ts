@@ -256,7 +256,7 @@ export function franchiseAdminMarkup(
       <div class="admin-section-heading">
         <div>
           <h3>Franchises</h3>
-          <p>Create teams and assign the TMID-backed franchise staff who may schedule for them.</p>
+          <p>Create teams, manage season rosters by Zenith ID, and assign franchise staff who may schedule for them.</p>
         </div>
       </div>
 
@@ -344,7 +344,7 @@ export function franchiseAdminMarkup(
 
       <div class="map-list">
         ${data.matches.length > 0
-          ? data.matches.slice(0, 50).map((match) => `
+          ? data.matches.map((match) => `
             <article class="map-row">
               <div>
                 <strong>${escapeHtml(match.homeTeamKey)} vs ${escapeHtml(match.awayTeamKey)}</strong>

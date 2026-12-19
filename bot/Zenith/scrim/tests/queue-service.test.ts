@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import {parseDevelopmentQueueConfig} from '../src/config/development-queue.js';
+import type {DevelopmentQueueConfig} from '../src/config/development-queue.js';
+import { describe, expect, it, vi } from 'vitest';
+import type {ScrimAdmissionCheck} from '../src/core/queue-service.js';
+// Explicit synthetic queue/map configuration; production placeholders remain disabled.
+vi.mock('../src/generated/scrim-rules.generated.js',()=>({TM_SCRIM_RULES:{queueSize:4,mapsPerScrim:1}}));
+vi.mock('../src/generated/scrim-maps.generated.js',()=>({TM_SCRIM_MAPS:{queueVariants:{AL:'test',CL:'test',ML:'test'},policy:{historyDays:1,candidateFraction:1,minCandidatePoolSize:1},maps:[{key:'test',active:true,variants:{test:{uid:'test',name:'Synthetic'}}}]}}));
 import type { DomainEvent, EventOutbox, QueueRepository, ScrimRepository } from '../src/core/contracts.js';
 import { QueueService } from '../src/core/queue-service.js';
 import type { QueueEntry, ScrimSession, ScrimStatus } from '../src/core/types.js';
@@ -10,9 +16,11 @@ class MemoryQueueRepository implements QueueRepository {
     this.entries.push({ ...entry, leftAt: null });
   }
 
-  async remove(entryId: string, leftAt: Date): Promise<void> {
-    const entry = this.entries.find((candidate) => candidate.id === entryId);
-    if (entry) entry.leftAt = leftAt;
+  async remove(entryId: string, leftAt: Date): Promise<boolean> {
+    const entry = this.entries.find((candidate) => candidate.id === entryId && candidate.leftAt === null);
+    if (!entry) return false;
+    entry.leftAt = leftAt;
+    return true;
   }
 
   async listActive(leagueId: string, queueKey: string): Promise<QueueEntry[]> {
@@ -75,9 +83,10 @@ class MemoryScrimRepository implements ScrimRepository {
   async findCurrentByPlayer(leagueId: string, playerId: string): Promise<ScrimSession | null> {
     const sessions = [...this.sessions.values()]
       .filter((session) => session.leagueId === leagueId)
-      .filter((session) => ['forming', 'checkin', 'active', 'submitted'].includes(session.status))
+      .filter((session) => session.status === 'checkin')
       .filter((session) => session.participants.some((participant) => participant.playerId === playerId))
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    if (sessions.length > 1) throw Error('Multiple scrims are accepting your check-in.');
     return sessions[0] ? structuredClone(sessions[0]) : null;
   }
 
@@ -105,10 +114,12 @@ class MemoryScrimRepository implements ScrimRepository {
     if (status === 'verified' || status === 'cancelled') session.completedAt = at;
   }
 
-  async checkIn(scrimId: string, playerId: string, checkedInAt: Date): Promise<void> {
+  async checkIn(scrimId: string, playerId: string, checkedInAt: Date): Promise<boolean> {
     const session = this.sessions.get(scrimId);
     const participant = session?.participants.find((candidate) => candidate.playerId === playerId);
-    if (participant) participant.checkedInAt = checkedInAt;
+    if (session?.status !== 'checkin' || !participant || participant.checkedInAt) return false;
+    participant.checkedInAt = checkedInAt;
+    return true;
   }
 }
 
@@ -120,7 +131,7 @@ class MemoryOutbox implements EventOutbox {
   }
 }
 
-function harness() {
+function harness(admissionCheck?:ScrimAdmissionCheck,developmentQueue?:DevelopmentQueueConfig,operationalState?: (leagueId:string)=>Promise<import('../src/core/queue-service.js').ScrimOperationalState>) {
   const queueRepository = new MemoryQueueRepository();
   const scrimRepository = new MemoryScrimRepository(queueRepository);
   const outbox = new MemoryOutbox();
@@ -131,6 +142,9 @@ function harness() {
     queueRepository,
     scrimRepository,
     outbox,
+    admissionCheck,
+    developmentQueue,
+    operationalState,
     now: () => new Date(base + tick++ * 1000),
     newId: () => `id-${++id}`,
   });
@@ -145,6 +159,17 @@ describe('QueueService', () => {
     await expect(
       service.join({ leagueId: 'MLE', queueKey: 'AL', playerId: 'p1', discordUserId: 'd1' }),
     ).rejects.toThrow('already queued');
+  });
+
+  it('retries existing queue formation without inserting or changing queue position', async () => {
+    const {service,queueRepository,outbox}=harness();
+    const input={leagueId:'MLE',queueKey:'AL',playerId:'p1',discordUserId:'d1'};
+    await service.join(input);
+    const original=await queueRepository.listActive('MLE','AL');
+    await expect(service.retryFormation({...input,discordUserId:'wrong'})).rejects.toThrow('not currently queued');
+    expect(await service.retryFormation(input)).toBeNull();
+    expect(await queueRepository.listActive('MLE','AL')).toEqual(original);
+    expect(outbox.events.filter(e=>e.topic==='queue.joined')).toHaveLength(1);
   });
 
   it('forms a four-player scrim in FIFO order and consumes those queue entries', async () => {
@@ -223,6 +248,19 @@ describe('QueueService', () => {
     expect(checkedIn.participants.find((participant) => participant.playerId === 'p1')?.checkedInAt).not.toBeNull();
   });
 
+  it('rejects ambiguous or wrong-owner check-in and emits only one event on concurrent retry', async () => {
+    const {service,scrimRepository,outbox}=harness();
+    for(let i=1;i<=4;i++) await service.join({leagueId:'MLE',queueKey:'AL',playerId:'p'+i,discordUserId:'d'+i});
+    const session=[...scrimRepository.sessions.values()][0]!;
+    await expect(service.checkInCurrent('MLE','p1','wrong')).rejects.toThrow('not a participant');
+    await scrimRepository.create({...session,id:'overlap'});
+    await expect(service.checkInCurrent('MLE','p1','d1')).rejects.toThrow('Multiple scrims');
+    expect(outbox.events.filter(e=>e.topic==='scrim.checked_in')).toHaveLength(0);
+    await scrimRepository.cancelCheckin('overlap',new Date());
+    await Promise.all([service.checkInCurrent('MLE','p1','d1'),service.checkInCurrent('MLE','p1','d1')]);
+    expect(outbox.events.filter(e=>e.topic==='scrim.checked_in')).toHaveLength(1);
+  });
+
   it('cancels expired check-in sessions and records missing players', async () => {
     const { service, scrimRepository, outbox } = harness();
     let scrimId = '';
@@ -254,4 +292,82 @@ describe('QueueService', () => {
     const repeated = await service.cancelExpiredCheckins('MLE', 10 * 60 * 1000);
     expect(repeated).toEqual([]);
   });
+});
+
+describe('canonical admission',()=>{
+ it('blocks queue insertion before any write or outbox event',async()=>{
+  const {service,queueRepository,outbox}=harness(async()=>{throw Error('denied');});
+  await expect(service.join({leagueId:'test',queueKey:'AL',playerId:'p1',discordUserId:'d1'})).rejects.toThrow('denied');
+  expect(queueRepository.entries).toEqual([]);expect(outbox.events).toEqual([]);
+ });
+ it('rechecks earlier participants before activation and permits a retry without duplicate check-in events',async()=>{
+  let deny=false;
+  const {service,outbox,scrimRepository}=harness(async(_l,_q,players)=>{if(deny&&players.length===4)throw Error('field denied');});
+  let id='';
+  for(let i=1;i<=4;i++){const x=await service.join({leagueId:'test',queueKey:'AL',playerId:'p'+i,discordUserId:'d'+i});if(x.formedScrim)id=x.formedScrim.id;}
+  for(let i=1;i<=3;i++)await service.checkIn(id,'p'+i);
+  deny=true;await expect(service.checkIn(id,'p4')).rejects.toThrow('field denied');
+  expect((await scrimRepository.get(id))?.status).toBe('checkin');
+  expect(outbox.events.filter(x=>x.topic==='scrim.started')).toHaveLength(0);
+  deny=false;expect((await service.checkIn(id,'p4')).status).toBe('active');
+  expect(outbox.events.filter(x=>x.topic==='scrim.checked_in')).toHaveLength(4);
+  expect(outbox.events.filter(x=>x.topic==='scrim.started')).toHaveLength(1);
+ });
+});
+
+describe('explicit four-player development queue',()=>{
+ it('requires actual supplied maps and rejects duplicates or extra scoring settings',()=>{
+  const map={key:'fixture-a',uid:'synthetic-a',name:'Fixture A'};
+  for(const value of [null,[],[map,map],[map,{...map,key:'fixture-b'}],[{...map,points:1}],[{...map,uid:''}]])expect(()=>parseDevelopmentQueueConfig(value)).toThrow();
+  const config=parseDevelopmentQueueConfig([map,{key:'fixture-b',uid:'synthetic-b',name:'Fixture B'}]);
+  expect(config.queueSize).toBe(4);expect(config.queueKey).toBe('development');
+  expect(config.maps.map(m=>[m.order,m.uid])).toEqual([[1,'synthetic-a'],[2,'synthetic-b']]);
+  expect(Object.isFrozen(config.maps[0])).toBe(true);
+ });
+ it('forms only the configured queue and freezes explicit ordered maps after four check-ins',async()=>{
+  const config=parseDevelopmentQueueConfig([{key:'fixture-b',uid:'synthetic-b',name:'Fixture B'},{key:'fixture-a',uid:'synthetic-a',name:'Fixture A'}]);
+  const {service,outbox,queueRepository}=harness(undefined,config);
+  await expect(service.join({leagueId:'test',queueKey:'AL',playerId:'p1',discordUserId:'d1'})).rejects.toThrow('development queue');
+  expect(queueRepository.entries).toHaveLength(0);
+  let id='';
+  for(let i=1;i<=4;i++){
+   const r=await service.join({leagueId:'test',queueKey:'development',playerId:'p'+i,discordUserId:'d'+i});
+   if(i<4)expect(r.formedScrim).toBeNull();else id=r.formedScrim!.id;
+  }
+  for(let i=1;i<=3;i++)expect((await service.checkIn(id,'p'+i)).status).toBe('checkin');
+  expect((await service.checkIn(id,'p4')).status).toBe('active');
+  const event=outbox.events.find(e=>e.topic==='scrim.started')!;
+  expect(event.payload).toMatchObject({maps:config.maps,sideAssignments:[{playerId:'p1',side:'A'},{playerId:'p2',side:'A'},{playerId:'p3',side:'B'},{playerId:'p4',side:'B'}],roomPlanId:null});
+ });
+});
+
+describe('operational shutoff',()=>{
+ it('preserves departures and blocks new admissions and retries during pause or outage',async()=>{
+  let state:'enabled'|'paused'|'disabled'='enabled',outage=false;
+  const {service,queueRepository}=harness(undefined,undefined,async()=>{if(outage)throw Error('offline');return state;});
+  const input={leagueId:'test',queueKey:'AL',playerId:'p1',discordUserId:'d1'};
+  await service.join(input);
+  for(const mode of ['paused','disabled'] as const){
+   state=mode;
+   await expect(service.join({...input,playerId:'p2'})).rejects.toThrow('paused or disabled');
+   await expect(service.retryFormation(input)).rejects.toThrow('paused or disabled');
+  }
+  outage=true;
+  await expect(service.join({...input,playerId:'p2'})).rejects.toThrow('paused or disabled');
+  expect(await service.leave('test','AL','p1')).toBe(true);
+  expect(await queueRepository.listActive('test','AL')).toEqual([]);
+ });
+ it('permits existing check-ins during pause and freezes them during disable',async()=>{
+  let state:'enabled'|'paused'|'disabled'='enabled';
+  const {service,scrimRepository}=harness(undefined,undefined,async()=>state);
+  let id='';
+  for(let i=1;i<=4;i++){const r=await service.join({leagueId:'test',queueKey:'AL',playerId:'p'+i,discordUserId:'d'+i});if(r.formedScrim)id=r.formedScrim.id;}
+  state='disabled';
+  await expect(service.checkIn(id,'p1')).rejects.toThrow('disabled');
+  expect(await service.cancelExpiredCheckins('test',1)).toEqual([]);
+  expect((await scrimRepository.get(id))?.participants.every(p=>p.checkedInAt===null)).toBe(true);
+  state='paused';
+  for(let i=1;i<=4;i++)await service.checkIn(id,'p'+i);
+  expect((await scrimRepository.get(id))?.status).toBe('active');
+ });
 });

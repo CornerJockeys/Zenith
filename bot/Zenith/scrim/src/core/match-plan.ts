@@ -28,6 +28,7 @@ export function createSlotOrderAssignments(session: ScrimSession): SideAssignmen
 }
 
 export interface MatchPlanRepository {
+  readonly lifecycleEventsAtomic?: boolean;
   activateWithPlan(
     scrimId: string,
     assignments: SideAssignment[],

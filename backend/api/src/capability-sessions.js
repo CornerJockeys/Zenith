@@ -12,6 +12,7 @@ export const CAPABILITY_SCOPES = new Set([
   "room.provision",
   "room.deactivate",
   "submission.read",
+  "submission.upload",
   "submission.review",
   "submission.reparse",
   "match.read",
@@ -200,6 +201,12 @@ async function verifyCapability(token, env) {
     return { ok: false, error: "capability_expired", status: 401 };
   }
 
+  if(claims.deviceId){
+    if(!env?.OPS_CONTROL_DB)return {ok:false,error:"device_registry_unavailable",status:503};
+    const device=await env.OPS_CONTROL_DB.prepare("SELECT 1 AS allowed FROM recorder_devices d JOIN player_records p ON p.league_id=d.league_id AND p.tmid_number=d.tmid_number WHERE d.league_id=? AND d.device_id=? AND d.discord_user_id=? AND d.tmid_number=? AND d.tm_account_id=? AND p.discord_user_id=d.discord_user_id AND p.tm_account_id=d.tm_account_id AND d.revoked_at IS NULL")
+      .bind(claims.leagueId,claims.deviceId,claims.actor.discordUserId,claims.actor.tmidNumber,claims.actor.tmAccountId).first();
+    if(!device)return {ok:false,error:"recorder_device_revoked",status:401};
+  }
   return { ok: true, claims };
 }
 
@@ -214,6 +221,7 @@ function publicSession(claims) {
       tmAccountId: claims.actor.tmAccountId ?? "",
     },
     source: claims.source,
+    ...(claims.deviceId?{deviceId:claims.deviceId}:{}),
     scopes: claims.scopes,
     issuedAt: claims.issuedAt,
     lastActivityAt: claims.lastActivityAt,
@@ -231,7 +239,6 @@ function logSecurityEvent(event, claims, extra = {}) {
       sessionId: claims.sessionId,
       leagueId: claims.leagueId,
       actor: {
-        discordUserId: claims.actor.discordUserId,
         tmid: claims.actor.tmid ?? "",
         tmidNumber: claims.actor.tmidNumber ?? null,
         tmAccountId: claims.actor.tmAccountId ?? "",
@@ -315,6 +322,7 @@ async function handleIssueSession(request, env, leagueId) {
 
   const source = normalizeSource(body.value?.source);
   if (!source) return jsonError("invalid_session_source", 400);
+  if (source === "recorder") return jsonError("recorder_pairing_required",403);
 
   const scopes = normalizeScopes(body.value?.scopes);
   if (!scopes) return jsonError("invalid_scopes", 400);
@@ -376,6 +384,9 @@ async function handleSessionActivity(request, env, leagueId) {
 
   if (verification.claims.leagueId !== leagueId) {
     return jsonError("capability_wrong_league", 403);
+  }
+  if (verification.claims.deviceId || verification.claims.source === "recorder") {
+    return jsonError("recorder_device_renewal_required",403);
   }
 
   const body = await parseJsonBody(request);
@@ -451,4 +462,24 @@ export async function handleCapabilitySessionRequest(request, url, env, leagueId
   }
 
   return null;
+}
+
+
+// Caller must supply a server-authenticated Discord principal, never a client-declared ID.
+// This public-player flow cannot request staff or room-management scopes.
+export async function issueRecorderCapability(env,leagueId,discordUserId,deviceId){
+ if(typeof deviceId!=="string"||! /^[0-9a-f]{32}$/.test(deviceId))return jsonError("recorder_pairing_required",403);
+ const id=normalizeDiscordUserId(discordUserId);
+ if(!id||!env?.OPS_CONTROL_DB)return jsonError("registered_player_required",403);
+ const identity=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,id);
+ if(!identity||!Number.isSafeInteger(identity.tmidNumber)||identity.tmidNumber<1||!identity.tmAccountId)
+  return jsonError("registered_player_required",403);
+ const now=Math.floor(Date.now()/1000);
+ const claims={version:SESSION_VERSION,sessionId:crypto.randomUUID(),leagueId,
+ actor:{discordUserId:id,tmid:identity.tmid,tmidNumber:identity.tmidNumber,tmAccountId:identity.tmAccountId},
+ ...(deviceId?{deviceId}:{}),source:"recorder",scopes:["submission.upload"],issuedAt:now,lastActivityAt:now,expiresAt:now+SESSION_TTL_SECONDS};
+ const capability=await mintCapability(claims,env);
+ if(!capability)return jsonError("capability_sessions_not_configured",503);
+ logSecurityEvent("recorder.session.issued",claims);
+ return jsonResponse({status:"ok",capability,session:publicSession(claims)});
 }

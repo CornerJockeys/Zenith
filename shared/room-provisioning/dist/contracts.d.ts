@@ -29,6 +29,9 @@ export interface ProvisionedRoom {
     source: RoomProvisioningSource;
 }
 export interface RoomProvisioner {
-    provision(plan: RoomProvisioningPlan): Promise<ProvisionedRoom>;
+    provision(plan: RoomProvisioningPlan, onCreated?: (room: ProvisionedRoom) => Promise<void>): Promise<ProvisionedRoom>;
+  resume?(plan: RoomProvisioningPlan, room: ProvisionedRoom): Promise<ProvisionedRoom>;
     deactivate(room: ProvisionedRoom): Promise<void>;
+  readActivityState?(room: ProvisionedRoom): Promise<"active" | "inactive" | "unknown">;
+  deactivateConfirmed?(room: ProvisionedRoom): Promise<void>;
 }

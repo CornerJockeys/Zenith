@@ -1,3 +1,5 @@
+import {getSeasonCompetitionPolicy} from "./season-competition-policy.js";
+import {validateManualRegularFixture} from "./scheduling/calendar-service.js";
 import { syncFranchiseAssignmentRoles } from "./discord-role-sync.js";
 import {
   reconcileFranchiseDiscord,
@@ -460,6 +462,7 @@ export async function assignRosterMember(
   ]);
 
   if (!season) return jsonError("season_not_found", 404);
+  if((await getSeasonCompetitionPolicy(db,leagueId,seasonId,Math.floor(Date.now()/1000)))?.policy?.rosterManagement?.transactions)return jsonError("managed_roster_transaction_required",409);
   if (!player) return jsonError("player_not_found", 404);
   if (String(player.membership_status) !== "active") {
     return jsonError("active_membership_required", 409);
@@ -566,6 +569,7 @@ export async function endRosterMembership(
     .first();
 
   if (!existing) return jsonError("roster_membership_not_found", 404);
+  if((await getSeasonCompetitionPolicy(db,leagueId,existing.season_id,Math.floor(Date.now()/1000)))?.policy?.rosterManagement?.transactions||await db.prepare("SELECT 1 AS ok FROM competition_roster_displacements WHERE league_id=? AND (displaced_membership_id=? OR replacement_membership_id=?) LIMIT 1").bind(leagueId,membershipId,membershipId).first()||await db.prepare("SELECT 1 AS ok FROM (SELECT league_id,membership_id FROM competition_substitute_transactions UNION ALL SELECT league_id,membership_id FROM competition_substitute_amendments UNION ALL SELECT league_id,promoted_membership_id AS membership_id FROM competition_substitute_amendments) WHERE league_id=? AND membership_id=? LIMIT 1").bind(leagueId,membershipId).first())return jsonError("managed_roster_transaction_required",409);
 
   const now = Math.floor(Date.now() / 1000);
   await db
@@ -658,6 +662,15 @@ export async function createMatch(
 
   if (!season) return jsonError("season_not_found", 404);
   if (!home || !away) return jsonError("franchise_not_found", 404);
+
+  if(stage==="regular"){
+    try{
+      await validateManualRegularFixture(db,leagueId,{seasonId,roundKey,division,homeTeamKey,awayTeamKey});
+    }catch(error){
+      if(["manual_fixture_outside_calendar","manual_fixture_team_not_competing","published_fixture_scope"].includes(error.message))return jsonError(error.message,409);
+      return jsonError("calendar_unavailable",503);
+    }
+  }
 
   const matchId = requestedMatchId || crypto.randomUUID();
   const now = Math.floor(Date.now() / 1000);

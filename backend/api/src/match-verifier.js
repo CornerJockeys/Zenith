@@ -1,3 +1,6 @@
+import {publishedLineupFields} from "./covered-slot-accounting.js";
+import {buildParticipantResolver} from "./match-evidence-identity.js";
+import {isObservationOnly} from "./recorder-journal-parser.js";
 import { verifyCupScoring } from "./cup-scoring.js";
 // Pure, side-effect-free verification: no parser calls, writes or Discord requests.
 // The supplied snapshot MUST be the authoritative match-effective configuration.
@@ -7,6 +10,7 @@ const normalized=x=>String(x??"").trim();
 export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   if(!parsed||!isList(parsed.maps))throw new TypeError("invalid_parsed_match");
   if(!snapshot||typeof snapshot!=="object")throw new TypeError("invalid_verification_snapshot");
+  if(isObservationOnly(parsed))return {schema:"zenith.verification.v1",matchId:snapshot.match?.matchId??null,configVersion:snapshot.version??null,status:"blocked",findings:[issue("recorder_observation_only","block")]};
   const findings=[];
   const add=(code,severity,details)=>findings.push(issue(code,severity,details));
   const match=snapshot.match??{};
@@ -14,18 +18,14 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   const teams=snapshot.teams??{};
   const mapRules=snapshot.maps??{};
   const divisionEnabled=config.enforceSkillDivisions===true;
-  const required=["matchId","seasonId","homeTeamKey","awayTeamKey",...(divisionEnabled?["division"]:[])];
+  const required=["matchId","seasonId","homeTeamKey","awayTeamKey",...(divisionEnabled&&!match.skillDivision?["division"]:[])];
   for(const field of required)if(!normalized(match[field]))add("missing_match_config","block",{field});
   const home=normalized(match.homeTeamKey),away=normalized(match.awayTeamKey);
   if(home&&away&&home===away)add("invalid_match_teams","block");
   if(!snapshot.version)add("unversioned_configuration","block");
   const playerEntries=snapshot.players;
-  const playersByName=new Map(),playersByLogin=new Map();
   if(!isList(playerEntries))add("missing_player_roster","block");
-  else for(const player of playerEntries){
-    if(player.name)playersByName.set(normalized(player.name).toLowerCase(),player);
-    if(player.login)playersByLogin.set(normalized(player.login),player);
-  }
+  const resolve=buildParticipantResolver(isList(playerEntries)?playerEntries:[],{strict:config.strictParticipantIdentity===true});
   const expectedMaps=mapRules.orderedUids;
   const allowed=mapRules.allowedUids;
   if(!isList(expectedMaps)&&!isList(allowed))add("missing_map_configuration","block");
@@ -48,6 +48,13 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
   }
   const cupReport=config.expectedRoomMode?.toLowerCase()==="cup" ? verifyCupScoring(parsed,config.cup) : null;
   if(cupReport) findings.push(...cupReport.findings);
+  if(config.enforceMatchLineup===true){
+   const review=snapshot.resolution?.matchLineup;
+   if(!review||review.lineup?.matchId!==match.matchId||review.lineup?.seasonId!==match.seasonId||review.lineup?.division!==match.division||review.lineup?.scheduleVersion!==match.scheduleVersion||review.lineup?.scheduledStartAt!==match.scheduledStartAt||review.lineup?.roundKey!==match.roundKey)add("managed_lineup_unconfirmed","block");
+   else try{
+    publishedLineupFields({snapshot,result:{parserVersion:parsed.format,maps:parsed.maps.map((m,mapIndex)=>({mapIndex,finalPodium:m.finalPodium,rounds:(m.rounds??[]).filter(r=>r.kind==="scoring")}))}},review);
+   }catch{add("managed_lineup_field_mismatch","block");}
+  }
   const rosterSeen=new Set();
   for(const [mapIndex,map] of parsed.maps.entries()){
     const uid=normalized(map.uid);
@@ -56,16 +63,29 @@ export function verifyParsedMatch(parsed,snapshot,submissions=[]) {
     const competitive=(map.rounds??[]).filter(r=>r.kind==="scoring");
     if(config.scoringRoundsPerMap!=null&&competitive.length!==Number(config.scoringRoundsPerMap))add("round_count_mismatch","review",{mapIndex,actual:competitive.length,expected:config.scoringRoundsPerMap});
     if(expectedCount>0&&map.expectedParticipants!==expectedCount)add("participant_count_mismatch","review",{mapIndex,parsed:map.expectedParticipants,expected:expectedCount});
-    for(const round of competitive)for(const p of round.players??[]){
-      const identifier=normalized(p.login)||normalized(p.name);
-      if(!identifier)continue;
-      const entry=playersByLogin.get(normalized(p.login))??playersByName.get(normalized(p.name).toLowerCase());
-      if(!entry){add("unknown_participant","review",{mapIndex,roundIndex:round.roundIndex,player:identifier});continue;}
-      rosterSeen.add(identifier);
+    for(const round of competitive){
+     const roundSeen=new Set(),franchiseCounts=new Map();
+     for(const p of round.players??[]){
+      const identifier=normalized(p.accountId)||normalized(p.wsid)||normalized(p.login)||normalized(p.name);
+      const {entry,code}=resolve(p,map.finalPodium??[]);
+      if(!entry){add(code,"review",{mapIndex,roundIndex:round.roundIndex,player:identifier||null});continue;}
+      const stable=entry.tmidNumber??entry.login??entry.accountId??entry.wsid??normalized(entry.name).toLowerCase();
+      if(roundSeen.has(stable)){add("duplicate_round_participant","block",{mapIndex,roundIndex:round.roundIndex,player:identifier});continue;}
+      roundSeen.add(stable);rosterSeen.add(stable);
+      franchiseCounts.set(entry.franchiseKey,(franchiseCounts.get(entry.franchiseKey)??0)+1);
       if(entry.franchiseKey!==home&&entry.franchiseKey!==away)add("unexpected_franchise","block",{player:identifier,franchiseKey:entry.franchiseKey});
-      if(divisionEnabled&&entry.division!==match.division)add("division_mismatch","block",{player:identifier,division:entry.division});
+      if(divisionEnabled&&entry.division!==(match.skillDivision??match.division))add("division_mismatch","block",{player:identifier,division:entry.division});
+      if(config.enforceModeration===true&&entry.moderationActive!==false)add(entry.moderationActive===true?"moderation_suspended_player":"moderation_clearance_unknown","block",{mapIndex,roundIndex:round.roundIndex,player:identifier});
       if(config.enforceEligibility===true&&entry.eligible!==true)add("ineligible_player","block",{player:identifier});
       if(config.enforceUsage===true&&entry.usageAllowed!==true)add("usage_not_allowed","block",{player:identifier});
+     }
+     if(Number.isSafeInteger(expectedCount)&&expectedCount>0&&expectedCount%2===0){
+      for(const team of [home,away]){
+       const observed=franchiseCounts.get(team)??0;
+       if(observed>expectedCount/2)add("round_franchise_field_exceeds_expected","block",{mapIndex,roundIndex:round.roundIndex,team,observed,expected:expectedCount/2});
+       else if(config.strictParticipantIdentity===true&&observed<expectedCount/2)add("round_franchise_field_unconfirmed","review",{mapIndex,roundIndex:round.roundIndex,team,observed,expected:expectedCount/2});
+      }
+     }
     }
   }
   if(Number.isInteger(config.mapCount)&&parsed.maps.length!==config.mapCount)add("map_count_mismatch","review",{actual:parsed.maps.length,expected:config.mapCount});

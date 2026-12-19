@@ -1,0 +1,92 @@
+import {normalizeCoveredPlayed,normalizeCoveredNcp,publishedLineupFields} from "../backend/api/src/covered-slot-accounting.js";
+import {calculatePlayoffQualification} from "../backend/api/src/competition-permissions.js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeUsagePolicy} from "../backend/api/src/usage-policy.js";
+import {buildSlotUsageLineage,normalizeUsageAllocation,calculateUsageLedger} from "../backend/api/src/competition-usage.js";
+const policy=(revision,effectiveAt,mode,ncpUsage="reviewed_slots")=>({revision,effectiveAt,policy:{divisions:["ML"],slotInheritance:{usage:mode},usage:{unit:"match",limits:{ML:{regular:2}},ncpUsage}}});
+const group=(franchiseKey,ids)=>({division:"ML",franchiseKey,slots:ids.map((id,i)=>({slotKey:"ABC"[i],membershipId:id===null?null:"m"+id})),players:ids.flatMap((id,i)=>id===null?[]:[{tmidNumber:id,membershipId:"m"+id,slotKey:"ABC"[i]}])});
+const roster=(revision,effectiveAt,policyRevision,ids)=>({revision,effectiveAt,policyRevision,roster:{groups:[group("h",ids),group("a",[4,5,6])]}});
+const event=(eventId,time,sourceKind="publication")=>({leagueId:"Z",eventId,matchId:"m"+eventId,sourceKind,scope:{origin:"at_source",seasonId:"s",fixtureDivision:"ML",stage:"regular",homeTeamKey:"h",awayTeamKey:"a",scheduledStartAt:time}});
+const review=(e,p,r,ids)=>({eventId:e.eventId,policyRevision:p.revision,rosterRevision:r.revision,allocation:normalizeUsageAllocation(e,p,r,ids)});
+function fixture(mode){
+ const p1=policy(1,100,"inherit_slot"),p2=policy(2,200,mode);
+ const r1=roster(1,100,1,[1,2,3]),vacant=roster(2,150,1,[null,2,3]),r2=roster(3,200,2,[7,2,3]);
+ const e1=event(1,120),e2=event(2,220,"ncp");
+ const v1=review(e1,p1,r1,[1,2,4,5]),v2=review(e2,p2,r2,[7]);
+ return {leagueId:"Z",seasonId:"s",division:"ML",stage:"regular",asOf:230,policies:[p1,p2],rosters:[r1,vacant,r2],events:[e1,e2],reviews:[v1,v2],coverageComplete:true};
+}
+const a=x=>x.slots.find(s=>s.franchiseKey==="h"&&s.slotKey==="A");
+test("explicit usage rule validation and no default cap",()=>{
+ assert.equal(normalizeUsagePolicy(null,["ML"]),null);
+ assert.deepEqual(normalizeUsagePolicy({unit:"match",limits:{ML:{regular:2}},ncpUsage:"reviewed_slots"},["ML"]),{unit:"match",limits:{ML:{regular:2}},ncpUsage:"reviewed_slots"});
+ for(const v of [{unit:"map",limits:{ML:{regular:2}}},{unit:"match",limits:{CL:{regular:2}}},{unit:"match",limits:{ML:{regular:-1}}}])assert.throws(()=>normalizeUsagePolicy(v,["ML"]),/invalid_usage_policy/);
+});
+test("same slot retains charges or starts new usage epoch independently of personal participation",()=>{
+ const inherit=calculateUsageLedger(fixture("inherit_slot")),fresh=calculateUsageLedger(fixture("fresh"));
+ assert.equal(inherit.complete,true);assert.equal(a(inherit).tmidNumber,7);assert.equal(a(inherit).remaining,0);assert.equal(a(inherit).usageAllowed,false);
+ assert.equal(fresh.complete,true);assert.equal(a(fresh).slotKey,"A");assert.equal(a(fresh).observedLifetimeCharges,2);assert.equal(a(fresh).observedCurrentEpochCharges,1);assert.equal(a(fresh).remaining,1);
+ assert.deepEqual(inherit.players,fresh.players);
+ assert.deepEqual(fresh.players.find(p=>p.tmidNumber===1),{tmidNumber:1,playedMatches:1,ncpCharges:0});
+ assert.deepEqual(fresh.players.find(p=>p.tmidNumber===7),{tmidNumber:7,playedMatches:0,ncpCharges:1});
+ const unknown=calculateUsageLedger(fixture(null));assert.equal(unknown.complete,false);assert.equal(a(unknown).remaining,null);
+});
+test("vacancy retains the same occupant lineage; a new key or omitted group never grants fresh allowance",()=>{
+ const f=fixture("fresh");
+ const vacant=calculateUsageLedger({...f,asOf:160});assert.equal(a(vacant).tmidNumber,null);assert.equal(a(vacant).remaining,1);assert.equal(a(vacant).usageAllowed,null);
+ const returned=roster(3,200,2,[1,2,3]);
+ const line=buildSlotUsageLineage({division:"ML",franchiseKey:"h",rosters:[...f.rosters.slice(0,2),returned],policies:f.policies,asOf:230});
+ assert.equal(line.slots[0].epoch,1);
+ const moved=structuredClone(f.rosters);moved[2].roster.groups[0].slots[0].slotKey="D";moved[2].roster.groups[0].players[0].slotKey="D";
+ const unknown=calculateUsageLedger({...f,rosters:moved});assert.equal(unknown.complete,false);assert.ok(unknown.slots.every(s=>s.remaining===null));
+});
+test("unreviewed or duplicate sources fail closed, NCP allocation is never a raced match",()=>{
+ const f=fixture("inherit_slot");
+ assert.equal(calculateUsageLedger({...f,reviews:f.reviews.slice(0,1)}).complete,false);
+ assert.equal(calculateUsageLedger({...f,events:[...f.events,f.events[0]]}).complete,false);
+ assert.equal(calculateUsageLedger({...f,coverageComplete:false}).complete,false);
+ assert.throws(()=>normalizeUsageAllocation(f.events[0],f.policies[0],f.rosters[0],[1,4]),/usage_played_field_unconfirmed/);
+ assert.throws(()=>normalizeUsageAllocation(f.events[0],f.policies[0],f.rosters[0],[1,2,4,99]),/usage_participant_not_rostered/);
+ const no=policy(2,200,"inherit_slot","none");
+ assert.deepEqual(normalizeUsageAllocation(f.events[1],no,f.rosters[2],[]).players,[]);
+ assert.throws(()=>normalizeUsageAllocation(f.events[1],no,f.rosters[2],[7]),/ncp_usage_unconfigured/);
+});
+
+test("reviewed managed participation charges each active slot once, never substitute slot or nonracer",()=>{
+ const p=policy(1,100,"inherit_slot");p.policy.format="2v2";p.policy.scoring={mapCount:2};p.policy.rosterManagement={matchCoverage:{allowFullRoster:true,granularity:"map"}};
+ const r=roster(1,100,1,[1,2,3]);
+ for(const g of r.roster.groups)for(const x of g.players)x.accountId="a"+x.tmidNumber;
+ const h=r.roster.groups[0];
+ h.substituteSlots=[{slotKey:"S1",membershipId:"m7"}];h.substitutePlayers=[{tmidNumber:7,membershipId:"m7",slotKey:"S1",accountId:"a7",signing:{transactionId:"tx",duration:"custom",startsAt:100,expiresAt:200}}];
+ const e=event(1,120);Object.assign(e.scope,{roundKey:"w1",scheduleVersion:1});
+ const racers=[["h","A",1],["h","B",2],["a","A",4],["a","B",5]].map(([franchiseKey,activeSlotKey,tmidNumber])=>({franchiseKey,activeSlotKey,tmidNumber,accountId:"a"+tmidNumber,membershipId:"m"+tmidNumber,designation:"active",rosterSlotKey:activeSlotKey,signingTransactionId:null}));
+ const lineup={schema:"zenith.match-lineup.v1",matchId:e.matchId,seasonId:"s",division:"ML",roundKey:"w1",scheduleVersion:1,scheduledStartAt:120,policyRevision:1,rosterRevision:1,granularity:"map",reviewedSubstitutes:[7],maps:[{mapIndex:0,players:racers},{mapIndex:1,players:racers.map(x=>x.tmidNumber===2?{...x,tmidNumber:7,accountId:"a7",membershipId:"m7",designation:"substitute",rosterSlotKey:"S1",signingTransactionId:"tx"}:x)}]};
+ const review={revision:1,lineup,recordedAt:110};
+ const actual=lineup.maps.map(m=>({mapIndex:m.mapIndex,tmidNumbers:m.players.map(x=>x.tmidNumber)}));
+ const allocation=normalizeCoveredPlayed(e,p,r,review,actual);
+ assert.equal(allocation.charges.length,4);assert.equal(allocation.players.length,5);
+ assert.deepEqual(allocation.players.find(x=>x.tmidNumber===7).mapIndices,[1]);
+ assert.equal(allocation.players.find(x=>x.tmidNumber===7).slotKey,"B");
+ const n=event(2,140,"ncp"),ncp=normalizeCoveredNcp(n,p,r,[{franchiseKey:"h",slotKey:"B"}]);
+ assert.deepEqual(ncp.players,[]);assert.equal(ncp.charges.length,1);
+ assert.throws(()=>normalizeCoveredNcp(n,p,r,[{franchiseKey:"h",slotKey:"S1"}]),/covered_ncp_slot_invalid/);
+ assert.throws(()=>normalizeCoveredNcp(n,p,r,[...ncp.charges,...ncp.charges]),/covered_ncp_duplicate_slot/);
+ const args={leagueId:"Z",seasonId:"s",division:"ML",stage:"regular",asOf:150,policies:[p],rosters:[r],events:[e,n],reviews:[{eventId:1,policyRevision:1,rosterRevision:1,lineup:review,allocation},{eventId:2,policyRevision:1,rosterRevision:1,allocation:ncp}],coverageComplete:true};
+ const ledger=calculateUsageLedger(args);assert.equal(ledger.complete,true,JSON.stringify(ledger.issues));
+ assert.equal(ledger.slots.find(x=>x.franchiseKey==="h"&&x.slotKey==="B").remaining,0);
+ assert.equal(ledger.players.find(x=>x.tmidNumber===7).playedMatches,1);
+ assert.equal(ledger.players.find(x=>x.tmidNumber===2).playedMatches,1);
+ assert.equal(ledger.slots.some(x=>x.slotKey==="S1"),false);
+ const invalid=structuredClone(args);invalid.reviews[0].allocation.charges.push(invalid.reviews[0].allocation.charges[0]);
+ assert.equal(calculateUsageLedger(invalid).complete,false);
+ const stale=structuredClone(args);stale.reviews[0].lineup.lineup.scheduleVersion=2;assert.equal(calculateUsageLedger(stale).complete,false);
+ const players=[1,2,7].map(tmid_number=>({tmid_number})),rule={minimumPlayedMatches:1,qualifyingStage:"regular",playoffStages:["playoffs"]};
+ const q={players,allocations:[{eventId:1,allocation},{eventId:2,allocation:ncp}],complete:true};
+ assert.ok(calculatePlayoffQualification({...q,policy:rule}).every(x=>x.qualified===null));
+ assert.deepEqual(calculatePlayoffQualification({...q,policy:{...rule,partialParticipation:"any_map"}}).map(x=>x.qualified),[true,true,true]);
+ assert.deepEqual(calculatePlayoffQualification({...q,policy:{...rule,partialParticipation:"full_match"}}).map(x=>x.qualified),[true,false,false]);
+ const pub={...e,snapshot:{resolution:{matchLineup:{revision:1,lineup}},players:allocation.players.map(x=>({tmidNumber:x.tmidNumber,franchiseKey:x.franchiseKey,login:"a"+x.tmidNumber}))},result:{parserVersion:"zenith.match-export.v2",maps:actual.map(m=>({mapIndex:m.mapIndex,rounds:[{kind:"scoring",roundIndex:0,players:m.tmidNumbers.map(tmidNumber=>({login:"a"+tmidNumber}))}]}))}};
+ assert.deepEqual(publishedLineupFields(pub,review).map(x=>x.tmidNumbers),actual.map(x=>[...x.tmidNumbers].sort((a,b)=>a-b)));
+ pub.result.maps[1].rounds[0].players[0].login="a3";
+ assert.throws(()=>publishedLineupFields(pub,review),/covered_usage_published_field_mismatch/);
+});

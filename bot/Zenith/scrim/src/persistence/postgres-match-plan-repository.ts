@@ -1,8 +1,9 @@
 import type { PlannedScrimMap, MatchPlanRepository, SideAssignment } from '../core/match-plan.js';
 import type { DatabasePool } from './pool.js';
+import { appendLifecycleEvent } from './lifecycle-outbox.js';
 
 export class PostgresMatchPlanRepository implements MatchPlanRepository {
-  constructor(private readonly pool: DatabasePool) {}
+  constructor(private readonly pool: DatabasePool,private readonly requireRegisteredPlan=false, readonly lifecycleEventsAtomic=false) {}
 
   async activateWithPlan(
     scrimId: string,
@@ -15,7 +16,23 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
     try {
       await client.query('BEGIN');
 
-      const activated = await client.query(
+      // Serialize activation/cancellation on the session row and require the
+      // same acknowledged reservation, not a new map selection.
+      if(this.requireRegisteredPlan){
+        const lock=await client.query("SELECT id FROM scrim_sessions WHERE id=$1 AND status='checkin' FOR UPDATE",[scrimId]);
+        if(lock.rowCount!==1){await client.query('ROLLBACK');return false;}
+        const reservation=await client.query<{season_id:string;policy:string;registered_at:Date}>(
+          "SELECT season_id,policy,registered_at FROM scrim_plan_reservations WHERE scrim_id=$1 AND plan_sha256 IS NOT NULL AND registered_at IS NOT NULL AND cancelled_at IS NULL AND plan_json->'assignments'=$2::jsonb AND plan_json->'maps'=$3::jsonb AND plan_json->>'policyVersion'=$4",
+          [scrimId,JSON.stringify(assignments),JSON.stringify(maps),policyVersion]);
+        if(reservation.rowCount!==1)throw Error('Scrim plan registration is not confirmed.');
+        const r=reservation.rows[0]!;
+        const sync=await client.query(`INSERT INTO scrim_recording_sync(scrim_id,season_id,policy,registered_at)
+          VALUES($1,$2,$3,$4) ON CONFLICT(scrim_id) DO UPDATE SET registered_at=COALESCE(scrim_recording_sync.registered_at,EXCLUDED.registered_at)
+          WHERE scrim_recording_sync.season_id=EXCLUDED.season_id AND scrim_recording_sync.policy=EXCLUDED.policy AND scrim_recording_sync.closed_at IS NULL RETURNING scrim_id`,
+          [scrimId,r.season_id,r.policy,r.registered_at]);
+        if(sync.rowCount!==1)throw Error('Scrim recording context conflict.');
+      }
+      const activated = await client.query<{league_id:string}>(
         `UPDATE scrim_sessions ss
          SET status = 'active', started_at = COALESCE(started_at, $2)
          WHERE ss.id = $1
@@ -24,7 +41,7 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
              SELECT 1 FROM scrim_participants sp
              WHERE sp.scrim_id = ss.id AND sp.checked_in_at IS NULL
            )
-         RETURNING ss.id`,
+         RETURNING ss.league_id`,
         [scrimId, startedAt],
       );
 
@@ -51,6 +68,19 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
         );
       }
 
+      if(this.requireRegisteredPlan){
+        const confirmation=await client.query(`INSERT INTO scrim_activation_delivery(scrim_id,plan_sha256,started_at)
+          SELECT p.scrim_id,p.plan_sha256,s.started_at FROM scrim_plan_reservations p JOIN scrim_sessions s ON s.id=p.scrim_id
+          WHERE p.scrim_id=$1 AND p.plan_sha256 IS NOT NULL AND p.cancelled_at IS NULL AND s.status='active' AND s.started_at IS NOT NULL
+          RETURNING scrim_id`,[scrimId]);
+        if(confirmation.rowCount!==1)throw Error('Scrim activation record unavailable.');
+      }
+      if(this.lifecycleEventsAtomic){
+        const field=await client.query<{player_id:string}>('SELECT player_id FROM scrim_participants WHERE scrim_id=$1 ORDER BY slot',[scrimId]);
+        await appendLifecycleEvent(client,activated.rows[0]!.league_id,'scrim.started',scrimId,{
+          playerIds:field.rows.map(p=>p.player_id),sideAssignments:assignments,sideAssignmentPolicy:policyVersion,maps,roomPlanId:null,
+        },startedAt);
+      }
       await client.query('COMMIT');
       return true;
     } catch (error) {

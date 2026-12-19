@@ -7,6 +7,7 @@ export type RoomPlanStatus =
   | 'active'
   | 'completed'
   | 'deactivated'
+  | 'uncertain'
   | 'failed'
   | 'fallback';
 
@@ -22,6 +23,7 @@ export interface StoredRoomProvisioningPlan {
 }
 
 export interface RoomPlanRepository {
+  withExecutionLock?<T>(planId:string,run:()=>Promise<T>):Promise<T>;
   savePlanned(
     plan: RoomProvisioningPlan,
     aggregateId: string,
@@ -31,4 +33,7 @@ export interface RoomPlanRepository {
   claimProvisioning(planId: string, claimedAt: Date): Promise<StoredRoomProvisioningPlan | null>;
   markReady(planId: string, room: ProvisionedRoom, readyAt: Date): Promise<boolean>;
   markFailed(planId: string, failedAt: Date): Promise<boolean>;
+  markCreated?(planId: string, room: ProvisionedRoom, at: Date): Promise<boolean>;
+  markUncertain?(planId: string, at: Date): Promise<boolean>;
+  claimRecovery?(planId: string, at: Date): Promise<StoredRoomProvisioningPlan | null>;
 }

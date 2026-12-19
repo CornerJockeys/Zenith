@@ -1,32 +1,18 @@
 name: Deploy Zenith Backend
 
+# Merging code is not authorization to mutate production.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/**"
-      - "activity/**"
-      - "config/leagues/Zenith/platform.json"
-      - "scripts/check-backend-readiness-signals.mjs"
-      - "scripts/smoke-backend-api.mjs"
-      - "scripts/test-capability-sessions.mjs"
-      - "scripts/test-ops-control-store.mjs"
-      - "scripts/test-player-records.mjs"
-      - "scripts/validate-ops-control-migration.mjs"
-      - "scripts/validate-player-registry-migration.mjs"
-      - "scripts/validate-beta-operations-migration.mjs"
-      - "scripts/test-quarantine.mjs"
-      - "scripts/test-discord-role-sync.mjs"
-      - "scripts/test-player-registry-privacy.mjs"
-      - "scripts/test-applications.mjs"
-      - "scripts/test-match-scheduling.mjs"
-      - "scripts/test-match-day.mjs"
-      - "scripts/register-beta-commands.mjs"
-      - "scripts/setup-ticket-panel.mjs"
-      - ".github/workflows/deploy-backend.yml"
-
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: "Exact reviewed main commit SHA"
+        required: true
+        type: string
+      confirm_production:
+        description: "Approve production migration and Worker deployment after backup and dry-run review"
+        required: true
+        type: boolean
+        default: false
 
 concurrency:
   group: zenith-backend-deploy-${{ github.ref }}
@@ -34,9 +20,20 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production == true
     runs-on: ubuntu-latest
 
     steps:
+      - name: Verify approved production source
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          ACTUAL_SHA: ${{ github.sha }}
+        run: |
+          if [ "$APPROVED_SHA" != "$ACTUAL_SHA" ]; then
+            echo "::error::Approved SHA does not match selected main commit."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v6
 
@@ -196,7 +193,8 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN as a repository secret."
+            echo "::error::Cloudflare deployment credential missing."
+            exit 1
           fi
 
       - name: Require Discord Activity credentials
@@ -246,6 +244,15 @@ jobs:
             echo "::warning::Discord command registration and outbound bot REST actions are disabled until DISCORD_BOT_TOKEN is configured."
           fi
 
+      - name: Require production health URL before writes
+        env:
+          HEALTH_URL: ${{ vars.ZENITH_API_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "::error::Set ZENITH_API_HEALTH_URL before commissioning."
+            exit 1
+          fi
+
       - name: Apply Zenith D1 migrations
         if: steps.cloudflare-auth.outputs.configured == 'true'
         working-directory: backend/api
@@ -293,35 +300,13 @@ jobs:
         working-directory: backend/api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler@4.125.0 deploy
+        run: npx wrangler@4.125.0 deploy --keep-vars --var TEST_SCRIM_COMMAND_BRIDGE_ENABLED:false --var TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:false --var SCRIM_PLAYER_COMMANDS_ENABLED:false
 
-      - name: Register Zenith Discord commands
-        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
-        env:
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-        run: node scripts/register-beta-commands.mjs
-
-      - name: Ensure Zenith ticket panel
-        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.discord-bot.outputs.configured == 'true'
-        env:
-          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-        run: node scripts/setup-ticket-panel.mjs
-
-      - name: Check Zenith API health URL
-        if: steps.cloudflare-auth.outputs.configured == 'true'
-        id: health-url
-        env:
-          HEALTH_URL: ${{ vars.ZENITH_API_HEALTH_URL }}
-        run: |
-          if [ -n "$HEALTH_URL" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Post-deploy health verification skipped: configure repository variable ZENITH_API_HEALTH_URL after the first Worker deployment."
-          fi
+      # Command registration and ticket-panel writes require a separate,
+      # reviewed Discord inventory and independent operator authorization.
 
       - name: Verify Zenith API Worker
-        if: steps.cloudflare-auth.outputs.configured == 'true' && steps.health-url.outputs.configured == 'true'
+        if: steps.cloudflare-auth.outputs.configured == 'true'
         env:
           HEALTH_URL: ${{ vars.ZENITH_API_HEALTH_URL }}
         run: |

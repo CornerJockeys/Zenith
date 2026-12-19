@@ -21,16 +21,55 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "RECORDINGS_BUCKET",
+      "bucket_name": "zenith-recordings"
+    }
+  ],
+  "services": [
+    { "binding": "TEST_PANEL_SANDBOX", "service": "zenith-api-test" }
+  ],
   "vars": {
     "DISCORD_APPLICATION_ID": "1551850500184612884",
     "TM_RUNTIME_REPOSITORY_OWNER": "CornerJockeys",
     "TM_RUNTIME_REPOSITORY_REPO": "Zenith",
     "TM_RUNTIME_REPOSITORY_BRANCH": "main",
-    "TMIO_USER_AGENT": "Zenith Trackmania League/player-registration"
+    "TMIO_USER_AGENT": "Zenith Trackmania League/player-registration",
+    "ZENITH_COMPETITION_ENVIRONMENT": "production"
   },
   "triggers": {
     "crons": [
       "*/5 * * * *"
     ]
+  },
+  "env": {
+    "testing": {
+      "name": "zenith-api-test",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        "ZENITH_COMPETITION_ENVIRONMENT": "testing",
+        "TEST_RECORDER_ENABLED": "true"
+      },
+      "d1_databases": [
+        {
+          "binding": "TEST_CONTROL_DB",
+          "database_name": "zenith-test",
+          "database_id": "851fff56-d485-4f91-ac98-0966f51dd430",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "TEST_RECORDINGS_BUCKET",
+          "bucket_name": "zenith-test-recordings"
+        }
+      ],
+      "triggers": {
+        "crons": []
+      },
+      "routes": []
+    }
   }
 }

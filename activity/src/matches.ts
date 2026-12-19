@@ -14,9 +14,18 @@ type Acknowledgement = {
   tmidNumber: number;
   response: 'accepted' | 'rejected';
   respondedAt: number;
+  authority?: 'legacy'|'franchise'|'administrator';
 };
 
+type ClearanceWarnings = {asOf:number;status:string;players:{tmidNumber:number;name:string;slotKey:string|null;status:string;eligibleThrough:string|null}[]};
+function clearanceWarningHtml(w:ClearanceWarnings|null|undefined):string {
+ if(!w)return "";
+ if(w.status!=="reviewed")return '<p class="hint">Eligibility and suspension clearance not confirmed for this time.</p>';
+ if(!w.players.length)return '<p class="hint">No known active-roster eligibility or suspension warnings at this time. Lineup review still required.</p>';
+ return '<p class="hint">Roster warnings (advisory): '+w.players.map(p=>escapeHtml(p.name+" ("+(p.slotKey??"unassigned")+") — "+p.status.replaceAll("_"," ")+(p.eligibleThrough?" · eligible through "+p.eligibleThrough:""))).join("; ")+'</p>';
+}
 type ScheduleProposal = {
+  clearanceWarnings?: ClearanceWarnings|null;
   proposalId: string;
   matchId: string;
   proposedStartAt: number;
@@ -30,6 +39,7 @@ type ScheduleProposal = {
 };
 
 type MatchRecord = {
+  clearanceWarnings?: ClearanceWarnings|null;
   matchId: string;
   seasonId: string;
   stage: string;
@@ -40,11 +50,16 @@ type MatchRecord = {
   status: string;
   scheduledStartAt: number | null;
   scheduledByTmidNumber: number | null;
+  scheduleVersion: number;
+  schedulingWindow?: {originalCompetitiveWeek:string;original:{startsAt:number;endsAt:number;deadlineAt:number}|null;effective:{startsAt:number;endsAt:number;deadlineAt:number}|null;postponed:boolean;state:string};
   proposals: ScheduleProposal[];
   access: {
     canPropose: boolean;
     canForce: boolean;
     actingFranchises: string[];
+    responseTeams: string[];
+    administratorAssistance: boolean;
+    actorTmidNumber: number|null;
   };
 };
 
@@ -73,26 +88,22 @@ function localInputToUnix(value: string): number | null {
   return Number.isFinite(milliseconds) ? Math.floor(milliseconds / 1000) : null;
 }
 
-function responseTeamControl(match: MatchRecord): string {
-  if (match.access.actingFranchises.length === 1) {
-    return `<input type="hidden" data-response-team value="${escapeHtml(match.access.actingFranchises[0])}" />`;
-  }
-
-  return `
-    <label class="compact-label">
-      Acting for
-      <select data-response-team>
-        <option value="${escapeHtml(match.homeTeamKey)}">${escapeHtml(match.homeTeamKey)}</option>
-        <option value="${escapeHtml(match.awayTeamKey)}">${escapeHtml(match.awayTeamKey)}</option>
-      </select>
-    </label>
-  `;
+function responseTeams(match:MatchRecord,proposal:ScheduleProposal):string[]{
+ const previous=proposal.acknowledgements.find(a=>a.tmidNumber===match.access.actorTmidNumber);
+ return (match.access.responseTeams??match.access.actingFranchises).filter(t=>!previous||previous.teamKey===t);
+}
+function responseTeamControl(match:MatchRecord,proposal:ScheduleProposal):string{
+ const teams=responseTeams(match,proposal);
+ if(teams.length===1&&!match.access.administratorAssistance)return `<input type="hidden" data-response-team value="${escapeHtml(teams[0])}" />`;
+ return `<label class="compact-label">Acting for <select data-response-team>
+ ${teams.map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}${match.access.actingFranchises.includes(t)?'':' (administrator assistance)'}</option>`).join('')}
+ </select></label>`;
 }
 
 function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string {
   const acknowledgements = proposal.acknowledgements.length > 0
     ? proposal.acknowledgements
-        .map((ack) => `${escapeHtml(ack.teamKey)}: ${escapeHtml(ack.response)}`)
+        .map((ack) => `${escapeHtml(ack.teamKey)}: ${escapeHtml(ack.response)}${ack.authority === "administrator" ? " (admin assistance)" : ""}`)
         .join(' · ')
     : 'No responses yet';
 
@@ -100,12 +111,13 @@ function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string 
     <article class="proposal-row" data-proposal-id="${escapeHtml(proposal.proposalId)}">
       <div class="proposal-main">
         <strong>${escapeHtml(formatDateTime(proposal.proposedStartAt))}</strong>
+        ${clearanceWarningHtml(proposal.clearanceWarnings)}
         <span>Proposed by ${escapeHtml(proposal.proposerTeamKey)} · ${escapeHtml(proposal.status)}</span>
         <span>${acknowledgements}</span>
       </div>
-      ${proposal.status === 'open' && match.access.canPropose ? `
+      ${proposal.status === 'open' && proposal.proposedStartAt > Date.now()/1000 && match.access.canPropose && responseTeams(match,proposal).length>0 ? `
         <div class="proposal-actions">
-          ${responseTeamControl(match)}
+          ${responseTeamControl(match,proposal)}
           <button type="button" class="mini-action resolve" data-proposal-response="accepted">Accept</button>
           <button type="button" class="mini-action" data-proposal-response="rejected">Reject</button>
         </div>
@@ -120,7 +132,7 @@ function matchMarkup(match: MatchRecord): string {
   );
 
   return `
-    <article class="match-card" data-match-id="${escapeHtml(match.matchId)}">
+    <article class="match-card" data-match-id="${escapeHtml(match.matchId)}" data-schedule-version="${match.scheduleVersion}">
       <div class="match-heading">
         <div>
           <span class="queue-meta">
@@ -135,8 +147,10 @@ function matchMarkup(match: MatchRecord): string {
       <div class="scheduled-time">
         <span>Scheduled time</span>
         <strong>${escapeHtml(formatDateTime(match.scheduledStartAt))}</strong>
+        ${clearanceWarningHtml(match.clearanceWarnings)}
       </div>
 
+      ${match.schedulingWindow?.effective ? `<p class="hint">Competitive week: ${escapeHtml(match.roundKey)} · ${escapeHtml(match.schedulingWindow.state.replaceAll("_"," "))}${match.schedulingWindow.postponed?" · Postponed":""} · Scheduling deadline: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.deadlineAt))} · Play window: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.startsAt))} – ${escapeHtml(formatDateTime(match.schedulingWindow.effective.endsAt))} (exclusive end)</p>` : ""}
       ${match.access.canPropose ? `
         <form class="schedule-form" data-propose-time>
           <label>
@@ -167,10 +181,25 @@ function matchMarkup(match: MatchRecord): string {
             Reason
             <input type="text" name="reason" maxlength="500" required />
           </label>
+          <label><input type="checkbox" name="confirm" required /> Confirm staff override (replaces current schedule and supersedes open proposals)</label>
           <button type="submit" class="action secondary">Set official time</button>
         </form>
       ` : ''}
 
+      ${match.access.canForce && match.stage==="regular" && match.schedulingWindow?.effective ? `
+        <details>
+         <summary>Postpone match</summary>
+         <form class="schedule-form" data-postpone-match>
+          <p class="hint">New window dates use Eastern Time. The original competitive week is retained; the old official time and open proposals are superseded.</p>
+          <label>New start date <input type="date" name="startDate" required /></label>
+          <label>New exclusive end date <input type="date" name="endDate" required /></label>
+          <label>Scheduling deadline (optional) <input type="date" name="deadlineDate" /></label>
+          <label>Reason <input name="reason" required maxlength="500" /></label>
+          <label><input type="checkbox" name="confirm" required /> Confirm postponement</label>
+          <button type="submit" class="action secondary">Postpone</button>
+         </form>
+        </details>` : ""}
+      ${match.scheduledStartAt!==null||match.status==="played"?`<section data-match-day data-match-id="${escapeHtml(match.matchId)}"><button class="action secondary" type="button" data-match-day-open>Match-day status and result</button><div data-match-day-body hidden></div></section>`:""}
       <div class="proposal-list">
         ${proposals.length > 0
           ? proposals.map((proposal) => proposalMarkup(match, proposal)).join('')
@@ -288,6 +317,21 @@ export function mountMatchesPanel(
         });
       });
 
+      panel.querySelectorAll<HTMLFormElement>('[data-postpone-match]').forEach(form=>{
+        form.addEventListener('submit',async event=>{
+          event.preventDefault();
+          const card=form.closest<HTMLElement>('[data-match-id]'),button=event.submitter as HTMLButtonElement|null;
+          if(!card?.dataset.matchId||!button)return;
+          const values=new FormData(form);
+          await runButtonAction(button,'Postponing…',async()=>{
+            await api('/api/activity/matches/'+encodeURIComponent(card.dataset.matchId??'')+'/postpone',{method:'POST',body:JSON.stringify({
+             startDate:String(values.get('startDate')??''),endDate:String(values.get('endDate')??''),deadlineDate:String(values.get('deadlineDate')??'')||undefined,
+             reason:String(values.get('reason')??''),confirm:values.get('confirm')==='on',expectedScheduleVersion:Number(card.dataset.scheduleVersion)
+            })});
+            await onChanged();await load();
+          },{scope:form});
+        });
+      });
       panel.querySelectorAll<HTMLFormElement>('[data-force-schedule]').forEach((form) => {
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
@@ -321,7 +365,7 @@ export function mountMatchesPanel(
                 `/api/activity/matches/${encodeURIComponent(matchId)}/force-schedule`,
                 {
                   method: 'POST',
-                  body: JSON.stringify({ scheduledStartAt, reason }),
+                  body: JSON.stringify({ scheduledStartAt, reason, expectedScheduleVersion: Number(card?.dataset.scheduleVersion), confirm: values.get("confirm")==="on" }),
                 },
               );
               await onChanged();

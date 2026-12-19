@@ -1,29 +1,67 @@
-// Zenith Recorder: new isolated capture implementation.
-// This is NOT the historical PROD / MLE recorder.
+// Zenith Recorder: explicitly armed, read-only development capture.
 [Setting category="Zenith Recorder" name="Enable experimental capture"]
 bool ZR_Enabled = false;
 
-namespace ZenithRecorder {
-    bool wasEnabled = false;
-    uint frameCounter = 0;
+[Setting category="Zenith Recorder" name="Automatically record approved rooms"]
+bool ZR_AutoArm = false;
 
-    void Tick() {
-        frameCounter++;
-        if (!ZR_Enabled) {
-            wasEnabled = false;
-            return;
-        }
-        if (!wasEnabled) {
-            wasEnabled = true;
-            trace("[Zenith Recorder] Experimental capture enabled; session hooks not connected");
-        }
-        CheckpointSpeed::Tick();
-    }
+[Setting category="Zenith Recorder" name="Report approved-room presence to Zenith"]
+bool ZR_SharePresence = false;
+
+[Setting category="Zenith Recorder" name="Local approved server logins (comma-separated, exact)"]
+string ZR_AutoRoomLogins = "";
+
+[Setting category="Zenith Recorder" name="Archived retention days (0 = forever; preview only)"]
+uint ZR_RetentionDays = 30;
+
+dictionary tickFailures;
+void ReportTickFailure(const string &in task) {
+    if (tickFailures.Exists(task)) return;
+    tickFailures.Set(task, true);
+    warn("Zenith Recorder tick failed: " + task);
 }
 
 void Main() {
     while (true) {
         yield();
-        ZenithRecorder::Tick();
+        // Keep observational capture independent of optional account/delivery work.
+        GameplayCapture::Tick();
+        try { CaptureJournal::Tick(); tickFailures.Delete("journal"); }
+        catch { ReportTickFailure("journal"); }
+        try { RecorderPairing::Tick(); tickFailures.Delete("pairing"); }
+        catch { ReportTickFailure("pairing"); }
+        try { InstanceValidation::Tick(); tickFailures.Delete("instance"); }
+        catch { ReportTickFailure("instance"); }
+        try { RoomPresence::Tick(); tickFailures.Delete("presence"); }
+        catch { ReportTickFailure("presence"); }
+        try { SessionDiscovery::Tick(); tickFailures.Delete("discovery"); }
+        catch { ReportTickFailure("discovery"); }
+        try { RecordingDelivery::Tick(); tickFailures.Delete("delivery"); }
+        catch { ReportTickFailure("delivery"); }
+        try { ReceiptTracking::Tick(); tickFailures.Delete("receipt"); }
+        catch { ReportTickFailure("receipt"); }
+    }
+}
+
+void RenderMenu() {
+    if (UI::MenuItem("Zenith Recorder - Account", "", RecorderPairing::windowOpen))
+        RecorderPairing::windowOpen = !RecorderPairing::windowOpen;
+    if (UI::MenuItem("Zenith Recorder - Recordings", "", RecordingDelivery::windowOpen))
+        RecordingDelivery::windowOpen = !RecordingDelivery::windowOpen;
+    if (UI::MenuItem("Zenith Recorder - Capture", "", GameplayCapture::windowOpen))
+        GameplayCapture::windowOpen = !GameplayCapture::windowOpen;
+}
+
+void RenderInterface() {
+    RecorderPairing::Draw();
+    RecordingDelivery::Draw();
+    GameplayCapture::Draw();
+}
+
+// Best-effort synchronous persistence on plugin unload; hard crashes recover the last valid checkpoint.
+void OnDestroyed() {
+    if (CaptureJournal::sessionId.Length > 0) {
+        if (CaptureJournal::closingRequested) CaptureJournal::Close();
+        else GameplayCapture::Stop("plugin_unload");
     }
 }

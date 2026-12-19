@@ -6,7 +6,7 @@ export async function getLatestMatchVerificationSnapshot(db,leagueId,matchId) {
     WHERE league_id=? AND match_id=? ORDER BY version DESC LIMIT 1`).bind(leagueId,matchId).first();
   if(!row)return null;
   const snapshot=JSON.parse(row.snapshot_json);
-  return {...snapshot,version:String(row.version),resolution:{...(snapshot.resolution??{}),source:"locked_snapshot",historicalSnapshot:true}};
+  return {...snapshot,version:String(row.version),resolution:{...(snapshot.resolution??{}),source:"locked_snapshot",historicalSnapshot:snapshot.resolution?.source==="staff_reviewed_current_d1"?false:true,locked:true}};
 }
 export async function lockMatchVerificationSnapshot(db,{leagueId,matchId,snapshot,actorTmidNumber}) {
   if(!db)throw new TypeError("database_required");
@@ -18,7 +18,7 @@ export async function lockMatchVerificationSnapshot(db,{leagueId,matchId,snapsho
   if(snapshot.rules?.formatKnown!==true||(snapshot.rules?.enforceUsage===true&&snapshot.rules?.usageKnown!==true)||(snapshot.rules?.enforceEligibility===true&&snapshot.rules?.playerEligibilityKnown!==true))throw new TypeError("incomplete_snapshot_rules");
   if(!Array.isArray(snapshot.maps?.allowedUids)&&!Array.isArray(snapshot.maps?.orderedUids))throw new TypeError("missing_snapshot_maps");
   if(!Number.isSafeInteger(snapshot.rules?.expectedParticipants)||snapshot.rules.expectedParticipants<1)throw new TypeError("missing_expected_participants");
-  if(snapshot.rules?.enforceSkillDivisions===true&&!snapshot.match?.division)throw new TypeError("missing_skill_division");
+  if(snapshot.rules?.enforceSkillDivisions===true&&!(snapshot.match?.skillDivision??snapshot.match?.division))throw new TypeError("missing_skill_division");
   for(const player of snapshot.players){
     if(!player||!player.franchiseKey||!(player.login||player.name))throw new TypeError("incomplete_roster_identity");
     if((snapshot.rules.enforceEligibility===true&&typeof player.eligible!=="boolean")||(snapshot.rules.enforceUsage===true&&typeof player.usageAllowed!=="boolean"))throw new TypeError("unresolved_player_permissions");

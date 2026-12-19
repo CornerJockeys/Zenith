@@ -20,6 +20,20 @@ interface RoomPlanRow {
 export class PostgresRoomPlanRepository implements RoomPlanRepository {
   constructor(private readonly pool: DatabasePool) {}
 
+  // Session advisory lock is held across network I/O. It is not a lease and
+  // cannot justify takeover after connection loss; operator shutdown is still required.
+  async withExecutionLock<T>(planId:string,run:()=>Promise<T>):Promise<T>{
+    const c=await this.pool.connect();let held=false,broken=false;
+    try{
+      const r=await c.query("SELECT pg_try_advisory_lock(hashtextextended('zenith-room:'||$1::text,0)) AS acquired",[planId]);
+      held=r.rows[0]?.acquired===true;if(!held)throw Error('room_execution_busy');
+      return await run();
+    }finally{
+      if(held)try{await c.query("SELECT pg_advisory_unlock(hashtextextended('zenith-room:'||$1::text,0))",[planId]);}catch{broken=true;}
+      c.release(broken);
+    }
+  }
+
   async savePlanned(
     plan: RoomProvisioningPlan,
     aggregateId: string,
@@ -64,6 +78,25 @@ export class PostgresRoomPlanRepository implements RoomPlanRepository {
     return this.toStoredPlan(result.rows[0]);
   }
 
+  async markCreated(planId: string, room: ProvisionedRoom, at: Date): Promise<boolean> {
+    const result=await this.pool.query(
+      `UPDATE room_provisioning_plans SET provider=$2, provider_api_room_id=$3, provider_internal_room_id=$4, updated_at=$5
+       WHERE plan_id=$1 AND status='provisioning' AND (provider IS NULL OR provider=$2) AND (provider_api_room_id IS NULL OR provider_api_room_id=$3) AND (provider_internal_room_id IS NULL OR provider_internal_room_id=$4)
+       AND plan_json->>'clubId'=$6 AND $2='nadeo-club' AND $3 ~ '^[1-9][0-9]*$'`,
+      [planId,room.provider,room.apiRoomId,room.internalRoomId??null,at,String(room.clubId)]);
+    return result.rowCount===1;
+  }
+  async markUncertain(planId: string, at: Date): Promise<boolean> {
+    const r=await this.pool.query("UPDATE room_provisioning_plans SET status='uncertain',updated_at=$2 WHERE plan_id=$1 AND status='provisioning'",[planId,at]);
+    return r.rowCount===1;
+  }
+  async claimRecovery(planId: string, at: Date): Promise<StoredRoomProvisioningPlan|null> {
+    const r=await this.pool.query<RoomPlanRow>(`UPDATE room_provisioning_plans SET status='provisioning',updated_at=$2
+     WHERE plan_id=$1 AND status='uncertain' AND provider='nadeo-club' AND provider_api_room_id IS NOT NULL
+     RETURNING plan_json,aggregate_id,status,provider,provider_api_room_id,provider_internal_room_id,join_link,created_at`,[planId,at]);
+    return this.toStoredPlan(r.rows[0]);
+  }
+
   async markReady(planId: string, room: ProvisionedRoom, readyAt: Date): Promise<boolean> {
     const result = await this.pool.query(
       `UPDATE room_provisioning_plans
@@ -73,7 +106,7 @@ export class PostgresRoomPlanRepository implements RoomPlanRepository {
            provider_internal_room_id = $4,
            join_link = $5,
            updated_at = $6
-       WHERE plan_id = $1 AND status = 'provisioning'`,
+       WHERE plan_id = $1 AND status = 'provisioning' AND (provider IS NULL OR provider=$2) AND (provider_api_room_id IS NULL OR provider_api_room_id=$3) AND (provider_internal_room_id IS NULL OR provider_internal_room_id=$4)`,
       [
         planId,
         room.provider,

@@ -101,7 +101,7 @@ function bearerToken(request) {
   return authorization.slice("Bearer ".length).trim();
 }
 
-export async function authenticateActivityRequest(request, env) {
+export async function authenticateActivityRequest(request, env, {requireFresh=false}={}) {
   const accessToken = bearerToken(request);
   const guildId = String(request.headers.get("x-zenith-guild-id") ?? "").trim();
 
@@ -113,7 +113,7 @@ export async function authenticateActivityRequest(request, env) {
   }
 
   const cacheKey = principalCacheKey(guildId, accessToken);
-  const fresh = cachedPrincipal(cacheKey);
+  const fresh = requireFresh ? null : cachedPrincipal(cacheKey);
   if (fresh) return { ok: true, principal: fresh };
 
   if (!DISCORD_GUILD_IDS.includes(guildId)) {
@@ -132,7 +132,7 @@ export async function authenticateActivityRequest(request, env) {
       { headers },
     );
   } catch (error) {
-    const stale = cachedPrincipal(cacheKey, true);
+    const stale = requireFresh ? null : cachedPrincipal(cacheKey, true);
     if (stale) {
       console.warn(
         "Discord Activity verification temporarily unavailable; using cached principal",
@@ -144,7 +144,7 @@ export async function authenticateActivityRequest(request, env) {
   }
 
   if (!userResponse.ok) {
-    const stale = cachedPrincipal(cacheKey, true);
+    const stale = requireFresh ? null : cachedPrincipal(cacheKey, true);
     const retryable =
       userResponse.status === 429 ||
       userResponse.status >= 500;

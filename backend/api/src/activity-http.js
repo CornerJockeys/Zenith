@@ -1,5 +1,40 @@
+import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
+import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
+import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
+import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
+import {handleActivityScrimRead} from "./activity-scrim-read.js";
+import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
+import {readPlayerRoomAccess} from "./player-room-access.js";
+import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanTeamAdmin} from "./match-pick-ban-team.js";
+import {readMatchPickBanDraft,writeMatchPickBanDraft} from "./match-pick-ban-drafts.js";
+import {readRoomAccessDraft,recordRoomAccessDraft,previewFrozenScrimRoomAccess} from "./room-access-policy-drafts.js";
+import {readRoomAssignmentHistory,recordRoomAssignment} from "./room-assignment-history.js";
+import {previewHistoricalAccounting,recordHistoricalAccounting,readHistoricalAccounting} from "./historical-accounting-reconciliation.js";
+import {readNcpWithdrawalState,proposeNcpWithdrawal,voteNcpWithdrawal,finalizeNcpWithdrawal} from "./ncp-withdrawal.js";
+import {readScrimReviewSuccessors,previewScrimReviewSuccessor,publishScrimReviewSuccessor} from "./scrim-review-successor.js";
+import {previewScrimEconomyReconciliation,recordScrimEconomyReconciliation,readScrimEconomyReconciliationRun} from "./scrim-economy-reconciliation.js";
+import {previewMatchReplacement,publishMatchReplacement} from "./match-result-replacement.js";
+import {readCorrectionReview,recordCorrectionReview} from "./competition-corrections.js";
+import {readEligibilityPanel} from "./eligibility-panel.js";
+import {readScrimEligibilityPreview} from "./scrim-eligibility-preview.js";
+import {readRosterSalaryCap} from "./roster-salary-cap.js";
+import {readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "./weekly-salary-snapshot.js";
+import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
+import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary} from "./player-salary.js";
+import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "./scrim-elo-ledger.js";
+import {readScrimValidityPolicy,recordScrimValidityPolicy} from "./scrim-validity-policy.js";
+import {previewScrimDevelopmentReview,acceptScrimDevelopmentReview} from "./scrim-development-review.js";
+import {previewScrimScoringReview,recordScrimScoringReview,readScrimScoringReview} from "./scrim-scoring-review.js";
+import {readScrimReconciliation} from "./scrim-reconciliation.js";
+import {startCompetitionRebuild,advanceCompetitionRebuild,readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
+import {readVerificationStaffCase,actOnVerificationCase} from "./match-verification-staff.js";
+import {previewVerificationSnapshot,confirmVerificationSnapshot} from "./match-verification-admin.js";
+import {handleCalendarAdmin,readCompetitionCalendar,handleFixtureDraftAdmin} from "./scheduling/calendar-http.js";
+import { approveRecorderPairing, listRecorderDevices, revokeOwnedRecorderDevice } from "./recorder-pairing.js";
+import { recordStaffMatchCompletion,readCompletionState } from "./submission-timing.js";
 import { evaluateStoredMatchSubmissions } from "./match-submission-processing.js";
-import { publishVerifiedMatch } from "./match-publication.js";
+import { publishVerifiedMatch,previewAdministrativePush,publishAdministrativePush } from "./match-publication.js";
 import {
   authenticateActivityRequest,
   exchangeActivityCode,
@@ -26,6 +61,7 @@ import {
 import {
   createScheduleProposal,
   forceScheduleMatch,
+  postponeScheduledMatch,
   listMatchesForActor,
   respondToScheduleProposal,
 } from "./match-scheduling.js";
@@ -82,6 +118,7 @@ import {
   upsertStaffDepartment,
 } from "./staff-admin.js";
 import {
+  checkCommunityMembership,
   reconcileAllDiscordRoles,
   reconcileLeagueDiscordRoles,
   reconcileRoleMappingChange,
@@ -185,9 +222,10 @@ async function getActiveRosterMembership(
          AND srm.season_id = ?
          AND srm.tmid_number = ?
          AND srm.status = 'active'
+         AND (srm.left_at IS NULL OR srm.left_at > ?)
        LIMIT 1`,
     )
-    .bind(leagueId, seasonId, tmidNumber)
+    .bind(leagueId, seasonId, tmidNumber,Math.floor(Date.now()/1000))
     .first();
 
   if (!row) return null;
@@ -680,10 +718,36 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
+  if(destinationDrafts)return destinationDrafts;
+  const scrimRead=await handleActivityScrimRead(request,url,env,leagueId);
+  if(scrimRead)return scrimRead;
   if (url.pathname === "/api/activity/token") {
     return request.method === "POST"
       ? exchangeActivityCode(request, env)
       : methodNotAllowed();
+  }
+
+  if (url.pathname === "/api/activity/recorder/pairing/approve") {
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    const code=request.headers.get("X-Zenith-Pairing-Code")??"";
+    return approveRecorderPairing(env,leagueId,auth.principal.userId,code);
+  }
+
+  if (url.pathname === "/api/activity/recorder/devices") {
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    return listRecorderDevices(env,leagueId,auth.principal.userId);
+  }
+  const recorderDevice=url.pathname.match(/^\/api\/activity\/recorder\/devices\/([0-9a-f]{32})\/revoke$/);
+  if(recorderDevice){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    return revokeOwnedRecorderDevice(env,leagueId,auth.principal.userId,recorderDevice[1]);
   }
 
   if (url.pathname === "/api/activity/context") {
@@ -778,41 +842,63 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
-  if (url.pathname === "/api/activity/application") {
+  if (url.pathname === "/api/activity/admin/community-membership/reconcile") {
+    if (request.method !== "POST") return methodNotAllowed();
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    let body;
+    try{body=await request.json();}catch{return jsonError("invalid_json",400);}
+    if(body?.confirm!==true)return jsonError("confirmation_required",400);
+    const mode=body.mode??"discover";
+    if(!["discover","known"].includes(mode))return jsonError("invalid_reconciliation_mode",400);
+    const fn=mode==="known"?reconcileKnownCommunityMembersPage:reconcileCommunityMembershipPage;
+    const result=await fn(env,requireDb(env),leagueId,{after:String(body.after??"0"),limit:body.limit??(mode==="known"?20:100)});
+    return jsonNoStore(result,result.ok?200:503);
+  }
+
+  if (url.pathname === "/api/activity/application" || url.pathname === "/api/activity/registration/seasons") {
     const auth = await activityPrincipal(request, env);
     if (!auth.ok) return auth.response;
-
     const db = requireDb(env);
+    const now = Math.floor(Date.now() / 1000);
+    const membership = await checkCommunityMembership(env, db, leagueId, auth.principal.userId);
+    if (url.pathname.endsWith("/seasons")) {
+      if (request.method !== "GET") return methodNotAllowed();
+      const result = await db.prepare(
+        `SELECT season_id, name, status, registration_opens_at, registration_closes_at
+         FROM seasons WHERE league_id = ? AND status IN ('active','registration','planned')
+         ORDER BY starts_at, season_id`
+      ).bind(leagueId).all();
+      return jsonNoStore({ membership: { ok: membership.ok, member: membership.member }, seasons: (result.results ?? []).map(row => ({
+        seasonId: row.season_id, name: row.name, status: row.status,
+        registrationWindow: row.status === "planned" && row.registration_opens_at == null ? "not_open" :
+          registrationWindowState({registrationOpensAt: row.registration_opens_at, registrationClosesAt: row.registration_closes_at}, now),
+      })) });
+    }
+    const seasonId = String(url.searchParams.get("seasonId") ?? "").trim();
+    if (!seasonId) return jsonError("season_selection_required", 400);
+    const season = await db.prepare(
+      `SELECT season_id, status, registration_opens_at, registration_closes_at FROM seasons
+       WHERE league_id = ? AND season_id = ?`
+    ).bind(leagueId, seasonId).first();
+    if (!season) return jsonError("season_not_found", 404);
     if (request.method === "GET") {
-      return getMyApplication(db, leagueId, auth.principal.userId);
-    }
-    if (request.method === "PUT") {
-      return saveApplicationDraft(
-        request,
-        db,
-        leagueId,
-        auth.principal.userId,
-        auth.principal.displayName,
-      );
-    }
-    if (request.method === "POST") {
-      return submitApplication(
-        request,
-        db,
-        leagueId,
-        auth.principal.userId,
-        auth.principal.displayName,
-        env,
-      );
+      return getMyApplication(db, leagueId, auth.principal.userId, seasonId);
     }
     if (request.method === "DELETE") {
-      return withdrawApplication(
-        db,
-        leagueId,
-        auth.principal.userId,
-      );
+      return withdrawApplication(db, leagueId, auth.principal.userId, seasonId, env);
     }
-    return methodNotAllowed();
+    if (request.method !== "PUT" && request.method !== "POST") return methodNotAllowed();
+    if (!membership.ok) return jsonError("membership_verification_unavailable", 503);
+    if (!membership.member) return jsonError("community_member_role_required", 403);
+    if (!["active","registration","planned"].includes(season.status)) return jsonError("registration_closed", 409);
+    const window = season.status === "planned" && season.registration_opens_at == null ? "not_open" :
+      registrationWindowState({registrationOpensAt: season.registration_opens_at, registrationClosesAt: season.registration_closes_at}, now);
+    if (window !== "open") return jsonError(`registration_${window}`, 409);
+    if (request.method === "PUT") {
+      return saveApplicationDraft(request, db, leagueId, auth.principal.userId, auth.principal.displayName, seasonId);
+    }
+    return submitApplication(request, db, leagueId, auth.principal.userId, auth.principal.displayName, env, seasonId);
   }
 
   if (url.pathname === "/api/activity/config") {
@@ -824,7 +910,438 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
-  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish))?$/);
+  const completionRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([A-Za-z0-9._:-]{1,96})\/completion$/);
+  if (completionRoute) {
+    const auth = await requireLeagueAdmin(request, env, leagueId);
+    if (!auth.ok) return auth.response;
+    const matchId = completionRoute[1], db = requireDb(env);
+    if (request.method === "GET") {
+      const state=await readCompletionState(db,leagueId,matchId);
+      return state?jsonNoStore(state):jsonError("match_not_found",404);
+    }
+    if (request.method !== "POST") return methodNotAllowed();
+    const body = await request.json().catch(()=>null);
+    if (body?.confirm !== true) return jsonError("confirmation_required",400);
+    try {
+      return jsonNoStore(await recordStaffMatchCompletion(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,completedAt:body.completedAt,expectedRevision:body.expectedRevision,expectedScheduleVersion:body.expectedScheduleVersion,reason:body.reason}));
+    } catch(error) {
+      const code=error.message;
+      if(code==="invalid_completion_request")return jsonError(code,400);
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["completion_revision_conflict","completion_schedule_conflict","match_not_completable"].includes(code))return jsonError(code,409);
+      console.error("Completion update failed");
+      return jsonError("completion_update_failed",503);
+    }
+  }
+
+  if(url.pathname==="/api/activity/admin/competition/projection"||url.pathname==="/api/activity/admin/competition/eligibility-cache"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    const db=requireDb(env);
+    try{
+      const scope={leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),stage:url.searchParams.get("stage")};
+      if(url.pathname.endsWith("/eligibility-cache")){
+        if(request.method!=="GET")return methodNotAllowed();
+        if(![scope.seasonId,scope.division].every(x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,96}$/.test(x)))return jsonError("invalid_projection_scope",400);
+        return jsonNoStore(await readHourlyEligibility(db,scope));
+      }
+      if(request.method==="GET")return jsonNoStore(await readCompetitionProjection(db,scope));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      if(input?.confirm!==true)return jsonError("projection_confirmation_required",400);
+      if(input.action==="start")return jsonNoStore(await startCompetitionRebuild(db,scope));
+      if(input.action==="advance")return jsonNoStore(await advanceCompetitionRebuild(db,env.RECORDINGS_BUCKET,{leagueId,jobId:input.jobId}));
+      return jsonError("invalid_projection_action",400);
+    }catch(error){
+      const code=error.message;
+      if(["invalid_projection_scope","invalid_projection_job"].includes(code))return jsonError(code,400);
+      if(code==="projection_job_not_found")return jsonError(code,404);
+      if(["projection_scope_unconfigured","projection_inputs_changed","projection_size_limit","projection_event_limit","projection_page_mismatch"].includes(code))return jsonError(code,409);
+      return jsonError("competition_projection_unavailable",503);
+    }
+  }
+
+  const competitionControl=url.pathname.match(/^\/api\/activity\/competition\/controls(?:\/([a-z-]+))?$/);
+  if(competitionControl){
+    const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    const db=requireDb(env),access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+    if(!access.actorTmidNumber)return jsonError("zenith_identity_required",403);
+    const action=competitionControl[1]??"roster-view";
+    try{
+      if(request.method==="GET"){
+        if(action==="eligibility-panel")return jsonNoStore(await readEligibilityPanel(db,{leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),scope:url.searchParams.get("scope"),access}));
+        if(action==="roster-view")return jsonNoStore(await readCompetitionControlRoster(db,{leagueId,seasonId:url.searchParams.get("seasonId"),division:url.searchParams.get("division"),access}));
+        if(action==="suspension-history")return jsonNoStore(await readCompetitionControlHistory(db,{leagueId,actorTmidNumber:access.actorTmidNumber,tmidNumber:Number(url.searchParams.get("tmidNumber")),before:url.searchParams.has("beforeRecordedAt")?{recordedAt:Number(url.searchParams.get("beforeRecordedAt")),suspensionId:url.searchParams.get("beforeSuspensionId")}:null}));
+        if(action==="lineup-view")return jsonNoStore(await readCompetitionControlLineup(db,{leagueId,actorTmidNumber:access.actorTmidNumber,matchId:url.searchParams.get("matchId")}));
+        return jsonError("invalid_competition_control_action",400);
+      }
+      if(request.method!=="POST")return methodNotAllowed();
+      const body=await request.json().catch(()=>null);
+      return jsonNoStore(await dispatchCompetitionControl(db,env.RECORDINGS_BUCKET,{leagueId,actorTmidNumber:access.actorTmidNumber,action,body}));
+    }catch(error){
+      const code=String(error?.message??"");
+      const capCode=code.match(/\b(salary_cap_(?:invalid_roster|historical_write_blocked|snapshot_required|exceeded|salary_missing))\b/)?.[1];
+      if(capCode)return jsonError(capCode,409);
+      if(["league_admin_required","suspension_staff_required","substitute_authority_required"].includes(code))return jsonError(code,403);
+      if(/^invalid_[a-z_]+$/.test(code))return jsonError(code,400);
+      if(code==="competition_control_match_not_found")return jsonError(code,404);
+      if(code!=="competition_control_unavailable"&&/^(competition_|suspension_|substitute_|lineup_|roster_displacement_|displaced_eligibility_|reinstatement_|eligibility_|permission_|verification_|season_)[a-z_]+$/.test(code))return jsonError(code,409);
+      return jsonError("competition_control_unavailable",503);
+    }
+  }
+
+  const roomInterruptionRoute=url.pathname.match(/^\/api\/activity\/admin\/room-interruptions\/([A-Za-z0-9._:-]{1,120})$/);
+  if(roomInterruptionRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:roomInterruptionRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readRoomInterruptionAuthorizationContext(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await authorizeRoomInterruption(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="invalid_room_interruption_authorization")return jsonError(code,400);if(code==="room_interruption_authorization_conflict")return jsonError(code,409);return jsonError("room_interruption_authorization_unavailable",503);}
+  }
+  const playerRoomRoute=url.pathname.match(/^\/api\/activity\/(matches|scrims)\/([A-Za-z0-9._:-]{1,120})\/room-access$/);
+  if(playerRoomRoute){
+    const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    try{return jsonNoStore(await readPlayerRoomAccess(requireDb(env),{leagueId,sessionKind:playerRoomRoute[1]==="matches"?"match":"scrim",sessionId:playerRoomRoute[2],discordUserId:auth.principal.userId}));}
+    catch(e){const code=e?.message;if(code==="room_participant_required")return jsonError(code,403);if(code==="invalid_player_room_scope")return jsonError(code,400);if(code==="player_room_context_changed")return jsonError(code,409);return jsonError("room_access_unavailable",503);}
+  }
+  const pickBanTeamAdmin=url.pathname.match(/^\/api\/activity\/admin\/pick-ban-team\/([A-Za-z0-9._:-]{1,120})$/);
+  const pickBanTeamRoute=url.pathname.match(/^\/api\/activity\/matches\/([A-Za-z0-9._:-]{1,120})\/pick-ban$/);
+  if(pickBanTeamAdmin||pickBanTeamRoute){
+    const auth=pickBanTeamAdmin?await requireLeagueAdmin(request,env,leagueId):await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:(pickBanTeamAdmin??pickBanTeamRoute)[1]};
+    try{
+      if(pickBanTeamAdmin){if(request.method==="GET")return jsonNoStore(await readMatchPickBanTeamAdmin(db,{...args,actorTmidNumber:auth.tmidNumber}));if(request.method!=="POST")return methodNotAllowed();const input=await request.json().catch(()=>null);return jsonNoStore(input?.operation==="lock"?await lockMatchPickBanMaps(db,{...args,actorTmidNumber:auth.tmidNumber,input}):await authorizeMatchPickBanTeamSession(db,{...args,actorTmidNumber:auth.tmidNumber,input}));}
+      const a={...args,discordUserId:auth.principal.userId};
+      if(request.method==="GET")return jsonNoStore(await readMatchPickBanForTeam(db,a));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await actMatchPickBanForTeam(db,{...a,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(["league_admin_required","franchise_authority_required"].includes(code))return jsonError(code,403);if(code==="pick_ban_match_not_found")return jsonError(code,404);if(typeof code==="string"&&code.startsWith("invalid_pick_ban_"))return jsonError(code,400);if(typeof code==="string"&&code.startsWith("pick_ban_"))return jsonError(code,409);return jsonError("pick_ban_team_unavailable",503);}
+  }
+  const pickBanDraftRoute=url.pathname.match(/^\/api\/activity\/admin\/pick-ban-drafts\/([A-Za-z0-9._:-]{1,120})$/);
+  if(pickBanDraftRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:pickBanDraftRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readMatchPickBanDraft(db,{...args,...(url.searchParams.has("scheduleVersion")?{scheduleVersion:Number(url.searchParams.get("scheduleVersion"))}:{})}));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await writeMatchPickBanDraft(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="pick_ban_match_not_found")return jsonError(code,404);if(typeof code==="string"&&code.startsWith("invalid_pick_ban_"))return jsonError(code,400);if(typeof code==="string"&&code.startsWith("pick_ban_"))return jsonError(code,409);return jsonError("pick_ban_draft_unavailable",503);}
+  }
+  const roomAccessDraftRoute=url.pathname.match(/^\/api\/activity\/admin\/room-access-drafts\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})(?:\/scrims\/([A-Za-z0-9._:-]{1,120}))?$/);
+  if(roomAccessDraftRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:roomAccessDraftRoute[1],policyId:roomAccessDraftRoute[2],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(roomAccessDraftRoute[3]){
+        if(request.method!=="GET")return methodNotAllowed();
+        return jsonNoStore(await previewFrozenScrimRoomAccess(db,{...args,scrimId:roomAccessDraftRoute[3],policyRevision:Number(url.searchParams.get("revision"))}));
+      }
+      if(request.method==="GET")return jsonNoStore(await readRoomAccessDraft(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordRoomAccessDraft(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(typeof code==="string"&&code.startsWith("invalid_room_access_draft"))return jsonError(code,400);if(typeof code==="string"&&code.startsWith("room_access_draft_"))return jsonError(code,409);return jsonError("room_access_draft_unavailable",503);}
+  }
+  const roomAssignmentRoute=url.pathname.match(/^\/api\/activity\/admin\/room-assignments\/matches\/([A-Za-z0-9._:-]{1,120})$/);
+  if(roomAssignmentRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,sessionKind:"match",sessionId:roomAssignmentRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readRoomAssignmentHistory(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordRoomAssignment(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="room_assignment_session_not_found")return jsonError(code,404);if(["invalid_room_assignment","invalid_room_assignment_scope"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^room_assignment_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("room_assignment_unavailable",503);}
+  }
+  const successorRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/scrim\/([A-Za-z0-9._:-]{1,120})\/review-successor(?:\/(preview))?$/);
+  if(successorRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:successorRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!successorRoute[2])return jsonNoStore(await readScrimReviewSuccessors(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(successorRoute[2]?await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="correction_target_not_found")return jsonError(code,404);if(["invalid_scrim_round_selection","invalid_scrim_successor_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^(scrim_successor_|correction_context_changed)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("scrim_successor_unavailable",503);}
+  }
+  const historicalRoute=url.pathname.match(/^\/api\/activity\/admin\/historical-accounting\/(match|salary)\/([A-Za-z0-9._:-]{1,120})(?:\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120}))?(?:\/(preview))?$/);
+  if(historicalRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),kind=historicalRoute[1],args={leagueId,actorTmidNumber:auth.tmidNumber,targetKind:kind,...(kind==="match"?{matchId:historicalRoute[2]}:{seasonId:historicalRoute[2],calendarRevision:Number(historicalRoute[3]),weekKey:historicalRoute[4]})};
+    try{
+      if(kind==="match"&&historicalRoute[3]||kind==="salary"&&!historicalRoute[3])return jsonError("invalid_historical_accounting_scope",400);
+      if(request.method==="GET"&&!historicalRoute[5])return jsonNoStore(url.searchParams.has("revision")?await readHistoricalAccounting(db,{...args,revision:Number(url.searchParams.get("revision"))}):await previewHistoricalAccounting(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(historicalRoute[5]?await previewHistoricalAccounting(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await recordHistoricalAccounting(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(["historical_accounting_target_not_found","historical_accounting_review_not_found"].includes(code))return jsonError(code,404);if(typeof code==="string"&&/^invalid_(historical_accounting_|salary_cutoff)[a-z_]*$/.test(code))return jsonError(code,400);if(typeof code==="string"&&/^historical_accounting_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("historical_accounting_unavailable",503);}
+  }
+  const economyReconciliationRoute=url.pathname.match(/^\/api\/activity\/admin\/economy-reconciliation\/([A-Za-z0-9._:-]{1,120})$/);
+  if(economyReconciliationRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:economyReconciliationRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(url.searchParams.has("revision")?await readScrimEconomyReconciliationRun(db,{...args,revision:Number(url.searchParams.get("revision"))}):await previewScrimEconomyReconciliation(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordScrimEconomyReconciliation(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(["economy_reconciliation_season_not_found","economy_reconciliation_run_not_found"].includes(code))return jsonError(code,404);if(["invalid_economy_reconciliation_scope","invalid_economy_reconciliation_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^economy_reconciliation_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("economy_reconciliation_unavailable",503);}
+  }
+  const ncpWithdrawalAdmin=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/ncp-withdrawal$/);
+  if(ncpWithdrawalAdmin){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:ncpWithdrawalAdmin[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readNcpWithdrawalState(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      if(input?.action==="propose")return jsonNoStore(await proposeNcpWithdrawal(db,env.RECORDINGS_BUCKET,{...args,input}));
+      if(input?.action==="finalize")return jsonNoStore(await finalizeNcpWithdrawal(db,env.RECORDINGS_BUCKET,{...args,input}));
+      return jsonError("invalid_ncp_withdrawal_confirmation",400);
+    }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="invalid_ncp_withdrawal_confirmation")return jsonError(code,400);if(typeof code==="string"&&/^(ncp_withdrawal_|correction_)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("ncp_withdrawal_unavailable",503);}
+  }
+  const replacementRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/match\/([A-Za-z0-9._:-]{1,120})\/replacement(?:\/(preview))?$/);
+  if(replacementRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,targetId:replacementRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!replacementRoute[2])return jsonNoStore(await previewMatchReplacement(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(replacementRoute[2]?await previewMatchReplacement(db,env.RECORDINGS_BUCKET,{...args,adjudicationSelection:input?.adjudicationSelection??null}):await publishMatchReplacement(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(e){
+      const code=e?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="correction_target_not_found")return jsonError(code,404);
+      if(["invalid_replacement_confirmation","invalid_adjudication_selection"].includes(code))return jsonError(code,400);
+      if(typeof code==="string"&&/^(replacement_|correction_context_changed|verification_inputs_changed)[a-z_]*$/.test(code))return jsonError(code,409);
+      return jsonError("replacement_unavailable",503);
+    }
+  }
+  const correctionRoute=url.pathname.match(/^\/api\/activity\/admin\/corrections\/(match|scrim)\/([A-Za-z0-9._:-]{1,120})$/);
+  if(correctionRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,targetKind:correctionRoute[1],targetId:correctionRoute[2],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await readCorrectionReview(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordCorrectionReview(db,env.RECORDINGS_BUCKET,{...args,input:await request.json().catch(()=>null)}));
+    }catch(e){
+      const code=e?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="correction_target_not_found")return jsonError(code,404);
+      if(["invalid_correction_scope","invalid_correction_confirmation"].includes(code))return jsonError(code,400);
+      if(["correction_context_changed","correction_original_source_unconfirmed","ncp_withdrawal_finalized"].includes(code))return jsonError(code,409);
+      return jsonError("correction_review_unavailable",503);
+    }
+  }
+
+  const pointsPreviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrim-eligibility\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})$/);
+  if(pointsPreviewRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    try{
+      return jsonNoStore(await readScrimEligibilityPreview(requireDb(env),{leagueId,seasonId:pointsPreviewRoute[1],division:pointsPreviewRoute[2],tmidNumber:Number(pointsPreviewRoute[3]),asOf:url.searchParams.has("asOf")?Number(url.searchParams.get("asOf")):Math.floor(Date.now()/1000)}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="invalid_scrim_eligibility_scope")return jsonError(code,400);
+      if(code==="scrim_eligibility_player_not_found")return jsonError(code,404);
+      if(code==="scrim_eligibility_context_changed")return jsonError(code,409);
+      return jsonError("scrim_eligibility_unavailable",503);
+    }
+  }
+
+  const capRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/weeks\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120})\/caps\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})$/);
+  if(capRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    try{
+      return jsonNoStore(await readRosterSalaryCap(requireDb(env),{leagueId,seasonId:capRoute[1],calendarRevision:Number(capRoute[2]),weekKey:capRoute[3],division:capRoute[4],franchiseKey:capRoute[5],asOf:Number(url.searchParams.get("asOf"))}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="invalid_salary_cap_scope")return jsonError(code,400);
+      if(code==="salary_cap_context_changed")return jsonError(code,409);
+      return jsonError("salary_cap_unavailable",503);
+    }
+  }
+
+  const weeklySalaryRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/weeks\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120})$/);
+  if(weeklySalaryRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:weeklySalaryRoute[1],calendarRevision:Number(weeklySalaryRoute[2]),weekKey:weeklySalaryRoute[3],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"){
+        const number=(name,fallback)=>url.searchParams.has(name)?Number(url.searchParams.get(name)):fallback;
+        if(url.searchParams.has("tmid"))return jsonNoStore(await readWeeklyPlayerSalary(db,{...args,tmidNumber:number("tmid",null)}));
+        return jsonNoStore(await readWeeklySalarySnapshot(db,args,{afterTmid:number("afterTmid",0),limit:number("limit",50)}));
+      }
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordWeeklySalarySnapshot(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_salary_snapshot_scope","invalid_salary_cutoff","invalid_salary_snapshot_confirmation"].includes(code))return jsonError(code,400);
+      if(code==="salary_snapshot_conflict")return jsonError(code,409);
+      return jsonError("salary_snapshot_unavailable",503);
+    }
+  }
+
+  const salaryRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(history))?$/);
+  if(salaryRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:salaryRoute[1],tmidNumber:Number(salaryRoute[2]),actorTmidNumber:auth.tmidNumber};
+    try{
+      const queryNumber=(name,fallback)=>url.searchParams.has(name)?Number(url.searchParams.get(name)):fallback;
+      if(salaryRoute[3]){
+        if(request.method!=="GET")return methodNotAllowed();
+        return jsonNoStore(await readPlayerSalaryHistory(db,args,{beforeRevision:queryNumber("beforeRevision",null),limit:queryNumber("limit",50)}));
+      }
+      if(request.method==="GET")return jsonNoStore(await readPlayerSalary(db,args,{asOf:queryNumber("asOf",Math.floor(Date.now()/1000))}));
+      if(request.method!=="POST")return methodNotAllowed();
+      return jsonNoStore(await recordPlayerSalary(db,{...args,input:await request.json().catch(()=>null)}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_salary_scope","invalid_salary_value","invalid_salary_confirmation"].includes(code))return jsonError(code,400);
+      if(code==="salary_revision_conflict")return jsonError(code,409);
+      return jsonError("salary_history_unavailable",503);
+    }
+  }
+
+  const eloPolicyRoute=url.pathname.match(/^\/api\/activity\/admin\/elo\/([A-Za-z0-9._:-]{1,120})\/policy$/);
+  const eloPlayerRoute=url.pathname.match(/^\/api\/activity\/admin\/elo\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(history|initialize))?$/);
+  if(eloPolicyRoute||eloPlayerRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:(eloPolicyRoute??eloPlayerRoute)[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(eloPolicyRoute){
+        if(request.method==="GET")return jsonNoStore({latest:await readEloPolicy(db,args),effective:await readEloPolicy(db,args,Math.floor(Date.now()/1000))});
+        if(request.method!=="POST")return methodNotAllowed();
+        return jsonNoStore(await recordEloPolicy(db,{...args,input:await request.json().catch(()=>null)}));
+      }
+      const player={...args,tmidNumber:Number(eloPlayerRoute[2])},action=eloPlayerRoute[3];
+      if(action==="initialize"){
+        if(request.method!=="POST")return methodNotAllowed();
+        return jsonNoStore(await initializeEloPlayer(db,{...player,input:await request.json().catch(()=>null)}));
+      }
+      if(request.method!=="GET")return methodNotAllowed();
+      const queryNumber=(name,fallback)=>url.searchParams.has(name)?Number(url.searchParams.get(name)):fallback;
+      if(action==="history")return jsonNoStore(await readEloPlayerHistory(db,player,{beforeSequence:queryNumber("beforeSequence",null),limit:queryNumber("limit",50)}));
+      return jsonNoStore(await readEloPlayerState(db,player,{asOf:queryNumber("asOf",Math.floor(Date.now()/1000))}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_elo_scope","invalid_elo_policy","invalid_elo_confirmation"].includes(code))return jsonError(code,400);
+      if(["elo_policy_revision_conflict","elo_policy_required","elo_seed_context_changed","elo_player_already_initialized"].includes(code))return jsonError(code,409);
+      return jsonError("elo_ledger_unavailable",503);
+    }
+  }
+
+  const scrimValidityRoute=url.pathname.match(/^\/api\/activity\/admin\/scrim-validity\/([A-Za-z0-9._:-]{1,120})\/([A-Za-z0-9._:-]{1,120})\/(competitive|casual|development)$/);
+  if(scrimValidityRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,seasonId:scrimValidityRoute[1],queueKey:scrimValidityRoute[2],kind:scrimValidityRoute[3],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore({latest:await readScrimValidityPolicy(db,args),effective:await readScrimValidityPolicy(db,args,Math.floor(Date.now()/1000))});
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(await recordScrimValidityPolicy(db,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_scrim_validity_scope","invalid_scrim_validity_policy","invalid_scrim_validity_confirmation","invalid_scrim_scoring_policy"].includes(code))return jsonError(code,400);
+      if(code==="scrim_validity_revision_conflict")return jsonError(code,409);
+      return jsonError("scrim_validity_unavailable",503);
+    }
+  }
+
+  const scrimDevelopmentReview=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/development-review$/);
+  if(scrimDevelopmentReview){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:scrimDevelopmentReview[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await previewScrimDevelopmentReview(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(await acceptScrimDevelopmentReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="scrim_not_found")return jsonError(code,404);
+      if(["invalid_scrim_identity","invalid_scrim_review_confirmation"].includes(code))return jsonError(code,400);
+      if(["scrim_review_context_changed","scrim_review_already_recorded","scrim_review_requirements_unresolved"].includes(code))return jsonError(code,409);
+      return jsonError("scrim_review_unavailable",503);
+    }
+  }
+
+  const scoringReviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/scoring-review(?:\/(preview))?$/);
+  if(scoringReviewRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,scrimId:scoringReviewRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!scoringReviewRoute[2])return jsonNoStore(await readScrimScoringReview(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(scoringReviewRoute[2]?await previewScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await recordScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="scrim_not_found")return jsonError(code,404);
+      if(["invalid_scrim_identity","invalid_scrim_round_selection","invalid_scrim_scoring_review_confirmation"].includes(code))return jsonError(code,400);
+      if(["scrim_scoring_review_context_changed","scrim_scoring_review_already_recorded","scrim_scoring_review_requirements_unresolved"].includes(code))return jsonError(code,409);
+      return jsonError("scrim_scoring_review_unavailable",503);
+    }
+  }
+
+  const scoringPreviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/scoring-preview$/);
+  if(scoringPreviewRoute){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const input=await request.json().catch(()=>null);
+    if(!Number.isSafeInteger(input?.expectedRevision)||input.expectedRevision<0||!Array.isArray(input.selection)||input.selection.length>32||input.selection.some(m=>!Array.isArray(m?.rounds)||m.rounds.length>512))return jsonError("invalid_scrim_round_selection",400);
+    try{
+      const result=await readScrimReconciliation(requireDb(env),env.RECORDINGS_BUCKET,{leagueId,scrimId:scoringPreviewRoute[1],scoringSelection:input.selection});
+      if(result.evidenceRevision!==input.expectedRevision)return jsonError("scrim_review_context_changed",409);
+      return jsonNoStore({scrimId:result.scrimId,evidenceRevision:result.evidenceRevision,validityPolicy:result.validityPolicy,scoringPreview:result.scoringPreview,acceptanceReady:false,competitiveCreditAllowed:false});
+    }catch(error){
+      if(error?.message==="scrim_not_found")return jsonError("scrim_not_found",404);
+      return jsonError("scrim_scoring_preview_unavailable",503);
+    }
+  }
+
+  const scrimReview=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/reconciliation$/);
+  if(scrimReview){
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    try{return jsonNoStore(await readScrimReconciliation(requireDb(env),env.RECORDINGS_BUCKET,{leagueId,scrimId:scrimReview[1]}));}
+    catch(error){
+      if(error?.message==="scrim_not_found")return jsonError("scrim_not_found",404);
+      if(error?.message==="invalid_scrim_identity")return jsonError("invalid_scrim_identity",400);
+      return jsonError("scrim_reconciliation_unavailable",503);
+    }
+  }
+
+  const snapshotRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([A-Za-z0-9._:-]{1,96})\/verification\/snapshot$/);
+  if(snapshotRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    const db=requireDb(env),args={leagueId,matchId:snapshotRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET")return jsonNoStore(await previewVerificationSnapshot(db,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      const input=await request.json().catch(()=>null);
+      return jsonNoStore(await confirmVerificationSnapshot(db,{...args,input}));
+    }catch(error){
+      const code=error.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="match_not_found")return jsonError(code,404);
+      if(["invalid_snapshot_confirmation","historical_attestation_required"].includes(code))return jsonError(code,400);
+      if(["snapshot_requirements_unresolved","verification_inputs_changed"].includes(code))return jsonError(code,409);
+      return jsonError("verification_snapshot_unavailable",503);
+    }
+  }
+
+  const verificationRoute = url.pathname.match(/^\/api\/activity\/admin\/matches\/([^/]+)\/verification(?:\/(publish|refresh|push-preview|push|staff-action))?$/);
   if (verificationRoute) {
     const auth = await requireLeagueAdmin(request, env, leagueId);
     if (!auth.ok) return auth.response;
@@ -833,16 +1350,44 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const db = requireDb(env);
     if (!verificationRoute[2]) {
       if (request.method !== "GET") return methodNotAllowed();
-      const evaluation = await evaluateStoredMatchSubmissions(db, {leagueId, matchId, persist:false});
-      const storedCase = await db.prepare("SELECT case_id,status,revision,config_version,staff_inbox_item_id FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
-      return jsonNoStore({matchId,evaluation,storedCase:storedCase??null});
+      const evaluation = await evaluateStoredMatchSubmissions(db, {leagueId, matchId, persist:false,bucket:env.RECORDINGS_BUCKET});
+      const storedCase = await db.prepare("SELECT case_id,status,revision,config_version,staff_inbox_item_id,input_revision FROM match_verification_cases WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+      return jsonNoStore({matchId,evaluation,storedCase:storedCase??null,staffCase:await readVerificationStaffCase(db,leagueId,matchId)});
     }
     if (request.method !== "POST") return methodNotAllowed();
     const body=await request.json().catch(()=>null);
+    const action=verificationRoute[2];
+    if(action==="staff-action"){
+      try{return jsonNoStore(await actOnVerificationCase(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,input:body}));}
+      catch(error){
+       const code=error.message;
+       if(code==="league_admin_required")return jsonError(code,403);
+       if(code==="invalid_staff_case_action")return jsonError(code,400);
+       if(["verification_staff_case_missing","verification_staff_case_changed","invalid_staff_case_transition","verification_case_already_claimed","verification_case_not_owned"].includes(code))return jsonError(code,409);
+       return jsonError("verification_action_unavailable",503);
+      }
+    }
+    if(action==="refresh"||action==="push-preview"||action==="push"){
+      try{
+        const args={leagueId,matchId,actorTmidNumber:auth.tmidNumber,bucket:env.RECORDINGS_BUCKET};
+        if(action==="refresh"){
+          if(body?.confirm!==true)return jsonError("confirmation_required",400);
+          return jsonNoStore(await evaluateStoredMatchSubmissions(db,{...args,persist:true}));
+        }
+        if(action==="push-preview")return jsonNoStore(await previewAdministrativePush(db,{...args,sourceSubmissionId:body?.sourceSubmissionId}));
+        return jsonNoStore(await publishAdministrativePush(db,{...args,input:body}));
+      }catch(error){
+        const code=error.message;
+        if(code==="league_admin_required")return jsonError(code,403);
+        if(["invalid_source_receipt","invalid_push_confirmation"].includes(code))return jsonError(code,400);
+        if(["verification_inputs_changed","administrative_push_blocked","already_published_or_conditions_changed","match_not_publishable"].includes(code))return jsonError(code,409);
+        return jsonError("verification_action_unavailable",503);
+      }
+    }
     const expectedRevision=body?.expectedRevision;
     if (!Number.isSafeInteger(expectedRevision)||expectedRevision<1 || body?.confirm !== true) return jsonError("confirmation_and_case_revision_required",400);
     try {
-      const result=await publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,expectedRevision});
+      const result=await publishVerifiedMatch(db,{leagueId,matchId,actorTmidNumber:auth.tmidNumber,expectedRevision,bucket:env.RECORDINGS_BUCKET});
       return jsonNoStore(result);
     } catch(error) {
       console.error("Match publication denied",error);
@@ -1023,9 +1568,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "GET") return methodNotAllowed();
 
-    return jsonNoStore(
-      await getAdminLeagueConfig(requireDb(env), leagueId),
-    );
+    const config = await getAdminLeagueConfig(requireDb(env), leagueId);
+    const betaState = await sandboxScrimAdmin(env,leagueId,auth.principal.userId,auth.tmidNumber);
+    config.settings[BETA_SCRIM_SETTING]=betaState??"unavailable";
+    config.settingDefinitions={...config.settingDefinitions,[BETA_SCRIM_SETTING]:{...config.settingDefinitions["scrim.operational_state"],label:"Closed beta scrim operations (isolated sandbox)",defaultValue:"unavailable",options:[...(betaState===null?[{value:"unavailable",label:"Unavailable — state not confirmed"}]:[]),...config.settingDefinitions["scrim.operational_state"].options]}};
+    return jsonNoStore(config);
   }
 
   const adminSetting = url.pathname.match(
@@ -1043,6 +1590,12 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonError("invalid_setting_key", 400);
     }
 
+    if(settingKey===BETA_SCRIM_SETTING){
+      let body;try{body=await request.json();}catch{return jsonError("invalid_json",400);}
+      if(!body||Object.keys(body).join(",")!=="value"||!["enabled","paused","disabled"].includes(body.value))return jsonError("invalid_setting_choice",400);
+      const state=await sandboxScrimAdmin(env,leagueId,auth.principal.userId,auth.tmidNumber,body.value);
+      return state===null?jsonError("beta_scrim_state_unconfirmed",503):jsonNoStore({status:"ok",settingKey,value:state});
+    }
     const db = requireDb(env);
     const previousValue = await getLeagueSetting(
       db,
@@ -1058,7 +1611,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       settingKey,
     );
 
-    if (response.ok && settingKey.startsWith("discord.role.")) {
+    if (response.ok && settingKey.startsWith("discord.role.") && settingKey !== "discord.role.testing" && settingKey !== "discord.role.league_member") {
       const nextValue = await getLeagueSetting(
         db,
         leagueId,
@@ -1155,7 +1708,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     const matchId = decodeURIComponent(matchDay[1]);
     if (request.method !== "GET") return methodNotAllowed();
-    return readMatchDayState(requireDb(env), leagueId, matchId);
+    return readMatchDayState(requireDb(env), leagueId, matchId, env.RECORDINGS_BUCKET);
   }
 
   const checkin = url.pathname.match(
@@ -1180,6 +1733,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.principal.userId, decodeURIComponent(matchNcp[1]), env);
   }
 
+  const ncpWithdrawalVote=url.pathname.match(/^\/api\/activity\/matches\/([^/]+)\/ncp-withdrawal\/vote$/);
+  if(ncpWithdrawalVote){
+    const auth=await activityPrincipal(request,env);if(!auth.ok)return auth.response;
+    if(request.method!=="POST")return methodNotAllowed();
+    try{return jsonNoStore(await voteNcpWithdrawal(requireDb(env),{leagueId,matchId:decodeURIComponent(ncpWithdrawalVote[1]),discordUserId:auth.principal.userId,input:await request.json().catch(()=>null)}));}
+    catch(e){const code=e?.message;if(code==="franchise_authority_required")return jsonError(code,403);if(code==="invalid_ncp_withdrawal_confirmation")return jsonError(code,400);if(typeof code==="string"&&/^ncp_withdrawal_[a-z_]+$/.test(code))return jsonError(code,409);return jsonError("ncp_withdrawal_unavailable",503);}
+  }
   const matchNcpResponse = url.pathname.match(
     /^\/api\/activity\/matches\/([^/]+)\/ncp\/respond$/,
   );
@@ -1276,6 +1836,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.principal.userId,
       matchId,
     );
+  }
+
+  const postpone=url.pathname.match(/^\/api\/activity\/matches\/([^/]+)\/postpone$/);
+  if(postpone){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    let matchId;
+    try{matchId=decodeURIComponent(postpone[1]);}catch{return jsonError("invalid_match_id",400);}
+    return postponeScheduledMatch(request,env,requireDb(env),leagueId,auth.principal.userId,matchId);
   }
 
   if (url.pathname === "/api/activity/admin/franchises") {
@@ -1441,6 +2011,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
+  if(url.pathname==="/api/activity/admin/recorder-whitelist"||url.pathname==="/api/activity/admin/recorder-rooms"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(url.pathname.endsWith("/recorder-whitelist"))return handleRecorderWhitelistAdmin(request,requireDb(env),leagueId,auth.tmidNumber);
+    if(request.method!=="GET")return methodNotAllowed();
+    return jsonNoStore(await readRecorderRoomAvailability(requireDb(env),leagueId,{staff:true}));
+  }
+
   if (url.pathname === "/api/activity/admin/config") {
     const auth = await requireLeagueAdmin(request, env, leagueId);
     if (!auth.ok) return auth.response;
@@ -1453,6 +2030,26 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (!auth.ok) return auth.response;
     if (request.method !== "GET") return methodNotAllowed();
     return listActiveSeasonRegistrations(requireDb(env), leagueId);
+  }
+
+  const draftAdmin=url.pathname.match(/^\/api\/activity\/admin\/fixtures\/(drafts|draft-preview|draft-publish|draft-cancel|import-preview|import|fixture-list|audit|fixture-action|delivery|delivery-retry)$/);
+  if(draftAdmin){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    return handleFixtureDraftAdmin(request,requireDb(env),leagueId,auth.tmidNumber,draftAdmin[1]);
+  }
+  const calendarAdmin=url.pathname.match(/^\/api\/activity\/admin\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/(calendar|fixtures\/preview|fixtures\/publish|fixtures\/backups|fixtures\/backup-load|fixtures\/backup-compare)$/);
+  if(calendarAdmin){
+    const auth=await requireLeagueAdmin(request,env,leagueId);
+    if(!auth.ok)return auth.response;
+    return handleCalendarAdmin(request,requireDb(env),leagueId,calendarAdmin[1],auth.tmidNumber,calendarAdmin[2].split("/").pop());
+  }
+  const calendarRead=url.pathname.match(/^\/api\/activity\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/calendar$/);
+  if(calendarRead){
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    return readCompetitionCalendar(requireDb(env),leagueId,calendarRead[1]);
   }
 
   if (url.pathname === "/api/activity/admin/seasons") {
@@ -1571,15 +2168,27 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/staff\/applications\/([^/]+)$/,
   );
   if (staffApplication) {
-    const auth = await requireAdministrationStaff(request, env, leagueId);
-    if (!auth.ok) return auth.response;
-
     let applicationId;
     try {
       applicationId = decodeURIComponent(staffApplication[1]);
     } catch {
       return jsonError("invalid_application_id", 400);
     }
+
+    const principal=await activityPrincipal(request,env);
+    if(!principal.ok)return principal.response;
+    const db=requireDb(env);
+    const [assignments,isAdmin,identity,application]=await Promise.all([
+      getActiveStaffAssignments(db,leagueId,principal.principal.userId),
+      hasLeagueAdminAuthority(db,leagueId,principal.principal.userId),
+      requireTmidForDiscord(db,leagueId,principal.principal.userId),
+      db.prepare("SELECT season_id FROM applications WHERE league_id=? AND application_id=?").bind(leagueId,applicationId).first(),
+    ]);
+    if(!identity.ok||(!isAdmin&&!assignments.length))return jsonError("staff_access_required",403);
+    if(!application)return jsonError("application_not_found",404);
+    if(application.season_id==null&&!canAccessDepartmentItem(assignments,"administration","member",isAdmin))
+      return jsonError("administration_staff_required",403);
+    const auth={...principal,tmidNumber:identity.tmidNumber};
 
     if (request.method === "GET") {
       return getApplicationForReview(
@@ -1647,10 +2256,15 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return getMyRegistration(request, env, leagueId);
     }
     if (request.method === "PUT") {
-      return registerForActiveSeason(request, env, leagueId);
+      return jsonError("season_registration_review_required", 409);
     }
     if (request.method === "DELETE") {
-      return withdrawFromActiveSeason(request, env, leagueId);
+      const auth = await activityPrincipal(request, env);
+      if (!auth.ok) return auth.response;
+      const db = requireDb(env);
+      const season = await getActiveSeason(db, leagueId);
+      if (!season) return jsonError("no_active_season",409);
+      return withdrawApplication(db,leagueId,auth.principal.userId,season.seasonId,env);
     }
     return methodNotAllowed();
   }

@@ -1,20 +1,35 @@
 name: Deploy Zenith Nadeo Auth
 
+# Provider auth is independent of the manual-room closed beta.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/nadeo-auth-worker/**"
-      - ".github/workflows/deploy-nadeo-auth.yml"
-
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: "Exact reviewed main commit SHA"
+        required: true
+        type: string
+      confirm_production:
+        description: "Approve production Nadeo auth Worker deployment"
+        required: true
+        type: boolean
+        default: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production == true
     runs-on: ubuntu-latest
 
     steps:
+      - name: Verify approved production source
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          ACTUAL_SHA: ${{ github.sha }}
+        run: |
+          if [ "$APPROVED_SHA" != "$ACTUAL_SHA" ]; then
+            echo "::error::Approved SHA does not match selected main commit."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v6
 
@@ -35,7 +50,8 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Cloudflare deployment skipped: configure CLOUDFLARE_API_TOKEN as a repository secret."
+            echo "::error::Cloudflare deployment credential missing."
+            exit 1
           fi
 
       - name: Deploy Zenith Nadeo auth Worker

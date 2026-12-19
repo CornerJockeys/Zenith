@@ -365,7 +365,7 @@ export async function registerPlayer(
   leagueId,
   actorDiscordId,
   fetchImpl = fetch,
-  { activateMembership = true } = {},
+  { activateMembership = true, enforceAdmission = true } = {},
 ) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
@@ -382,12 +382,31 @@ export async function registerPlayer(
     return jsonError("invalid_tmid", 400);
   }
 
+  const db = requireDb(env);
+  // This bypass is only for the isolated /testing register service. It is
+  // rejected in ordinary production registration even if a caller requests it.
+  if (!enforceAdmission && env?.ZENITH_COMPETITION_ENVIRONMENT !== "testing") {
+    return jsonError("admission_required", 403);
+  }
+
+  // Production allocation and membership activation belong to reviewed seasonal approval.
+  // Legacy callers may refresh an existing matching identity, never create or reactivate it.
+  const existingDiscord = await getPlayerByDiscord(db, leagueId, discordId);
+  if (enforceAdmission && !existingDiscord) {
+    return jsonError("season_registration_review_required", 403);
+  }
   const tmio = await resolveTmioProfile(body.value?.tmioLink, fetchImpl, env);
   if (!tmio.ok) return jsonError(tmio.error, tmio.status ?? 400);
-
-  const db = requireDb(env);
-  const existingDiscord = await getPlayerByDiscord(db, leagueId, discordId);
   const existingAccount = await getPlayerByAccount(db, leagueId, tmio.profile.accountId);
+  if (enforceAdmission && (!existingAccount ||
+      Number(existingDiscord.tmid_number) !== Number(existingAccount.tmid_number))) {
+    return jsonError("admission_account_mismatch", 409);
+  }
+  if (existingDiscord?.membership_status === "banned") {
+    return jsonError("registration_membership_banned", 403);
+  }
+  // Explicit sandbox registration is the only remaining allocation bypass.
+  activateMembership = !enforceAdmission && activateMembership;
 
   if (existingDiscord || existingAccount) {
     if (
@@ -429,7 +448,7 @@ export async function registerPlayer(
         )
         .run();
 
-      if (activateMembership) {
+      if (activateMembership && env?.ZENITH_COMPETITION_ENVIRONMENT !== "testing") {
         await syncLeagueMemberRole(
           env,
           db,
@@ -512,7 +531,7 @@ export async function registerPlayer(
     await advanceTmidSequencePast(db, leagueId, requestedTmidNumber);
   }
 
-  if (activateMembership) {
+  if (activateMembership && env?.ZENITH_COMPETITION_ENVIRONMENT !== "testing") {
     await syncLeagueMemberRole(
       env,
       db,

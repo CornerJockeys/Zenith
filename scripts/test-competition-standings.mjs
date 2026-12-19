@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeStandingsPolicy} from "../backend/api/src/standings-policy.js";
+import {normalizeCompetitionPolicy} from "../backend/api/src/season-competition-policy.js";
+import {deriveCompetitionOutcome,calculateStandings} from "../backend/api/src/competition-standings.js";
+const rules={mapOutcome:"reported_team_scores",matchOutcome:"map_wins",allowMapDraws:false,allowMatchDraws:false,points:{win:3,draw:1,loss:0},ranking:["leaguePoints","mapDifferential"],ncpOutcome:"match_forfeit_no_maps"};
+const context=(options={})=>{
+ const {home="h",away="a",id=1,division="ML",stage="regular",roundKey="week-1",policy=rules,results=[[0,7,3],[0,2,9],[0,5,4]],swap=false}=options;
+ const roster=[1,2,3,4,5,6].map((n,i)=>({tmidNumber:n,login:"account-"+n,name:"Player "+n,franchiseKey:i<3?home:away}));
+ const players=[roster[0],roster[1],roster[3],roster[4]].map(p=>({name:p.name,team:p.franchiseKey===home?(swap?2:1):(swap?1:2),finished:true,finishTimeMs:12345}));
+ const podium=roster.map(p=>({name:p.name,login:p.login,team:p.franchiseKey===home?(swap?2:1):(swap?1:2)}));
+ return {eventId:id,leagueId:"Zenith",matchId:"m"+id,sourceId:"p"+id,sourceKind:"publication",issues:[],scope:{origin:"at_source",seasonId:"s",fixtureDivision:division,stage,roundKey,homeTeamKey:home,awayTeamKey:away},snapshot:{match:{format:"2v2",skillDivision:division,homeTeamKey:home,awayTeamKey:away},rules:{expectedParticipants:4,mapCount:results.length},players:roster,competitionPolicy:{format:"2v2",divisions:[division],standings:policy},resolution:{competitionContext:{policyRevision:1,rosterRevision:1}}},result:{parserVersion:"zenith.match-export.v2",maps:results.map((scores,i)=>({mapIndex:i,uid:"repeated-map",finalTeamScores:scores,finalPodium:podium,rounds:[{kind:"scoring",roundIndex:1,players}]}))}};
+};
+test("standings rules are explicitly selected, validated and not defaulted",()=>{
+ assert.equal(normalizeStandingsPolicy(null),null);
+ assert.equal(normalizeCompetitionPolicy({format:"2v2",rosterSize:3,divisions:["ML"]}).standings,null);
+ assert.deepEqual(normalizeCompetitionPolicy({format:"2v2",rosterSize:3,divisions:["ML"],standings:rules}).standings,rules);
+ for(const bad of [{...rules,ranking:["leaguePoints","leaguePoints"]},{...rules,points:{win:3,draw:1,loss:-1}},{...rules,mapOutcome:"cup_finalist"},{...rules,ncpOutcome:"invent_maps"}])assert.throws(()=>normalizeStandingsPolicy(bad),/invalid_standings_policy/);
+});
+test("team numbers follow stable identities rather than fixture order; repeated maps count by occurrence",()=>{
+ const first=deriveCompetitionOutcome(context());
+ assert.equal(first.status,"resolved");assert.equal(first.matchOutcome,"home");assert.deepEqual(first.mapWins,{home:2,away:1,draw:0});
+ assert.equal(first.maps[0].homeScore,7);assert.equal(first.maps[0].awayScore,3);
+ const swapped=deriveCompetitionOutcome(context({swap:true}));
+ assert.equal(swapped.matchOutcome,"away");assert.deepEqual(swapped.mapWins,{home:1,away:2,draw:0});
+ assert.equal(swapped.maps[0].homeScore,3);
+ const postponed=deriveCompetitionOutcome(context({roundKey:"week-1"}));
+ assert.equal(postponed.roundKey,"week-1");
+});
+test("unknown policy, identity, score, parser, scope and ties never manufacture a winner",()=>{
+ const unknown=deriveCompetitionOutcome(context({policy:null}));
+ assert.equal(unknown.matchOutcome,null);assert.equal(unknown.maps[0].reportedWinner,"home");assert.ok(unknown.issues.includes("standings_policy_unconfigured"));
+ const wrong=context();wrong.result.maps[0].rounds[0].players=wrong.result.maps[0].rounds[0].players.map((p,i)=>i===0?{...p,team:2}:p);
+ assert.ok(deriveCompetitionOutcome(wrong).maps[0].issues.includes("map_team_mapping_conflict"));
+ const missing=context();missing.result.maps[0].finalPodium=[];
+ assert.ok(deriveCompetitionOutcome(missing).maps[0].issues.includes("map_team_identity_unconfirmed"));
+ const small=context();small.result.maps[0].rounds[0].players=small.result.maps[0].rounds[0].players.slice(0,3);
+ assert.ok(deriveCompetitionOutcome(small).maps[0].issues.includes("map_round_field_unconfirmed"));
+ const bad=context({results:[[7,3]]});assert.ok(deriveCompetitionOutcome(bad).maps[0].issues.includes("map_reported_scores_unknown"));
+ const tie=deriveCompetitionOutcome(context({results:[[0,5,5]]}));assert.equal(tie.matchOutcome,null);assert.ok(tie.maps[0].issues.includes("map_draw_not_allowed"));
+ const draw=deriveCompetitionOutcome(context({results:[[0,5,5]],policy:{...rules,allowMapDraws:true,allowMatchDraws:true}}));assert.equal(draw.matchOutcome,"draw");
+ const split=deriveCompetitionOutcome(context({results:[[0,7,3],[0,3,7]]}));assert.ok(split.issues.includes("match_draw_not_allowed"));
+ const observed=context();observed.result.parserVersion="zenith.recorder-journal.observations.v3";assert.equal(deriveCompetitionOutcome(observed).status,"unresolved");
+ const conflict=context();conflict.issues=["multiple_official_sources"];assert.equal(deriveCompetitionOutcome(conflict).status,"unresolved");
+ const wrongCount=context();wrongCount.snapshot.rules.mapCount=5;assert.equal(deriveCompetitionOutcome(wrongCount).status,"unresolved");
+});
+test("standings preserve stage and division, historical points and shared ties; NCP has no raced maps",()=>{
+ const played=deriveCompetitionOutcome(context());
+ const event={...context({id:2,home:"b",away:"a"}),sourceKind:"ncp",source:{penalizedTeamKey:"b"}};
+ const ncp=deriveCompetitionOutcome(event,{ncpPolicy:{...rules,points:{win:2,draw:1,loss:0}},ncpPolicyRevision:2});
+ assert.equal(ncp.matchOutcome,"away");assert.equal(ncp.mapWins,null);assert.equal(ncp.maps.length,0);
+ assert.equal(deriveCompetitionOutcome(event).status,"unresolved");
+ const other=deriveCompetitionOutcome(context({id:3,division:"CL"}));
+ const playoffs=deriveCompetitionOutcome(context({id:4,stage:"playoffs"}));
+ const input={leagueId:"Zenith",seasonId:"s",division:"ML",stage:"regular",teams:["h","a","b","c"],outcomes:[played,ncp,other,playoffs],rankingPolicy:rules,coverageComplete:true};
+ const table=calculateStandings(input);assert.equal(table.complete,true);assert.equal(table.eventsCounted,2);
+ assert.deepEqual(table.rows.map(r=>[r.teamKey,r.rank,r.leaguePoints,r.mapWins,r.mapLosses]),[["h",1,3,2,1],["a",2,2,1,2],["c",3,0,0,0],["b",3,0,0,0]].sort((x,y)=>x[1]-y[1]||x[0].localeCompare(y[0])));
+ assert.equal(table.rows.find(r=>r.teamKey==="b").ncpForfeits,1);
+ assert.equal(table.rows.find(r=>r.teamKey==="a").ncpReceived,1);
+ assert.equal(calculateStandings({...input,coverageComplete:false}).ranked,false);
+ assert.equal(calculateStandings({...input,rankingPolicy:null}).ranked,false);
+ const duplicate=calculateStandings({...input,outcomes:[played,played,ncp]});assert.equal(duplicate.eventsCounted,1);assert.equal(duplicate.complete,false);
+ const unknown=calculateStandings({...input,outcomes:[played,{...ncp,status:"unresolved"}]});assert.equal(unknown.complete,false);assert.ok(unknown.rows.every(r=>r.rank===null));
+});

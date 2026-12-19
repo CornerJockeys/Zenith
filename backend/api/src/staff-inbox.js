@@ -27,18 +27,31 @@ function parseActions(value) {
   }
 }
 
+function canAccessInboxItem(assignments,row,isAdmin){
+  if(row.category==="applications"&&row.entity_type==="application"&&row.applicant_season_id!=null)
+    return isAdmin||assignments.some(a=>["member","lead","head"].includes(a.position));
+  return canAccessDepartmentItem(assignments,row.owner_department,row.minimum_position,isAdmin);
+}
 function publicItem(row) {
+  const application = row.category === "applications" && row.entity_type === "application";
+  const applicantName = String(row.applicant_discord_name ?? "").trim().slice(0, 100) ||
+    String(row.applicant_tm_name ?? "").trim().slice(0, 100) || "Applicant";
+  const tmName = String(row.applicant_tm_name ?? "").trim().slice(0, 100);
   return {
     itemId: String(row.item_id),
     category: String(row.category),
-    ownerDepartment: String(row.owner_department),
+    ownerDepartment: row.applicant_season_id!=null && application ? 'all_staff' : String(row.owner_department),
     minimumPosition: String(row.minimum_position),
     urgency: String(row.urgency),
     status: String(row.status),
     entityType: row.entity_type == null ? null : String(row.entity_type),
     entityId: row.entity_id == null ? null : String(row.entity_id),
-    title: String(row.title),
-    summary: String(row.summary),
+    // Project verified names for legacy inbox rows as well as future submissions;
+    // never fall back to raw Discord identifiers in staff-facing records.
+    title: application ? `${row.applicant_season_id!=null?"Season Registration":"Application"}: ${applicantName}` : String(row.title),
+    summary: application
+      ? `Zenith ${row.applicant_season_id!=null?"season registration":"admission application"} from ${applicantName}${tmName ? ` (Trackmania: ${tmName})` : ""}.`
+      : String(row.summary),
     actions: parseActions(row.actions_json),
     claimedByTmidNumber:
       row.claimed_by_tmid_number == null
@@ -60,9 +73,11 @@ function publicItem(row) {
 async function getItem(db, leagueId, itemId) {
   return db
     .prepare(
-      `SELECT *
-       FROM staff_inbox_items
-       WHERE league_id = ? AND item_id = ?`,
+      `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name, a.season_id AS applicant_season_id
+       FROM staff_inbox_items si
+       LEFT JOIN applications a ON si.entity_type = 'application'
+         AND a.application_id = si.entity_id AND a.league_id = si.league_id
+       WHERE si.league_id = ? AND si.item_id = ?`,
     )
     .bind(leagueId, itemId)
     .first();
@@ -130,12 +145,7 @@ async function authorizeItem(db, leagueId, actorDiscordId, itemId) {
   }
 
   if (
-    !canAccessDepartmentItem(
-      assignments,
-      row.owner_department,
-      row.minimum_position,
-      isAdmin,
-    )
+    !canAccessInboxItem(assignments,row,isAdmin)
   ) {
     return { ok: false, response: jsonError("forbidden", 403) };
   }
@@ -170,48 +180,47 @@ export async function listStaffInbox(
   ]);
 
   const departments = visibleDepartments(assignments, isAdmin);
-  let query = "SELECT * FROM staff_inbox_items WHERE league_id = ?";
+  let query = `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name, a.season_id AS applicant_season_id
+    FROM staff_inbox_items si
+    LEFT JOIN applications a ON si.entity_type = 'application'
+      AND a.application_id = si.entity_id AND a.league_id = si.league_id
+    WHERE si.league_id = ?`;
   const bindings = [leagueId];
 
   if (requestedStatus) {
     if (!allowedStatuses.has(requestedStatus)) {
       return jsonError("invalid_staff_inbox_status", 400);
     }
-    query += " AND status = ?";
+    query += " AND si.status = ?";
     bindings.push(requestedStatus);
   } else {
-    query += " AND status <> 'resolved'";
+    query += " AND si.status <> 'resolved'";
   }
 
   if (departments !== null) {
     if (departments.length === 0) {
       return jsonNoStore({ items: [], admin: false });
     }
-    query += ` AND LOWER(owner_department) IN (${departments.map(() => "?").join(", ")})`;
+    query += ` AND (LOWER(si.owner_department) IN (${departments.map(() => "?").join(", ")}) OR (si.category=\'applications\' AND si.entity_type=\'application\' AND a.season_id IS NOT NULL))`;
     bindings.push(...departments);
   }
 
   query += `
     ORDER BY
-      CASE urgency
+      CASE si.urgency
         WHEN 'critical' THEN 1
         WHEN 'high' THEN 2
         WHEN 'normal' THEN 3
         ELSE 4
       END,
-      created_at ASC
+      si.created_at ASC
     LIMIT 200`;
 
   const result = await db.prepare(query).bind(...bindings).all();
 
   const items = (result?.results ?? [])
     .filter((row) =>
-      canAccessDepartmentItem(
-        assignments,
-        row.owner_department,
-        row.minimum_position,
-        isAdmin,
-      ),
+      canAccessInboxItem(assignments,row,isAdmin),
     )
     .map(publicItem);
 
@@ -241,6 +250,8 @@ export async function updateStaffInboxItem(
   if (!authorization.ok) return authorization.response;
   if (!identity.ok) return jsonError("zenith_identity_required", 403);
   const actorTmidNumber = identity.tmidNumber;
+  // Match verification decisions require the revision-bound competition workflow.
+  if(authorization.row.entity_type==="match_verification")return jsonError("use_match_verification_case_actions",409);
 
   if (authorization.row.status === "resolved" && action !== "reopen") {
     return jsonError("staff_inbox_item_resolved", 409);

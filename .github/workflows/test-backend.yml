@@ -18,6 +18,10 @@ on:
       - "scripts/test-player-registry-privacy.mjs"
       - "scripts/test-applications.mjs"
       - "scripts/test-match-scheduling.mjs"
+      - "scripts/test-recorder-scrim-storage.mjs"
+      - "scripts/test-testing-scrim-coordinator.mjs"
+      - "scripts/test-zenith-recorder-real-capture.mjs"
+      - "scripts/test-development-queue-command-client.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
@@ -167,6 +171,24 @@ jobs:
 
       - name: Install Activity dependencies
         run: npm install --prefix activity
+
+      - name: Test recorder room whitelist and presence lifecycle
+        run: node --disable-warning=ExperimentalWarning scripts/test-recorder-room-presence.mjs
+
+      - name: Test active manual scrim room association
+        run: node --disable-warning=ExperimentalWarning scripts/test-recorder-manual-room-discovery.mjs
+
+      - name: Test canonical Worker development queue bridge client
+        run: node scripts/test-development-queue-command-client.mjs
+
+      - name: Test real Zenith Recorder journal fixture
+        run: node scripts/test-zenith-recorder-real-capture.mjs
+
+      - name: Test isolated manual scrim coordinator route
+        run: node scripts/test-testing-scrim-coordinator.mjs
+
+      - name: Test Recorder scrim storage and reconciliation
+        run: node --disable-warning=ExperimentalWarning scripts/test-recorder-scrim-storage.mjs
 
       - name: Typecheck Activity
         run: npm run --prefix activity check

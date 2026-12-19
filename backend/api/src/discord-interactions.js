@@ -1,3 +1,6 @@
+import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
+import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
+import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
 import { handleReplaySubmit } from "./replay-manual-interactions.js";
 import { getLeagueOverview } from "./league-public.js";
 import { getLeagueLabels } from "./league-config.js";
@@ -12,6 +15,11 @@ import {
   ticketOpenResponse,
 } from "./ticket-interactions.js";
 import { registerPlayer } from "./player-records.js";
+import {readDiscordRecorderValidation,formatDiscordRecorderValidation} from "./discord-recorder-validation.js";
+import {approveRecorderPairing,normalizeRecorderPairingCode} from "./recorder-pairing.js";
+import {getPlayerIdentityByDiscord} from "./player-identity.js";
+import {discordPlayerAutocomplete,readDiscordPlayerRoster,formatDiscordPlayerRoster} from "./discord-player-profile.js";
+import {lookupDiscordPlayer,safePlayerText,playerInteractionScope,deferDiscordNickname} from "./discord-player-identity.js";
 import {
   readMatchDayState, recordMatchConfirmation, initiateNcp, respondToNcp,
 } from "./match-day.js";
@@ -69,6 +77,7 @@ function interactionMessage(content, { ephemeral = true, components = [] } = {})
     data: {
       content,
       components,
+      allowed_mentions: { parse: [] },
       ...(ephemeral ? { flags: 64 } : {}),
     },
   });
@@ -106,23 +115,6 @@ function requireDb(env) {
   return db;
 }
 
-async function safePlayerByDiscord(db, leagueId, discordUserId) {
-  const row = await db
-    .prepare(
-      `SELECT tmid_number, tm_name
-       FROM player_records
-       WHERE league_id = ? AND discord_user_id = ?`,
-    )
-    .bind(leagueId, discordUserId)
-    .first();
-
-  if (!row) return null;
-  return {
-    tmid: `TM${Number(row.tmid_number)}`,
-    tmName: String(row.tm_name),
-  };
-}
-
 function friendlyRegistrationError(code) {
   switch (code) {
     case "invalid_tmio_link":
@@ -138,12 +130,21 @@ function friendlyRegistrationError(code) {
       return "That Trackmania account is already linked to another Zenith identity.";
     case "player_registration_conflict":
       return "Zenith could not complete that registration because the identity is already in use.";
+    case "season_registration_review_required":
+    case "admission_required":
+      return "Open the Zenith Activity and submit Season Registration for staff approval.";
+    case "registration_membership_banned":
+      return "This player is not eligible for registration. Contact league staff.";
+    case "admission_account_mismatch":
+      return "This Trackmania account differs from the linked Zenith identity. Contact staff if the account needs correction.";
+    case "admission_identity_conflict":
+      return "Your approved identity needs staff review before registration can continue.";
     default:
       return `Player registration failed (${code}).`;
   }
 }
 
-async function handlePlayerCommand(interaction, env, leagueId) {
+async function handlePlayerCommand(interaction, env, leagueId, ctx) {
   const actor = actorUser(interaction);
   if (!actor?.id) return interactionMessage("Discord could not identify your account.");
 
@@ -151,15 +152,15 @@ async function handlePlayerCommand(interaction, env, leagueId) {
   if (!command) return interactionMessage("Choose a player action.");
 
   if (command.name === "show") {
-    const targetId = String(optionValue(command, "user") ?? actor.id);
-    const player = await safePlayerByDiscord(requireDb(env), leagueId, targetId);
-    if (!player) {
-      return interactionMessage("That Discord account does not have a Zenith player identity yet.");
-    }
-
-    return interactionMessage(
-      `**${player.tmid}**\nTrackmania: **${player.tmName}**`,
-    );
+    if (!playerInteractionScope(interaction)) return interactionMessage("Use this command in a configured Zenith server.");
+    const player=await lookupDiscordPlayer(requireDb(env),leagueId,String(actor.id),{user:optionValue(command,"user"),tmid:optionValue(command,"tmid")});
+    if(player.error)return interactionMessage(player.error);
+    let roster={state:"unknown"};
+    try{roster=await readDiscordPlayerRoster(requireDb(env),leagueId,player.tmid);}catch{}
+    return interactionMessage(`**${player.tmid}**\nTrackmania: **${safePlayerText(player.tmName)}**`+formatDiscordPlayerRoster(roster));
+  }
+  if (command.name === "nickname") {
+    return deferDiscordNickname(interaction,env,leagueId,actor,displayName(actor),ctx);
   }
 
   if (command.name === "register") {
@@ -182,7 +183,7 @@ async function handlePlayerCommand(interaction, env, leagueId) {
       leagueId,
       String(actor.id),
       fetch,
-      { activateMembership: false },
+      { activateMembership: true },
     );
     const body = await response.json().catch(() => ({}));
 
@@ -196,8 +197,8 @@ async function handlePlayerCommand(interaction, env, leagueId) {
     return interactionMessage(
       [
         body?.created
-          ? "Zenith player identity linked. League membership still requires an accepted application."
-          : "Your Zenith identity was already linked; your Trackmania name was refreshed.",
+          ? "Zenith registration complete. League membership is now active."
+          : "Your approved Zenith registration is active; your Trackmania name was refreshed.",
         "",
         `**${String(player?.tmid ?? "")}**`,
         `Trackmania: **${String(player?.tmName ?? "")}**`,
@@ -208,6 +209,28 @@ async function handlePlayerCommand(interaction, env, leagueId) {
   return interactionMessage("That player action is not supported yet.");
 }
 
+export async function handleRecorderCommand(interaction,env,leagueId){
+ if(!playerInteractionScope(interaction))return interactionMessage("Use this command in a configured Zenith server.");
+ const command=subcommand(interaction);
+ const actor=interaction?.member?.user;
+ if(!/^\d{17,20}$/.test(String(actor?.id??""))||actor.bot===true)return interactionMessage("Discord could not identify your account.");
+ if(command?.name==="validate")return interactionMessage(formatDiscordRecorderValidation(await readDiscordRecorderValidation(requireDb(env),leagueId,String(actor.id))));
+ if(command?.name!=="pair")return interactionMessage("That recorder action is not supported.");
+ if(env?.ZENITH_COMPETITION_ENVIRONMENT!=="production"||!env.OPS_CONTROL_DB||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET)
+  return interactionMessage("Ordinary recorder pairing is unavailable in this environment.");
+ const args=command.options;
+ const code=Array.isArray(args)&&args.length===1&&args[0]?.type===3&&args[0]?.name==="code"
+  ?normalizeRecorderPairingCode(args[0].value):null;
+ if(!code)return interactionMessage("Enter the pairing code shown in your Zenith Recorder. Do not share your code.");
+ const identity=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,String(actor.id));
+ if(!identity||identity.membershipStatus!=="active")return interactionMessage("Complete your Zenith season registration before pairing a recorder.");
+ const response=await approveRecorderPairing(env,leagueId,String(actor.id),code);
+ const result=await response.json();
+ if(response.ok&&result.status==="approved")return interactionMessage("Recorder pairing approved. Complete pairing in your plugin, then use `/recorder validate`.");
+ if(result.error==="pairing_not_available")return interactionMessage("That pairing code is expired, already used or unavailable. Generate a new code in your recorder.");
+ if(result.error==="registered_player_required")return interactionMessage("Complete your Zenith season registration before pairing a recorder.");
+ return interactionMessage("Recorder pairing could not be confirmed. Check your plugin before retrying.");
+}
 
 async function readLeagueOverview(env, leagueId) {
   const response = await getLeagueOverview(
@@ -475,13 +498,42 @@ async function handleMatchCommand(interaction, env, leagueId) {
   const actor = actorUser(interaction);
   if (!actor?.id) return interactionMessage("Discord could not identify your account.");
   const command = subcommand(interaction);
+  const db = requireDb(env);
+  if(command?.name==="upcoming"){
+    const cursor=optionValue(command,"cursor")??null;
+    try{
+      const page=await readDiscordRelevantMatches(db,{leagueId,discordUserId:String(actor.id),environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production",cursor});
+      return interactionMessage(formatDiscordRelevantMatches(page));
+    }catch(e){
+      const messages={active_player_required:"Link an active Zenith player identity first.",invalid_or_expired_discovery_cursor:"Continuation expired or invalid; run /match upcoming again.",discovery_context_changed:"Match list changed; run /match upcoming again."};
+      return interactionMessage(messages[e?.message]??"Relevant matches unavailable; try again later or use /schedule.");
+    }
+  }
   const matchId = String(optionValue(command, "match") ?? "").trim();
   if (!matchId || matchId.length > 120) return interactionMessage("A valid match ID is required.");
+  if(["pick-ban","pick-ban-act","room","ncp-withdraw-vote"].includes(command?.name)){
+    const args={leagueId,matchId,discordUserId:String(actor.id),environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"};
+    try{
+      if(command.name==="ncp-withdraw-vote"){
+        const state=await submitDiscordNcpWithdrawalVote(db,{...args,input:{confirm:optionValue(command,"confirm"),proposalId:optionValue(command,"proposal"),teamKey:optionValue(command,"team"),response:optionValue(command,"response")}});
+        return interactionMessage(formatDiscordNcpWithdrawal(state));
+      }
+      if(command.name==="room")return interactionMessage(formatDiscordMatchRoom(await readDiscordMatchRoom(db,args)));
+      if(command.name==="pick-ban")return interactionMessage(formatDiscordPickBan(matchId,await readDiscordPickBan(db,args),optionValue(command,"page")??1));
+      const result=await submitDiscordPickBan(db,{...args,interactionId:interaction.id,input:{
+        confirm:optionValue(command,"confirm"),expectedGeneration:optionValue(command,"generation"),expectedScheduleVersion:optionValue(command,"schedule"),
+        expectedRevision:optionValue(command,"revision"),side:optionValue(command,"side"),action:optionValue(command,"action"),mapKey:optionValue(command,"map")
+      }});
+      // A committed action is not a failure just because a subsequent read is unavailable.
+      const message=result.replayed?"Previously recorded team action confirmed.":"Team action recorded.";
+      try{return interactionMessage(message+"\n"+formatDiscordPickBan(matchId,await readDiscordPickBan(db,args)));}
+      catch{return interactionMessage(message+" Refresh /match pick-ban for current status.");}
+    }catch(e){return interactionMessage(discordMatchControlError(e));}
+  }
   const teamKey = String(optionValue(command, "team") ?? "").trim();
-  const db = requireDb(env);
   let result;
   if (command?.name === "status") {
-    result = await readMatchDayState(db, leagueId, matchId);
+    result = await readMatchDayState(db, leagueId, matchId, env.RECORDINGS_BUCKET);
   } else {
     let payload;
     if (command?.name === "checkin") {
@@ -518,19 +570,15 @@ async function handleMatchCommand(interaction, env, leagueId) {
     return interactionMessage("Match action could not be completed: " +
       String(value?.error ?? "unknown_error") + ".");
   }
-  const ncp = value.ncp;
-  return interactionMessage([
-    "**Match " + matchId + "**",
-    "Status: **" + String(value.state) + "**",
-    value.deadlineAt == null ? null : "Check-in deadline: <t:" + value.deadlineAt + ":F>",
-    "Confirmations: " + (value.confirmations ?? []).map((v) =>
-      v.teamKey + " " + v.response).join(", "),
-    ncp ? "NCP: " + ncp.penalizedTeamKey + " — **" + ncp.status + "**" : null,
-    ncp ? "Case ID: " + ncp.caseId : null,
-    ncp ? "Votes: " + (ncp.votes ?? []).map((v) =>
-      v.teamKey + " " + v.response).join(", ") : null,
-    value.outcome ? "Recorded outcome: " + value.outcome.type : null,
-  ].filter(Boolean).join("\n").slice(0, 1900));
+  // Successful writes retain their own outcome even if the canonical follow-up
+  // read is temporarily unavailable. Do not misreport a committed action as failed.
+  if(command?.name!=="status"){
+    try{
+      const refreshed=await readMatchDayState(db,leagueId,matchId,env.RECORDINGS_BUCKET);
+      if(refreshed.ok)return interactionMessage(formatDiscordMatchStatus(await refreshed.json()));
+    }catch{}
+  }
+  return interactionMessage(formatDiscordMatchStatus(value));
 }
 
 export async function handleDiscordInteraction(request, env, leagueId, ctx) {
@@ -549,6 +597,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
   if (interaction?.type === 1) {
     return interactionPong();
   }
+
+  if(interaction?.type===4)return discordPlayerAutocomplete(interaction,env,leagueId);
 
   try {
     if (interaction?.type === 3) {
@@ -608,9 +658,17 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
           [
             "**Zenith Commands**",
             "• `/player register tmio:<link>` — link your Trackmania identity.",
-            "• `/player show [user]` — view a registered player.",
+            "• `/player show [user or tmid]` — search by Trackmania name or TMID and view a player profile.",
+            "• `/player nickname` — refresh your Trackmania name and league nickname.",
+            "• `/recorder pair code:<code>` — privately approve pairing with your own recorder.",
+            "• `/recorder validate` — privately check your linked recorder.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
+            "• `/match upcoming [cursor]` — find your relevant matches.",
+            "• `/match status match:<id>` — check evidence and official result status.",
+            "• `/match pick-ban` — view authorized team selection; `/match pick-ban-act` records a confirmed turn.",
+            "• `/match room` — privately check personal room readiness (no join credentials).",
+            "• `/match ncp-withdraw-vote` — confirm your franchise decision on an existing withdrawal proposal.",
             "• `/quarantine status` — privately check your recovery status.",
             "• `/quarantine verify account_id:<id>` — privately submit a recovery check.",
             "",
@@ -619,8 +677,25 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "Only use the official Zenith application for identity or recovery actions.",
           ].join("\n"),
         );
+      case "scrim": {
+        // This is a staged alias for the isolated lifecycle only, not a
+        // production queue or a bypass of Test Team authorization.
+        if(env.SCRIM_PLAYER_COMMANDS_ENABLED!=="true")return Response.json({type:4,data:{content:"Scrim commands are not available yet.",flags:64,allowed_mentions:{parse:[]}}});
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Scrim interaction expired.");
+        const options=interaction.data.options??[];
+        if(!Array.isArray(options))return interactionMessage("Invalid scrim command.");
+        const action=options.length===1&&options[0]?.type===1&&["join","leave","status","checkin","retry"].includes(options[0].name)&&
+          (options[0].options===undefined||Array.isArray(options[0].options)&&options[0].options.length===0)?options[0].name:null;
+        if(!action)return interactionMessage("That scrim action is not available yet.");
+        return handleDiscordTestingPanel({...interaction,data:{name:"testing",options:[{type:1,name:"queue-"+action}]}},env,leagueId,fetch,ctx);
+      }
+      case "testing":
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Testing interaction expired.");
+        return handleDiscordTestingPanel(interaction,env,leagueId,fetch,ctx);
       case "player":
-        return handlePlayerCommand(interaction, env, leagueId);
+        return handlePlayerCommand(interaction, env, leagueId, ctx);
+      case "recorder":
+        return handleRecorderCommand(interaction,env,leagueId);
       case "quarantine":
         return handleQuarantineCommand(interaction, env, leagueId);
       case "team":

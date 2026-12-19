@@ -52,3 +52,43 @@ test("map count is configured, not hardcoded",()=>{
  const result=verifyParsedMatch(parsed,s,submissions);
  assert.ok(result.findings.some(f=>f.code==="map_count_mismatch"&&f.expected===5));
 });
+
+test("three-player rosters are not three-racer fields: strict 2v2 validates only active racers",()=>{
+ const roster=["h","a"].flatMap(team=>[1,2,3].map(i=>({tmidNumber:(team==="h"?100:200)+i,name:team+i,login:team+"-account-"+i,franchiseKey:team,division:"ML",eligible:true,usageAllowed:true})));
+ const s={...snapshot,match:{...snapshot.match,division:"ML",skillDivision:"ML",format:"2v2"},rules:{...snapshot.rules,expectedParticipants:4,enforceSkillDivisions:true,strictParticipantIdentity:true},players:roster};
+ const players=roster.filter(p=>!p.name.endsWith("3")).map(p=>({name:p.name,login:p.login}));
+ const p={maps:[{uid:"map-a",expectedParticipants:4,rounds:[{kind:"scoring",roundIndex:0,players}],spectators:[{name:"unrelated observer"}]}]};
+ assert.equal(verifyParsedMatch(p,s,submissions).status,"pass");
+ const extra=structuredClone(p);extra.maps[0].rounds[0].players.push({name:roster[2].name,login:roster[2].login});
+ assert.ok(verifyParsedMatch(extra,s,submissions).findings.some(f=>f.code==="round_franchise_field_exceeds_expected"));
+ const wrong=structuredClone(p);wrong.maps[0].rounds[0].players[0].login="wrong-account";
+ assert.ok(verifyParsedMatch(wrong,s,submissions).findings.some(f=>f.code==="participant_stable_identity_unconfirmed"));
+ const duplicate=structuredClone(p);duplicate.maps[0].rounds[0].players[1]={...duplicate.maps[0].rounds[0].players[0]};
+ assert.ok(verifyParsedMatch(duplicate,s,submissions).findings.some(f=>f.code==="duplicate_round_participant"));
+});
+
+test("personal moderation restriction is independent of optional eligibility and usage",()=>{
+ const s={...snapshot,rules:{...snapshot.rules,enforceModeration:true,enforceEligibility:false,enforceUsage:false},players:snapshot.players.map(p=>({...p,moderationActive:false}))};
+ assert.equal(verifyParsedMatch(parsed,s,submissions).status,"pass");
+ for(const [value,code] of [[true,"moderation_suspended_player"],[null,"moderation_clearance_unknown"]]){
+  const blocked={...s,players:[{...s.players[0],moderationActive:value},s.players[1]]};
+  const result=verifyParsedMatch(parsed,blocked,submissions);
+  assert.equal(result.status,"blocked");assert.ok(result.findings.some(f=>f.code===code));
+ }
+});
+
+test("managed map lineups require exact stable scoring fields and allow authorized map-boundary changes",()=>{
+ const match={...snapshot.match,division:"ML",roundKey:"w1",scheduleVersion:1,scheduledStartAt:100};
+ const players=[1,2,3,4,5].map(n=>({tmidNumber:n,name:"P"+n,login:"account-"+n,franchiseKey:n===3||n===4?"a":"h",division:"ML",eligible:true,usageAllowed:true,moderationActive:false}));
+ const maps=[[1,2,3,4],[1,5,3,4]].map((ids,mapIndex)=>({mapIndex,players:ids.map(n=>({tmidNumber:n,accountId:"account-"+n,franchiseKey:players.find(p=>p.tmidNumber===n).franchiseKey}))}));
+ const lineup={matchId:match.matchId,seasonId:match.seasonId,division:match.division,roundKey:match.roundKey,scheduleVersion:match.scheduleVersion,scheduledStartAt:match.scheduledStartAt,maps};
+ const s={...snapshot,match,players,maps:{allowedUids:["map-a"]},rules:{...snapshot.rules,strictParticipantIdentity:true,enforceModeration:true,enforceMatchLineup:true,expectedParticipants:4,mapCount:2},resolution:{matchLineup:{revision:1,lineup}}};
+ const evidence={format:"zenith.match-export.v2",maps:maps.map(m=>({uid:"map-a",expectedParticipants:4,rounds:[{kind:"scoring",roundIndex:0,players:m.players.map(p=>({accountId:p.accountId}))}]}))};
+ assert.equal(verifyParsedMatch(evidence,s,submissions).status,"pass");
+ const wrong=structuredClone(evidence);wrong.maps[1].rounds[0].players[1].accountId="account-2";
+ assert.ok(verifyParsedMatch(wrong,s,submissions).findings.some(f=>f.code==="managed_lineup_field_mismatch"&&f.severity==="block"));
+ const empty=structuredClone(evidence);empty.maps[1].rounds=[];
+ assert.ok(verifyParsedMatch(empty,s,submissions).findings.some(f=>f.code==="managed_lineup_field_mismatch"));
+ const absent={...s,resolution:{}};
+ assert.ok(verifyParsedMatch(evidence,absent,submissions).findings.some(f=>f.code==="managed_lineup_unconfirmed"));
+});

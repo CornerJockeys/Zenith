@@ -1,3 +1,6 @@
+import {readMatchOfficialResultStatus} from "./match-official-result-status.js";
+import {readNcpWithdrawalState} from "./ncp-withdrawal.js";
+import {readMatchSubmissionStatus} from "./match-submission-status.js";
 import { getSchedulingAccess } from "./franchise-access.js";
 import { getLeagueSetting } from "./league-config.js";
 import { notifyMatchCheckinDue, notifyNcpRequested, notifyNcpDecision } from "./match-discord.js";
@@ -98,7 +101,7 @@ async function matchOutcome(db, leagueId, matchId) {
   ).bind(leagueId, matchId).first();
 }
 
-export async function readMatchDayState(db, leagueId, matchId) {
+export async function readMatchDayState(db, leagueId, matchId, bucket=null) {
   const match = await matchRow(db, leagueId, matchId);
   if (!match) return error("match_not_found", 404);
   const [confirmations, ncp, outcome, grace] = await Promise.all([
@@ -108,13 +111,17 @@ export async function readMatchDayState(db, leagueId, matchId) {
     graceSeconds(db, leagueId),
   ]);
   const votes = await caseVotes(db, ncp?.case_id);
-  const hasBothPlayed = [match.home_team_key, match.away_team_key]
-    .every((team) => confirmations.some((row) => row.teamKey === team && row.response === "played"));
+  const submissionStatus=await readMatchSubmissionStatus(db,leagueId,match,confirmations);
+  const hasBothPlayed=submissionStatus.bothPlayed;
   const hasDispute = confirmations.some((row) => row.response === "not_played");
   const now = Math.floor(Date.now() / 1000);
   const deadline = match.scheduled_start_at == null ? null : Number(match.scheduled_start_at) + grace;
   const isCurrentCase = ncp && Number(ncp.schedule_version) === Number(match.schedule_version);
-  const state = outcome ? "ncp_processed" :
+  const officialResult=await readMatchOfficialResultStatus(db,bucket,{leagueId,matchId});
+  const ncpWithdrawal=outcome?await readNcpWithdrawalState(db,{leagueId,matchId}):null;
+  const held=outcome?await db.prepare("SELECT 1 AS held FROM current_competition_correction_holds WHERE league_id=? AND target_kind='match' AND target_id=?").bind(leagueId,matchId).first():null;
+  const state = ncpWithdrawal?.status==="withdrawn_unresolved"?"ncp_withdrawn_unresolved":outcome&&held?"ncp_under_review":outcome ? "ncp_processed" :
+    officialResult?.sourceKind==="publication"?officialResult.status==="under_review"?"result_under_review":officialResult.status==="resolved"?"result_published":"result_unconfirmed":
     isCurrentCase && ncp.status === "pending" ? "ncp_pending" :
     hasDispute ? "match_disputed" :
     hasBothPlayed ? "awaiting_submissions" :
@@ -128,6 +135,7 @@ export async function readMatchDayState(db, leagueId, matchId) {
     graceMinutes: grace / 60,
     state,
     confirmations,
+    submissionStatus,
     ncp: !ncp ? null : {
       caseId: ncp.case_id,
       penalizedTeamKey: ncp.penalized_team_key,
@@ -137,8 +145,11 @@ export async function readMatchDayState(db, leagueId, matchId) {
       scheduleVersion: Number(ncp.schedule_version),
       votes,
     },
+    ncpWithdrawal,
+    officialResult,
     outcome: !outcome ? null : {
       type: outcome.outcome_type,
+      withdrawn:ncpWithdrawal?.status==="withdrawn_unresolved",
       penalizedTeamKey: outcome.penalized_team_key,
       sourceId: outcome.source_id,
     },
@@ -263,34 +274,40 @@ export async function respondToNcp(request, db, leagueId, userId, matchId, env =
   return readMatchDayState(db, leagueId, matchId);
 }
 
-export async function processDueMatchCheckins(env, db, leagueId, now = Math.floor(Date.now() / 1000)) {
-  if (!db) return { prompted: 0 };
-  const grace = await graceSeconds(db, leagueId);
-  const result = await db.prepare(
-    "SELECT m.match_id,m.schedule_version,m.scheduled_start_at FROM matches m " +
-    "WHERE m.league_id=? AND m.status='scheduled' AND m.scheduled_start_at IS NOT NULL " +
-    "AND m.scheduled_start_at + ? <= ? AND m.scheduled_start_at >= ? " +
-    "AND NOT EXISTS (SELECT 1 FROM match_checkin_prompts p WHERE p.league_id=m.league_id AND p.match_id=m.match_id AND p.schedule_version=m.schedule_version) " +
-    "AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id) " +
-    "AND NOT EXISTS (SELECT 1 FROM match_ncp_cases c WHERE c.league_id=m.league_id AND c.match_id=m.match_id AND c.status='pending' AND c.schedule_version=m.schedule_version) " +
-    "AND (SELECT COUNT(*) FROM match_play_confirmations x WHERE x.league_id=m.league_id AND x.match_id=m.match_id AND x.schedule_version=m.schedule_version AND x.response='played' AND x.team_key IN (m.home_team_key,m.away_team_key)) < 2 " +
-    "LIMIT 50"
-  ).bind(leagueId, grace, now, now - 86400).all();
-  let prompted = 0;
-  for (const match of result.results ?? []) {
-    const saved = await db.prepare(
-      "INSERT OR IGNORE INTO match_checkin_prompts (league_id,match_id,schedule_version,due_at,prompted_at) VALUES (?,?,?,?,?)"
-    ).bind(leagueId, match.match_id, match.schedule_version,
-      Number(match.scheduled_start_at) + grace, now).run();
-    if (!saved.meta?.changes) continue;
-    const notice = await notifyMatchCheckinDue(env, db, leagueId, {
-      matchId: match.match_id, dueAt: Number(match.scheduled_start_at) + grace, graceMinutes: grace / 60,
-    });
-    const delivery = notice?.posted ? "sent" : notice?.skipped ? "skipped" : "failed";
-    await db.prepare(
-      "UPDATE match_checkin_prompts SET delivery_status=? WHERE league_id=? AND match_id=? AND schedule_version=?"
-    ).bind(delivery, leagueId, match.match_id, match.schedule_version).run();
-    prompted += 1;
-  }
-  return { prompted };
+// Persist prompt before sending. Retry failed or interrupted attempts only while relevant.
+export async function processDueMatchCheckins(env, db, leagueId, now = Math.floor(Date.now() / 1000), send = null) {
+ if(!db||env?.ZENITH_COMPETITION_ENVIRONMENT==="testing")return {prompted:0,sent:0,retried:0,skipped:0};
+ const grace=await graceSeconds(db,leagueId);
+ const eligible="m.status='scheduled' AND m.scheduled_start_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id) AND NOT EXISTS(SELECT 1 FROM match_ncp_cases c WHERE c.league_id=m.league_id AND c.match_id=m.match_id AND c.status='pending' AND c.schedule_version=m.schedule_version) AND (SELECT COUNT(*) FROM match_play_confirmations x WHERE x.league_id=m.league_id AND x.match_id=m.match_id AND x.schedule_version=m.schedule_version AND x.team_key IN(m.home_team_key,m.away_team_key))<2";
+ const {results}=await db.prepare("SELECT m.match_id,m.schedule_version,m.scheduled_start_at FROM matches m WHERE m.league_id=? AND "+eligible+" AND m.scheduled_start_at+?<=? AND m.scheduled_start_at>=? AND NOT EXISTS(SELECT 1 FROM match_checkin_prompts p WHERE p.league_id=m.league_id AND p.match_id=m.match_id AND p.schedule_version=m.schedule_version) ORDER BY m.scheduled_start_at,m.match_id LIMIT 40").bind(leagueId,grace,now,now-86400).all();
+ let prompted=0,sent=0,retried=0,skipped=0;
+ for(const m of results??[]){
+ const saved=await db.prepare("INSERT OR IGNORE INTO match_checkin_prompts(league_id,match_id,schedule_version,due_at,prompted_at,next_attempt_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM matches m WHERE m.league_id=? AND m.match_id=? AND m.schedule_version=? AND "+eligible+")").bind(leagueId,m.match_id,m.schedule_version,Number(m.scheduled_start_at)+grace,now,now,leagueId,m.match_id,m.schedule_version).run();
+ prompted+=Number(saved.meta?.changes??0);
+ }
+ await db.prepare("UPDATE match_checkin_prompts SET delivery_status='failed',lease_token=NULL,lease_until=NULL WHERE league_id=? AND delivery_status='pending' AND attempts>=8 AND (lease_until IS NULL OR lease_until<=?)").bind(leagueId,now).run();
+ const due=await db.prepare("SELECT p.* FROM match_checkin_prompts p WHERE p.league_id=? AND p.delivery_status IN('pending','failed') AND p.attempts<8 AND p.next_attempt_at<=? AND (p.lease_until IS NULL OR p.lease_until<=?) ORDER BY p.next_attempt_at,p.match_id LIMIT 20").bind(leagueId,now,now).all();
+ for(const p of due.results??[]){
+  const token=crypto.randomUUID();
+  const claim=await db.prepare("UPDATE match_checkin_prompts SET attempts=attempts+1,lease_token=?,lease_until=? WHERE league_id=? AND match_id=? AND schedule_version=? AND delivery_status IN('pending','failed') AND attempts<8 AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?)").bind(token,now+120,leagueId,p.match_id,p.schedule_version,now,now).run();
+  if(!claim.meta?.changes)continue;
+  let delivery="failed";
+  try{
+   const m=await db.prepare("SELECT m.* FROM matches m WHERE m.league_id=? AND m.match_id=? AND m.schedule_version=? AND m.scheduled_start_at>=? AND "+eligible).bind(leagueId,p.match_id,p.schedule_version,now-86400).first();
+   if(!m)delivery="skipped";
+   else{
+    const confirmations=await db.prepare("SELECT team_key FROM match_play_confirmations WHERE league_id=? AND match_id=? AND schedule_version=?").bind(leagueId,p.match_id,p.schedule_version).all();
+    const outstanding=[m.home_team_key,m.away_team_key].filter(t=>!(confirmations.results??[]).some(c=>c.team_key===t));
+    if(!outstanding.length)delivery="skipped";
+    else{
+     const payload={matchId:p.match_id,dueAt:Number(p.due_at),graceMinutes:(Number(p.due_at)-Number(m.scheduled_start_at))/60,outstandingTeamKeys:outstanding};
+     const notice=send?await send(payload):await notifyMatchCheckinDue({...env,SCHEDULE_OUTBOX_DELIVERY:true,OPERATIONAL_DELIVERY_KEY:JSON.stringify([p.match_id,p.schedule_version])},db,leagueId,payload);
+     delivery=notice?.posted?"sent":notice?.skipped?"skipped":"failed";
+    }
+   }
+  }catch{}
+  const result=await db.prepare("UPDATE match_checkin_prompts SET delivery_status=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL WHERE league_id=? AND match_id=? AND schedule_version=? AND lease_token=?").bind(delivery,now+Math.min(3600,30*2**Math.min(Number(p.attempts),7)),leagueId,p.match_id,p.schedule_version,token).run();
+  if(result.meta?.changes){if(delivery==="sent")sent++;else if(delivery==="skipped")skipped++;else retried++;}
+ }
+ return {prompted,sent,retried,skipped};
 }

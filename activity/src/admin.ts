@@ -1,3 +1,12 @@
+import {mountDiscordDestinationDrafts} from './discord-destinations';
+import {mountCorrectionAdmin} from './correction-admin';
+import {mountCompetitionControls} from './competition-controls';
+import {mountScrimEconomyAdmin} from './scrim-economy-admin';
+import {mountVerificationAdmin} from './verification-admin';
+import {mountFixtureManagement} from './fixture-management';
+import {mountRecorderWhitelistAdmin} from './recorder-whitelist-admin';
+import { mountFixtureDrafts } from './fixture-drafts';
+import { mountCalendarAdmin } from './calendar-admin';
 import {
   requireSecondClick,
   runButtonAction,
@@ -57,6 +66,7 @@ type RuntimeSettingDefinition = {
   label: string;
   type: string;
   defaultValue: unknown;
+  options?: Array<{value:string;label:string}>;
   serverScope?: 'league' | 'staff';
 };
 
@@ -241,9 +251,10 @@ function mapAssignmentCard(assignment: SeasonMap): string {
 
 function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
   return Object.entries(config.settingDefinitions)
-    .filter(([, definition]) => definition.serverScope === 'league')
+    .filter(([key, definition]) => definition.serverScope === 'league' && key !== 'discord.channel.scheduling')
     .map(([key, definition]) => {
     const value = config.settings[key] ?? definition.defaultValue ?? '';
+    const unavailable = key === 'scrim.beta_operational_state' && value === 'unavailable';
     return `
       <label class="config-row" data-setting-key="${escapeHtml(key)}">
         <span>
@@ -252,13 +263,15 @@ function runtimeSettingsMarkup(config: LeaguePresentationConfig): string {
         </span>
         ${definition.type === 'boolean'
           ? `<input type="checkbox" data-setting-value ${value === true ? 'checked' : ''} />`
+          : definition.type === 'choice'
+          ? `<select data-setting-value ${unavailable ? 'disabled' : ''}>${(definition.options??[]).map(option=>`<option value="${escapeHtml(option.value)}" ${value===option.value?'selected':''}>${escapeHtml(option.label)}</option>`).join('')}</select>`
           : `<input
           type="${definition.type === 'map_count' ? 'number' : 'text'}"
           value="${escapeHtml(String(value ?? ''))}"
           placeholder="Not configured"
           data-setting-value
         />`}
-        <button type="button" class="mini-action resolve" data-save-setting>Save</button>
+        <button type="button" class="mini-action resolve" data-save-setting ${unavailable ? 'disabled' : ''}>Save</button>
       </label>
     `;
     }).join('');
@@ -531,7 +544,7 @@ export function mountLeagueAdminPanel(
         if (heading.includes('Discord')) return 'discord';
         if (heading.includes('terminology') || heading === 'Seasons') return 'league';
         if (heading.includes('Franchises')) return 'teams';
-        if (heading === 'Maps') return 'competition';
+        if (heading === 'Maps' || heading === 'Matches') return 'competition';
         if (heading.includes('Application questions')) return 'admissions';
         return 'overview';
       };
@@ -581,21 +594,38 @@ export function mountLeagueAdminPanel(
       competition.innerHTML = `<div class="admin-section-heading"><div><h3>Match verification and publication</h3>
         <p>Match-specific evidence and publication controls will appear here once the verifier integration and publication projections are tested. No unverified match can be published from this interface.</p></div></div>`;
       panel.append(competition);
+      mountVerificationAdmin(competition,api,onChanged);
+      const controls=document.createElement('section');controls.className='admin-section';controls.dataset.adminArea='competition';panel.append(controls);mountCompetitionControls(controls,api);const economy=document.createElement('section');economy.className='admin-section';economy.dataset.adminArea='competition';panel.append(economy);mountScrimEconomyAdmin(economy,api);const corrections=document.createElement('section');corrections.className='admin-section';corrections.dataset.adminArea='competition';panel.append(corrections);mountCorrectionAdmin(corrections,api);
+      const calendarSection=document.createElement("section");
+      calendarSection.className="admin-section";
+      calendarSection.dataset.adminArea="competition";
+      panel.append(calendarSection);
+      mountCalendarAdmin(calendarSection,api,config.seasons,onChanged);
+      const draftSection=document.createElement("section");
+      draftSection.className="admin-section";draftSection.dataset.adminArea="competition";panel.append(draftSection);
+      mountFixtureDrafts(draftSection,api,config.seasons,franchiseAdmin.franchises,onChanged);
+      const managementSection=document.createElement("section");managementSection.className="admin-section";managementSection.dataset.adminArea="competition";panel.append(managementSection);
+      mountFixtureManagement(managementSection,api,config.seasons,onChanged);
+      const recorderApprovals=document.createElement('section');recorderApprovals.className='admin-section';recorderApprovals.dataset.adminArea='competition';panel.append(recorderApprovals);
+      mountRecorderWhitelistAdmin(recorderApprovals,api,config.maps);
       // Route match format and verifier toggles to Competition, not Discord.
       const discordSettings = sections.find(section =>
         section.querySelector('h3')?.textContent?.includes('Discord mappings'));
       if (discordSettings) {
+        const destinations=document.createElement('section');
+        destinations.className='admin-section';destinations.dataset.adminArea='discord';panel.append(destinations);
+        mountDiscordDestinationDrafts(destinations,api);
         const verificationSettings = document.createElement('section');
         verificationSettings.className = 'admin-section';
         verificationSettings.dataset.adminArea = 'competition';
         verificationSettings.innerHTML = `<div class="admin-section-heading"><div>
           <h3>Competition format & verification rules</h3>
-          <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Settings apply to newly locked match snapshots; historical snapshots must not change retroactively.</p>
+          <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Slot inheritance choices are defaults for future season policy revisions, not changes to existing slots or historical results. Other settings apply to legacy snapshot workflows.</p>
           </div></div><div class="config-list"></div>`;
         const target = verificationSettings.querySelector('.config-list');
         discordSettings.querySelectorAll<HTMLElement>('[data-setting-key]').forEach(row => {
           const key = row.dataset.settingKey ?? '';
-          if (key.startsWith('match.') || key.startsWith('verification.')) target?.append(row);
+          if (key.startsWith('match.') || key.startsWith('verification.') || key.startsWith('competition.') || key.startsWith('scrim.')) target?.append(row);
         });
         panel.append(verificationSettings);
       }
@@ -696,8 +726,8 @@ export function mountLeagueAdminPanel(
         if (!key) return;
 
         row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener('click', async () => {
-          const settingInput = row.querySelector<HTMLInputElement>('[data-setting-value]');
-          const value = settingInput?.type === 'checkbox' ? settingInput.checked : settingInput?.type === 'number' ? Number(settingInput.value) : settingInput?.value.trim() ?? '';
+          const settingInput = row.querySelector<HTMLInputElement | HTMLSelectElement>('[data-setting-value]');
+          const value = settingInput instanceof HTMLInputElement && settingInput.type === 'checkbox' ? settingInput.checked : settingInput?.type === 'number' ? Number(settingInput.value) : settingInput?.value.trim() ?? '';
           const button = row.querySelector<HTMLButtonElement>('[data-save-setting]');
           if (!button) return;
           await runButtonAction(

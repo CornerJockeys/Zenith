@@ -17,6 +17,7 @@ const app = createOpsBotApp({
   serviceToken: requiredEnv('ZENITH_BOT_SERVICE_TOKEN'),
   playerRegistration: await loadPlayerRegistrationDiscordConfig(),
   ticketing: await loadTicketingDiscordConfig(),
+  ...(process.env.ZENITH_SERVICE_CHANNEL_ROUTING_ENABLED==='true'?{channelRouting:{token:requiredEnv('ZENITH_OPS_CHANNEL_CONFIG_TOKEN'),applicationId:requiredEnv('ZENITH_OPS_DISCORD_APPLICATION_ID'),proofToken:process.env.ZENITH_OPS_CHANNEL_PROOF_TOKEN?.trim(),actionToken:process.env.ZENITH_OPS_CHANNEL_ACTION_TOKEN?.trim()}}:{}),
 });
 
 const shutdown = async (signal: string) => {
