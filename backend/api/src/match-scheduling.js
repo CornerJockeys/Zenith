@@ -2,6 +2,8 @@ import {getMatchSchedulingWindow,loadSchedulingWindows,schedulingWindow,withinSc
 import {
   canForceMatchTime,
   canProposeMatchTime,
+  canActForFranchise,
+  actingFranchisesForMatch,
   getSchedulingAccess,
 } from "./franchise-access.js";
 import {readScheduleClearanceWarnings} from "./schedule-clearance.js";
@@ -53,7 +55,7 @@ async function getProposal(db, leagueId, proposalId) {
   return db
     .prepare(
       `SELECT p.*, m.home_team_key, m.away_team_key, m.status AS match_status,
-              m.scheduled_start_at
+              m.scheduled_start_at, m.season_id, m.division
        FROM match_schedule_proposals p
        INNER JOIN matches m
          ON m.league_id = p.league_id AND m.match_id = p.match_id
@@ -213,8 +215,8 @@ export async function listMatchesForActor(
 
 // League staff may propose as the league or use the explicit override path.
 // Administrators may assist either side; the same TMID cannot vote for both.
-function ownsTeam(access,key){return access.franchiseAssignments.some(a=>a.franchiseKey===key);}
-function actualTeams(access,match){return [match.home_team_key,match.away_team_key].filter(k=>ownsTeam(access,k));}
+function ownsTeam(access,key,match){return canActForFranchise(access,key,match);}
+function actualTeams(access,match){return actingFranchisesForMatch(access,match);}
 const schedulableSql="matches.status IN ('unscheduled','proposal_open','scheduled') AND NOT EXISTS (SELECT 1 FROM match_outcome_events o WHERE o.league_id=matches.league_id AND o.match_id=matches.match_id) AND NOT EXISTS (SELECT 1 FROM match_ncp_cases n WHERE n.league_id=matches.league_id AND n.match_id=matches.match_id AND n.status='pending' AND n.schedule_version=matches.schedule_version) AND (SELECT COUNT(*) FROM match_play_confirmations c WHERE c.league_id=matches.league_id AND c.match_id=matches.match_id AND c.schedule_version=matches.schedule_version AND c.response='played' AND c.team_key IN(matches.home_team_key,matches.away_team_key))<2";
 const calendarGuard="COALESCE((SELECT MAX(revision) FROM season_calendar_revisions c WHERE c.league_id=matches.league_id AND c.season_id=matches.season_id),0)=?";
 function resolveProposerTeam(access, match, requestedTeamKey) {
@@ -231,7 +233,7 @@ function resolveProposerTeam(access, match, requestedTeamKey) {
         ? { ok: true, teamKey: "league" }
         : { ok: false, error: "forbidden" };
     }
-    return ownsTeam(access, requested)
+    return ownsTeam(access, requested, match)
       ? { ok: true, teamKey: requested }
       : { ok: false, error: "forbidden" };
   }
@@ -328,7 +330,7 @@ function resolveResponseTeam(access, proposal, requestedTeamKey) {
  const teams=[String(proposal.home_team_key),String(proposal.away_team_key)];
  const requested=String(requestedTeamKey??"").trim();
  if(requested&&!teams.includes(requested))return {ok:false,error:"invalid_team_key"};
- const actual=teams.filter(t=>ownsTeam(access,t));
+ const actual=teams.filter(t=>ownsTeam(access,t,proposal));
  const allowed=access.isAdmin?teams:actual;
  const selected=requested||(allowed.length===1?allowed[0]:"");
  if(!selected)return {ok:false,error:allowed.length?"team_key_required":"forbidden"};
