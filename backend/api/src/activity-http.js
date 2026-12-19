@@ -731,7 +731,10 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method!=="GET"});
     if(!auth.ok)return auth.response;
     if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
-    if(fixtureAvailability)return handleFixtureAvailability(request,url,requireDb(env),leagueId,auth.principal.userId,fixtureAvailability[1]);
+    if(fixtureAvailability){
+      let matchId;try{matchId=decodeURIComponent(fixtureAvailability[1]);}catch{return jsonError("invalid_match_id",400);}
+      return handleFixtureAvailability(request,url,requireDb(env),leagueId,auth.principal.userId,matchId);
+    }
     return handleAvailability(request,url,requireDb(env),leagueId,auth.principal.userId);
   }
   const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
@@ -1783,7 +1786,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/matches\/([^/]+)\/schedule-proposals$/,
   );
   if (matchProposal) {
-    const auth = await activityPrincipal(request, env);
+    const auth = await authenticateActivityRequest(request,env,{requireFresh:String(env.ZENITH_AVAILABILITY_ENABLED)==="true"});
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
 
@@ -1808,7 +1811,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/schedule-proposals\/([^/]+)\/respond$/,
   );
   if (proposalResponse) {
-    const auth = await activityPrincipal(request, env);
+    const auth = await authenticateActivityRequest(request,env,{requireFresh:String(env.ZENITH_AVAILABILITY_ENABLED)==="true"});
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
 
