@@ -627,6 +627,8 @@ function renderView(viewId: string): void {
       api,
       context?.activeSeason?.seasonId ?? null,
       refreshContext,
+      undefined,
+      !!context?.availabilityEnabled,
     );
   }
 
