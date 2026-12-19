@@ -23,3 +23,6 @@ BEGIN SELECT RAISE(ABORT,'team_availability_immutable'); END;
 ALTER TABLE match_schedule_proposals ADD COLUMN availability_calendar_revision INTEGER CHECK(availability_calendar_revision>0);
 ALTER TABLE match_schedule_proposals ADD COLUMN availability_home_revision INTEGER CHECK(availability_home_revision>0);
 ALTER TABLE match_schedule_proposals ADD COLUMN availability_away_revision INTEGER CHECK(availability_away_revision>0);
+CREATE UNIQUE INDEX idx_open_overlap_proposal ON match_schedule_proposals(
+ league_id,match_id,base_schedule_version,availability_calendar_revision,availability_home_revision,availability_away_revision,proposed_start_at
+) WHERE status='open' AND availability_calendar_revision IS NOT NULL;
