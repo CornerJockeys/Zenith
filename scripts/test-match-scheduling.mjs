@@ -13,7 +13,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql','0116_division_captain_assignments.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql','0116_division_captain_assignments.sql','0118_match_team_availability.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -386,3 +386,53 @@ assert(sqlite.prepare("SELECT COUNT(DISTINCT event_id) n FROM schedule_notificat
 const sandboxDelivery=await deliverScheduleNotices({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,"Zenith",{now:now+1000000,send:async()=>{throw Error("sandbox delivery must not run");}});
 assert(sandboxDelivery.sent===0&&sandboxDelivery.retried===0,"sandbox attempted notification delivery");
 console.log("- stale notice suppression, persistent retry and bounded overdue notices: verified");
+
+
+// The gated overlap flow reuses the existing proposal and acknowledgement engine.
+const {handleFixtureAvailability}=await import("../backend/api/src/scheduling/team-availability.js");
+const betaEnv={...env,ZENITH_AVAILABILITY_ENABLED:"true"};
+const cap="100000000000000012",wrongCap="100000000000000013";
+addCaptain("new-home-captain",12,"captain","beta","2v2");
+addCaptain("new-wrong-tier",13,"captain","beta","3v3");
+sqlite.prepare(`INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,is_temporary,starts_at,status,granted_by_tmid_number,created_at,updated_at)
+ VALUES('new-away-gm','Zenith',11,'away','gm',0,?,'active',10,?,?)`).run(now-60,now,now);
+addMatch.run("availability-consensus",now,now);
+const start=originalStart,slot=t=>({startAt:t,state:1});
+const teamCall=async(actor,team,body)=>{
+ const url=new URL("https://zenith.test/api/activity/availability/fixtures/availability-consensus?teamKey="+team);
+ const request=new Request(url,{method:body?"PUT":"GET",...(body?{body:JSON.stringify(body)}:{})});
+ const result=await handleFixtureAvailability(request,url,db,"Zenith",actor,"availability-consensus");
+ return {status:result.status,body:await result.json()};
+};
+const submission=(slots,expectedRevision)=>({slots,expectedRevision,scheduleVersion:0,calendarRevision:1,confirm:true});
+assert((await teamCall(wrongCap,"home")).status===403,"wrong captain read fixture");
+assert((await teamCall(cap,"away",submission([],0))).status===403,"captain wrote opposing availability");
+assert((await teamCall(cap,"home",submission([slot(start),slot(start+1800)],0))).status===200,"home submission failed");
+assert((await teamCall(cap,"home")).body.overlap.state==="awaiting_submissions","missing opponent not distinguished");
+assert((await teamCall(away,"away",submission([],0))).body.overlap.state==="no_overlap","empty submission not distinguished");
+const overlap=await teamCall(away,"away",submission([slot(start),slot(start+1800)],1));
+assert(overlap.status===200&&overlap.body.overlap.starts.length===1&&overlap.body.overlap.starts[0]===start,"60 minute overlap incorrect");
+assert(!Object.hasOwn(overlap.body,"home")&&!Object.hasOwn(overlap.body,"away"),"other team slots leaked");
+assert((await teamCall(away,"away",submission([],1))).status===409,"stale submission overwrote current");
+const refs={calendarRevision:1,scheduleVersion:0,homeRevision:1,awayRevision:2};
+const offer=async(availability,proposedStartAt=start)=>createScheduleProposal(post({proposedStartAt,availability,proposerTeamKey:"home"}),betaEnv,db,"Zenith",cap,"availability-consensus");
+assert((await offer(undefined)).status===409,"unlinked proposal allowed");
+assert((await offer(refs,start+1800)).status===409,"incomplete hour proposed");
+const created=await offer(refs);assert(created.status===201,"linked proposal failed "+created.status);
+const linkedId=(await created.json()).proposal.proposalId;
+assert((await offer(refs)).status===409,"duplicate active proposal created");
+const vote=(id,actor,team)=>respondToScheduleProposal(post({response:"accepted",teamKey:team}),betaEnv,db,"Zenith",actor,id);
+assert((await vote(linkedId,wrongCap,"home")).status===403,"wrong tier voted");
+const firstVote=await vote(linkedId,cap,"home");assert(firstVote.ok&&!(await firstVote.json()).committed,"one team scheduled match");
+assert((await teamCall(away,"away",submission([slot(start),slot(start+1800),slot(start+3600)],2))).status===200,"opponent update failed");
+assert((await vote(linkedId,away,"away")).status===409,"stale overlap proposal accepted");
+const fresh=await offer({...refs,awayRevision:3});assert(fresh.status===201,"fresh proposal failed");
+const freshId=(await fresh.json()).proposal.proposalId;
+assert((await vote(freshId,cap,"home")).ok,"captain acceptance failed");
+sqlite.prepare("UPDATE franchise_staff_assignments SET status='ended',ends_at=? WHERE assignment_id='new-home-captain'").run(now);
+const secondVote=await vote(freshId,away,"away");assert(secondVote.ok&&!(await secondVote.json()).committed,"revoked captain vote counted");
+sqlite.prepare(`INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,is_temporary,starts_at,status,granted_by_tmid_number,created_at,updated_at)
+ VALUES('new-home-gm','Zenith',10,'home','gm',0,?,'active',10,?,?)`).run(now-60,now,now);
+const locked=await vote(freshId,home,"home");assert(locked.ok&&(await locked.json()).committed,"current two team representatives did not commit");
+assert(state("availability-consensus").scheduled_start_at===start&&state("availability-consensus").schedule_version===1,"wrong schedule committed");
+console.log("- team availability overlap, stale revisions, deduplication, two current authorized representatives: verified");
