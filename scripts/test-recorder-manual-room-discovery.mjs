@@ -104,3 +104,20 @@ test("match room observers can capture within inclusive schedule window without 
  sql.exec("INSERT INTO match_outcome_events VALUES('z','match-one')");assert.equal(await resolve(),null);
  sql.exec("DELETE FROM match_outcome_events; UPDATE matches SET status='played'");assert.equal(await resolve(),null);
 });
+
+test("captain discovery is limited to the exact assigned tier and season",async()=>{
+ const {sql,db}=fixture(),now=Math.floor(Date.now()/1000);
+ const actor={leagueId:"z",tmidNumber:3,discordUserId:"34567",environment:"production"};
+ sql.exec("INSERT INTO seasons VALUES('z','other-season','active'); INSERT INTO franchises VALUES('z','home','Home'),('z','away','Away')");
+ for(const [id,season,division] of [["own","sandbox-weekend","ML"],["other-tier","sandbox-weekend","AL"],["other-season","other-season","ML"]])
+   sql.prepare("INSERT INTO matches VALUES('z',?,?,'scheduled',?,1,'round-one',?,'home','away')").run(id,season,now,division);
+ const assignment=sql.prepare("INSERT INTO franchise_staff_assignments VALUES('z',3,'home',?,'active',?,NULL,?,?)");
+ assignment.run("captain",now-60,null,null);
+ const ids=async()=> (await discoverPlayerSessions(db,actor,{now})).sessions.map(s=>s.sessionId).sort();
+ assert.deepEqual(await ids(),[]);
+ assignment.run("captain",now-60,"sandbox-weekend","ML");
+ assert.deepEqual(await ids(),["own"]);
+ assignment.run("gm",now-60,null,null);
+ assert.deepEqual(await ids(),["other-season","other-tier","own"]);
+ sql.close();
+});
