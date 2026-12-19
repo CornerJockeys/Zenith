@@ -677,16 +677,14 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "Only use the official Zenith application for identity or recovery actions.",
           ].join("\n"),
         );
-      case "queue":
-      case "checkin": {
+      case "scrim": {
         // This is a staged alias for the isolated lifecycle only, not a
         // production queue or a bypass of Test Team authorization.
         if(env.SCRIM_PLAYER_COMMANDS_ENABLED!=="true")return Response.json({type:4,data:{content:"Scrim commands are not available yet.",flags:64,allowed_mentions:{parse:[]}}});
         if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Scrim interaction expired.");
         const options=interaction.data.options??[];
         if(!Array.isArray(options))return interactionMessage("Invalid scrim command.");
-        const action=interaction.data.name==="checkin"?(options.length===0?"checkin":null):
-          options.length===1&&options[0]?.type===1&&["status","join","leave","retry"].includes(options[0].name)&&
+        const action=options.length===1&&options[0]?.type===1&&["join","leave","status","checkin","retry"].includes(options[0].name)&&
           (options[0].options===undefined||Array.isArray(options[0].options)&&options[0].options.length===0)?options[0].name:null;
         if(!action)return interactionMessage("That scrim action is not available yet.");
         return handleDiscordTestingPanel({...interaction,data:{name:"testing",options:[{type:1,name:"queue-"+action}]}},env,leagueId,fetch,ctx);
