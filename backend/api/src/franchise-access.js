@@ -78,6 +78,15 @@ export async function getSchedulingAccess(db, leagueId, discordUserId) {
   };
 }
 
+// Competitive authority is scoped independently of cosmetic Discord roles.
+export function assignmentCoversScope(assignment, franchiseKey, seasonId, division) {
+  if (!assignment || !franchiseKey || assignment.franchiseKey !== franchiseKey) return false;
+  if (assignment.position === "gm" || assignment.position === "agm") return true;
+  return assignment.position === "captain" && typeof seasonId === "string" && !!seasonId &&
+    typeof division === "string" && !!division &&
+    assignment.captainSeasonId === seasonId && assignment.captainDivision === division;
+}
+
 // Team authorization only; league admin/Ops intervention stays a distinct
 // authority path. AGM and legacy captains without explicit scope cannot vote.
 export function canActForFranchise(access, franchiseKey, match) {

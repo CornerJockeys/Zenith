@@ -14,7 +14,7 @@ function fixture(){
  INSERT INTO seasons VALUES('z','sandbox-weekend','active');
  CREATE TABLE franchises(league_id TEXT,franchise_key TEXT,display_name TEXT);
  CREATE TABLE season_roster_memberships(league_id TEXT,season_id TEXT,tmid_number INTEGER,franchise_key TEXT,status TEXT,joined_at INTEGER,left_at INTEGER);
- CREATE TABLE franchise_staff_assignments(league_id TEXT,tmid_number INTEGER,franchise_key TEXT,position TEXT,status TEXT,starts_at INTEGER,ends_at INTEGER);
+ CREATE TABLE franchise_staff_assignments(league_id TEXT,tmid_number INTEGER,franchise_key TEXT,position TEXT,status TEXT,starts_at INTEGER,ends_at INTEGER,captain_season_id TEXT,captain_division TEXT);
  CREATE TABLE matches(league_id TEXT,match_id TEXT,season_id TEXT,status TEXT,scheduled_start_at INTEGER,schedule_version INTEGER,round_key TEXT,division TEXT,home_team_key TEXT,away_team_key TEXT);
  CREATE TABLE match_outcome_events(league_id TEXT,match_id TEXT);
  CREATE TABLE scrim_intake_sessions(league_id TEXT,scrim_id TEXT,season_id TEXT,queue_key TEXT,policy TEXT,status TEXT,created_at INTEGER,closed_at INTEGER);

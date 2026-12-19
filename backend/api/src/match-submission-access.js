@@ -1,12 +1,12 @@
 import { refreshSubmissionTiming } from "./submission-timing.js";
-import { getActiveFranchiseAssignments } from "./franchise-access.js";
+import { getActiveFranchiseAssignments, assignmentCoversScope } from "./franchise-access.js";
 
 // Explicit no-claim value lies outside the recorder franchise-key grammar.
 export const UNCREDITED_CLAIM="@uncredited";
 
 export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUserId,franchiseKey,now=Math.floor(Date.now()/1000)}) {
   if(!db||!leagueId||!matchId||!discordUserId||!franchiseKey) return {ok:false,reason:"invalid_request"};
-  const match=await db.prepare("SELECT season_id,home_team_key,away_team_key,status,schedule_version FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
+  const match=await db.prepare("SELECT season_id,division,home_team_key,away_team_key,status,schedule_version FROM matches WHERE league_id=? AND match_id=?").bind(leagueId,matchId).first();
   if(!match)return {ok:false,reason:"match_not_found"};
   const player=await db.prepare("SELECT tmid_number FROM player_records WHERE league_id=? AND discord_user_id=?").bind(leagueId,discordUserId).first();
   if(!player)return {ok:false,reason:"registered_player_required"};
@@ -20,7 +20,7 @@ export async function authorizeReplaySubmission(db,{leagueId,matchId,discordUser
     LIMIT 1`).bind(leagueId,match.season_id,franchiseKey,discordUserId,now,now).first();
   if(roster)return {...accepted,role:"roster_member",creditedFranchiseKey:franchiseKey};
   const assignments=await getActiveFranchiseAssignments(db,leagueId,discordUserId,now);
-  if(assignments.some(a=>a.franchiseKey===franchiseKey&&["gm","agm","captain"].includes(a.position)))
+  if(assignments.some(a=>assignmentCoversScope(a,franchiseKey,match.season_id,match.division)))
     return {...accepted,role:"franchise_staff",creditedFranchiseKey:franchiseKey};
   return accepted;
 }

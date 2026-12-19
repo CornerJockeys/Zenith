@@ -30,7 +30,7 @@ WITH args(league,actor,as_of,auth_now,testing,after_time,after_kind,after_id,kin
  WHERE s.status='active' AND (a.testing=0 OR s.season_id='sandbox-weekend')
  AND m.status IN ('scheduled','played') AND m.scheduled_start_at BETWEEN a.as_of-86400 AND a.as_of+604800
  AND (EXISTS(SELECT 1 FROM season_roster_memberships r WHERE r.league_id=m.league_id AND r.season_id=m.season_id AND r.tmid_number=a.actor AND r.franchise_key IN (m.home_team_key,m.away_team_key) AND r.status='active' AND r.joined_at<=a.auth_now AND (r.left_at IS NULL OR r.left_at>a.auth_now))
- OR EXISTS(SELECT 1 FROM franchise_staff_assignments f WHERE f.league_id=m.league_id AND f.tmid_number=a.actor AND f.franchise_key IN (m.home_team_key,m.away_team_key) AND f.position IN ('gm','agm','captain') AND f.status='active' AND f.starts_at<=a.auth_now AND (f.ends_at IS NULL OR f.ends_at>a.auth_now)))
+ OR EXISTS(SELECT 1 FROM franchise_staff_assignments f WHERE f.league_id=m.league_id AND f.tmid_number=a.actor AND f.franchise_key IN (m.home_team_key,m.away_team_key) AND f.position IN ('gm','agm','captain') AND (f.position<>'captain' OR (f.captain_season_id=m.season_id AND f.captain_division=m.division)) AND f.status='active' AND f.starts_at<=a.auth_now AND (f.ends_at IS NULL OR f.ends_at>a.auth_now)))
  UNION ALL
  SELECT 'scrims',x.scrim_id,x.season_id,x.status,x.created_at,NULL,p.plan_sha256,NULL,NULL,NULL,NULL,NULL,NULL,x.queue_key,x.policy
  FROM args a JOIN scrim_intake_participants sp ON sp.league_id=a.league AND sp.tmid_number=a.actor
