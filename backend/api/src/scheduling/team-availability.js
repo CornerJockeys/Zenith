@@ -82,7 +82,7 @@ export async function handleFixtureAvailability(request,url,db,leagueId,userId,m
   let slots;try{slots=normalizeAvailabilitySlots(body.slots,state.window);}catch{fail("invalid_availability",400);}
   const json=JSON.stringify(slots);
   if(own&&JSON.stringify(own.slots)===json)return reply(view());
-  const result=await db.prepare(`INSERT INTO match_team_availability
+  const insert=db.prepare(`INSERT INTO match_team_availability
   (league_id,match_id,schedule_version,calendar_revision,team_key,revision,window_starts_at,window_ends_at,slots_json,actor_tmid_number,submitted_at)
   SELECT matches.league_id,matches.match_id,matches.schedule_version,?,?,?,?,?,?,?,? FROM matches
   WHERE matches.league_id=? AND matches.match_id=? AND matches.schedule_version=?
@@ -95,7 +95,16 @@ export async function handleFixtureAvailability(request,url,db,leagueId,userId,m
   AND ${currentTeamAuthoritySql("?","?")}`)
   .bind(state.calendarRevision,teamKey,body.expectedRevision+1,state.window.startsAt,state.window.endsAt,json,identity.tmidNumber,now,
     leagueId,matchId,state.scheduleVersion,teamKey,state.calendarRevision,state.calendarRevision,teamKey,body.expectedRevision,
-    identity.tmidNumber,teamKey,now,now).run();
+    identity.tmidNumber,teamKey,now,now);
+  // Retire obsolete linked offers in the same transaction as a changed report.
+  // A racing submit cannot retire an offer based on the latest revision.
+  const retire=db.prepare(`UPDATE match_schedule_proposals SET status='superseded',resolved_at=?,resolved_by_tmid_number=?,resolution_note='Team availability changed'
+    WHERE league_id=? AND match_id=? AND base_schedule_version=? AND availability_calendar_revision=? AND status='open'
+    AND ${isHome?"availability_home_revision":"availability_away_revision"}<?
+    AND EXISTS(SELECT 1 FROM match_team_availability a WHERE a.league_id=? AND a.match_id=? AND a.schedule_version=? AND a.calendar_revision=? AND a.team_key=? AND a.revision=? AND a.actor_tmid_number=? AND a.submitted_at=?)`)
+    .bind(now,identity.tmidNumber,leagueId,matchId,state.scheduleVersion,state.calendarRevision,body.expectedRevision+1,
+      leagueId,matchId,state.scheduleVersion,state.calendarRevision,teamKey,body.expectedRevision+1,identity.tmidNumber,now);
+  const [result]=await db.batch([insert,retire]);
   if(Number(result.meta?.changes)!==1)fail("availability_revision_conflict");
   state=await readFixtureAvailability(db,leagueId,match,window,now);
   return reply(view());
