@@ -3,6 +3,7 @@ import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recor
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
+import {readStatisticsCatalog,readLeagueStatistics} from "./league-statistics.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "./player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanTeamAdmin} from "./match-pick-ban-team.js";
@@ -526,6 +527,7 @@ async function getActivityContext(request, env, leagueId) {
     registration,
     roster,
     franchiseStaff,
+    statisticsEnabled: leagueContext && player?.membershipStatus==='active' && String(env.ZENITH_STATISTICS_ENABLED)==='true',
     registrationWindow: registrationWindowState(
       activeSeason,
       Math.floor(Date.now() / 1000),
@@ -722,6 +724,27 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  if(url.pathname==="/api/activity/statistics"){
+    if(String(env.ZENITH_STATISTICS_ENABLED)!=="true")return jsonError("statistics_disabled",404);
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    const db=requireDb(env);
+    const player=publicPlayer(await getPlayerForDiscord(db,leagueId,auth.principal.userId));
+    if(player?.membershipStatus!=="active")return jsonError("active_player_required",403);
+    if([...url.searchParams.keys()].some(k=>!["seasonId","division","stage"].includes(k)||url.searchParams.getAll(k).length!==1))return jsonError("invalid_statistics_scope",400);
+    const seasonId=url.searchParams.get("seasonId"),division=url.searchParams.get("division"),stage=url.searchParams.get("stage");
+    try{
+      if(division===null&&stage===null)return jsonNoStore(await readStatisticsCatalog(db,leagueId,seasonId));
+      return jsonNoStore(await readLeagueStatistics(db,{leagueId,seasonId,division,stage}));
+    }catch(e){
+      if(e.message==="invalid_statistics_scope")return jsonError(e.message,400);
+      if(e.message==="statistics_scope_unavailable")return jsonError(e.message,404);
+      return jsonError("statistics_unavailable",503);
+    }
+  }
+
   const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
   if(destinationDrafts)return destinationDrafts;
   const scrimRead=await handleActivityScrimRead(request,url,env,leagueId);
