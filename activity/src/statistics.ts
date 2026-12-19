@@ -1,3 +1,4 @@
+import {mountScrimStatistics} from "./scrim-statistics";
 import {mountStatsPlayerProfile} from "./stats-player-profile";
 type Api=<T>(path:string,init?:RequestInit)=>Promise<T>;
 type Row=Record<string,string|number|null>;
@@ -41,7 +42,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  const profileRoot=el("div");profileRoot.hidden=true;
  let searchSerial=0;
  let serial=0,data:Snapshot|null=null,order="rank",descending=false;
- fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"},{value:"directory",label:"Player profiles"}]);
+ fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"},{value:"scrims",label:"Scrim leaders"},{value:"directory",label:"Player profiles"}]);
  const confControl=control("Conference",conference),searchControl=control("Search",query);
  toolbar.append(control("Season",season),control("Division",division),control("Stage",stage),action("Refresh",()=>{if(season.value&&division.value&&stage.value)void loadSnapshot();else void loadCatalog(season.value||undefined);}));
  viewBar.append(control("View",mode),confControl,searchControl);
@@ -49,8 +50,9 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  const live=(token:number)=>token===serial&&root.isConnected;
  function closeProfile(){profileRoot.replaceChildren();profileRoot.hidden=true;output.hidden=false;}
  function openProfile(tmid:number){
-  if(!season.value||!division.value||!stage.value)return;
+  if(!season.value)return;
   searchSerial++;output.hidden=true;profileRoot.hidden=false;
+  if(!division.value||!stage.value){profileRoot.replaceChildren(action("Back to players",closeProfile));mountScrimStatistics(profileRoot,api,season.value,{tmid});return;}
   mountStatsPlayerProfile(profileRoot,api,{seasonId:season.value,division:division.value,stage:stage.value},tmid,()=>{closeProfile();});
  }
  function showTable(list:Row[],columns:Column[]){
@@ -73,7 +75,9 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  function render(){
   output.replaceChildren();
   const view=mode.value;
+  division.disabled=view==="scrims"||!division.options.length;stage.disabled=view==="scrims"||!stage.options.length;
   confControl.hidden=view!=="standings";searchControl.hidden=view!=="players";
+  if(view==="scrims"){if(season.value)mountScrimStatistics(output,api,season.value,{onPlayer:openProfile});return;}
   if(view==="directory"){
    const form=el("form");form.className="stats-filter-row";const field=el("input");field.type="search";field.placeholder="Trackmania name or TMID";field.minLength=2;field.maxLength=80;field.required=true;
    const submit=el("button","Find player");submit.type="submit";submit.className="action secondary";
@@ -114,7 +118,8 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  }
  async function loadSnapshot(){
   const token=++serial;searchSerial++;closeProfile();data=null;output.replaceChildren();
-  if(!season.value||!division.value||!stage.value){status.textContent="No competition division is configured.";return;}
+  if(mode.value==="scrims"){status.textContent="";render();return;}
+  if(!season.value||!division.value||!stage.value){status.textContent="No competition division is configured.";render();return;}
   status.textContent="Loading statistics…";
   try{
    const params=new URLSearchParams({seasonId:season.value,division:division.value,stage:stage.value});
@@ -148,7 +153,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  }
  season.addEventListener("change",()=>{void loadCatalog(season.value);});
  division.addEventListener("change",()=>{void loadSnapshot();});stage.addEventListener("change",()=>{void loadSnapshot();});
- mode.addEventListener("change",()=>{searchSerial++;closeProfile();order=mode.value==="standings"?"rank":"reportedPoints";descending=mode.value!=="standings";if(mode.value==="standings")conference.value="all";render();});
+ mode.addEventListener("change",()=>{searchSerial++;closeProfile();order=mode.value==="standings"?"rank":"reportedPoints";descending=mode.value!=="standings";if(mode.value==="standings")conference.value="all";void loadSnapshot();});
  conference.addEventListener("change",()=>{order=conference.value==="all"?"rank":"conferenceRank";descending=false;render();});
  query.addEventListener("input",render);
  confControl.hidden=false;searchControl.hidden=true;

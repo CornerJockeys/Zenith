@@ -1,3 +1,4 @@
+import {mountScrimStatistics} from "./scrim-statistics";
 type Api=<T>(path:string,init?:RequestInit)=>Promise<T>;
 type Scope={seasonId:string;division:string;stage:string};
 type Row=Record<string,string|number|boolean|null>;
@@ -22,7 +23,9 @@ export function mountStatsPlayerProfile(section:HTMLElement,api:Api,scope:Scope,
  const view=el("div");view.className="stats-player-profile";section.replaceChildren(view);
  const title=el("h3","Player profile"),status=el("p");status.setAttribute("role","status");
  const content=el("div"),historyBox=el("div");
- view.append(button("Back to players",onBack),title,status,content);
+ const scrimContent=el("div");
+ view.append(button("Back to players",onBack),title,status,content,scrimContent);
+ mountScrimStatistics(scrimContent,api,scope.seasonId,{tmid:tmidNumber});
  let cursor:string|null=null,when:number|undefined,records:Row[]=[],pending=false;
  const more=button("Load older publications",()=>{if(cursor&&!pending)void load(cursor);});
  function showHistory(){historyBox.replaceChildren(el("h4","Match history"),el("p","Latest published results first. Dates are scheduled starts, not verified match completion times."));table(historyBox,records,historyColumns);if(cursor){more.disabled=pending;historyBox.append(more);}}

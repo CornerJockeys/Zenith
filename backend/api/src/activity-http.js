@@ -3,6 +3,8 @@ import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recor
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
+import {materializeScrimStatistics} from "./scrim-statistics-refresh.js";
+import {readScrimStatistics} from "./scrim-statistics.js";
 import {readStatisticsCatalog,readLeagueStatistics,readStatisticsPlayer,searchStatisticsPlayers} from "./league-statistics.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "./player-room-access.js";
@@ -724,7 +726,7 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
-  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players"].includes(url.pathname)){
+  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims"].includes(url.pathname)){
     if(String(env.ZENITH_STATISTICS_ENABLED)!=="true")return jsonError("statistics_disabled",404);
     if(request.method!=="GET")return methodNotAllowed();
     const auth=await activityPrincipal(request,env);
@@ -734,10 +736,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const player=publicPlayer(await getPlayerForDiscord(db,leagueId,auth.principal.userId));
     if(player?.membershipStatus!=="active")return jsonError("active_player_required",403);
     const profileRoute=url.pathname.endsWith("/player"),searchRoute=url.pathname.endsWith("/players");
-    const allowed=searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
+    const scrimsRoute=url.pathname.endsWith("/scrims");
+    const allowed=scrimsRoute?["seasonId","queueKey","policy","window","tmid"]:searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
     if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1))return jsonError("invalid_statistics_scope",400);
     const seasonId=url.searchParams.get("seasonId"),division=url.searchParams.get("division"),stage=url.searchParams.get("stage");
     try{
+      if(scrimsRoute){
+        const tmid=url.searchParams.get("tmid");
+        if(tmid!==null&&!/^[1-9]\d{0,15}$/.test(tmid))return jsonError("invalid_statistics_scope",400);
+        return jsonNoStore(await readScrimStatistics(db,{leagueId,seasonId,queueKey:url.searchParams.get("queueKey"),policy:url.searchParams.get("policy")??"competitive",window:url.searchParams.get("window")??"season",tmidNumber:tmid===null?null:Number(tmid)}));
+      }
       if(searchRoute)return jsonNoStore(await searchStatisticsPlayers(db,leagueId,url.searchParams.get("search")));
       if(profileRoute){
         const tmid=url.searchParams.get("tmid");
@@ -1097,7 +1105,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(request.method==="GET"&&!successorRoute[2])return jsonNoStore(await readScrimReviewSuccessors(db,env.RECORDINGS_BUCKET,args));
       if(request.method!=="POST")return methodNotAllowed();
       const input=await request.json().catch(()=>null);
-      return jsonNoStore(successorRoute[2]?await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input}));
+      if(successorRoute[2])return jsonNoStore(await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}));
+      const result=await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input});
+      // Review publication remains authoritative; an optional cache failure must not report a failed review.
+      if(String(env.ZENITH_STATISTICS_ENABLED)==="true")try{await materializeScrimStatistics(db,env.RECORDINGS_BUCKET,args);}catch{console.warn("scrim_statistics_refresh_pending");}
+      return jsonNoStore(result);
     }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="correction_target_not_found")return jsonError(code,404);if(["invalid_scrim_round_selection","invalid_scrim_successor_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^(scrim_successor_|correction_context_changed)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("scrim_successor_unavailable",503);}
   }
   const historicalRoute=url.pathname.match(/^\/api\/activity\/admin\/historical-accounting\/(match|salary)\/([A-Za-z0-9._:-]{1,120})(?:\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120}))?(?:\/(preview))?$/);
@@ -1317,7 +1329,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(request.method==="GET"&&!scoringReviewRoute[2])return jsonNoStore(await readScrimScoringReview(db,env.RECORDINGS_BUCKET,args));
       if(request.method!=="POST")return methodNotAllowed();
       const input=await request.json().catch(()=>null);
-      return jsonNoStore(scoringReviewRoute[2]?await previewScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await recordScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+      if(scoringReviewRoute[2])return jsonNoStore(await previewScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}));
+      const result=await recordScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,input});
+      // Review publication remains authoritative; an optional cache failure must not report a failed review.
+      if(String(env.ZENITH_STATISTICS_ENABLED)==="true")try{await materializeScrimStatistics(db,env.RECORDINGS_BUCKET,args);}catch{console.warn("scrim_statistics_refresh_pending");}
+      return jsonNoStore(result);
     }catch(error){
       const code=error?.message;
       if(code==="league_admin_required")return jsonError(code,403);
