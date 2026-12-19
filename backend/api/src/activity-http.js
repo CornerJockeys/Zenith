@@ -513,6 +513,7 @@ async function getActivityContext(request, env, leagueId) {
   return jsonNoStore({
     guildId: auth.principal.guildId,
     serverScope,
+    availabilityEnabled: leagueContext && String(env.ZENITH_AVAILABILITY_ENABLED)==="true",
     userId: auth.principal.userId,
     displayName: auth.principal.displayName,
     player: player
@@ -727,6 +728,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if (String(env.ZENITH_AVAILABILITY_ENABLED)!=="true") return jsonError("availability_disabled",404);
     const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method!=="GET"});
     if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
     return handleAvailability(request,url,requireDb(env),leagueId,auth.principal.userId);
   }
   const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
