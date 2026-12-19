@@ -68,8 +68,20 @@ async function playerAvailability(request,db,leagueId,userId,seasonId,weekKey,no
 }
 
 async function teamHeatmap(db,leagueId,userId,seasonId,weekKey,franchiseKey,division,now){
- if(!key(franchiseKey)||!key(division))fail("availability_scope_required",400);
+ if(!key(franchiseKey)||!key(seasonId))fail("availability_scope_required",400);
+ const identity=await getPlayerIdentityByDiscord(db,leagueId,userId);
+ if(identity?.membershipStatus!=="active")fail("active_player_required",403);
  const access=await getSchedulingAccess(db,leagueId,userId);
+ const teamAssignments=access.franchiseAssignments.filter(a=>a.franchiseKey===franchiseKey);
+ const franchiseWide=teamAssignments.some(a=>["gm","agm"].includes(a.position));
+ if(!franchiseWide&&!teamAssignments.some(a=>a.position==="captain"&&a.captainSeasonId===seasonId&&a.captainDivision))fail("forbidden",403);
+ if(!division&&!weekKey){
+  const calendar=await loadCalendar(db,leagueId,seasonId,now);
+  const policy=await getSeasonCompetitionPolicy(db,leagueId,seasonId,now);
+  const divisions=(policy?.policy.divisions??[]).filter(d=>franchiseWide||teamAssignments.some(a=>a.position==="captain"&&a.captainSeasonId===seasonId&&a.captainDivision===d));
+  return reply({...calendar,divisions});
+ }
+ if(!key(division))fail("availability_scope_required",400);
  const fixture={season_id:seasonId,division};
  const canEdit=canActForFranchise(access,franchiseKey,fixture);
  const canRead=canEdit||access.franchiseAssignments.some(a=>a.franchiseKey===franchiseKey&&a.position==="agm");
