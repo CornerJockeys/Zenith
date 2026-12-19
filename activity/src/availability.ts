@@ -101,3 +101,61 @@ export function mountTeamAvailability(host:HTMLElement,api:ActivityApi,seasonId:
   if(!week.value||!division.value){status.textContent='No authorized divisions or configured upcoming weeks.';return;}await load();
  }catch(e){status.textContent='Team availability unavailable: '+errorText(e);}})();
 }
+
+
+type FixtureAvailability={
+ matchId:string;teamKey:string;canSubmit:boolean;window:Week;calendarRevision:number;scheduleVersion:number;
+ own:{revision:number;slots:Slot[];submittedAt:number}|null;opponentSubmitted:boolean;homeRevision:number;awayRevision:number;
+ overlap:{state:'awaiting_submissions'|'no_overlap'|'overlap';starts:number[]};
+};
+export function mountFixtureAvailability(host:HTMLElement,api:ActivityApi,matchId:string,teamKey:string,onProposed:()=>Promise<void>){
+ const path=endpoint('fixtures/'+encodeURIComponent(matchId),{teamKey});
+ const day=el('select'),grid=el('div'),status=el('p'),overlapStatus=el('p'),candidate=el('select');
+ const all=button('Mark day available'),clear=button('Clear day'),submit=button('Confirm team availability'),propose=button('Propose selected time'),refresh=button('Refresh');
+ status.setAttribute('role','status');grid.className='availability-grid';
+ host.replaceChildren(el('p','Team-confirmed times for this fixture. All times are in '+zone+'. Player reports are advisory; confirm only times your team can actually play.'),status,label('Day',day),grid,all,clear,submit,refresh,overlapStatus,label('Common start time',candidate),propose);
+ let data:FixtureAvailability|null=null,days=new Map<string,number[]>(),slots=new Map<number,1|2>(),busy=false,dirty=false;
+ const paint=()=>{
+  grid.replaceChildren();
+  for(const start of days.get(day.value)??[]){
+   const selected=slots.has(start);const b=button(timeLabel.format(date(start))+' · '+(selected?'Available':'Unavailable'));
+   b.dataset.availabilityState=selected?'1':'0';b.disabled=busy||!data?.canSubmit;b.setAttribute('aria-pressed',String(selected));
+   b.onclick=()=>{if(selected)slots.delete(start);else slots.set(start,1);dirty=true;paint();};grid.append(b);
+  }
+  day.disabled=busy||!data;all.disabled=clear.disabled=submit.disabled=busy||!data?.canSubmit;
+  candidate.disabled=propose.disabled=busy||dirty||!data?.canSubmit||!data.overlap.starts.length;refresh.disabled=busy;
+  overlapStatus.textContent=dirty?'Save your changed availability before proposing a time.':!data?'':data.overlap.state==='awaiting_submissions'?'Waiting for both teams to submit.':data.overlap.state==='no_overlap'?'No common 60-minute window. Revise availability or coordinate with your opponent.':'Choose a common start; both teams must accept the same proposal before it becomes official.';
+ };
+ const apply=(d:FixtureAvailability)=>{
+  data=d;dirty=false;slots=new Map((d.own?.slots??[]).map(s=>[s.startAt,s.state]));days=localDays(d.window);
+  choices(day,[...days.keys()].map(key=>({value:key,label:key})),day.value);
+  choices(candidate,d.overlap.starts.map(t=>({value:String(t),label:dayLabel.format(date(t))+' '+timeLabel.format(date(t))})));
+  status.textContent=(d.own?'Team report saved (revision '+d.own.revision+').':'Your team has not submitted.')+' '+(d.opponentSubmitted?'Opponent submitted.':'Opponent has not submitted.')+(d.canSubmit?'':' Read only.');
+ };
+ const load=async()=>{
+  if(busy)return;if(dirty&&!window.confirm('Discard unsaved team availability?'))return;
+  busy=true;paint();status.textContent='Loading…';
+  try{apply(await api<FixtureAvailability>(path));}catch(e){status.textContent='Could not load team availability: '+errorText(e);}
+  finally{busy=false;paint();}
+ };
+ day.onchange=paint;refresh.onclick=()=>void load();
+ all.onclick=()=>{for(const t of days.get(day.value)??[])slots.set(t,1);dirty=true;paint();};
+ clear.onclick=()=>{for(const t of days.get(day.value)??[])slots.delete(t);dirty=true;paint();};
+ submit.onclick=async()=>{
+  if(!data?.canSubmit||busy||!window.confirm(slots.size?'Submit these times on behalf of '+teamKey+'?':'Confirm that your team has no available time slots?'))return;
+  busy=true;paint();try{
+   apply(await api<FixtureAvailability>(path,{method:'PUT',body:JSON.stringify({confirm:true,expectedRevision:data.own?.revision??0,calendarRevision:data.calendarRevision,scheduleVersion:data.scheduleVersion,slots:[...slots].map(([startAt,state])=>({startAt,state}))})}));
+  }catch(e){status.textContent='Team availability not saved: '+errorText(e)+'. Refresh if the revision changed.';}
+  finally{busy=false;paint();}
+ };
+ propose.onclick=async()=>{
+  if(!data?.canSubmit||dirty||busy||!candidate.value)return;
+  busy=true;paint();try{
+   await api('/api/activity/matches/'+encodeURIComponent(matchId)+'/schedule-proposals',{method:'POST',body:JSON.stringify({proposerTeamKey:teamKey,proposedStartAt:Number(candidate.value),
+     availability:{calendarRevision:data.calendarRevision,scheduleVersion:data.scheduleVersion,homeRevision:data.homeRevision,awayRevision:data.awayRevision}})});
+   await onProposed();
+  }catch(e){status.textContent='Proposal not created: '+errorText(e)+'. Refresh to see existing proposals or newer revisions.';}
+  finally{busy=false;paint();}
+ };
+ paint();void load();
+}
