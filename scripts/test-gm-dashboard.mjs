@@ -30,7 +30,7 @@ test('franchise dashboard denies wrong server, inactive actor, expired role and 
 const fixture=(id,home,away,acting=['a','b'])=>({matchId:id,seasonId:'s',stage:'regular',roundKey:'Week 1',division:'ML',homeTeamKey:home,awayTeamKey:away,status:'scheduled',scheduledStartAt:1893456000,scheduleVersion:1,proposals:[],access:{canPropose:true,canForce:true,actingFranchises:acting,responseTeams:[home,away],administratorAssistance:true,actorTmidNumber:1}});
 
 test('franchise scheduling filters fixtures, denies admin assistance and keeps explicit own team identity',async()=>{
- const {restrictFranchiseMatches,mountMatchesPanel}=await moduleFrom('matches.ts',s=>s.replace(/import \{\s*runButtonAction,[\s\S]*?\} from ['"]\.\/ui-actions['"];?/, 'const runButtonAction=()=>{}, showActionMessage=()=>{};').replace(/import \{ installMatchDayControls \} from ['"]\.\/match-day['"];?/, 'const installMatchDayControls=()=>{};'));
+ const {restrictFranchiseMatches,mountMatchesPanel}=await moduleFrom('matches.ts',s=>s.replace(/import \{\s*runButtonAction,[\s\S]*?\} from ['"]\.\/ui-actions['"];?/, 'const runButtonAction=()=>{}, showActionMessage=()=>{};').replace(/import \{ installMatchDayControls \} from ['"]\.\/match-day['"];?/, 'const installMatchDayControls=()=>{};').replace(/import \{mountFixtureAvailability\} from ['"]\.\/availability['"];?/, 'const mountFixtureAvailability=()=>{};'));
  const rows=[fixture('ab','a','b'),fixture('bc','b','c'),fixture('ax','a','x',[])];
  const scoped=restrictFranchiseMatches(rows,'a');
  assert.deepEqual(scoped.map(x=>x.matchId),['ab','ax']);
