@@ -1,3 +1,4 @@
+import {mountStatsPlayerProfile} from "./stats-player-profile";
 type Api=<T>(path:string,init?:RequestInit)=>Promise<T>;
 type Row=Record<string,string|number|null>;
 type Catalog={schema:string;seasons:{seasonId:string;name:string;status:string}[];seasonId:string|null;divisions:string[];stages:string[]};
@@ -37,13 +38,21 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  const viewBar=el("div");viewBar.className="stats-filter-row";
  const status=el("p");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
  const output=el("div");output.className="stats-output";
+ const profileRoot=el("div");profileRoot.hidden=true;
+ let searchSerial=0;
  let serial=0,data:Snapshot|null=null,order="rank",descending=false;
- fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"}]);
+ fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"},{value:"directory",label:"Player profiles"}]);
  const confControl=control("Conference",conference),searchControl=control("Search",query);
  toolbar.append(control("Season",season),control("Division",division),control("Stage",stage),action("Refresh",()=>{if(season.value&&division.value&&stage.value)void loadSnapshot();else void loadCatalog(season.value||undefined);}));
  viewBar.append(control("View",mode),confControl,searchControl);
- root.append(toolbar,viewBar,status,output);
+ root.append(toolbar,viewBar,status,output,profileRoot);
  const live=(token:number)=>token===serial&&root.isConnected;
+ function closeProfile(){profileRoot.replaceChildren();profileRoot.hidden=true;output.hidden=false;}
+ function openProfile(tmid:number){
+  if(!season.value||!division.value||!stage.value)return;
+  searchSerial++;output.hidden=true;profileRoot.hidden=false;
+  mountStatsPlayerProfile(profileRoot,api,{seasonId:season.value,division:division.value,stage:stage.value},tmid,()=>{closeProfile();});
+ }
  function showTable(list:Row[],columns:Column[]){
   const table=el("table");table.className="stats-table";
   const head=el("thead"),tr=el("tr");
@@ -53,7 +62,10 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   }
   head.append(tr);table.append(head);const body=el("tbody");
   for(const row of sortRows(list,order,descending)){
-   const r=el("tr");for(const col of columns)r.append(el("td",(col.format??display)(row[col.key])));body.append(r);
+   const r=el("tr");for(const col of columns){
+    const cell=el("td");if(col.key==="displayName"&&typeof row.tmidNumber==="number")cell.append(action(display(row[col.key]),()=>openProfile(Number(row.tmidNumber))));
+    else cell.textContent=(col.format??display)(row[col.key]);r.append(cell);
+   }body.append(r);
   }
   table.append(body);const scroll=el("div");scroll.className="stats-table-scroll";scroll.append(table);output.append(scroll);
   if(!list.length)output.append(el("p","No matching statistics."));
@@ -62,6 +74,22 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   output.replaceChildren();
   const view=mode.value;
   confControl.hidden=view!=="standings";searchControl.hidden=view!=="players";
+  if(view==="directory"){
+   const form=el("form");form.className="stats-filter-row";const field=el("input");field.type="search";field.placeholder="Trackmania name or TMID";field.minLength=2;field.maxLength=80;field.required=true;
+   const submit=el("button","Find player");submit.type="submit";submit.className="action secondary";
+   const results=el("div");results.className="stats-output";form.append(control("Player",field),submit);
+   output.append(form,results);results.append(el("p","Search active registered players, including players without recorded match statistics."));
+   form.addEventListener("submit",event=>{
+    event.preventDefault();const value=field.value.trim();if(value.length<2)return;const token=++searchSerial;
+    results.replaceChildren(el("p","Searching players…"));
+    void api<{schema:string;players:{tmidNumber:number;displayName:string}[]}>("/api/activity/statistics/players?search="+encodeURIComponent(value)).then(v=>{
+     if(token!==searchSerial||!results.isConnected||mode.value!=="directory")return;
+     if(v.schema!=="zenith.statistics-player-search.v1")throw Error();
+     results.replaceChildren(...v.players.map(p=>action(p.displayName+" · TM"+p.tmidNumber,()=>openProfile(p.tmidNumber))));
+     if(!v.players.length)results.append(el("p","No matching active players."));
+    }).catch(()=>{if(token===searchSerial&&results.isConnected)results.replaceChildren(el("p","Player search is unavailable."));});
+   });return;
+  }
   if(!data?.data)return;
   const d=data.data;
   if(view==="standings"){
@@ -85,7 +113,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   }
  }
  async function loadSnapshot(){
-  const token=++serial;data=null;output.replaceChildren();
+  const token=++serial;searchSerial++;closeProfile();data=null;output.replaceChildren();
   if(!season.value||!division.value||!stage.value){status.textContent="No competition division is configured.";return;}
   status.textContent="Loading statistics…";
   try{
@@ -96,7 +124,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
    data=result;
    if(result.status!=="ready"||!result.data){
     status.textContent=({missing:"Statistics have not been calculated for this selection.",stale:"Statistics are awaiting a refresh after competition changes.",building:"Statistics are being calculated.",failed:"Statistics could not be calculated."} as Record<string,string>)[result.status]??"Statistics are unavailable.";
-    return;
+    render();return;
    }
    status.textContent=result.asOf?"Updated "+new Date(result.asOf*1000).toLocaleString():"";
    const groups=result.data.conferences;
@@ -106,7 +134,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   }catch{if(live(token))status.textContent="Unable to load statistics. Try refreshing.";}
  }
  async function loadCatalog(selected?:string){
-  const token=++serial;data=null;output.replaceChildren();status.textContent="Loading seasons…";
+  const token=++serial;searchSerial++;closeProfile();data=null;output.replaceChildren();status.textContent="Loading seasons…";
   division.disabled=true;stage.disabled=true;
   try{
    const response=await api<Catalog>("/api/activity/statistics"+(selected?"?seasonId="+encodeURIComponent(selected):""));
@@ -120,7 +148,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  }
  season.addEventListener("change",()=>{void loadCatalog(season.value);});
  division.addEventListener("change",()=>{void loadSnapshot();});stage.addEventListener("change",()=>{void loadSnapshot();});
- mode.addEventListener("change",()=>{order=mode.value==="standings"?"rank":"reportedPoints";descending=mode.value!=="standings";if(mode.value==="standings")conference.value="all";render();});
+ mode.addEventListener("change",()=>{searchSerial++;closeProfile();order=mode.value==="standings"?"rank":"reportedPoints";descending=mode.value!=="standings";if(mode.value==="standings")conference.value="all";render();});
  conference.addEventListener("change",()=>{order=conference.value==="all"?"rank":"conferenceRank";descending=false;render();});
  query.addEventListener("input",render);
  confControl.hidden=false;searchControl.hidden=true;
