@@ -35,6 +35,12 @@ function createD1Adapter(db) {
         bind(...values) {
           return {
             async run() {
+              if (/\bRETURNING\b/i.test(sql)) {
+                const before = db.prepare('SELECT total_changes() AS n').get().n;
+                const results = db.prepare(sql).all(...values);
+                const changes = db.prepare('SELECT total_changes() AS n').get().n - before;
+                return { success: true, results, meta: { changes } };
+              }
               const result = db.prepare(sql).run(...values);
               return { success: true, meta: { changes: Number(result.changes ?? 0) } };
             },
@@ -304,6 +310,12 @@ try {
   assert(duplicateBlocked,'database permitted a second open application for the same Discord account and season');
   const approval = await approveSeason(first);
   assert(approval.ok && (await approval.json()).application.acceptedTmid === 'TM2','first season approval did not allocate TM2');
+  const seasonalInbox = sqlite.prepare("SELECT status,resolved_by_tmid_number,resolution_note FROM staff_inbox_items WHERE item_id=?").get("application:"+first);
+  assert(seasonalInbox?.status === 'resolved' && seasonalInbox.resolved_by_tmid_number === 1 &&
+    seasonalInbox.resolution_note === 'Season registration approved as TM2', 'season approval did not resolve the inbox');
+  const repeatedApproval = await approveSeason(first);
+  assert(repeatedApproval.status === 409 && (await repeatedApproval.json()).error === 'application_not_reviewable',
+    'repeat approval must not allocate another identity');
   const player = sqlite.prepare(
     `SELECT tmid_number, discord_user_id, tm_account_id, tm_name,
             membership_status
