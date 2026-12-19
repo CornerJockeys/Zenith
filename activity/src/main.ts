@@ -3,6 +3,7 @@ import {mountScrimHistory} from './scrim-history';
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountLeagueAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
+import { mountStatisticsPanel } from './statistics';
 import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
@@ -62,6 +63,7 @@ type ActivityContext = {
     franchiseShortName: string;
     roleKey: string;
   } | null;
+  statisticsEnabled?: boolean;
   franchiseStaff?: {franchiseKey:string;position:string;temporary:boolean;endsAt:number|null}[];
   registrationWindow: 'open' | 'not_open' | 'closed' | 'no_active_season';
   staff: {
@@ -102,6 +104,7 @@ const allViews: BetaView[] = [
   { id: 'registration', label: 'Season Registration', serverScope: 'league' },
   { id: 'teams', label: 'Teams', serverScope: 'league' },
   { id: 'matches', label: 'Matches', serverScope: 'league' },
+  { id: 'statistics', label: 'Stats', serverScope: 'league' },
   { id: 'gm-dashboard', label: 'GM Dashboard', serverScope: 'league', franchiseStaffOnly: true },
   {
     id: 'staff-inbox',
@@ -186,6 +189,7 @@ function availableViews(): BetaView[] {
     ) {
       return false;
     }
+    if (view.id==='statistics' && context?.statisticsEnabled!==true) return false;
     if (view.adminOnly && !context?.staff.isAdmin) return false;
     if (view.franchiseStaffOnly && (context?.player?.membershipStatus!=='active' || !context?.franchiseStaff?.length)) return false;
     if (view.staffOnly && !context?.staff.isStaff && !context?.staff.isAdmin) return false;
@@ -577,6 +581,8 @@ function renderView(viewId: string): void {
     body = '<p>Loading league-server configuration…</p>';
   } else if (view.id === 'staff-admin') {
     body = '<p>Loading staff-server configuration…</p>';
+  } else if (view.id === 'statistics') {
+    body = '';
   } else if (view.id === 'matches') {
     body = '<p>Loading matches…</p>';
   }
@@ -614,6 +620,9 @@ function renderView(viewId: string): void {
   }
   if (view.id === 'staff-admin') {
     mountStaffAdminPanel(panel, api, refreshContext);
+  }
+  if (view.id === 'statistics') {
+    mountStatisticsPanel(panel,api);
   }
   if (view.id === 'matches') {
     mountMatchesPanel(

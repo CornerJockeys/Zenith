@@ -869,3 +869,20 @@ button[aria-busy="true"] {
 #view-panel .scrim-own-row td:first-child { border-inline-start: 3px solid #79c8ff; }
 #view-panel table:has(.scrim-own-row) { border-collapse: collapse; width: 100%; margin-block: .5rem 1rem; }
 #view-panel table:has(.scrim-own-row) th, #view-panel table:has(.scrim-own-row) td { text-align: left; padding: .45rem .6rem; white-space: nowrap; border-bottom: 1px solid rgba(128,128,128,.25); }
+
+/* League statistics: bounded horizontal scrolling in Discord Activity. */
+.zenith-statistics { display: grid; gap: .8rem; min-width: 0; }
+.stats-filter-row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: flex-end; }
+.stats-filter-row label { display: grid; gap: .3rem; min-width: 8rem; }
+.stats-filter-row label[hidden] { display: none; }
+.stats-filter-row select, .stats-filter-row input { max-width: 100%; }
+.stats-output { min-width: 0; }
+.stats-table-scroll { max-width: 100%; overflow-x: auto; }
+.stats-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.stats-table th, .stats-table td { white-space: nowrap; padding: .45rem .7rem; border-bottom: 1px solid rgba(128,128,128,.25); text-align: right; }
+.stats-table th:nth-child(2), .stats-table td:nth-child(2), .stats-table th:first-child, .stats-table td:first-child { text-align: left; }
+.stats-table th button { font-size: .85rem; padding: .25rem .4rem; }
+
+.stats-player-profile { display: grid; gap: .75rem; min-width: 0; }
+.stats-player-profile .stats-table-scroll { margin-block: .5rem 1rem; }
+.stats-player-profile > .action { justify-self: start; }
