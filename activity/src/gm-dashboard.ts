@@ -2,7 +2,7 @@ import type {ActivityApi} from './admin';
 import {mountEligibilityPanel} from './eligibility-panel';
 import {mountMatchesPanel} from './matches';
 
-type Assignment={franchiseKey:string;position:string;temporary:boolean;endsAt:number|null};
+type Assignment={franchiseKey:string;position:string;temporary:boolean;endsAt:number|null;captainSeasonId?:string|null;captainDivision?:string|null};
 type Context={serverScope:string;player:{membershipStatus:string}|null;franchiseStaff?:Assignment[];activeSeason:{seasonId:string;name:string}|null};
 type Person={tmid:string;tmName:string};
 type Franchise={franchiseKey:string;displayName:string;shortName:string;roster:(Person&{roleKey:string})[];staff:(Person&{position:string;temporary:boolean})[]};
@@ -76,7 +76,7 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
    const actions:[Tab,string][]=[['overview','Overview'],['eligibility','Eligibility'],['schedule','Schedule']];
    const paint=()=>{
     const team=franchises.find(f=>f.franchiseKey===selected);if(!team)return;
-    const roles=(context.franchiseStaff??[]).filter(a=>a.franchiseKey===selected).map(a=>(config.labels['franchise.position.'+a.position]??a.position.toUpperCase())+(a.temporary?' · Temp':''));
+    const roles=(context.franchiseStaff??[]).filter(a=>a.franchiseKey===selected).map(a=>(config.labels['franchise.position.'+a.position]??a.position.toUpperCase())+(a.position==='captain'?(a.captainDivision&&a.captainSeasonId?' · '+a.captainDivision+' ('+a.captainSeasonId+')':' · Unscoped'):'')+(a.temporary?' · Temp':''));
     identity.textContent=team.displayName+' · '+roles.join(', ')+(league.activeSeason?' · '+league.activeSeason.name:' · No active season');
     body.replaceChildren();
     for(const btn of navigation.querySelectorAll<HTMLButtonElement>('button')){const active=btn.dataset.tab===tab;btn.classList.toggle('resolve',active);btn.setAttribute('aria-pressed',String(active));}
