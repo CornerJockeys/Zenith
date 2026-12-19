@@ -169,3 +169,41 @@ test("delegated league tester role grants only current self-scoped sandbox acces
  await set(LEAGUE_GUILD_ID);assert.match((await (await handleDiscordTestingPanel({...i,member:{...i.member,roles:[LEAGUE_GUILD_ID]}},env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);
  await set(role);assert.match((await (await handleDiscordTestingPanel({...i,data:{name:"testing",options:[{type:1,name:"reset"}]}},env,"Zenith",fetcher,ctx)).json()).data.content,/denied/);
 });
+
+
+test("staged /scrim consolidates queue and checkin; never registered or enabled by default",async()=>{
+ const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
+ const actions=["join","leave","status","checkin","retry"];
+ assert.deepEqual(manifest.stagedDisabledCommands.map(c=>c.name),["scrim"]);
+ assert.deepEqual(manifest.stagedDisabledCommands[0].options.map(o=>o.name),actions);
+ for(const g of manifest.guilds){
+  assert.ok(!g.commands.some(c=>["scrim","queue","checkin"].includes(c.name)));
+  const testing=g.commands.find(c=>c.name==="testing");
+  if(testing&&g.guildId===LEAGUE_GUILD_ID)assert.deepEqual(testing.options.filter(o=>o.name.startsWith("queue-")).map(o=>o.name).sort(),actions.map(a=>"queue-"+a).sort());
+  if(testing&&g.guildId!==LEAGUE_GUILD_ID)assert.ok(testing.options.every(o=>!o.name.startsWith("queue-")));
+ }
+ assert.ok(!manifest.globalCommands.some(c=>["scrim","queue","checkin"].includes(c.name)));
+ assert.ok(manifest.guilds.find(g=>g.guildId===LEAGUE_GUILD_ID).commands.find(c=>c.name==="match").options.some(o=>o.name==="checkin"));
+
+ const {handleDiscordInteraction}=await import("../backend/api/src/discord-interactions.js");
+ const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
+ const keys=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]);
+ const pub=Buffer.from(await crypto.subtle.exportKey("raw",keys.publicKey)).toString("hex");
+ const env={DISCORD_PUBLIC_KEY:pub};
+ const call=async(name,options,e=env,guild_id=LEAGUE_GUILD_ID,age=0)=>{
+  const body=JSON.stringify({type:2,application_id:DISCORD_APPLICATION_ID,guild_id,member:{user:{id:actor}},data:{name,options}});
+  const timestamp=String(Math.floor(Date.now()/1000)-age);
+  const signature=Buffer.from(await crypto.subtle.sign("Ed25519",keys.privateKey,new TextEncoder().encode(timestamp+body))).toString("hex");
+  return (await handleDiscordInteraction(new Request("https://fixture.invalid/interactions",{method:"POST",body,headers:{"x-signature-ed25519":signature,"x-signature-timestamp":timestamp}}),e,"Zenith",{waitUntil:()=>assert.fail("unexpected dispatch")})).json();
+ };
+ for(const action of actions){
+  const reply=await call("scrim",[{type:1,name:action}]);
+  assert.equal(reply.data.flags,64);
+  assert.match(reply.data.content,/not available yet/);
+ }
+ for(const name of ["queue","checkin"])assert.match((await call(name,[])).data.content,/not wired yet/);
+ const enabled={...env,SCRIM_PLAYER_COMMANDS_ENABLED:"true",ZENITH_COMPETITION_ENVIRONMENT:"production",TEST_PANEL_ENABLED:"true",OPS_CONTROL_DB:{prepare:()=>assert.fail("unexpected database access")}};
+ assert.match((await call("scrim",[{type:1,name:"checkin"}],enabled,LEAGUE_GUILD_ID,301)).data.content,/expired/);
+ for(const options of [[],[{type:3,name:"status"}],[{type:1,name:"reset"}],[{type:1,name:"join",options:[{type:3,name:"queue",value:"production"}]}],[{type:1,name:"join"},{type:1,name:"leave"}]])assert.match((await call("scrim",options,enabled)).data.content,/not available yet/);
+ for(const action of actions)assert.match((await call("scrim",[{type:1,name:action}],enabled,STAFF_GUILD_ID)).data.content,/denied/);
+});
