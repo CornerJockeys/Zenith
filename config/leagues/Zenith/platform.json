@@ -16,7 +16,7 @@
     ],
     "playerRegistration": {
       "logGuildId": "1551670368463495249",
-      "logChannelId": "1552990446412894339",
+      "logChannelId": "1583674079842664448",
       "registeredRoleId": "1552991795913433248",
       "managerGuildId": "1545701594312474645",
       "managerRoleIds": [
@@ -26,7 +26,7 @@
     },
     "seasonRegistrationNotices": {
       "guildId": "1545701594312474645",
-      "channelId": "1580830917256155256"
+      "channelId": "1583673910468153385"
     },
     "ticketing": {
       "guildId": "1551670368463495249",
