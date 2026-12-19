@@ -44,6 +44,13 @@ export async function getActiveFranchiseAssignments(
   }));
 }
 
+// Narrow self-only projection for league Activity navigation. Expiry and
+// actor ownership are checked by getActiveFranchiseAssignments before projection.
+export function projectDashboardAssignments(assignments){
+  return assignments.filter(a=>["gm","agm","captain"].includes(a.position))
+    .map(a=>({franchiseKey:a.franchiseKey,position:a.position,temporary:a.temporary,endsAt:a.endsAt}));
+}
+
 export async function getSchedulingAccess(db, leagueId, discordUserId) {
   const [identity, franchiseAssignments, staffAssignments, isAdmin] = await Promise.all([
     getPlayerIdentityByDiscord(db, leagueId, discordUserId),

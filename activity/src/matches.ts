@@ -126,7 +126,17 @@ function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string 
   `;
 }
 
-function matchMarkup(match: MatchRecord): string {
+// Presentation-only narrowing. Existing mutation endpoints still enforce
+// authoritative current membership and proposal-response rules.
+export function restrictFranchiseMatches(matches:MatchRecord[],franchiseKey:string):MatchRecord[]{
+  return matches.filter(m=>[m.homeTeamKey,m.awayTeamKey].includes(franchiseKey)).map(m=>{
+    const acts=m.access.actingFranchises.includes(franchiseKey);
+    return {...m,access:{...m.access,canPropose:acts&&m.access.canPropose,canForce:false,
+      actingFranchises:acts?[franchiseKey]:[],responseTeams:acts&&m.access.responseTeams.includes(franchiseKey)?[franchiseKey]:[],
+      administratorAssistance:false}};
+  });
+}
+function matchMarkup(match: MatchRecord,franchiseKey?:string): string {
   const proposals = match.proposals.filter((proposal) =>
     ['open', 'accepted', 'rejected'].includes(proposal.status),
   );
@@ -157,7 +167,7 @@ function matchMarkup(match: MatchRecord): string {
             Propose a time
             <input type="datetime-local" name="time" required />
           </label>
-          ${match.access.actingFranchises.length > 1 ? `
+          ${franchiseKey ? `<input type="hidden" name="proposerTeamKey" value="${escapeHtml(franchiseKey)}" />` : match.access.actingFranchises.length > 1 ? `
             <label>
               Proposing for
               <select name="proposerTeamKey">
@@ -199,7 +209,7 @@ function matchMarkup(match: MatchRecord): string {
           <button type="submit" class="action secondary">Postpone</button>
          </form>
         </details>` : ""}
-      ${match.scheduledStartAt!==null||match.status==="played"?`<section data-match-day data-match-id="${escapeHtml(match.matchId)}"><button class="action secondary" type="button" data-match-day-open>Match-day status and result</button><div data-match-day-body hidden></div></section>`:""}
+      ${!franchiseKey&&(match.scheduledStartAt!==null||match.status==="played")?`<section data-match-day data-match-id="${escapeHtml(match.matchId)}"><button class="action secondary" type="button" data-match-day-open>Match-day status and result</button><div data-match-day-body hidden></div></section>`:""}
       <div class="proposal-list">
         ${proposals.length > 0
           ? proposals.map((proposal) => proposalMarkup(match, proposal)).join('')
@@ -214,6 +224,7 @@ export function mountMatchesPanel(
   api: ActivityApi,
   activeSeasonId: string | null,
   onChanged: () => Promise<void>,
+  franchiseKey?:string,
 ): void {
   const load = async (): Promise<void> => {
     panel.innerHTML = '<h2>Matches</h2><p>Loading matches…</p>';
@@ -226,14 +237,15 @@ export function mountMatchesPanel(
       const response = await api<{ matches: MatchRecord[] }>(
         `/api/activity/matches${query}`,
       );
+      const visibleMatches=franchiseKey?restrictFranchiseMatches(response.matches,franchiseKey):response.matches;
 
       panel.innerHTML = `
         <h2>Matches</h2>
         <p>Times shown here use your local timezone. Zenith stores the official time in UTC.</p>
         <div class="match-list">
-          ${response.matches.length > 0
-            ? response.matches.map(matchMarkup).join('')
-            : '<p>No matches are configured for this season yet.</p>'}
+          ${visibleMatches.length > 0
+            ? visibleMatches.map(match=>matchMarkup(match,franchiseKey)).join('')
+            : '<p>No matches are configured for this selection yet.</p>'}
         </div>
       `;
 

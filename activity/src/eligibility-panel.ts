@@ -6,7 +6,7 @@ type Data={status:string;divisions:string[];decision?:{officialSource:string|nul
 const value=(x:unknown)=>x===null||x===undefined?'Unknown':String(x);
 const yesNo=(x:boolean|null)=>x===true?'Yes':x===false?'No':'Unknown';
 const line=(list:HTMLElement,label:string,v:unknown)=>{const d=el('div');d.append(el('dt',label),el('dd',value(v)));list.append(d);};
-export function mountEligibilityPanel(section:HTMLElement,api:ActivityApi,seasonId:string,scope:'player'|'team'){
+export function mountEligibilityPanel(section:HTMLElement,api:ActivityApi,seasonId:string,scope:'player'|'team',franchiseKey?:string){
  const select=el('select'),refresh=el('button','Refresh'),status=el('p'),results=el('div'),label=el('label','Division ');
  label.append(select);refresh.type='button';refresh.className='action secondary';status.setAttribute('role','status');
  section.replaceChildren(el('h3',scope==='player'?'Eligibility and salary':'Roster eligibility and salary'),el('p','Reviewed eligibility remains official. Scrim points are a personal, uncommissioned preview and do not authorize matches. Dates are Eastern time.'),label,refresh,status,results);
@@ -14,8 +14,9 @@ export function mountEligibilityPanel(section:HTMLElement,api:ActivityApi,season
  const request=(division?:string)=>api<Data>('/api/activity/competition/controls/eligibility-panel?'+new URLSearchParams({seasonId,scope,...(division?{division}:{})}));
  const render=(data:Data)=>{
   results.replaceChildren();
-  if(!data.groups.length){results.append(el('p',data.status==='roster_unconfirmed'?'Roster context is not confirmed.':'No roster entries are visible in this division.'));return;}
-  for(const group of data.groups){
+  const groups=franchiseKey?data.groups.filter(g=>g.franchiseKey===franchiseKey):data.groups;
+  if(!groups.length){results.append(el('p',data.status==='roster_unconfirmed'?'Roster context is not confirmed.':'No roster entries are visible in this division.'));return;}
+  for(const group of groups){
    const card=el('section');card.className='subsection';card.append(el('h4',group.franchiseKey));
    for(const player of group.players){
     const article=el('article');article.className='team-card';article.append(el('h4',player.name),el('p',player.designation+' · '+player.classification));
