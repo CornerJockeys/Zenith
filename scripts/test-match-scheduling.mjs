@@ -13,7 +13,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql','0116_division_captain_assignments.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -135,6 +135,36 @@ const db = createD1Adapter(sqlite);
 const env = { OPS_CONTROL_DB: db };
 const proposedStartAt = now + 7200;
 
+// Captain authority is deliberately scoped to the fixture's season and tier.
+for (const n of [12,13,14,15]) {
+  const discord = '1000000000000000' + n;
+  const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa' + n;
+  insertPlayer.run('Zenith',n,discord,'Player'+n,'Player'+n,'https://trackmania.io/#/player/'+account,account,discord,now,now);
+}
+const captainInsert=sqlite.prepare(`INSERT INTO franchise_staff_assignments
+(assignment_id,league_id,tmid_number,franchise_key,position,is_temporary,starts_at,status,granted_by_tmid_number,created_at,updated_at,captain_season_id,captain_division)
+VALUES (?,'Zenith',?,'home',?,0,?,'active',10,?,?,?,?)`);
+const addCaptain=(id,n,position,season,tier)=>captainInsert.run(id,n,position,now-60,now,now,season,tier);
+addCaptain('captain-2v2',12,'captain','beta','2v2');
+addCaptain('captain-other',13,'captain','beta','3v3');
+addCaptain('captain-legacy',14,'captain',null,null);
+addCaptain('home-agm',15,'agm',null,null);
+let duplicateRejected=false;
+try { addCaptain('duplicate-tier',13,'captain','beta','2v2'); } catch { duplicateRejected=true; }
+assert(duplicateRejected,'duplicate active captain per tier accepted');
+const {getSchedulingAccess,canActForFranchise}=await import('../backend/api/src/franchise-access.js');
+const captainAccess=await getSchedulingAccess(db,'Zenith','100000000000000012');
+assert(canActForFranchise(captainAccess,'home',{season_id:'beta',division:'2v2'}),'matching captain denied');
+assert(!canActForFranchise(captainAccess,'home',{season_id:'other',division:'2v2'}),'wrong season accepted');
+assert(!canActForFranchise(captainAccess,'away',{season_id:'beta',division:'2v2'}),'wrong franchise accepted');
+const captainRequest=()=>new Request('https://zenith.test/proposal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proposedStartAt})});
+for (const n of [13,14,15]) {
+  const denied=await createScheduleProposal(captainRequest(),env,db,'Zenith','1000000000000000'+n,'match-1');
+  assert(denied.status===403,'wrong-tier, legacy captain or AGM may propose: '+n+' status '+denied.status);
+}
+console.log('- per-season/tier captain authority and uniqueness: verified');
+
+
 const proposalResponse = await createScheduleProposal(
   new Request('https://zenith.test/proposal', {
     method: 'POST',
@@ -155,6 +185,11 @@ assert(
   proposalBody.proposal?.proposedByTmidNumber === 10,
   'proposal actor was not attributed to TM10',
 );
+
+for (const n of [13,14,15]) {
+  const denied=await respondToScheduleProposal(new Request('https://zenith.test/respond',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({response:'accepted'})}),env,db,'Zenith','1000000000000000'+n,proposalId);
+  assert(denied.status===403,'wrong-tier, legacy captain or AGM may vote: '+n+' status '+denied.status);
+}
 
 const homeAccept = await respondToScheduleProposal(
   new Request('https://zenith.test/respond', {
