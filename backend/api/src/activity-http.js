@@ -1,3 +1,4 @@
+import {handleFixtureAvailability} from "./scheduling/team-availability.js";
 import {handleAvailability} from "./scheduling/availability-http.js";
 import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
 import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
@@ -724,11 +725,13 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
-  if (["/api/activity/availability/mine","/api/activity/availability/team"].includes(url.pathname)) {
+  const fixtureAvailability=url.pathname.match(/^\/api\/activity\/availability\/fixtures\/([^/]+)$/);
+  if (fixtureAvailability||["/api/activity/availability/mine","/api/activity/availability/team"].includes(url.pathname)) {
     if (String(env.ZENITH_AVAILABILITY_ENABLED)!=="true") return jsonError("availability_disabled",404);
     const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method!=="GET"});
     if(!auth.ok)return auth.response;
     if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    if(fixtureAvailability)return handleFixtureAvailability(request,url,requireDb(env),leagueId,auth.principal.userId,fixtureAvailability[1]);
     return handleAvailability(request,url,requireDb(env),leagueId,auth.principal.userId);
   }
   const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
