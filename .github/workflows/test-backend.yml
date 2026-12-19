@@ -160,7 +160,7 @@ jobs:
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
 
       - name: Test scheduling availability primitives
-        run: node --test scripts/test-scheduling-availability.mjs
+        run: node --test scripts/test-scheduling-availability.mjs scripts/test-availability-http.mjs
 
       - name: Test application workflow contract
         run: node --disable-warning=ExperimentalWarning scripts/test-applications.mjs
