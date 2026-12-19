@@ -491,3 +491,29 @@ const threadOptions={resolve:async()=>({state:"ready",channelId,scope:routeScope
 assert((await ensureNegotiationThread(discordEnv,db,"Zenith",delivery,{home_name:"Home",away_name:"Away"},threadOptions)).posted,"thread creation failed");
 assert((await ensureNegotiationThread(discordEnv,db,"Zenith",delivery,{home_name:"Home",away_name:"Away"},threadOptions)).posted&&posts===1,"thread retry duplicated create");
 console.log("- gated Discord overlap notifications, component selection, two explicit confirmations and thread recovery: verified");
+
+
+// A no-overlap notice opens one negotiation thread; near the deadline only
+// eligible Operations recipients are pinged, and no match is forced.
+addMatch.run("discord-conflict",now,now);
+const conflictTeam=async(actor,team)=>{
+ const url=new URL("https://zenith.test/api/activity/availability/fixtures/discord-conflict?teamKey="+team);
+ return handleFixtureAvailability(new Request(url,{method:"PUT",body:JSON.stringify(submission([],0))}),url,db,"Zenith",actor,"discord-conflict");
+};
+assert((await conflictTeam(home,"home")).ok&&(await conflictTeam(away,"away")).ok,"conflict submissions failed");
+sqlite.prepare("INSERT INTO staff_departments(league_id,department_key,display_name,created_by_tmid_number,created_at,updated_at) VALUES('Zenith','ops','Ops',10,?,?)").run(now,now);
+sqlite.prepare("INSERT INTO staff_assignments(assignment_id,league_id,tmid_number,department,position,scope_type,starts_at,status,granted_by_tmid_number,created_at,updated_at) VALUES('ops-notice','Zenith',14,'ops','member','league',?,'active',10,?,?)").run(now,now,now);
+const near=easternMidnight(day(4))-3600;
+for(let i=0;i<10;i++)await queueAvailabilityNotices(discordEnv,db,"Zenith",near);
+const conflictRows=sqlite.prepare("SELECT * FROM schedule_notification_outbox WHERE match_id='discord-conflict' AND kind='availability'").all();
+assert(conflictRows.length===2,"conflict thread or escalation notice missing");
+const conflictMessages=[],threads=[];
+for(const row of conflictRows){
+ const result=await notifyAvailability({...discordEnv,OPERATIONAL_DELIVERY_KEY:row.event_id},db,"Zenith",JSON.parse(row.payload_json),{now:near,deliver:async(...args)=>{conflictMessages.push(args);return {posted:true};},thread:async(...args)=>{threads.push(args);return {posted:true};}});
+ assert(result.posted,"conflict notice not delivered");
+}
+assert(threads.length===1,"Ops escalation attempted to open another thread");
+const opsNotice=conflictMessages.find(args=>args[5].includes("Operations assistance requested"));
+assert(opsNotice&&opsNotice[6].mentionUsers.length===1&&opsNotice[6].mentionUsers[0]==="100000000000000014","Operations mention not scoped");
+assert(state("discord-conflict").scheduled_start_at===null,"conflict escalation scheduled match");
+console.log("- conflict thread only once and pre-deadline Operations escalation: verified");
