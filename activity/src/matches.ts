@@ -2,6 +2,7 @@ import {
   runButtonAction,
   showActionMessage,
 } from './ui-actions';
+import {mountFixtureAvailability} from './availability';
 import { installMatchDayControls } from './match-day';
 
 export type ActivityApi = <T>(
@@ -25,6 +26,7 @@ function clearanceWarningHtml(w:ClearanceWarnings|null|undefined):string {
  return '<p class="hint">Roster warnings (advisory): '+w.players.map(p=>escapeHtml(p.name+" ("+(p.slotKey??"unassigned")+") — "+p.status.replaceAll("_"," ")+(p.eligibleThrough?" · eligible through "+p.eligibleThrough:""))).join("; ")+'</p>';
 }
 type ScheduleProposal = {
+  availability?:{calendarRevision:number;scheduleVersion:number;homeRevision:number;awayRevision:number};
   clearanceWarnings?: ClearanceWarnings|null;
   proposalId: string;
   matchId: string;
@@ -90,7 +92,7 @@ function localInputToUnix(value: string): number | null {
 
 function responseTeams(match:MatchRecord,proposal:ScheduleProposal):string[]{
  const previous=proposal.acknowledgements.find(a=>a.tmidNumber===match.access.actorTmidNumber);
- return (match.access.responseTeams??match.access.actingFranchises).filter(t=>!previous||previous.teamKey===t);
+ return (proposal.availability?match.access.actingFranchises:(match.access.responseTeams??match.access.actingFranchises)).filter(t=>!previous||previous.teamKey===t);
 }
 function responseTeamControl(match:MatchRecord,proposal:ScheduleProposal):string{
  const teams=responseTeams(match,proposal);
@@ -100,7 +102,7 @@ function responseTeamControl(match:MatchRecord,proposal:ScheduleProposal):string
  </select></label>`;
 }
 
-function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string {
+function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal,availabilityMode=false): string {
   const acknowledgements = proposal.acknowledgements.length > 0
     ? proposal.acknowledgements
         .map((ack) => `${escapeHtml(ack.teamKey)}: ${escapeHtml(ack.response)}${ack.authority === "administrator" ? " (admin assistance)" : ""}`)
@@ -115,7 +117,7 @@ function proposalMarkup(match: MatchRecord, proposal: ScheduleProposal): string 
         <span>Proposed by ${escapeHtml(proposal.proposerTeamKey)} · ${escapeHtml(proposal.status)}</span>
         <span>${acknowledgements}</span>
       </div>
-      ${proposal.status === 'open' && proposal.proposedStartAt > Date.now()/1000 && match.access.canPropose && responseTeams(match,proposal).length>0 ? `
+      ${proposal.status === 'open' && (!availabilityMode||proposal.availability||proposal.proposerTeamKey==='league') && proposal.proposedStartAt > Date.now()/1000 && match.access.canPropose && responseTeams(match,proposal).length>0 ? `
         <div class="proposal-actions">
           ${responseTeamControl(match,proposal)}
           <button type="button" class="mini-action resolve" data-proposal-response="accepted">Accept</button>
@@ -136,7 +138,9 @@ export function restrictFranchiseMatches(matches:MatchRecord[],franchiseKey:stri
       administratorAssistance:false}};
   });
 }
-function matchMarkup(match: MatchRecord,franchiseKey?:string): string {
+function matchMarkup(match: MatchRecord,franchiseKey?:string,availabilityMode=false,readOnlyTeam=false): string {
+  const availabilityTeams=availabilityMode&&match.scheduledStartAt===null&&['unscheduled','proposal_open'].includes(match.status)&&match.schedulingWindow?.effective
+    ?(franchiseKey&&readOnlyTeam?[franchiseKey]:match.access.actingFranchises):[];
   const proposals = match.proposals.filter((proposal) =>
     ['open', 'accepted', 'rejected'].includes(proposal.status),
   );
@@ -161,7 +165,8 @@ function matchMarkup(match: MatchRecord,franchiseKey?:string): string {
       </div>
 
       ${match.schedulingWindow?.effective ? `<p class="hint">Competitive week: ${escapeHtml(match.roundKey)} · ${escapeHtml(match.schedulingWindow.state.replaceAll("_"," "))}${match.schedulingWindow.postponed?" · Postponed":""} · Scheduling deadline: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.deadlineAt))} · Play window: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.startsAt))} – ${escapeHtml(formatDateTime(match.schedulingWindow.effective.endsAt))} (exclusive end)</p>` : ""}
-      ${match.access.canPropose ? `
+      ${availabilityTeams.map(t=>`<details data-fixture-availability data-team-key="${escapeHtml(t)}"><summary>Team availability — ${escapeHtml(t)}</summary><div data-team-availability-body></div></details>`).join('')}
+      ${match.access.canPropose&&(!availabilityMode||(!franchiseKey&&!match.access.actingFranchises.length)) ? `
         <form class="schedule-form" data-propose-time>
           <label>
             Propose a time
@@ -212,7 +217,7 @@ function matchMarkup(match: MatchRecord,franchiseKey?:string): string {
       ${!franchiseKey&&(match.scheduledStartAt!==null||match.status==="played")?`<section data-match-day data-match-id="${escapeHtml(match.matchId)}"><button class="action secondary" type="button" data-match-day-open>Match-day status and result</button><div data-match-day-body hidden></div></section>`:""}
       <div class="proposal-list">
         ${proposals.length > 0
-          ? proposals.map((proposal) => proposalMarkup(match, proposal)).join('')
+          ? proposals.map((proposal) => proposalMarkup(match, proposal,availabilityMode)).join('')
           : '<p>No proposed times yet.</p>'}
       </div>
     </article>
@@ -225,6 +230,8 @@ export function mountMatchesPanel(
   activeSeasonId: string | null,
   onChanged: () => Promise<void>,
   franchiseKey?:string,
+  availabilityMode=false,
+  readOnlyTeam=false,
 ): void {
   const load = async (): Promise<void> => {
     panel.innerHTML = '<h2>Matches</h2><p>Loading matches…</p>';
@@ -244,12 +251,17 @@ export function mountMatchesPanel(
         <p>Times shown here use your local timezone. Zenith stores the official time in UTC.</p>
         <div class="match-list">
           ${visibleMatches.length > 0
-            ? visibleMatches.map(match=>matchMarkup(match,franchiseKey)).join('')
+            ? visibleMatches.map(match=>matchMarkup(match,franchiseKey,availabilityMode,readOnlyTeam)).join('')
             : '<p>No matches are configured for this selection yet.</p>'}
         </div>
       `;
 
       installMatchDayControls(panel, api);
+      panel.querySelectorAll<HTMLDetailsElement>('[data-fixture-availability]').forEach(details=>{
+        const card=details.closest<HTMLElement>('[data-match-id]'),host=details.querySelector<HTMLElement>('[data-team-availability-body]');
+        let mounted=false;
+        details.addEventListener('toggle',()=>{if(details.open&&!mounted&&host&&card?.dataset.matchId&&details.dataset.teamKey){mounted=true;mountFixtureAvailability(host,api,card.dataset.matchId,details.dataset.teamKey,load);}});
+      });
 
       panel.querySelectorAll<HTMLFormElement>('[data-propose-time]').forEach((form) => {
         form.addEventListener('submit', async (event) => {

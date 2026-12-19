@@ -11,6 +11,7 @@ import {expireSubstituteAffiliations} from "./substitute-transactions.js";
 import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
 import {processSubmissionNotices} from "./match-submission-notices.js";
+import {queueAvailabilityNotices} from "./scheduling/availability-notices.js";
 import {queueOverdueSchedules,deliverScheduleNotices} from "./scheduling/notification-outbox.js";
 import {expireScheduleProposals} from "./scheduling/maintenance.js";
 import { handleSandboxRecorder } from "./testing/recorder-auth.js";
@@ -111,7 +112,7 @@ export default {
         processMatchResultNotices(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         processAutomaticMatchPublications(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
-        (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
+        (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);await queueAvailabilityNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         processRegistrationReconciliation(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         processSeasonRegistrationNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),

@@ -25,7 +25,7 @@ export async function readDestinationDrafts(db,leagueId){
 }
 // Validate the exact Worker bot and effective channel permissions. Restricted
 // staff/private/thread routes are deliberately not in this allowlist.
-export async function validateOperationalChannel(env,id,lookup=null){
+export async function validateOperationalChannel(env,id,lookup=null,{threads=false}={}){
  const appId=env.DISCORD_APPLICATION_ID,token=env.DISCORD_BOT_TOKEN;
  if(!snow(id)||!snow(LEAGUE_GUILD_ID)||!snow(appId)||typeof token!=="string"||!token)fail("destination_validation_unavailable");
  const get=lookup??(async path=>{const r=await fetch("https://discord.com/api/v10"+path,{headers:{Authorization:"Bot "+token},redirect:"error",signal:AbortSignal.timeout(7000)});if(!r.ok)fail("destination_validation_unavailable");return r.json();});
@@ -44,7 +44,8 @@ export async function validateOperationalChannel(env,id,lookup=null){
   for(const x of overwrites)if(x.type===0&&x.id!==LEAGUE_GUILD_ID&&roleIds.has(x.id)){deny|=bits(x.deny);allow|=bits(x.allow);}
   permissions=(permissions&~deny)|allow;
   const own=overwrites.find(x=>x.type===1&&x.id===bot.id);if(own)permissions=(permissions&~bits(own.deny))|bits(own.allow);
-  if((permissions&3072n)!==3072n)fail("destination_permissions_missing");
+  const required=3072n|(threads?((1n<<16n)|(1n<<35n)|(1n<<38n)):0n);
+  if((permissions&required)!==required)fail("destination_permissions_missing");
  }
  return {channelName:channel.name,applicationId:appId};
 }

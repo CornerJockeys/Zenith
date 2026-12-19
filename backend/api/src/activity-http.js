@@ -1,3 +1,5 @@
+import {handleFixtureAvailability} from "./scheduling/team-availability.js";
+import {handleAvailability} from "./scheduling/availability-http.js";
 import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
 import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
@@ -512,6 +514,7 @@ async function getActivityContext(request, env, leagueId) {
   return jsonNoStore({
     guildId: auth.principal.guildId,
     serverScope,
+    availabilityEnabled: leagueContext && String(env.ZENITH_AVAILABILITY_ENABLED)==="true",
     userId: auth.principal.userId,
     displayName: auth.principal.displayName,
     player: player
@@ -722,6 +725,18 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  const fixtureAvailability=url.pathname.match(/^\/api\/activity\/availability\/fixtures\/([^/]+)$/);
+  if (fixtureAvailability||["/api/activity/availability/mine","/api/activity/availability/team"].includes(url.pathname)) {
+    if (String(env.ZENITH_AVAILABILITY_ENABLED)!=="true") return jsonError("availability_disabled",404);
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method!=="GET"});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    if(fixtureAvailability){
+      let matchId;try{matchId=decodeURIComponent(fixtureAvailability[1]);}catch{return jsonError("invalid_match_id",400);}
+      return handleFixtureAvailability(request,url,requireDb(env),leagueId,auth.principal.userId,matchId);
+    }
+    return handleAvailability(request,url,requireDb(env),leagueId,auth.principal.userId);
+  }
   const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
   if(destinationDrafts)return destinationDrafts;
   const scrimRead=await handleActivityScrimRead(request,url,env,leagueId);
@@ -1771,7 +1786,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/matches\/([^/]+)\/schedule-proposals$/,
   );
   if (matchProposal) {
-    const auth = await activityPrincipal(request, env);
+    const auth = await authenticateActivityRequest(request,env,{requireFresh:String(env.ZENITH_AVAILABILITY_ENABLED)==="true"});
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
 
@@ -1796,7 +1811,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/schedule-proposals\/([^/]+)\/respond$/,
   );
   if (proposalResponse) {
-    const auth = await activityPrincipal(request, env);
+    const auth = await authenticateActivityRequest(request,env,{requireFresh:String(env.ZENITH_AVAILABILITY_ENABLED)==="true"});
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
 

@@ -498,3 +498,12 @@ assert((await actionCall(actionToken,{operation:"finish",actionId:retired.action
 const republish=await requestServiceAction(actionEnv,db,actor,{...panelBase,kind:"panel"},async()=>true,now+720);
 assert(republish.state==="queued","retired panel prevented new publication");
 console.log("- exact adopted/retired panel history, duplicate guard and independent tests");
+
+insert("INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,starts_at,granted_by_tmid_number,created_at,updated_at,captain_season_id,captain_division) VALUES('home-ml-captain','Zenith',12,'home','captain',?,10,?,?,'beta','ML')",now-60,now,now);
+for (const [id,division] of [["captain-ml","ML"],["captain-al","AL"]]) {
+ insert("INSERT INTO matches(league_id,match_id,season_id,stage,round_key,division,home_team_key,away_team_key,status,scheduled_start_at,schedule_version,created_at,updated_at) VALUES('Zenith',?,'beta','regular','week-1',?,'home','away','scheduled',?,1,?,?)",id,division,now-2000,now,now);
+}
+assert((await recordMatchConfirmation(request({response:"played"}),db,"Zenith",ids[2],"captain-al")).status===403,"Captain confirmed a different tier");
+assert((await initiateNcp(request({penalizedTeamKey:"away",reason:"Wrong tier"}),db,"Zenith",ids[2],"captain-al")).status===403,"Captain opened NCP in a different tier");
+assert((await recordMatchConfirmation(request({response:"played"}),db,"Zenith",ids[2],"captain-ml")).ok,"Correct tier captain could not confirm");
+console.log("- match-day scoped captain: same tier allowed and other tier denied");
