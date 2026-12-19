@@ -53,6 +53,8 @@ test("own report: missing vs explicit empty, no extra writes, stale revisions an
  assert.equal((await call(15))[1].report,null);
  assert.equal((await call(15,"mine",report([],0,2)))[0],200);
  assert.equal(sql.prepare("SELECT COUNT(*) n FROM player_week_availability").get().n,2);
+ const concurrent=await Promise.all([call(16,"mine",report([],0,2)),call(16,"mine",report([slot],0,2))]);
+ assert.deepEqual(concurrent.map(x=>x[0]).sort(),[200,409]);
 });
 test("heatmap: own tier, GM all tiers, AGM read-only, no opposing or unrelated access",async()=>{
  const {sql,call}=setup();
