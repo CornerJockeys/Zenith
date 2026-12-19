@@ -693,13 +693,34 @@ export async function reviewApplication(
     if (!membership.member) return jsonError("community_member_role_required", 403);
     let result;
     try {
-      result = await db.prepare(
-        `UPDATE applications SET status='accepted', reviewed_by_tmid_number=?,
-          reviewed_at=?, review_note=?, updated_at=?
-          WHERE league_id=? AND application_id=? AND status='submitted'
-            AND updated_at=? AND tm_account_id=?`
-      ).bind(reviewerTmidNumber, now, note || null, now, leagueId, applicationId,
-        row.updated_at, row.tm_account_id).run();
+      // Use the returned row as the receipt, not D1's change count:
+      // approval triggers also allocate identity, registration and audit rows.
+      // Close the matching inbox item in the same transaction.
+      result = await db.batch([
+        db.prepare(
+          `UPDATE applications SET status='accepted', reviewed_by_tmid_number=?,
+            reviewed_at=?, review_note=?, updated_at=?
+            WHERE league_id=? AND application_id=? AND status='submitted'
+              AND updated_at=? AND tm_account_id=?
+            RETURNING application_id`
+        ).bind(reviewerTmidNumber, now, note || null, now, leagueId, applicationId,
+          row.updated_at, row.tm_account_id),
+        db.prepare(
+          `UPDATE staff_inbox_items SET status='resolved',
+            resolution_note='Season registration approved as TM'||(
+              SELECT accepted_tmid_number FROM applications WHERE league_id=? AND application_id=?),
+            resolved_by_tmid_number=?, resolved_at=?, updated_at=?
+            WHERE league_id=? AND item_id=? AND category='applications'
+              AND entity_type='application' AND entity_id=? AND status<>'resolved'
+              AND EXISTS (SELECT 1 FROM applications a
+                JOIN season_registrations r ON r.league_id=a.league_id
+                  AND r.season_id=a.season_id AND r.tmid_number=a.accepted_tmid_number
+                WHERE a.league_id=? AND a.application_id=? AND a.status='accepted'
+                  AND a.reviewed_by_tmid_number=? AND a.reviewed_at=? AND r.status='active')`
+        ).bind(leagueId, applicationId, reviewerTmidNumber, now, now, leagueId,
+          `application:${applicationId}`, applicationId, leagueId, applicationId,
+          reviewerTmidNumber, now),
+      ]);
     } catch (error) {
       const message = String(error?.message ?? error);
       const reason = ["registration_not_submitted","registration_season_unavailable",
@@ -707,10 +728,10 @@ export async function reviewApplication(
       if (reason) return jsonError(reason, 409);
       throw error;
     }
-    if (Number(result?.meta?.changes ?? 0) !== 1) return jsonError("application_review_conflict", 409);
+    if (result?.[0]?.results?.length !== 1 ||
+        result[0].results[0].application_id !== applicationId)
+      return jsonError("application_review_conflict", 409);
     const updated = await getApplicationById(db, leagueId, applicationId);
-    await resolveApplicationInbox(db, leagueId, applicationId, reviewerTmidNumber,
-      `Season registration approved as TM${updated.accepted_tmid_number}`);
     let roleSync;
     try { roleSync=await syncRegisteredRole(env,db,leagueId,Number(updated.accepted_tmid_number)); }
     catch { roleSync={failed:true,error:"registered_role_sync_unavailable"}; }
