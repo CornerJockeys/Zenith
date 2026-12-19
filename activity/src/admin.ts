@@ -344,11 +344,12 @@ export function mountLeagueAdminPanel(
   api: ActivityApi,
   onChanged: () => Promise<void>,
 ): void {
-  type AdminTab = 'overview' | 'league' | 'teams' | 'competition' | 'players' | 'admissions' | 'discord';
+  type AdminTab = 'overview' | 'league' | 'teams' | 'competition' | 'scrims' | 'players' | 'admissions' | 'discord';
   let activeTab: AdminTab = 'overview';
   const tabs: Array<{key: AdminTab; label: string}> = [
     {key:'overview',label:'Overview'}, {key:'league',label:'League'},
     {key:'teams',label:'Teams'}, {key:'competition',label:'Competition'},
+    {key:'scrims',label:'Scrims'},
     {key:'players',label:'Players'}, {key:'admissions',label:'Admissions'},
     {key:'discord',label:'Discord'},
   ];
@@ -595,7 +596,16 @@ export function mountLeagueAdminPanel(
         <p>Match-specific evidence and publication controls will appear here once the verifier integration and publication projections are tested. No unverified match can be published from this interface.</p></div></div>`;
       panel.append(competition);
       mountVerificationAdmin(competition,api,onChanged);
-      const controls=document.createElement('section');controls.className='admin-section';controls.dataset.adminArea='competition';panel.append(controls);mountCompetitionControls(controls,api);const economy=document.createElement('section');economy.className='admin-section';economy.dataset.adminArea='competition';panel.append(economy);mountScrimEconomyAdmin(economy,api);const corrections=document.createElement('section');corrections.className='admin-section';corrections.dataset.adminArea='competition';panel.append(corrections);mountCorrectionAdmin(corrections,api);
+      const controls=document.createElement('section');controls.className='admin-section';controls.dataset.adminArea='competition';panel.append(controls);mountCompetitionControls(controls,api);
+      const sharedEconomy=document.createElement('section');sharedEconomy.className='admin-section';sharedEconomy.dataset.adminArea='competition';panel.append(sharedEconomy);mountScrimEconomyAdmin(sharedEconomy,api,'competition');
+      const corrections=document.createElement('section');corrections.className='admin-section';corrections.dataset.adminArea='competition';panel.append(corrections);mountCorrectionAdmin(corrections,api);
+      const scrimSettings=document.createElement('section');
+      scrimSettings.className='admin-section';
+      scrimSettings.dataset.adminArea='scrims';
+      scrimSettings.innerHTML=`<div class="admin-section-heading"><div><h3>Scrim operations</h3>
+        <p>The closed beta controls the isolated testing queue only. Production scrim operations are separate. Save the intended environment's setting and verify the returned state. Disabling admission does not cancel active sessions.</p></div></div><div class="config-list"></div>`;
+      panel.append(scrimSettings);
+      const scrimEconomy=document.createElement('section');scrimEconomy.className='admin-section';scrimEconomy.dataset.adminArea='scrims';panel.append(scrimEconomy);mountScrimEconomyAdmin(scrimEconomy,api,'scrims');
       const calendarSection=document.createElement("section");
       calendarSection.className="admin-section";
       calendarSection.dataset.adminArea="competition";
@@ -608,7 +618,7 @@ export function mountLeagueAdminPanel(
       mountFixtureManagement(managementSection,api,config.seasons,onChanged);
       const recorderApprovals=document.createElement('section');recorderApprovals.className='admin-section';recorderApprovals.dataset.adminArea='competition';panel.append(recorderApprovals);
       mountRecorderWhitelistAdmin(recorderApprovals,api,config.maps);
-      // Route match format and verifier toggles to Competition, not Discord.
+      // Move existing settings into their own admin sections before wiring the save handlers.
       const discordSettings = sections.find(section =>
         section.querySelector('h3')?.textContent?.includes('Discord mappings'));
       if (discordSettings) {
@@ -623,9 +633,11 @@ export function mountLeagueAdminPanel(
           <p>Configurable Cup mode, map count, finalist settings and verification enforcement. Slot inheritance choices are defaults for future season policy revisions, not changes to existing slots or historical results. Other settings apply to legacy snapshot workflows.</p>
           </div></div><div class="config-list"></div>`;
         const target = verificationSettings.querySelector('.config-list');
+        const scrimTarget = scrimSettings.querySelector('.config-list');
         discordSettings.querySelectorAll<HTMLElement>('[data-setting-key]').forEach(row => {
           const key = row.dataset.settingKey ?? '';
-          if (key.startsWith('match.') || key.startsWith('verification.') || key.startsWith('competition.') || key.startsWith('scrim.')) target?.append(row);
+          if (key.startsWith('scrim.')) scrimTarget?.append(row);
+          else if (key.startsWith('match.') || key.startsWith('verification.') || key.startsWith('competition.')) target?.append(row);
         });
         panel.append(verificationSettings);
       }

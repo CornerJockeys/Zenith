@@ -7,6 +7,7 @@ import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
 import { mountTeamsPanel } from './teams';
+import { mountGmDashboard } from './gm-dashboard';
 import { mountEligibilityPanel } from './eligibility-panel';
 import { mountStaffAdminPanel } from './staff-admin-panel';
 import {
@@ -61,6 +62,7 @@ type ActivityContext = {
     franchiseShortName: string;
     roleKey: string;
   } | null;
+  franchiseStaff?: {franchiseKey:string;position:string;temporary:boolean;endsAt:number|null}[];
   registrationWindow: 'open' | 'not_open' | 'closed' | 'no_active_season';
   staff: {
     assignments: StaffAssignment[];
@@ -91,6 +93,7 @@ type BetaView = {
   label: string;
   staffOnly?: boolean;
   adminOnly?: boolean;
+  franchiseStaffOnly?: boolean;
   serverScope?: 'league' | 'staff';
 };
 
@@ -99,6 +102,7 @@ const allViews: BetaView[] = [
   { id: 'registration', label: 'Season Registration', serverScope: 'league' },
   { id: 'teams', label: 'Teams', serverScope: 'league' },
   { id: 'matches', label: 'Matches', serverScope: 'league' },
+  { id: 'gm-dashboard', label: 'GM Dashboard', serverScope: 'league', franchiseStaffOnly: true },
   {
     id: 'staff-inbox',
     label: 'Staff Inbox',
@@ -183,6 +187,7 @@ function availableViews(): BetaView[] {
       return false;
     }
     if (view.adminOnly && !context?.staff.isAdmin) return false;
+    if (view.franchiseStaffOnly && (context?.player?.membershipStatus!=='active' || !context?.franchiseStaff?.length)) return false;
     if (view.staffOnly && !context?.staff.isStaff && !context?.staff.isAdmin) return false;
     return true;
   });
@@ -564,6 +569,8 @@ function renderView(viewId: string): void {
     body = '<p>Loading registration…</p>';
   } else if (view.id === 'teams') {
     body = '<p>Loading franchises…</p>';
+  } else if (view.id === 'gm-dashboard') {
+    body = '<p>Loading your franchise…</p>';
   } else if (view.id === 'staff-inbox') {
     body = '<p id="staff-inbox-loading">Loading staff work…</p>';
   } else if (view.id === 'league-admin') {
@@ -595,6 +602,9 @@ function renderView(viewId: string): void {
   }
   if (view.id === 'teams') {
     mountTeamsPanel(panel, api);
+  }
+  if (view.id === 'gm-dashboard') {
+    mountGmDashboard(panel,api,refreshContext);
   }
   if (view.id === 'staff-inbox') {
     void loadStaffInbox();

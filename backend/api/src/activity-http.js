@@ -20,7 +20,7 @@ import {readScrimEligibilityPreview} from "./scrim-eligibility-preview.js";
 import {readRosterSalaryCap} from "./roster-salary-cap.js";
 import {readWeeklySalarySnapshot,readWeeklyPlayerSalary,recordWeeklySalarySnapshot} from "./weekly-salary-snapshot.js";
 import {dispatchCompetitionControl,readCompetitionControlRoster,readCompetitionControlHistory,readCompetitionControlLineup} from "./competition-controls.js";
-import {getSchedulingAccess as getCompetitionControlAccess} from "./franchise-access.js";
+import {getSchedulingAccess as getCompetitionControlAccess,getActiveFranchiseAssignments,projectDashboardAssignments} from "./franchise-access.js";
 import {readPlayerSalary,readPlayerSalaryHistory,recordPlayerSalary} from "./player-salary.js";
 import {readEloPolicy,recordEloPolicy,initializeEloPlayer,readEloPlayerState,readEloPlayerHistory} from "./scrim-elo-ledger.js";
 import {readScrimValidityPolicy,recordScrimValidityPolicy} from "./scrim-validity-policy.js";
@@ -481,6 +481,9 @@ async function getActivityContext(request, env, leagueId) {
   ]);
 
   const player = publicPlayer(playerRow);
+  const leagueContext=auth.principal.guildId===LEAGUE_GUILD_ID;
+  const franchiseStaff=leagueContext&&player?.membershipStatus==="active"
+    ?projectDashboardAssignments(await getActiveFranchiseAssignments(db,leagueId,auth.principal.userId)) : [];
   const [registration, roster] =
     activeSeason && player?.tmidNumber != null
       ? await Promise.all([
@@ -522,6 +525,7 @@ async function getActivityContext(request, env, leagueId) {
     activeSeason,
     registration,
     roster,
+    franchiseStaff,
     registrationWindow: registrationWindowState(
       activeSeason,
       Math.floor(Date.now() / 1000),
