@@ -12,12 +12,12 @@ import { registerPlayer } from '../backend/api/src/player-records.js';
 import { listStaffInbox } from '../backend/api/src/staff-inbox.js';
 import { handleActivityApi } from '../backend/api/src/activity-http.js';
 import { processSeasonRegistrationNotices } from '../backend/api/src/season-registration-notices.js';
-import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, SEASON_REGISTRATION_NOTICE_CONFIG } from '../backend/api/src/discord-platform.js';
+import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, LEAGUE_GUILD_ID, PLAYER_REGISTRATION_CONFIG, SEASON_REGISTRATION_NOTICE_CONFIG } from '../backend/api/src/discord-platform.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql', '0112_application_review_audit.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql', '0112_application_review_audit.sql', '0115_season_registration_approval_notices.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -497,6 +497,42 @@ try {
   await run();
   assert(posts===3&&noticeRows(crashId).at(-1).state==='uncertain','expired send claim was replayed');
   console.log('- private seasonal notice queue, privacy, deduplication, retry and ambiguous delivery: verified');
+  // The approved-registration log is independently enabled, never sends
+  // pending applicant data and uses only the league's exact configured route.
+  const approvalRows=id=>noticeRows(id).filter(r=>r.kind==='approval');
+  assert(approvalRows(first).length===1&&approvalRows(second).length===1&&approvalRows(fresh).length===1,'missing or duplicate approval events');
+  assert(approvalRows(conflicting).length===0&&approvalRows(underage).length===0,'unsuccessful approval queued league log');
+  const approvalChannel=PLAYER_REGISTRATION_CONFIG.logChannelId;
+  const approvalEnv={...noticeEnv,SEASON_REGISTRATION_NOTICES_ENABLED:'false',SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED:'true'};
+  let approvalPosts=[],approvalWrongGuild=true;
+  const approvalFetch=async(url,init={})=>{
+    const endpoint=new URL(url).pathname.replace('/api/v10','');
+    if(endpoint==='/channels/'+approvalChannel&&init.method!=='POST')return Response.json({
+      id:approvalChannel,guild_id:approvalWrongGuild?STAFF_GUILD_ID:LEAGUE_GUILD_ID,type:0,name:'registration-log',permission_overwrites:[
+        {id:botId,type:1,allow:'19456',deny:'0'}
+      ]
+    });
+    if(endpoint==='/guilds/'+LEAGUE_GUILD_ID+'/members/'+botId)return Response.json({user:{id:botId},roles:[]});
+    if(endpoint==='/guilds/'+LEAGUE_GUILD_ID+'/roles')return Response.json([{id:LEAGUE_GUILD_ID,permissions:'1024'}]);
+    if(endpoint==='/channels/'+approvalChannel+'/messages'&&init.method==='POST'){
+      approvalPosts.push(JSON.parse(init.body));
+      return Response.json({id:'100000000000000021',channel_id:approvalChannel});
+    }
+    if(endpoint==='/oauth2/applications/@me'||endpoint==='/users/@me')return noticeFetch(url,init);
+    throw Error('unexpected approval route '+endpoint);
+  };
+  const runApproval=()=>processSeasonRegistrationNotices(approvalEnv,db,'Zenith',{fetchImpl:approvalFetch,now:clock,limit:3});
+  const approvalLocked=await processSeasonRegistrationNotices({...approvalEnv,SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED:'false'},db,'Zenith',{fetchImpl:approvalFetch,now:clock});
+  assert(approvalLocked.disabled&&approvalPosts.length===0,'approval log not gated');
+  await runApproval();
+  assert(approvalPosts.length===0&&approvalRows(first)[0].state==='retry','wrong guild approval log did not fail closed');
+  approvalWrongGuild=false;clock+=901;await runApproval();await runApproval();
+  assert(approvalPosts.length===3&&approvalRows(first)[0].state==='sent','approval logs not delivered once');
+  assert(approvalPosts.every(body=>body.embeds.length===1&&body.embeds[0].title==='Season Registration Approved'&&
+    body.embeds[0].fields.map(f=>f.name).join(',')==='Zenith ID,Trackmania'&&body.allowed_mentions.parse.length===0&&body.enforce_nonce===true),
+    'approval log leaked private applicant information or enabled mentions');
+  console.log('- separate league approval notice queue, exact guild, minimal public payload and independent flag: verified');
+
 
   const reviews=sqlite.prepare("SELECT event_type,actor_tmid_number,request_json,result_json FROM ops_audit_events WHERE event_type LIKE 'application.review.%'").all();
   const forApplication=id=>reviews.filter(r=>JSON.parse(r.request_json).applicationId===id);
