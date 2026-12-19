@@ -517,3 +517,16 @@ const opsNotice=conflictMessages.find(args=>args[5].includes("Operations assista
 assert(opsNotice&&opsNotice[6].mentionUsers.length===1&&opsNotice[6].mentionUsers[0]==="100000000000000014","Operations mention not scoped");
 assert(state("discord-conflict").scheduled_start_at===null,"conflict escalation scheduled match");
 console.log("- conflict thread only once and pre-deadline Operations escalation: verified");
+
+
+// Rehearse the outbox migration against a pre-existing leased delivery.
+const rehearsal=new DatabaseSync(":memory:");
+rehearsal.exec("CREATE TABLE matches(league_id TEXT,match_id TEXT,PRIMARY KEY(league_id,match_id)); INSERT INTO matches VALUES('Zenith','existing');");
+rehearsal.exec(await readFile(path.join(migrationsDir,"0025_schedule_notification_outbox.sql"),"utf8"));
+rehearsal.prepare("INSERT INTO schedule_notification_outbox(event_id,league_id,match_id,schedule_version,kind,payload_json,state,attempts,next_attempt_at,lease_token,lease_until,created_at) VALUES('existing','Zenith','existing',1,'committed','{}','pending',2,?,'lease',?,?)").run(now,now+100,now-100);
+const oldDelivery=rehearsal.prepare("SELECT * FROM schedule_notification_outbox").get();
+rehearsal.exec(await readFile(path.join(migrationsDir,"0119_availability_notice_outbox.sql"),"utf8"));
+assert(JSON.stringify(rehearsal.prepare("SELECT * FROM schedule_notification_outbox").get())===JSON.stringify(oldDelivery),"migration altered existing delivery");
+assert(rehearsal.prepare("PRAGMA foreign_key_check").all().length===0,"outbox migration created FK violations");
+rehearsal.close();
+console.log("- outbox migration preserves pre-existing leases and retry history: verified");
