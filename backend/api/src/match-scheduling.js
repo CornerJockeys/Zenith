@@ -328,7 +328,7 @@ export async function createScheduleProposal(
       )
       .bind(now, leagueId, matchId,proposalId),
     guardedAudit(db,{leagueId,eventType:"match.schedule.proposed",actorDiscordUserId,actorTmidNumber:access.actorTmidNumber,request:{matchId,proposedStartAt,proposerTeamKey:proposer.teamKey},result:{proposalId},now,guard:"EXISTS(SELECT 1 FROM match_schedule_proposals WHERE league_id=? AND proposal_id=?)",args:[leagueId,proposalId]}),
-    queueScheduleNotice(db,{eventId:"proposed:"+proposalId,leagueId,matchId,version:Number(match.schedule_version),kind:"proposed",payload:{proposalId,proposedStartAt,proposerTeamKey:proposer.teamKey,proposedByTmidNumber:access.actorTmidNumber},now,guard:"EXISTS(SELECT 1 FROM match_schedule_proposals WHERE league_id=? AND proposal_id=?)",args:[leagueId,proposalId]}),
+    queueScheduleNotice(db,{eventId:"proposed:"+proposalId,leagueId,matchId,version:Number(match.schedule_version),kind:"proposed",payload:{proposalId,proposedStartAt,proposerTeamKey:proposer.teamKey,proposedByTmidNumber:access.actorTmidNumber,...(linked?{availability:linked}:{})},now,guard:"EXISTS(SELECT 1 FROM match_schedule_proposals WHERE league_id=? AND proposal_id=?)",args:[leagueId,proposalId]}),
   ]);
 
   if(!created[0]?.meta?.changes)return jsonError("schedule_proposal_stale",409);
