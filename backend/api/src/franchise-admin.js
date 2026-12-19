@@ -72,6 +72,8 @@ function publicAssignment(row) {
     discordName: String(row.discord_name ?? ""),
     franchiseKey: String(row.franchise_key),
     position: String(row.position),
+    captainSeasonId: row.captain_season_id == null ? null : String(row.captain_season_id),
+    captainDivision: row.captain_division == null ? null : String(row.captain_division),
     temporary: Number(row.is_temporary) === 1,
     startsAt: Number(row.starts_at),
     endsAt: row.ends_at == null ? null : Number(row.ends_at),
@@ -181,7 +183,15 @@ export async function getFranchiseAdminConfig(db, leagueId) {
       .all(),
   ]);
 
+  const seasonRows=await db.prepare("SELECT season_id,name FROM seasons WHERE league_id=? AND status IN ('active','registration','planned') ORDER BY starts_at,season_id LIMIT 20").bind(leagueId).all();
+  const now=Math.floor(Date.now()/1000);
+  const captainScopes=[];
+  for(const season of seasonRows.results??[]){
+    const policy=await getSeasonCompetitionPolicy(db,leagueId,season.season_id,now);
+    if(Array.isArray(policy?.policy?.divisions))captainScopes.push({seasonId:season.season_id,seasonName:season.name,divisions:policy.policy.divisions});
+  }
   return jsonNoStore({
+    captainScopes,
     franchises: (franchises?.results ?? []).map(publicFranchise),
     assignments: (assignments?.results ?? []).map(publicAssignment),
     rosters: (rosters?.results ?? []).map(publicRosterMembership),
@@ -321,6 +331,17 @@ export async function assignFranchiseStaff(
 
   const now = Math.floor(Date.now() / 1000);
   const assignmentId = crypto.randomUUID();
+  const captainSeasonId=preservedKey(body.value?.captainSeasonId,96);
+  const captainDivision=preservedKey(body.value?.captainDivision,80);
+  if(position==="captain"){
+    if(!captainSeasonId||!captainDivision)return jsonError("captain_scope_required",400);
+    const season=await db.prepare("SELECT status FROM seasons WHERE league_id=? AND season_id=?").bind(leagueId,captainSeasonId).first();
+    if(!season||!["planned","registration","active"].includes(season.status))return jsonError("captain_season_unavailable",409);
+    const policy=await getSeasonCompetitionPolicy(db,leagueId,captainSeasonId,now);
+    if(!policy?.policy?.divisions?.includes(captainDivision))return jsonError("captain_division_unavailable",409);
+  }else if(body.value?.captainSeasonId!=null||body.value?.captainDivision!=null){
+    return jsonError("captain_scope_not_applicable",400);
+  }
 
   try {
     await db
@@ -328,8 +349,8 @@ export async function assignFranchiseStaff(
         `INSERT INTO franchise_staff_assignments (
           assignment_id, league_id, tmid_number, franchise_key, position,
           is_temporary, starts_at, ends_at, status, granted_by_tmid_number,
-          reason, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+          reason, created_at, updated_at, captain_season_id, captain_division
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         assignmentId,
@@ -344,6 +365,8 @@ export async function assignFranchiseStaff(
         reason || null,
         now,
         now,
+        captainSeasonId||null,
+        captainDivision||null,
       )
       .run();
   } catch {
