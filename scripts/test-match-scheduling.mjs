@@ -200,7 +200,7 @@ const homeAccept = await respondToScheduleProposal(
   env,
   db,
   'Zenith',
-  '100000000000000010',
+  '100000000000000012',
   proposalId,
 );
 assert(homeAccept.ok, 'home acceptance failed');
@@ -247,7 +247,7 @@ assert(acknowledgements.length === 2, 'both franchise acknowledgements were not 
 assert(
   acknowledgements.some((row) =>
     row.team_key === 'home' &&
-    row.tmid_number === 10 &&
+    row.tmid_number === 12 &&
     row.response === 'accepted'
   ),
   'home acknowledgement lost canonical TMID',
