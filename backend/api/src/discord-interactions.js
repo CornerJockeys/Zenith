@@ -1,3 +1,4 @@
+import {isSchedulingComponent,handleSchedulingComponent} from "./discord-scheduling-controls.js";
 import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
@@ -602,6 +603,10 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
 
   try {
     if (interaction?.type === 3) {
+      if(isSchedulingComponent(interaction?.data?.custom_id)){
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Scheduling interaction expired.");
+        return handleSchedulingComponent(interaction,env,requireDb(env),leagueId,ctx);
+      }
       const ticketControl = ticketComponentKind(interaction?.data?.custom_id);
       if (ticketControl?.kind === "open") {
         return Response.json(ticketOpenResponse(interaction));
