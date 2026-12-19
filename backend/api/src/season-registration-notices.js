@@ -1,13 +1,13 @@
-// Dedicated, opt-in, private registration notices. No operational route
-// inheritance or public fallback. The application and Staff Inbox remain authoritative.
-import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, SEASON_REGISTRATION_NOTICE_CONFIG } from "./discord-platform.js";
+// Independently gated private applicant notices and league approval logs.
+// No route inheritance or fallback. Application and registration remain authoritative.
+import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, LEAGUE_GUILD_ID, PLAYER_REGISTRATION_CONFIG, SEASON_REGISTRATION_NOTICE_CONFIG } from "./discord-platform.js";
 import { getLeagueSettings } from "./league-config.js";
 import { validateServiceChannel } from "./discord-service-channel-validation.js";
 
 const snow = value => typeof value === "string" && /^[1-9]\d{9,24}$/.test(value);
-const enabled = env => env?.ZENITH_COMPETITION_ENVIRONMENT === "production" &&
-  env.SEASON_REGISTRATION_NOTICES_ENABLED === "true";
-const purpose = "season_registration_notice";
+const enabled = (env,kind) => env?.ZENITH_COMPETITION_ENVIRONMENT === "production" &&
+  (kind==="approval"?env.SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED:env.SEASON_REGISTRATION_NOTICES_ENABLED) === "true";
+const purposeFor = kind => kind==="approval"?"season_registration_approval":"season_registration_notice";
 // Display names are untrusted text, even when obtained from a verified profile.
 function noticeName(value) {
   const name=String(value??"").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g," ").trim();
@@ -18,11 +18,21 @@ const ranks = ["member","lead","head"].map(rank => "discord.role.staff."+rank);
 const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
   new TextEncoder().encode(value))), n => n.toString(16).padStart(2,"0")).join("");
 
-async function readRoute(env,db,leagueId) {
+async function readRoute(env,db,leagueId,kind) {
+  if(!enabled(env,kind))return null;
+  if(kind==="approval"){
+    const guildId=PLAYER_REGISTRATION_CONFIG?.logGuildId;
+    const channelId=PLAYER_REGISTRATION_CONFIG?.logChannelId;
+    const applicationId=env?.DISCORD_APPLICATION_ID;
+    if(!snow(guildId)||guildId!==LEAGUE_GUILD_ID||!snow(channelId)||
+        applicationId!==DISCORD_APPLICATION_ID||!snow(applicationId)||
+        typeof env.DISCORD_BOT_TOKEN!=="string"||!env.DISCORD_BOT_TOKEN.trim())return null;
+    return {guildId,channelId,applicationId,scope:JSON.stringify([guildId,channelId,applicationId,"approval"])};
+  }
   const guildId=SEASON_REGISTRATION_NOTICE_CONFIG?.guildId;
   const channelId=SEASON_REGISTRATION_NOTICE_CONFIG?.channelId;
   const applicationId=env?.DISCORD_APPLICATION_ID;
-  if(!enabled(env)||!snow(guildId)||guildId!==STAFF_GUILD_ID||!snow(channelId)||
+  if(!enabled(env,kind)||!snow(guildId)||guildId!==STAFF_GUILD_ID||!snow(channelId)||
       !snow(applicationId)||applicationId!==DISCORD_APPLICATION_ID||
       typeof env.DISCORD_BOT_TOKEN!=="string"||!env.DISCORD_BOT_TOKEN.trim())return null;
   const settings=await getLeagueSettings(db,leagueId);
@@ -41,13 +51,17 @@ async function readRoute(env,db,leagueId) {
 // Only an unresolved, current submission with an existing Staff Inbox item
 // is eligible. Newer submission transitions supersede older unsent alerts.
 const current = "EXISTS (SELECT 1 FROM applications a WHERE a.league_id=n.league_id "+
-  "AND a.application_id=n.application_id AND a.season_id IS NOT NULL AND a.status='submitted' "+
-  "AND a.age_years>=16 AND a.tm_account_id IS NOT NULL) "+
+  "AND a.application_id=n.application_id AND a.season_id IS NOT NULL AND "+
+  "((n.kind='applicant' AND a.status='submitted' AND a.age_years>=16 AND a.tm_account_id IS NOT NULL) "+
+  "OR (n.kind='approval' AND a.status='accepted' AND EXISTS (SELECT 1 FROM season_registrations r "+
+  "JOIN player_records p ON p.league_id=r.league_id AND p.tmid_number=r.tmid_number "+
+  "WHERE r.league_id=a.league_id AND r.season_id=a.season_id AND r.tmid_number=a.accepted_tmid_number "+
+  "AND r.status='active' AND p.membership_status='active')))) "+
   "AND NOT EXISTS (SELECT 1 FROM season_registration_notices later WHERE later.league_id=n.league_id "+
   "AND later.application_id=n.application_id AND later.notice_id>n.notice_id)";
-const inbox = "EXISTS (SELECT 1 FROM staff_inbox_items si WHERE si.league_id=n.league_id "+
+const inbox = "(n.kind='approval' OR EXISTS (SELECT 1 FROM staff_inbox_items si WHERE si.league_id=n.league_id "+
   "AND si.item_id='application:'||n.application_id AND si.entity_type='application' "+
-  "AND si.entity_id=n.application_id AND si.category='applications' AND si.status<>'resolved')";
+  "AND si.entity_id=n.application_id AND si.category='applications' AND si.status<>'resolved'))";
 
 const pending = "state IN ('pending','retry')";
 async function defer(db,row,now,error) {
@@ -64,7 +78,8 @@ async function skip(db,row,now,error) {
 export async function processSeasonRegistrationNotices(env,db,leagueId,{
   fetchImpl=fetch,now=Math.floor(Date.now()/1000),limit=2
 }={}) {
-  if(!enabled(env)||!db)return {disabled:true,processed:0};
+  const applicantEnabled=enabled(env,"applicant"),approvalEnabled=enabled(env,"approval");
+  if((!applicantEnabled&&!approvalEnabled)||!db)return {disabled:true,processed:0};
   const counts={processed:0,sent:0,retry:0,skipped:0,failed:0,uncertain:0};
   const bounded=Math.max(1,Math.min(3,Number.isSafeInteger(limit)?limit:2));
   try {
@@ -76,14 +91,16 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
       .bind(now,leagueId,now-120).run();
     const rows=(await db.prepare("SELECT n.*, ("+current+") AS is_current, ("+inbox+") AS has_inbox "+
       "FROM season_registration_notices n WHERE n.league_id=? AND n."+pending+" AND n.next_attempt_at<=? "+
-      "ORDER BY n.next_attempt_at,n.notice_id LIMIT ?").bind(leagueId,now,bounded).all()).results??[];
+      "AND ((n.kind='applicant' AND ?=1) OR (n.kind='approval' AND ?=1)) "+
+      "ORDER BY n.next_attempt_at,n.notice_id LIMIT ?").bind(leagueId,now,Number(applicantEnabled),Number(approvalEnabled),bounded).all()).results??[];
     for(const row of rows) {
       counts.processed++;
       if(!row.is_current){await skip(db,row,now,"submission_no_longer_pending");counts.skipped++;continue;}
       if(!row.has_inbox){await defer(db,row,now,"staff_inbox_unavailable");counts.retry++;continue;}
+      const purpose=purposeFor(row.kind);
       let route;
       try {
-        route=await readRoute(env,db,leagueId);
+        route=await readRoute(env,db,leagueId,row.kind);
         if(!route)throw Error("destination_unavailable");
         if(row.route_scope&&row.route_scope!==route.scope){
           await skip(db,row,now,"route_changed");counts.skipped++;continue;
@@ -96,7 +113,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
           return response.json();
         };
         const proof=await validateServiceChannel({key:purpose,...route,legacyChannelId:route.channelId},lookup);
-        const after=await readRoute(env,db,leagueId);
+        const after=await readRoute(env,db,leagueId,row.kind);
         if(!after||after.scope!==route.scope||proof.guildId!==route.guildId||
             proof.channelId!==route.channelId||proof.applicationId!==route.applicationId)
           throw Error("destination_unavailable");
@@ -113,7 +130,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
       if(Number(claim.meta?.changes??0)!==1)continue;
       let state="uncertain",error="delivery_unconfirmed",messageId=null,retryAt=now;
       try {
-        const applicant=await db.prepare("SELECT a.discord_name,a.tm_name FROM season_registration_notices n "+
+        const applicant=await db.prepare("SELECT a.discord_name,a.tm_name,a.accepted_tmid_number FROM season_registration_notices n "+
           "JOIN applications a ON a.league_id=n.league_id AND a.application_id=n.application_id "+
           "WHERE n.league_id=? AND n.notice_id=? AND n.state='sending' AND n.attempt_token=? AND "+current+" AND "+inbox)
           .bind(leagueId,row.notice_id,attempt).first();
@@ -123,7 +140,11 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
         const response=await fetchImpl("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{
           method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"Content-Type":"application/json"},
           redirect:"error",signal:AbortSignal.timeout(10000),
-          body:JSON.stringify({embeds:[{title:"New Season Registration",
+          body:JSON.stringify({embeds:[row.kind==="approval"?{
+            title:"Season Registration Approved",
+            fields:[{name:"Zenith ID",value:"TM"+applicant.accepted_tmid_number},
+              {name:"Trackmania",value:noticeName(applicant.tm_name)}]
+          }:{title:"New Season Registration",
             description:"A new seasonal registration is awaiting staff review.",
             fields:[{name:"Discord",value:noticeName(applicant.discord_name)},
               {name:"Trackmania",value:noticeName(applicant.tm_name)},
