@@ -1,6 +1,7 @@
 import {notifyScheduleProposal,notifyScheduleRejected,notifyScheduleCommitted,notifyScheduleOverride,notifySchedulePostponed,notifyScheduleOverdue} from "../match-discord.js";
+import {notifyAvailability,currentAvailabilityNotice,availabilityDiscordEnabled} from "./availability-notices.js";
 import {getMatchSchedulingWindow} from "./windows.js";
-const handlers={proposed:notifyScheduleProposal,rejected:notifyScheduleRejected,committed:notifyScheduleCommitted,override:notifyScheduleOverride,postponed:notifySchedulePostponed,overdue:notifyScheduleOverdue};
+const handlers={proposed:notifyScheduleProposal,rejected:notifyScheduleRejected,committed:notifyScheduleCommitted,override:notifyScheduleOverride,postponed:notifySchedulePostponed,overdue:notifyScheduleOverdue,availability:notifyAvailability};
 export function queueScheduleNotice(db,{eventId,leagueId,matchId,version,kind,payload,now,guard="1=1",args=[]}){
  if(!Object.hasOwn(handlers,kind))throw Error("invalid_schedule_notice");
  return db.prepare(`INSERT OR IGNORE INTO schedule_notification_outbox(event_id,league_id,match_id,schedule_version,kind,payload_json,next_attempt_at,created_at) SELECT ?,?,?,?,?,?,?,? WHERE ${guard}`).bind(eventId,leagueId,matchId,version,kind,JSON.stringify({...payload,matchId}),now,now,...args);
@@ -16,6 +17,7 @@ async function isCurrent(db,row,payload,now){
   if(!p||Number(p.base_schedule_version)!==Number(row.schedule_version))return false;
   return row.kind==="proposed"?p.status==="open"&&Number(p.proposed_start_at)>now:p.status==="rejected";
  }
+ if(row.kind==="availability")return Boolean(await currentAvailabilityNotice(db,row.league_id,payload,now));
  if(row.kind==="overdue"){
   const w=await getMatchSchedulingWindow(db,row.league_id,m,now);
   return w.state==="overdue"&&w.effective.deadlineAt===payload.deadlineAt&&w.calendarRevision===payload.calendarRevision;
@@ -34,7 +36,7 @@ export async function deliverScheduleNotices(env,db,leagueId,{now=Math.floor(Dat
   let state="pending",error=null,next=now+Math.min(3600,30*2**Math.min(attempts-1,7));
   try{
    const payload=JSON.parse(row.payload_json);
-   if(!await isCurrent(db,row,payload,now)){state="skipped";error="superseded";}
+   if((row.kind==="availability"&&!availabilityDiscordEnabled(env))||!await isCurrent(db,row,payload,now)){state="skipped";error="superseded";}
    else{
     if(row.kind==="committed"){
      const votes=await db.prepare("SELECT tmid_number,authority FROM match_schedule_acknowledgements WHERE league_id=? AND proposal_id=? AND response='accepted'").bind(leagueId,payload.proposalId).all();
