@@ -99,3 +99,48 @@ test("sandbox transport is binding-only, missing binding fails closed",async()=>
  },{waitUntil:p=>tasks.push(p)})).json();
  assert.equal(deferred.type,5);await Promise.all(tasks);assert.equal(sandboxCalls,1);assert.equal(discordCalls,1);
 });
+
+
+test("closed beta queue is league Test Team only, deferred, scoped, and read-only by default",async()=>{
+ const {env}=setup();
+ const set=value=>upsertLeagueSetting(new Request("https://fixture.invalid",{method:"PUT",body:JSON.stringify({value})}),env.OPS_CONTROL_DB,"Zenith",7,"discord.role.testing");
+ assert.equal((await set(role)).status,200);
+ const base={...env,TEST_SCRIM_COMMAND_BRIDGE_ENABLED:"true",TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:"false",TEST_SCRIM_COMMAND_BRIDGE_ORIGIN:"https://beta.example.test",TEST_SCRIM_COMMAND_BRIDGE_TOKEN:"b".repeat(64),TEST_SCRIM_COMMAND_QUEUE_KEY:"development"};
+ const make=action=>({...interaction("queue-"+action),id:"100000000000000123",guild_id:LEAGUE_GUILD_ID,member:{user:{id:tester},roles:[role]}});
+ let tasks=[],calls=[],liveRoles=[role],replyBody;
+ const ctx={waitUntil:p=>tasks.push(p)};
+ const fetcher=async(url,init)=>{
+  const u=String(url);calls.push([u,init]);
+  if(u.includes("/guilds/"))return Response.json({user:{id:tester},roles:liveRoles});
+  if(u==="https://beta.example.test/internal/v1/development-command"){
+   assert.equal(init.redirect,"manual");
+   assert.equal(init.headers.Authorization,"Bearer "+"b".repeat(64));
+   const body=JSON.parse(init.body);
+   assert.equal(body.discordUserId,tester);assert.equal(body.leagueId,"Zenith");
+   assert.doesNotMatch(JSON.stringify(init),/fixture_interaction|fixture-bot|a{64}/);
+   if(body.action==="status"){assert.equal(body.queueKey,null);return Response.json({schema:"zenith.development-command-result.v1",requestId:body.requestId,action:"status",asOf:Math.floor(Date.now()/1000),queuesEnabled:false,truncated:false,queues:[],sessions:[]});}
+   assert.equal(body.action,"join");assert.equal(body.queueKey,"development");
+   return Response.json({schema:"zenith.development-command-result.v1",requestId:body.requestId,action:"join",competitiveCreditConfirmed:false,joined:true,formed:false});
+  }
+  assert.match(u,/^https:\/\/discord\.com\/api\/v10\/webhooks\//);
+  replyBody=JSON.parse(init.body);
+  assert.deepEqual(replyBody.allowed_mentions,{parse:[]});
+  return new Response(null,{status:204});
+ };
+ const invoke=async(i,e=base)=>{
+  tasks=[];calls=[];replyBody=undefined;
+  const response=await (await handlePanel(i,e,"Zenith",fetcher,ctx)).json();
+  await Promise.all(tasks);return response;
+ };
+ const bridge=()=>calls.filter(([u])=>u==="https://beta.example.test/internal/v1/development-command");
+ assert.match((await invoke({...make("status"),guild_id:STAFF_GUILD_ID,member:{user:{id:actor},roles:[role]}})).data.content,/denied/);assert.equal(bridge().length,0);
+ assert.match((await invoke({...make("status"),member:{user:{id:tester},roles:[]}})).data.content,/denied/);assert.equal(bridge().length,0);
+ liveRoles=[];assert.match((await invoke(make("status"))).data.content,/denied/);assert.equal(bridge().length,0);
+ liveRoles=[role];assert.match((await invoke(make("status"),{...base,TEST_SCRIM_COMMAND_BRIDGE_ENABLED:"false"})).data.content,/unavailable/);assert.equal(bridge().length,0);
+ const status=await invoke(make("status"));assert.equal(status.type,5);assert.equal(status.data.flags,64);assert.equal(bridge().length,1);assert.match(replyBody.content,/Queue enabled: no/);assert.match(replyBody.content,/No competitive credit/);
+ const first=JSON.parse(bridge()[0][1].body).requestId;
+ await invoke(make("status"));assert.equal(JSON.parse(bridge()[0][1].body).requestId,first);
+ assert.equal((await invoke(make("join"))).type,5);assert.equal(bridge().length,0);assert.match(replyBody.content,/could not be confirmed/);
+ assert.equal((await invoke(make("join"),{...base,TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:"true"})).type,5);assert.equal(bridge().length,1);assert.match(replyBody.content,/Joined queue/);assert.match(replyBody.content,/No competitive credit/);
+ await set("");assert.match((await invoke(make("status"))).data.content,/denied/);assert.equal(bridge().length,0);
+});
