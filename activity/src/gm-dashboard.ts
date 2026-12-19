@@ -90,7 +90,7 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
     const child=el('div');body.append(child);
     if(tab==='eligibility')mountEligibilityPanel(child,api,league.activeSeason.seasonId,'team',team.franchiseKey);
     else if(tab==='availability')mountTeamAvailability(child,api,league.activeSeason.seasonId,team.franchiseKey);
-    else mountMatchesPanel(child,api,league.activeSeason.seasonId,onChanged,team.franchiseKey);
+    else mountMatchesPanel(child,api,league.activeSeason.seasonId,onChanged,team.franchiseKey,!!context.availabilityEnabled,(context.franchiseStaff??[]).some(a=>a.franchiseKey===team.franchiseKey&&a.position==='agm'));
    };
    for(const [key,label] of actions){const btn=el('button',label);btn.type='button';btn.className='mini-action';btn.dataset.tab=key;btn.onclick=()=>{tab=key;paint();};navigation.append(btn);}
    select.onchange=()=>{selected=select.value;paint();};
