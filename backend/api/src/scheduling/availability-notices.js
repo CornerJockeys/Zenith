@@ -27,20 +27,28 @@ export async function queueAvailabilityNotices(env,db,leagueId,now=Math.floor(Da
    LEFT JOIN match_schedule_postponements p ON p.league_id=m.league_id AND p.match_id=m.match_id AND p.schedule_version=(SELECT MAX(x.schedule_version) FROM match_schedule_postponements x WHERE x.league_id=m.league_id AND x.match_id=m.match_id)
    WHERE m.league_id=? AND s.status='active' AND m.stage='regular' AND m.division IS NOT NULL AND m.status IN('unscheduled','proposal_open') AND m.scheduled_start_at IS NULL
    AND NOT EXISTS(SELECT 1 FROM match_outcome_events o WHERE o.league_id=m.league_id AND o.match_id=m.match_id)
- ) SELECT *,json_array('availability',league_id,match_id,schedule_version,calendar_revision,home_revision,away_revision) AS event_key FROM candidate
- WHERE window_end>? AND ((home_revision>0 AND away_revision>0) OR (deadline>? AND deadline<=?))
- AND NOT EXISTS(SELECT 1 FROM schedule_notification_outbox n WHERE n.event_id=json_array('availability',candidate.league_id,candidate.match_id,candidate.schedule_version,candidate.calendar_revision,candidate.home_revision,candidate.away_revision))
- ORDER BY deadline,match_id LIMIT 20`).bind(leagueId,now,now,now+86400).all()).results??[];
+ ), events AS (
+  SELECT *,0 AS escalation,json_array('availability',league_id,match_id,schedule_version,calendar_revision,home_revision,away_revision) AS event_key FROM candidate
+  WHERE window_end>? AND ((home_revision>0 AND away_revision>0) OR (deadline>? AND deadline<=?))
+  UNION ALL
+  SELECT *,1 AS escalation,json_array('availability-escalation',league_id,match_id,schedule_version,calendar_revision,home_revision,away_revision) AS event_key FROM candidate
+  WHERE window_end>? AND home_revision>0 AND away_revision>0 AND deadline>? AND deadline<=?
+ ) SELECT * FROM events WHERE NOT EXISTS(SELECT 1 FROM schedule_notification_outbox n WHERE n.event_id=events.event_key)
+ ORDER BY deadline,match_id,escalation LIMIT 20`).bind(leagueId,now,now,now+86400,now,now,now+86400).all()).results??[];
  let queued=0;
  for(const match of rows){
   try{
    const window=await getMatchSchedulingWindow(db,leagueId,match,now);
    const state=await readFixtureAvailability(db,leagueId,match,window,now),reference=refs(state);
    if(!same(reference,{calendarRevision:match.calendar_revision,scheduleVersion:match.schedule_version,homeRevision:match.home_revision,awayRevision:match.away_revision}))continue;
-   const payload={matchId:match.match_id,...reference,actionId:crypto.randomUUID(),intent:state.overlap.state,deadlineAt:window.effective.deadlineAt};
-   const result=await db.prepare(`INSERT OR IGNORE INTO schedule_notification_outbox(event_id,league_id,match_id,schedule_version,kind,payload_json,next_attempt_at,created_at)
-   VALUES(?,?,?,?,'availability',?,?,?)`).bind(match.event_key,leagueId,match.match_id,state.scheduleVersion,JSON.stringify(payload),now,now).run();
-   queued+=Number(result.meta?.changes??0);
+   const escalation=match.escalation===1;
+   const payload={matchId:match.match_id,...reference,actionId:crypto.randomUUID(),intent:state.overlap.state,deadlineAt:window.effective.deadlineAt,escalation};
+   // Store a skipped evaluation for viable overlap, so it cannot starve other
+   // fixtures in the bounded scan. A revised pair receives a new evaluation.
+   const initialState=escalation&&state.overlap.state!=="no_overlap"?"skipped":"pending";
+   const result=await db.prepare(`INSERT OR IGNORE INTO schedule_notification_outbox(event_id,league_id,match_id,schedule_version,kind,payload_json,next_attempt_at,created_at,state,completed_at)
+   VALUES(?,?,?,?,'availability',?,?,?,?,?)`).bind(match.event_key,leagueId,match.match_id,state.scheduleVersion,JSON.stringify(payload),now,now,initialState,initialState==="skipped"?now:null).run();
+   if(initialState==="pending")queued+=Number(result.meta?.changes??0);
   }catch(e){if(!e.status)throw e;}
  }
  return {queued};
@@ -54,6 +62,7 @@ export async function currentAvailabilityNotice(db,leagueId,payload,now=Math.flo
   const state=await readFixtureAvailability(db,leagueId,match,window,now);
   if(!same(refs(state),payload)||state.overlap.state!==payload.intent||window.effective.deadlineAt!==payload.deadlineAt)return null;
   if(payload.intent==="awaiting_submissions"&&window.effective.deadlineAt<=now)return null;
+  if(payload.escalation&&(payload.intent!=="no_overlap"||window.effective.deadlineAt<=now||window.effective.deadlineAt>now+86400))return null;
   return {match,state};
  }catch(e){if(e.status)return null;throw e;}
 }
@@ -111,12 +120,15 @@ export async function notifyAvailability(env,db,leagueId,payload,{deliver=delive
  if(!current)return {posted:false,skipped:true,error:"superseded"};
  const {match,state}=current;
  const keys=payload.intent==="awaiting_submissions"?[...(!state.home?[match.home_team_key]:[]),...(!state.away?[match.away_team_key]:[])]:[match.home_team_key,match.away_team_key];
- const users=await schedulingRecipientIds(db,leagueId,match,keys,now);
+ const users=payload.escalation?await schedulingOpsIds(db,leagueId,match,now):await schedulingRecipientIds(db,leagueId,match,keys,now);
  const heading="**"+safe(match.home_name)+" vs "+safe(match.away_name)+"** — "+safe(match.round_key)+" · "+safe(match.division);
  const ping=users.map(id=>"<@"+id+">").join(" ");
  const deadline="Scheduling deadline: <t:"+payload.deadlineAt+":F>.";
  let content,components=[],key=env.OPERATIONAL_DELIVERY_KEY;
- if(payload.intent==="overlap"){
+ if(payload.escalation){
+  content=[heading,ping,"Operations assistance requested: no shared 60-minute window and the scheduling deadline is within 24 hours.",deadline,"Review the existing scheduling thread and help the teams agree a time. No forced scheduling or penalty occurs automatically."].join("\n");
+  key=JSON.stringify(["availability-escalation",leagueId,match.match_id,state.scheduleVersion,state.calendarRevision]);
+ }else if(payload.intent==="overlap"){
   const starts=state.overlap.starts;
   content=[heading,ping,"Both teams have reported mutually available 60-minute windows.",...starts.slice(0,25).map(t=>"<t:"+t+":F>"),starts.length>25?"Additional times are available in Zenith Activity → Matches.":"",deadline,"Choose a time, then both teams must explicitly accept the proposal. No match is automatically scheduled."].filter(Boolean).join("\n");
   components=overlapComponents(payload.actionId,starts);
@@ -126,8 +138,9 @@ export async function notifyAvailability(env,db,leagueId,payload,{deliver=delive
  }else{
   const missing=keys.map(k=>safe(k===match.home_team_key?match.home_name:match.away_name)).join(", ");
   content=[heading,ping,"Waiting for availability from "+missing+".",deadline,"Submit in Zenith Activity → Matches."].join("\n");
+  key=JSON.stringify(["availability-missing",leagueId,match.match_id,state.scheduleVersion,state.calendarRevision,keys]);
  }
  const result=await deliver(env,db,leagueId,"scheduling",key,content,{components,mentionUsers:users});
- if(payload.intent!=="no_overlap"||!result.posted)return result;
+ if(payload.escalation||payload.intent!=="no_overlap"||!result.posted)return result;
  return thread(env,db,leagueId,result,match);
 }
