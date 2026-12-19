@@ -334,6 +334,8 @@ export async function assignFranchiseStaff(
   const captainSeasonId=preservedKey(body.value?.captainSeasonId,96);
   const captainDivision=preservedKey(body.value?.captainDivision,80);
   if(position==="captain"){
+    // Commission only after non-scheduling captain consumers have been audited.
+    if(env?.ZENITH_DIVISION_CAPTAINS_ENABLED!=="true")return jsonError("division_captain_activation_disabled",409);
     if(!captainSeasonId||!captainDivision)return jsonError("captain_scope_required",400);
     const season=await db.prepare("SELECT status FROM seasons WHERE league_id=? AND season_id=?").bind(leagueId,captainSeasonId).first();
     if(!season||!["planned","registration","active"].includes(season.status))return jsonError("captain_season_unavailable",409);
