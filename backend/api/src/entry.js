@@ -8,6 +8,7 @@ import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
 import {processMatchBoundSubstituteCompletions} from "./substitute-completion.js";
 import {expireSubstituteAffiliations} from "./substitute-transactions.js";
+import {runStatisticsRefresh} from "./statistics-refresh.js";
 import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
 import {processSubmissionNotices} from "./match-submission-notices.js";
@@ -123,6 +124,7 @@ export default {
           return queueCompetitionLifecycleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);
         })(),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
+        runStatisticsRefresh(env,ACTIVE_LEAGUE_ID,{now:Math.floor(_controller.scheduledTime/1000)}),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
           ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),pruneRecorderRoomPresence(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]
           : []),
