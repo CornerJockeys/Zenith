@@ -7,6 +7,7 @@ import {registerScrimSession} from "../backend/api/src/scrim-session-coordinator
 import {readFrozenScrimPlan,normalizeScrimPlanRequest} from "../backend/api/src/scrim-frozen-plan.js";
 import {recordScrimValidityPolicy,readBoundScrimValidity} from "../backend/api/src/scrim-validity-policy.js";
 import {buildRawScrimRoundEvidence} from "../backend/api/src/scrim-round-evidence.js";
+import {readScrimParticipantContext} from "../backend/api/src/scrim-participant-context.js";
 import {readFfaConfig,recordFfaConfig} from "../backend/api/src/testing/scrim-ffa-config.js";
 import {handleSandboxScrimAdmin,sandboxFfaConfigAdmin} from "../backend/api/src/testing/scrim-admin.js";
 import {handleTestingScrimCoordinator} from "../backend/api/src/testing/scrim-coordinator.js";
@@ -67,6 +68,8 @@ test("full migration chain: FFA requires four identities, commissioning, isolate
  await assert.rejects(registerScrimSession(db,{...configArgs,scrimId:"old-revision"},{now:now+5,allowFfa:true,requireFfaConfig:true}),/scrim_ffa_config_changed/);
  assert.equal((await registerScrimSession(db,{...configArgs,scrimId:"configured-ffa"},{now:now+5,allowFfa:true,requireFfaConfig:true})).planSha256,configured.planSha256);
  assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"configured-ffa"})).revision,1);
+ const context=await readScrimParticipantContext(db,{leagueId,scrimId:"configured-ffa",tmidNumber:seed.players[3].tmid,discordUserId:seed.players[3].discordId,environment:"testing"});
+ assert.equal(context.side,"D");assert.equal(context.sidePolicyVersion,"ffa-slot-order-v1");assert.equal(context.competitiveCreditConfirmed,false);
  assert.throws(()=>sql.exec("UPDATE scrim_ffa_config_revisions SET maps_json='[]'"),/scrim_ffa_config_immutable/);
  assert.equal(sql.prepare("SELECT count(*) n FROM ops_audit_events WHERE event_type='admin.scrim.ffa_config_changed'").get().n,2);
  // Bridge uses the production actor only in the audit, never as a sandbox foreign key.
@@ -82,6 +85,14 @@ test("full migration chain: FFA requires four identities, commissioning, isolate
  const runtime=new URL("https://zenith-api-test.zenithtrackmania.workers.dev/v1/internal/scrim-intake/admission/ffa-config");
  const runtimeReq=()=>new Request(runtime,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+rawEnv.TEST_SCRIM_COORDINATOR_TOKEN},body:"{}"});
  assert.equal((await handleTestingScrimCoordinator(runtimeReq(),runtime,rawEnv,isolated,leagueId)).status,403);
+ const originalNow=Date.now;
+ try{
+  Date.now=()=>1000*(now+5);
+  const commissioned={...rawEnv,TEST_SCRIM_FFA_ENABLED:"true"};
+  const res=await handleTestingScrimCoordinator(runtimeReq(),runtime,commissioned,isolated,leagueId);
+  assert.equal(res.status,200);
+  const runtimeConfig=await res.json();assert.equal(runtimeConfig.revision,2);assert.deepEqual(runtimeConfig.maps,[{key:"new",uid:"new",name:"New"}]);
+ }finally{Date.now=originalNow;}
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
  sql.close();

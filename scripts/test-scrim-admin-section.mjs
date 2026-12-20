@@ -40,3 +40,38 @@ test('all existing operations render exactly once and mounting dispatches no API
   assert.deepEqual(render('competition'),['player salary','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });
+
+test('FFA dashboard requires load and confirmation, saves typed revision and does not dispatch on mount',async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.value='';this.checked=false;this.disabled=false;this.listeners={};}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(){}
+  addEventListener(event,fn){this.listeners[event]=fn;}
+  querySelectorAll(tag){return this.children.flatMap(n=>[...(n.tag===tag?[n]:[]),...n.querySelectorAll(tag)]);}
+  querySelector(tag){return this.querySelectorAll(tag)[0]??null;}
+ }
+ const prior=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+ try{
+  const {mountFfaScrimAdmin}=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(source('ffa-scrim-admin.ts'))));
+  const section=new Element('section'),calls=[];
+  const cfg={schema:'zenith.scrim-ffa-configuration.v1',environment:'testing',seasonId:'sandbox-weekend',queueKey:'development',latestRevision:0,latestEffectiveAt:null,latest:null,effective:null,commissioned:false};
+  const api=async(path,init)=>{calls.push({path,init});if(!init)return cfg;const input=JSON.parse(init.body);return {...cfg,latestRevision:1,latestEffectiveAt:Math.floor(Date.now()/1000)+10,latest:{revision:1,effectiveAt:Math.floor(Date.now()/1000)+10,maps:input.maps,minScoringRoundsPerMap:input.minScoringRoundsPerMap,scoring:input.scoring}};};
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  mountFfaScrimAdmin(section,api);
+  const button=text=>section.querySelectorAll('button').find(b=>b.textContent===text);
+  const field=text=>section.querySelectorAll('label').find(n=>n.textContent===text+' ').children[0];
+  assert.equal(calls.length,0);assert.equal(button('Save new revision').disabled,true);
+  button('Load configuration').onclick();await settle();
+  assert.equal(calls.length,1);assert.equal(button('Save new revision').disabled,true);
+  for(const [key,value] of [['Map key','map1'],['Trackmania UID','uid1'],['Map name','Map One'],['Minimum scoring rounds per map','2'],['Minimum finishes per player per map','1'],['DNF handling','zero_only'],['DNF time penalty (seconds)','120'],['Reason for change','Beta review']]){
+   const f=field(key);f.value=value;f.listeners.input();
+  }
+  const confirm=field('I confirm this new testing-only revision');confirm.checked=true;confirm.listeners.change();
+  assert.equal(button('Save new revision').disabled,false);
+  button('Save new revision').onclick();await settle();
+  assert.equal(calls.length,2);assert.equal(calls[1].path,'/api/activity/admin/scrims/ffa-configuration');
+  assert.deepEqual(JSON.parse(calls[1].init.body),{confirm:true,expectedRevision:0,maps:[{key:'map1',uid:'uid1',name:'Map One'}],reason:'Beta review',minScoringRoundsPerMap:2,scoring:{method:'ffa_map_placement_v1',tieTreatment:'average_time_then_review',dnfTreatment:'zero_only',dnfPenaltyMs:120000,minimumFinishesPerMap:1}});
+  assert.equal(button('Save new revision').disabled,true);
+ }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
+});

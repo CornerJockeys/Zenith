@@ -22,7 +22,7 @@ export class ScrimCoordinatorClient {
     const response=await this.request(scrimId+'/participant-context',{tmidNumber:Number(playerId.slice(2)),discordUserId});
     if(!response.ok)throw Error('Scrim context could not be confirmed.');
     const v=await response.json() as ScrimParticipantContext;
-    if(v.sessionType!=='scrims'||v.sessionId!==scrimId||!['collecting','closed','cancelled'].includes(v.status)||!['plan_unconfirmed','activation_unconfirmed','activation_conflict','activation_confirmed'].includes(v.activationState)||!['manual_room_unreported','reported_room_stale','reported_room_only'].includes(v.roomContextState)||!(v.side===null||v.side==='A'||v.side==='B')||!Array.isArray(v.maps)||v.maps.length>32||v.maps.some((m,i)=>m.order!==i+1||typeof m.key!=='string'||typeof m.uid!=='string')||v.joinAuthorized!==false||v.automaticBindingAllowed!==false||v.competitiveCreditConfirmed!==false)throw Error('Scrim context could not be confirmed.');
+    if(v.sessionType!=='scrims'||v.sessionId!==scrimId||!['collecting','closed','cancelled'].includes(v.status)||!['plan_unconfirmed','activation_unconfirmed','activation_conflict','activation_confirmed'].includes(v.activationState)||!['manual_room_unreported','reported_room_stale','reported_room_only'].includes(v.roomContextState)||!(v.sidePolicyVersion==='ffa-slot-order-v1'?v.seasonId==='sandbox-weekend'&&['A','B','C','D'].includes(v.side??''):v.sidePolicyVersion===undefined&&(v.side===null||v.side==='A'||v.side==='B'))||!Array.isArray(v.maps)||v.maps.length>32||v.maps.some((m,i)=>m.order!==i+1||typeof m.key!=='string'||typeof m.uid!=='string')||v.joinAuthorized!==false||v.automaticBindingAllowed!==false||v.competitiveCreditConfirmed!==false)throw Error('Scrim context could not be confirmed.');
     return v;
   }
   async submitRecording(scrimId:string,playerId:string,discordUserId:string,interactionId:string,attachment:ScrimAttachment):Promise<ScrimArchiveAck>{
@@ -138,7 +138,7 @@ export class ScrimCoordinatorClient {
 
 export interface ScrimParticipantContext {
   sessionType:'scrims';sessionId:string;seasonId:string;status:string;scopeToken:string|null;
-  activationState:string;side:'A'|'B'|null;maps:{order:number;key:string;uid:string}[];
+  activationState:string;side:'A'|'B'|'C'|'D'|null;sidePolicyVersion?:'ffa-slot-order-v1';maps:{order:number;key:string;uid:string}[];
   roomContextState:string;expectedRoom:{roomName?:string;status?:string;stale?:boolean}|null;
   joinAuthorized:false;automaticBindingAllowed:false;competitiveCreditConfirmed:false;
 }
