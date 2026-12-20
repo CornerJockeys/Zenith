@@ -353,6 +353,7 @@ export async function updateStaffInboxItem(
   }
 
   const updated = await getItem(db, leagueId, itemId);
+  if(ticketItem&&updated?.owner_department!==authorization.row.owner_department)return jsonError("ticket_department_changed",409);
 
   await appendAudit(db, {
     leagueId,

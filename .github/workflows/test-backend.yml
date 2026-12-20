@@ -26,6 +26,7 @@ on:
       - "scripts/test-zenith-recorder-real-capture.mjs"
       - "scripts/test-development-queue-command-client.mjs"
       - "scripts/validate-ticketing-migration.mjs"
+      - "scripts/test-department-tickets.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
@@ -147,6 +148,9 @@ jobs:
 
       - name: Validate beta operations migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+
+      - name: Test department ticket routing and private thread access
+        run: node --test scripts/test-department-tickets.mjs
 
       - name: Validate ticketing migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-ticketing-migration.mjs

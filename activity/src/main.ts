@@ -370,11 +370,22 @@ async function loadStaffInbox(): Promise<void> {
       const card=button.closest<HTMLElement>('.queue-item');
       const department=card?.querySelector<HTMLSelectElement>('[data-ticket-target]')?.value;
       if(!card||!department)return;
+      if(button.dataset.confirmDepartment!==department){
+        delete button.dataset.confirmArmed;
+        button.textContent=button.dataset.confirmOriginal??button.textContent;
+        delete button.dataset.confirmOriginal;
+        button.dataset.confirmDepartment=department;
+      }
       if(!requireSecondClick(button,'Confirm transfer to '+department))return;
       await runButtonAction(button,'Transferring…',async()=>{
         try{
           await api('/api/activity/staff/tickets/'+button.dataset.ticketTransfer+'/transfer',{method:'POST',body:JSON.stringify({department,expectedRevision:Number(button.dataset.revision)})});
-        }finally{await loadStaffInbox();}
+          await loadStaffInbox();
+          showActionMessage(panel,'Ticket transferred.','success');
+        }catch(error){
+          await loadStaffInbox();
+          showActionMessage(panel,error instanceof Error?error.message:'Ticket transfer could not be confirmed. Refresh and retry the same department.','error');
+        }
       },{scope:card});
     }));
     panel.querySelectorAll<HTMLButtonElement>('[data-review-quarantine]').forEach((button) => {
