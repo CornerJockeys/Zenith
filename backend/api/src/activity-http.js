@@ -4,6 +4,7 @@ import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } 
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
 import {materializeScrimStatistics} from "./scrim-statistics-refresh.js";
+import {canScoutDivision,readStatisticsScouting} from "./statistics-scouting.js";
 import {readStatisticsEligibility} from "./statistics-eligibility.js";
 import {readScrimStatistics} from "./scrim-statistics.js";
 import {readStatisticsCatalog,readLeagueStatistics,readStatisticsPlayer,searchStatisticsPlayers} from "./league-statistics.js";
@@ -727,7 +728,7 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
-  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims","/api/activity/statistics/eligibility"].includes(url.pathname)){
+  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims","/api/activity/statistics/eligibility","/api/activity/statistics/scouting"].includes(url.pathname)){
     if(String(env.ZENITH_STATISTICS_ENABLED)!=="true")return jsonError("statistics_disabled",404);
     if(request.method!=="GET")return methodNotAllowed();
     const auth=await activityPrincipal(request,env);
@@ -739,10 +740,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     const profileRoute=url.pathname.endsWith("/player"),searchRoute=url.pathname.endsWith("/players");
     const scrimsRoute=url.pathname.endsWith("/scrims");
     const eligibilityRoute=url.pathname.endsWith("/eligibility");
-    const allowed=eligibilityRoute?["seasonId","division","stage","scope"]:scrimsRoute?["seasonId","queueKey","policy","window","tmid"]:searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
+    const scoutingRoute=url.pathname.endsWith("/scouting");
+    const allowed=scoutingRoute?["seasonId","division","stage","window"]:eligibilityRoute?["seasonId","division","stage","scope"]:scrimsRoute?["seasonId","queueKey","policy","window","tmid"]:searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
     if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1))return jsonError("invalid_statistics_scope",400);
     const seasonId=url.searchParams.get("seasonId"),division=url.searchParams.get("division"),stage=url.searchParams.get("stage");
     try{
+      if(scoutingRoute){
+        const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+        if(access.actorTmidNumber!==player.tmidNumber)return jsonError("active_player_required",403);
+        return jsonNoStore(await readStatisticsScouting(db,{leagueId,seasonId,division,stage,window:url.searchParams.get("window")??"30d"},access));
+      }
       if(eligibilityRoute){
         const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
         if(access.actorTmidNumber!==player.tmidNumber)return jsonError("active_player_required",403);
@@ -759,10 +766,17 @@ export async function handleActivityApi(request, url, env, leagueId) {
         if(!/^[1-9]\d{0,15}$/.test(tmid??""))return jsonError("invalid_statistics_scope",400);
         return jsonNoStore(await readStatisticsPlayer(db,{leagueId,seasonId,division,stage},{tmidNumber:Number(tmid),cursor:url.searchParams.get("cursor")}));
       }
-      if(division===null&&stage===null)return jsonNoStore(await readStatisticsCatalog(db,leagueId,seasonId));
+      if(division===null&&stage===null){
+        const catalog=await readStatisticsCatalog(db,leagueId,seasonId);
+        const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+        const season=catalog.seasons.find(s=>s.seasonId===catalog.seasonId);
+        const scoutingDivisions=access.actorTmidNumber===player.tmidNumber&&["registration","active"].includes(season?.status)?catalog.divisions.filter(d=>canScoutDivision(access,catalog.seasonId,d)):[];
+        return jsonNoStore({...catalog,scoutingDivisions});
+      }
       return jsonNoStore(await readLeagueStatistics(db,{leagueId,seasonId,division,stage}));
     }catch(e){
       if(e.message==="invalid_statistics_scope")return jsonError(e.message,400);
+      if(e.message==="statistics_scouting_access_required")return jsonError(e.message,403);
       if(e.message==="statistics_team_access_required")return jsonError(e.message,403);
       if(e.message==="statistics_scope_unavailable")return jsonError(e.message,404);
       return jsonError("statistics_unavailable",503);

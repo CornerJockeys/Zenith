@@ -1,9 +1,10 @@
+import {mountStatisticsScouting} from "./statistics-scouting";
 import {mountStatisticsEligibility} from "./statistics-eligibility";
 import {mountScrimStatistics} from "./scrim-statistics";
 import {mountStatsPlayerProfile} from "./stats-player-profile";
 type Api=<T>(path:string,init?:RequestInit)=>Promise<T>;
 type Row=Record<string,string|number|null>;
-type Catalog={schema:string;seasons:{seasonId:string;name:string;status:string}[];seasonId:string|null;divisions:string[];stages:string[]};
+type Catalog={schema:string;seasons:{seasonId:string;name:string;status:string}[];seasonId:string|null;divisions:string[];stages:string[];scoutingDivisions?:string[]};
 type Snapshot={schema:string;status:string;seasonId:string;division:string;stage:string;asOf?:number;data:null|{
  standings:{complete:boolean;ranked:boolean;eventsCounted:number;rows:Row[]};
  conferences:{ranked:boolean;calendarRevision:number|null;issues:string[];conferences:{conference:string;rows:Row[]}[];unassigned:Row[]};
@@ -41,7 +42,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  const status=el("p");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
  const output=el("div");output.className="stats-output";
  const profileRoot=el("div");profileRoot.hidden=true;
- let searchSerial=0;
+ let searchSerial=0;let scoutingDivisions:string[]=[];const scoutingOption=el("option","Scouting");scoutingOption.value="scouting";
  let serial=0,data:Snapshot|null=null,order="rank",descending=false;
  fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"},{value:"scrims",label:"Scrim leaders"},{value:"eligibility",label:"Eligibility and usage"},{value:"directory",label:"Player profiles"}]);
  const confControl=control("Conference",conference),searchControl=control("Search",query);
@@ -78,6 +79,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   const view=mode.value;
   division.disabled=view==="scrims"||!division.options.length;stage.disabled=view==="scrims"||!stage.options.length;
   confControl.hidden=view!=="standings";searchControl.hidden=view!=="players";
+  if(view==="scouting"){if(season.value&&scoutingDivisions.includes(division.value)&&stage.value)mountStatisticsScouting(output,api,{seasonId:season.value,division:division.value,stage:stage.value},openProfile);return;}
   if(view==="eligibility"){if(season.value&&division.value&&stage.value)mountStatisticsEligibility(output,api,{seasonId:season.value,division:division.value,stage:stage.value});return;}
   if(view==="scrims"){if(season.value)mountScrimStatistics(output,api,season.value,{onPlayer:openProfile});return;}
   if(view==="directory"){
@@ -120,7 +122,9 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  }
  async function loadSnapshot(){
   const token=++serial;searchSerial++;closeProfile();data=null;output.replaceChildren();
-  if(mode.value==="scrims"||mode.value==="eligibility"){status.textContent=mode.value==="eligibility"&&(!season.value||!division.value||!stage.value)?"No competition division is configured.":"";render();return;}
+  for(const option of Array.from(division.options))option.disabled=mode.value==="scouting"&&!scoutingDivisions.includes(option.value);
+  if(mode.value==="scouting"&&!scoutingDivisions.includes(division.value))division.value=scoutingDivisions[0]??"";
+  if(mode.value==="scrims"||mode.value==="eligibility"||mode.value==="scouting"){status.textContent=mode.value!=="scrims"&&(!season.value||!division.value||!stage.value)?"No competition division is configured.":"";render();return;}
   if(!season.value||!division.value||!stage.value){status.textContent="No competition division is configured.";render();return;}
   status.textContent="Loading statistics…";
   try{
@@ -148,6 +152,8 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
    if(!live(token))return;
    if(response.schema!=="zenith.statistics-catalog.v1")throw Error();
    fillOptions(season,response.seasons.map(s=>({value:s.seasonId,label:s.name})),response.seasonId);
+   scoutingDivisions=(response.scoutingDivisions??[]).filter(d=>response.divisions.includes(d));
+   if(scoutingDivisions.length&&!mode.contains(scoutingOption))mode.append(scoutingOption);else if(!scoutingDivisions.length){if(mode.value==="scouting")mode.value="standings";scoutingOption.remove();}
    fillOptions(division,response.divisions.map(v=>({value:v,label:v})));
    fillOptions(stage,response.stages.map(v=>({value:v,label:v.charAt(0).toUpperCase()+v.slice(1)})),"regular");
    await loadSnapshot();

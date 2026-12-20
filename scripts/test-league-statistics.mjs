@@ -55,7 +55,7 @@ test("Activity route and navigation require flag, league guild and active member
  const start=source.indexOf('if(["/api/activity/statistics",');
  assert.ok(start>=0);
  const segment=source.slice(start,source.indexOf("const destinationDrafts=",start));
- for(const route of ["statistics/player","statistics/players","statistics/scrims","statistics/eligibility"])assert.ok(segment.includes('/api/activity/'+route+'"'));
+ for(const route of ["statistics/player","statistics/players","statistics/scrims","statistics/eligibility","statistics/scouting"])assert.ok(segment.includes('/api/activity/'+route+'"'));
  assert.match(segment,/ZENITH_STATISTICS_ENABLED/);assert.match(segment,/request.method!=="GET"/);assert.match(segment,/auth.principal.guildId!==LEAGUE_GUILD_ID/);assert.match(segment,/player\?\.membershipStatus!=="active"/);
  assert.ok(!segment.includes("startCompetitionRebuild"));assert.ok(!segment.includes("advanceCompetitionRebuild"));
  const main=readFileSync(new URL("../activity/src/main.ts",import.meta.url),"utf8");
