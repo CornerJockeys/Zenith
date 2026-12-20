@@ -4,6 +4,7 @@ export const DEVELOPMENT_QUEUE_KEY='development';
 export interface DevelopmentQueueConfig {
  readonly queueKey: typeof DEVELOPMENT_QUEUE_KEY;
  readonly queueSize: 4;
+ readonly ffa?: true;
  readonly maps: readonly Readonly<PlannedScrimMap>[];
 }
 const validText=(s:unknown,max:number):s is string=>typeof s==='string'&&s.length>0&&s.length<=max&&s.trim()===s&&!/[\u0000-\u001f\u007f]/.test(s);

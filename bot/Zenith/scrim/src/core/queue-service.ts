@@ -72,6 +72,7 @@ export class QueueService {
   private readonly mapHistoryRepository: MapHistoryRepository;
 
   constructor(private readonly deps: QueueServiceDeps) {
+    if(deps.developmentQueue?.ffa&&(!deps.prepareActivation||!deps.matchPlanRepository))throw Error('FFA requires registered activation and durable match plans');
     if(deps.developmentQueue&&(deps.roomPlanFactory||deps.roomPlanExecutor))throw Error('Development queue requires manual rooms');
     if (deps.roomPlanFactory && !deps.roomPlanRepository) {
       throw new Error('roomPlanRepository is required when roomPlanFactory is configured');

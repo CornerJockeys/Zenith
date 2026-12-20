@@ -13,9 +13,11 @@ The proposed scoring policy ffa_map_placement_v1 is deliberately versioned and o
 The new plan version is admitted only via the isolated testing coordinator when TEST_SCRIM_FFA_ENABLED=true and only with an explicitly bound enabled development policy: teamSize=1, no rating, no eligibility points, scoring method above. The SQL migration independently rejects any competitive/casual FFA plan or incompatible binding. The existing team-only production queue remains untouched. No flags are enabled by this PR.
 
 Remaining before live test:
-1. Wire the PostgreSQL queue/activation reservation, side-assignment schema, room and player-context/card contracts to independent slots; the pure bot assignment helper in this PR is not connected to the current activation flow.
+1. PostgreSQL queue/activation reservation and the side-assignment schema now support four independent slots behind SCRIM_DEVELOPMENT_FFA_ENABLED=true (only testing/sandbox-weekend/development, manual rooms, registered plans). Existing reservations are immutable; a format switch during check-in fails closed. Player-context/card contracts still need independent slots. The current host map source remains SCRIM_DEVELOPMENT_MAPS_JSON until the versioned admin configuration is connected.
 2. Extend recorder observations and FFA result/card projections without assuming native team/clan score semantics; the current recorder adapter remains team-only, and legacy recordings are not transformed into finish-time evidence.
 3. Connect versioned admin configuration and acceptance tests to the isolated coordinator; approval of scoring interpretation and penalty is still required before commissioning.
 4. Commission authoritative result evidence and salary/Elo policy separately. Never grant credit from this preview.
 
 The supplied historical export contains bestTime, not an explicit per-run finishTimeMs. This is a real evidence gap for tie-breaks; do not substitute bestTime. Use the separate plugin milestone to collect current-run finish/unfinished times.
+
+Do not enable either FFA flag or apply migrations to the live service at this checkpoint. Drain pending check-ins before switching formats. The operator must explicitly configure the corresponding isolated validity policy.

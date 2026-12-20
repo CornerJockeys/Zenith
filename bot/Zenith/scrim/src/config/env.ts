@@ -67,6 +67,8 @@ export function loadBotEnvironment(): BotEnvironment {
   const seasonId=process.env.SCRIM_RECORDING_SEASON_ID?.trim();
   if(Boolean(token)!==Boolean(seasonId))throw new Error('SCRIM_COORDINATOR_TOKEN and SCRIM_RECORDING_SEASON_ID must be configured together');
   const developmentMaps=process.env.SCRIM_DEVELOPMENT_MAPS_JSON?.trim();
+  const ffa=process.env.SCRIM_DEVELOPMENT_FFA_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(ffa)||ffa==='true'&&!developmentMaps)throw Error('FFA requires explicit isolated development map configuration');
   let developmentQueue:DevelopmentQueueConfig|undefined;
   if(developmentMaps){
     if(process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing'||seasonId!=='sandbox-weekend'||!token)throw Error('Development scrim queue requires isolated testing and sandbox-weekend coordinator');
@@ -75,10 +77,12 @@ export function loadBotEnvironment(): BotEnvironment {
     if(developmentMaps.length>12000)throw Error('Development scrim map configuration too large');
     let parsed:unknown;
     try{parsed=JSON.parse(developmentMaps);}catch{throw Error('Invalid development scrim map JSON');}
-    developmentQueue=parseDevelopmentQueueConfig(parsed);
+    const config=parseDevelopmentQueueConfig(parsed);
+    developmentQueue=ffa==='true'?Object.freeze({...config,ffa:true}):config;
   }
   const sync=process.env.SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED?.trim()||'false';
   if(!['true','false'].includes(sync))throw Error('SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED must be true or false');
+  if(ffa==='true'&&sync==='true')throw Error('FFA requires manual rooms');
   if(sync==='true'&&(!token||!seasonId))throw Error('Room assignment synchronization requires recording coordinator configuration');
   const bridge=process.env.SCRIM_STATUS_BRIDGE_ENABLED?.trim()||'false';
   const bridgeToken=process.env.SCRIM_STATUS_BRIDGE_TOKEN?.trim()||'';

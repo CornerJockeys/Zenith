@@ -1,7 +1,7 @@
 import type { ScrimMapCandidate } from './map-selection.js';
 import type { PlayerId, ScrimSession } from './types.js';
 
-export type ScrimSide = 'A' | 'B';
+export type ScrimSide = 'A' | 'B' | 'C' | 'D';
 
 export interface SideAssignment {
   playerId: PlayerId;

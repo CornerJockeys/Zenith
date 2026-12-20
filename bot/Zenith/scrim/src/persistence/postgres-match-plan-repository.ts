@@ -1,4 +1,4 @@
-import type { PlannedScrimMap, MatchPlanRepository, SideAssignment } from '../core/match-plan.js';
+import { FFA_SLOT_ORDER_POLICY_VERSION, type PlannedScrimMap, type MatchPlanRepository, type SideAssignment, type ScrimSide } from '../core/match-plan.js';
 import type { DatabasePool } from './pool.js';
 import { appendLifecycleEvent } from './lifecycle-outbox.js';
 
@@ -16,6 +16,9 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
     try {
       await client.query('BEGIN');
 
+      const ffa=policyVersion===FFA_SLOT_ORDER_POLICY_VERSION;
+      if(ffa&&(!this.requireRegisteredPlan||assignments.length!==4||new Set(assignments.map(a=>a.playerId)).size!==4||assignments.map(a=>a.side).sort().join('')!=='ABCD'))throw Error('FFA requires a confirmed four-player plan');
+      if(!ffa&&assignments.some(a=>a.side!=='A'&&a.side!=='B'))throw Error('Invalid team side');
       // Serialize activation/cancellation on the session row and require the
       // same acknowledged reservation, not a new map selection.
       if(this.requireRegisteredPlan){
@@ -26,6 +29,10 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
           [scrimId,JSON.stringify(assignments),JSON.stringify(maps),policyVersion]);
         if(reservation.rowCount!==1)throw Error('Scrim plan registration is not confirmed.');
         const r=reservation.rows[0]!;
+        if(ffa){
+          const field=await client.query<{player_id:string;queue_key:string;checked_in_at:Date|null}>("SELECT p.player_id,s.queue_key,p.checked_in_at FROM scrim_participants p JOIN scrim_sessions s ON s.id=p.scrim_id WHERE p.scrim_id=$1 ORDER BY p.slot FOR UPDATE OF p",[scrimId]);
+          if(r.season_id!=='sandbox-weekend'||r.policy!=='development'||field.rows.length!==4||field.rows.some((p,i)=>p.queue_key!=='development'||!p.checked_in_at||!assignments.some(a=>a.playerId===p.player_id&&a.side==='ABCD'[i])))throw Error('FFA field changed');
+        }
         const sync=await client.query(`INSERT INTO scrim_recording_sync(scrim_id,season_id,policy,registered_at)
           VALUES($1,$2,$3,$4) ON CONFLICT(scrim_id) DO UPDATE SET registered_at=COALESCE(scrim_recording_sync.registered_at,EXCLUDED.registered_at)
           WHERE scrim_recording_sync.season_id=EXCLUDED.season_id AND scrim_recording_sync.policy=EXCLUDED.policy AND scrim_recording_sync.closed_at IS NULL RETURNING scrim_id`,
@@ -92,7 +99,7 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
   }
 
   async listSideAssignments(scrimId: string): Promise<SideAssignment[]> {
-    const result = await this.pool.query<{ player_id: string; side: 'A' | 'B' }>(
+    const result = await this.pool.query<{ player_id: string; side: ScrimSide }>(
       `SELECT player_id, side
        FROM scrim_side_assignments
        WHERE scrim_id = $1
