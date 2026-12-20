@@ -47,7 +47,7 @@ export function projectRegistrationSnapshot(row){
  return {schema:"zenith.registration-export.v1",ageEligibility:applicationAgeEligibility(row.age_years),answers:out};
 }
 export async function captureRegistrationExport(db,row){
- if(!row||row.season_id==null||row.submitted_at==null||!["submitted","under_review","accepted","declined"].includes(row.status))return false;
+ if(!row||row.season_id==null||row.submitted_at==null||!(["submitted","under_review","accepted"].includes(row.status)||row.status==="declined"&&row.eligibility_hold_until!=null))return false;
  if(row.answers_json==null||row.question_schema_json==null)return false;
  const snapshot=JSON.stringify(projectRegistrationSnapshot(row));
  // Compare source fields and pending capture state; a concurrent resubmit/purge cannot restore obsolete content.
@@ -57,7 +57,7 @@ export async function captureRegistrationExport(db,row){
 // Explicitly bounded recovery; never capture mutable, unresubmitted draft edits.
 export async function recoverRegistrationExportSnapshots(db,leagueId,limit=10){
  if(!Number.isInteger(limit)||limit<1||limit>20)throw Error("registration_export_invalid_limit");
- const rows=await db.prepare("SELECT a.* FROM registration_sheet_exports e JOIN applications a ON a.application_id=e.application_id AND a.league_id=e.league_id WHERE e.league_id=? AND e.needs_capture=1 AND a.status IN('submitted','under_review','accepted','declined') AND a.answers_json IS NOT NULL AND a.question_schema_json IS NOT NULL ORDER BY e.row_id LIMIT ?").bind(leagueId,limit).all();
+ const rows=await db.prepare("SELECT a.* FROM registration_sheet_exports e JOIN applications a ON a.application_id=e.application_id AND a.league_id=e.league_id WHERE e.league_id=? AND e.needs_capture=1 AND (a.status IN('submitted','under_review','accepted') OR a.status='declined' AND a.eligibility_hold_until IS NOT NULL) AND a.answers_json IS NOT NULL AND a.question_schema_json IS NOT NULL ORDER BY e.row_id LIMIT ?").bind(leagueId,limit).all();
  let captured=0;
  for(const row of rows.results??[])try{if(await captureRegistrationExport(db,row))captured++}catch{console.warn("registration_export_capture_pending")}
  return captured;

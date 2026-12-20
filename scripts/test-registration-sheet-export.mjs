@@ -108,3 +108,43 @@ test("sheet transport checks dedicated header, uses RAW, refuses foreign rows an
  assert.deepEqual(await processRegistrationSheetExport({ZENITH_COMPETITION_ENVIRONMENT:"production"},db,"Zenith",{fetcher:()=>{throw Error("network must not be touched")}}),{status:"disabled",delivered:0});
  sql.close();
 });
+
+import {generateKeyPairSync,verify} from "node:crypto";
+test("service account exchange is signed and scoped; declined editable drafts do not escape",async()=>{
+ const {sql,db,add,raw,exp}=fixture();
+ add("a","s1");sql.exec("UPDATE applications SET status='submitted',submitted_at=100 WHERE application_id='a'");
+ sql.exec("UPDATE applications SET status='changes_requested' WHERE application_id='a'");
+ sql.prepare("UPDATE applications SET answers_json=? WHERE application_id='a'").run(JSON.stringify({experience:"unsubmitted private edit"}));
+ sql.exec("UPDATE applications SET status='declined' WHERE application_id='a'");
+ assert.equal(await recoverRegistrationExportSnapshots(db,"Zenith"),0);
+ assert.equal(exp("a").snapshot_json,null);
+ const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+ const service={type:"service_account",client_email:"synthetic@mock.iam.gserviceaccount.com",private_key:privateKey.export({type:"pkcs8",format:"pem"})};
+ const sheetId="synthetic_sheet_reference_0000";
+ const grid=new Map([["A1:F1",REGISTRATION_EXPORT_HEADERS]]);
+ let tokenRequests=0;
+ const fake=async(url,init)=>{
+  const u=new URL(url);
+  assert.equal(init.redirect,"error");
+  if(u.hostname==="oauth2.googleapis.com"){
+   tokenRequests++;
+   const params=init.body;assert.equal(params.get("grant_type"),"urn:ietf:params:oauth:grant-type:jwt-bearer");
+   const [header,claim,sig]=params.get("assertion").split(".");
+   assert.ok(verify("RSA-SHA256",Buffer.from(header+"."+claim),publicKey,Buffer.from(sig,"base64url")));
+   assert.deepEqual(JSON.parse(Buffer.from(header,"base64url")),{alg:"RS256",typ:"JWT"});
+   const decoded=JSON.parse(Buffer.from(claim,"base64url"));
+   assert.equal(decoded.scope,"https://www.googleapis.com/auth/spreadsheets");
+   assert.equal(decoded.iss,service.client_email);assert.equal(decoded.aud,"https://oauth2.googleapis.com/token");assert.equal(decoded.exp-decoded.iat,600);
+   return Response.json({access_token:"fake-access-token",token_type:"Bearer"});
+  }
+  assert.equal(u.hostname,"sheets.googleapis.com");assert.equal(init.headers.Authorization,"Bearer fake-access-token");
+  const range=decodeURIComponent(u.pathname.split("/values/")[1]).split("!")[1];
+  if(init.method==="PUT"){grid.set(range,JSON.parse(init.body).values[0]);return Response.json({})}
+  return Response.json(grid.has(range)?{values:[grid.get(range)]}:{});
+ };
+ const result=await processRegistrationSheetExport({ZENITH_COMPETITION_ENVIRONMENT:"production",REGISTRATION_SHEET_EXPORT_ENABLED:"true",REGISTRATION_SHEET_ID:sheetId,REGISTRATION_SHEETS_SERVICE_ACCOUNT_JSON:JSON.stringify(service)},db,"Zenith",{fetcher:fake,now:200});
+ assert.deepEqual(result,{status:"processed",delivered:1});assert.equal(tokenRequests,1);
+ const value=grid.get("A"+(exp("a").row_id+1)+":F"+(exp("a").row_id+1));
+ assert.equal(value[2],"declined");assert.equal(value[4],"");assert.ok(!JSON.stringify(value).includes("unsubmitted private edit"));
+ sql.close();
+});

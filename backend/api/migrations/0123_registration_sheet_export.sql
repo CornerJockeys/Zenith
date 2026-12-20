@@ -17,7 +17,7 @@ CREATE TABLE registration_sheet_exports (
 CREATE INDEX registration_sheet_exports_pending ON registration_sheet_exports(league_id,delivered_revision,revision,row_id);
 INSERT INTO registration_sheet_exports(league_id,application_id,export_ref,status,needs_capture)
  SELECT league_id,application_id,lower(hex(randomblob(16))),status,
- CASE WHEN answers_json IS NOT NULL AND status IN('submitted','under_review','accepted','declined') THEN 1 ELSE 0 END
+ CASE WHEN answers_json IS NOT NULL AND (status IN('submitted','under_review','accepted') OR status='declined' AND eligibility_hold_until IS NOT NULL) THEN 1 ELSE 0 END
  FROM applications WHERE season_id IS NOT NULL AND submitted_at IS NOT NULL AND status<>'draft';
 CREATE TRIGGER registration_sheet_export_new AFTER INSERT ON applications
 WHEN NEW.season_id IS NOT NULL AND NEW.submitted_at IS NOT NULL AND NEW.status<>'draft'
@@ -37,7 +37,8 @@ END;
 CREATE TRIGGER registration_sheet_export_status AFTER UPDATE OF status ON applications
 WHEN OLD.status<>NEW.status AND NEW.status IN('changes_requested','accepted','declined','withdrawn')
 BEGIN
- UPDATE registration_sheet_exports SET status=NEW.status,revision=revision+1
+ UPDATE registration_sheet_exports SET status=NEW.status,revision=revision+1,
+ needs_capture=CASE WHEN NEW.status='withdrawn' OR NEW.status='declined' AND NEW.eligibility_hold_until IS NULL THEN 0 ELSE needs_capture END
  WHERE application_id=NEW.application_id AND league_id=NEW.league_id;
 END;
 -- Mirror the existing sensitive-data purge, including redacted snapshots; no indefinite retention of minor responses.
