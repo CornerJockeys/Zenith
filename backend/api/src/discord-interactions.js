@@ -609,7 +609,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
       }
       const ticketControl = ticketComponentKind(interaction?.data?.custom_id);
       if (ticketControl?.kind === "open") {
-        return Response.json(ticketOpenResponse(interaction));
+        return Response.json(ticketOpenResponse(interaction, env));
       }
       if (ticketControl?.kind === "tag") {
         if (!ctx?.waitUntil) {

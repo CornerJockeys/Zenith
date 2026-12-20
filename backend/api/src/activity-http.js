@@ -1,3 +1,4 @@
+import {transferDepartmentTicket} from "./ticket-department-transfer.js";
 import {handleFixtureAvailability} from "./scheduling/team-availability.js";
 import {handleAvailability} from "./scheduling/availability-http.js";
 import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
@@ -2301,6 +2302,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return methodNotAllowed();
   }
 
+  const ticketTransfer=url.pathname.match(/^\/api\/activity\/staff\/tickets\/([1-9]\d*)\/transfer$/);
+  if(ticketTransfer){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    return transferDepartmentTicket(request,env,requireDb(env),leagueId,auth.principal.userId,Number(ticketTransfer[1]));
+  }
   if (url.pathname === "/api/activity/staff/inbox") {
     const auth = await activityPrincipal(request, env);
     if (!auth.ok) return auth.response;
@@ -2311,6 +2319,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       leagueId,
       auth.principal.userId,
       url,
+      env,
     );
   }
 
@@ -2336,6 +2345,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.principal.userId,
       itemId,
       staffInboxAction[2],
+      env,
     );
   }
 

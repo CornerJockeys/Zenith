@@ -1,5 +1,18 @@
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
 
+import {departmentTag, departmentTicketsEnabled, canAccessDepartmentTicket} from "./ticket-departments.js";
+import {TICKETING_CONFIG} from "./discord-platform.js";
+import {getActiveStaffAssignments,hasLeagueAdminAuthority,canAccessDepartmentItem} from "./staff-access.js";
+
+async function canRead(db,leagueId,ticket,actor){
+ if(ticket.opener_discord_user_id===actor)return true;
+ if(departmentTag(ticket.tag))return canAccessDepartmentTicket(db,leagueId,actor,ticket.tag);
+ const tag=TICKETING_CONFIG.tags.find(t=>t.id===ticket.tag);
+ if(!tag)return false;
+ const [assignments,admin]=await Promise.all([getActiveStaffAssignments(db,leagueId,actor),hasLeagueAdminAuthority(db,leagueId,actor)]);
+ return canAccessDepartmentItem(assignments,tag.departmentKey??tag.id,"member",admin);
+}
+
 const MAX_TICKET_BODY_BYTES = 16 * 1024;
 
 function jsonNoStore(body, status = 200) {
@@ -91,6 +104,8 @@ function publicTicket(row) {
     transcriptMessageId:
       row.transcript_message_id == null ? null : String(row.transcript_message_id),
     transcriptUrl: row.transcript_url == null ? null : String(row.transcript_url),
+    routingRevision: Number(row.routing_revision??0),
+    pendingTag: row.pending_tag??null,
     failureReason: row.failure_reason == null ? null : String(row.failure_reason),
   };
 }
@@ -122,7 +137,7 @@ async function reserveTicketNumber(db, leagueId) {
   return number;
 }
 
-async function getTicket(db, leagueId, ticketNumber) {
+export async function getTicket(db, leagueId, ticketNumber) {
   return db
     .prepare(
       `SELECT * FROM tickets
@@ -156,7 +171,7 @@ async function createTicket(request, env, leagueId, actorDiscordId) {
   if (!guildId) return jsonError("invalid_guild_id", 400);
   if (!openerDiscordId) return jsonError("invalid_opener_discord_id", 400);
   if (!parentChannelId) return jsonError("invalid_parent_channel_id", 400);
-  if (!tag) return jsonError("invalid_ticket_tag", 400);
+  if (!tag || (departmentTag(tag) && !departmentTicketsEnabled(env)) || (departmentTicketsEnabled(env)&&!departmentTag(tag)&&!TICKETING_CONFIG.tags.some(t=>t.id===tag))) return jsonError("invalid_ticket_tag", 400);
   if (openerDiscordId !== actorDiscordId) {
     return jsonError("ticket_actor_must_match_opener", 403);
   }
@@ -201,7 +216,7 @@ async function createTicket(request, env, leagueId, actorDiscordId) {
   return jsonNoStore({ status: "ok", ticket: publicTicket(inserted) }, 201);
 }
 
-async function attachThread(request, env, leagueId, ticketNumber) {
+async function attachThread(request, env, leagueId, ticketNumber, actorDiscordId) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
   const threadId = normalizeSnowflake(body.value?.threadId);
@@ -210,6 +225,7 @@ async function attachThread(request, env, leagueId, ticketNumber) {
   const db = requireDb(env);
   const ticket = await getTicket(db, leagueId, ticketNumber);
   if (!ticket) return jsonError("ticket_not_found", 404);
+  if(ticket.opener_discord_user_id!==actorDiscordId)return jsonError("forbidden",403);
   if (ticket.status === "open" && String(ticket.thread_id ?? "") === threadId) {
     return jsonNoStore({ status: "ok", ticket: publicTicket(ticket) });
   }
@@ -235,7 +251,7 @@ async function attachThread(request, env, leagueId, ticketNumber) {
   return jsonNoStore({ status: "ok", ticket: publicTicket(updated) });
 }
 
-async function failTicket(request, env, leagueId, ticketNumber) {
+async function failTicket(request, env, leagueId, ticketNumber, actorDiscordId) {
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
   const failureReason = String(body.value?.reason ?? "ticket_creation_failed").trim().slice(0, 500);
@@ -243,6 +259,7 @@ async function failTicket(request, env, leagueId, ticketNumber) {
   const db = requireDb(env);
   const ticket = await getTicket(db, leagueId, ticketNumber);
   if (!ticket) return jsonError("ticket_not_found", 404);
+  if(ticket.opener_discord_user_id!==actorDiscordId)return jsonError("forbidden",403);
   if (ticket.status === "failed") {
     return jsonNoStore({ status: "ok", ticket: publicTicket(ticket) });
   }
@@ -279,6 +296,8 @@ async function closeTicket(request, env, leagueId, ticketNumber, actorDiscordId)
     getPlayerIdentityByDiscord(db, leagueId, actorDiscordId),
   ]);
   if (!ticket) return jsonError("ticket_not_found", 404);
+  if((departmentTicketsEnabled(env)||departmentTag(ticket.tag))&&!(await canRead(db,leagueId,ticket,actorDiscordId)))return jsonError("forbidden",403);
+  if(ticket.pending_tag)return jsonError("ticket_transfer_pending",409);
   if (ticket.status === "closed") {
     return jsonNoStore({ status: "ok", ticket: publicTicket(ticket) });
   }
@@ -287,7 +306,9 @@ async function closeTicket(request, env, leagueId, ticketNumber, actorDiscordId)
   }
 
   const now = Math.floor(Date.now() / 1000);
-  await db
+  const managed=departmentTicketsEnabled(env)||!!departmentTag(ticket.tag);
+  if(managed&&(!body.value?.routingToken||ticket.routing_token!==body.value.routingToken||ticket.routing_lease_until<=now))return jsonError("ticket_close_lock_required",409);
+  const result=await db
     .prepare(
       `UPDATE tickets
        SET status = 'closed',
@@ -297,7 +318,7 @@ async function closeTicket(request, env, leagueId, ticketNumber, actorDiscordId)
            transcript_channel_id = ?,
            transcript_message_id = ?,
            transcript_url = ?
-       WHERE league_id = ? AND ticket_number = ? AND status = 'open'`,
+       WHERE league_id = ? AND ticket_number = ? AND status = 'open'`+(managed?" AND pending_tag IS NULL AND routing_token = ? AND routing_lease_until > ?":""),
     )
     .bind(
       now,
@@ -308,9 +329,11 @@ async function closeTicket(request, env, leagueId, ticketNumber, actorDiscordId)
       transcriptUrl,
       leagueId,
       ticketNumber,
+      ...(managed?[body.value.routingToken,now]:[]),
     )
     .run();
 
+  if(result.meta?.changes===0)return jsonError("ticket_close_conflict",409);
   const updated = await getTicket(db, leagueId, ticketNumber);
   return jsonNoStore({ status: "ok", ticket: publicTicket(updated) });
 }
@@ -343,19 +366,20 @@ export async function handleTicketRecordRequest(
 
   if (parts.length === 3 && request.method === "GET") {
     const ticket = await getTicket(requireDb(env), leagueId, ticketNumber);
+    if(ticket&&(departmentTicketsEnabled(env)||departmentTag(ticket.tag))&&!(await canRead(requireDb(env),leagueId,ticket,authorization.actorDiscordId)))return jsonError("forbidden",403);
     return ticket
       ? jsonNoStore({ status: "ok", ticket: publicTicket(ticket) })
       : jsonError("ticket_not_found", 404);
   }
 
   if (parts[3] === "thread" && request.method === "PUT") {
-    return attachThread(request, env, leagueId, ticketNumber);
+    return attachThread(request, env, leagueId, ticketNumber, authorization.actorDiscordId);
   }
   if (parts[3] === "close" && request.method === "POST") {
     return closeTicket(request, env, leagueId, ticketNumber, authorization.actorDiscordId);
   }
   if (parts[3] === "fail" && request.method === "POST") {
-    return failTicket(request, env, leagueId, ticketNumber);
+    return failTicket(request, env, leagueId, ticketNumber, authorization.actorDiscordId);
   }
 
   return jsonError("method_not_allowed", 405);
