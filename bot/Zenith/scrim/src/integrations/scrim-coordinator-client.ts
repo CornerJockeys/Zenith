@@ -1,3 +1,5 @@
+import {parseDevelopmentQueueConfig} from '../config/development-queue.js';
+import type {PlannedScrimMap} from '../core/match-plan.js';
 import {createHash} from "node:crypto";
 import {downloadScrimAttachment,type ScrimAttachment} from "../discord/scrim-attachment.js";
 import type { ScrimAdmissionCheck } from '../core/queue-service.js';
@@ -9,7 +11,7 @@ export class ScrimCoordinatorClient {
     if(this.base.protocol!=='https:'||this.base.username||this.base.password)throw new Error('Invalid scrim coordinator URL');
   }
   async request(path:string,body:object):Promise<Response>{
-    if(path.split('/').some(part=>part==='.'||part==='..')||!/^(identity\/resolve|admission\/(check|operational-state)|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
+    if(path.split('/').some(part=>part==='.'||part==='..')||!/^(identity\/resolve|admission\/(check|operational-state|ffa-config)|[A-Za-z0-9._:-]{1,120}\/(register|cancel|participant-context|receipt-status|history|card|economy))$/.test(path))throw new Error('Invalid scrim coordinator path');
     if(!this.token||this.token.length<32)throw new Error('Scrim admission service is not configured.');
     try{
       return await fetch(new URL('/v1/internal/scrim-intake/'+path,this.base),{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json',accept:'application/json'},body:JSON.stringify(body)});
@@ -87,6 +89,14 @@ export class ScrimCoordinatorClient {
     const v=await response.json() as ScrimOwnedReceipt;
     if(v.schema!=='zenith.owned-receipt-status.v1'||v.sessionType!=='scrims'||v.receipt?.receiptId!==receiptId||v.progress?.competitiveCreditConfirmed!==false||!['recorder','manual','unknown'].includes(v.receipt.source)||!['archive_recorded','archive_unconfirmed','awaiting_archive'].includes(v.receipt.archiveState)||!['pending','parsed','review'].includes(v.receipt.processingState)||!['collecting','closed','cancelled'].includes(v.sessionStatus)||!['under_review','not_reviewed','stale_evidence','review_recorded'].includes(v.progress.reviewState)||!/^[A-Za-z0-9._:-]{1,120}$/.test(v.sessionId))throw Error('Receipt unavailable.');
     return v;
+  }
+  async ffaConfig(leagueId:string):Promise<{revision:number;maps:PlannedScrimMap[]}>{
+    const response=await this.request('admission/ffa-config',{});
+    if(!response.ok)throw Error('FFA configuration unavailable. Contact league staff.');
+    const v=await response.json();
+    if(v?.schema!=='zenith.scrim-ffa-runtime.v1'||v.environment!=='testing'||v.leagueId!==leagueId||v.seasonId!=='sandbox-weekend'||v.queueKey!=='development'||!Number.isSafeInteger(v.revision)||v.revision<1)throw Error('FFA configuration unavailable.');
+    const cfg=parseDevelopmentQueueConfig(v.maps);
+    return {revision:v.revision,maps:cfg.maps.map(m=>({...m}))};
   }
   async registerPlan(scrimId:string,body:object):Promise<string>{
     const response=await this.request(scrimId+'/register',body);

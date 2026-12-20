@@ -25,7 +25,8 @@ describeDb('registered scrim activation',()=>{
  it('freezes a four-slot development plan, retries identical registration and activates atomically',async()=>{
   const s=await ready(true),select=vi.fn(async()=>maps);
   const registerPlan=vi.fn(async (_id:string,_body:object)=>'b'.repeat(64)).mockRejectedValueOnce(Error('lost acknowledgment'));
-  const activation=new PostgresScrimActivation(pool,{registerPlan,cancelPlan:vi.fn(async()=>{})},'test','sandbox-weekend',true);
+  const readConfig=vi.fn(async()=>({revision:4,maps:await select()}));
+  const activation=new PostgresScrimActivation(pool,{registerPlan,cancelPlan:vi.fn(async()=>{})},'test','sandbox-weekend',true,readConfig);
   await expect(activation.prepare(s,select)).rejects.toThrow('lost acknowledgment');
   const legacy=new PostgresScrimActivation(pool,{registerPlan,cancelPlan:vi.fn(async()=>{})},'test','sandbox-weekend');
   await expect(legacy.prepare(s,select)).rejects.toThrow('reservation context changed');
@@ -34,7 +35,7 @@ describeDb('registered scrim activation',()=>{
   expect(prepared.assignments.map(a=>a.side)).toEqual(['A','B','C','D']);
   expect(select).toHaveBeenCalledTimes(1);
   expect(registerPlan.mock.calls[0]).toEqual(registerPlan.mock.calls[1]);
-  expect(registerPlan.mock.calls[1]?.[1]).toMatchObject({seasonId:'sandbox-weekend',queueKey:'development',policy:'development',plan:{sidePolicyVersion:'ffa-slot-order-v1',participants:[{tmidNumber:1,side:'A'},{tmidNumber:2,side:'B'},{tmidNumber:3,side:'C'},{tmidNumber:4,side:'D'}]}});
+  expect(registerPlan.mock.calls[1]?.[1]).toMatchObject({seasonId:'sandbox-weekend',queueKey:'development',policy:'development',plan:{configRevision:4,sidePolicyVersion:'ffa-slot-order-v1',participants:[{tmidNumber:1,side:'A'},{tmidNumber:2,side:'B'},{tmidNumber:3,side:'C'},{tmidNumber:4,side:'D'}]}});
   await expect(new PostgresMatchPlanRepository(pool).activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date())).rejects.toThrow('confirmed four-player plan');
   expect(await plans.activateWithPlan(s.id,prepared.assignments,prepared.maps,prepared.policyVersion,new Date())).toBe(true);
   expect(await plans.listSideAssignments(s.id)).toEqual(prepared.assignments);

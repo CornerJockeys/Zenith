@@ -13,6 +13,7 @@ test('Scrims tab moves existing setting rows before wiring their save handlers',
  assert(move>=0);
  assert(move<admin.indexOf("row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener"));
  assert.match(admin,/mountScrimEconomyAdmin\(scrimEconomy,api,'scrims'\)/);
+ assert.match(admin,/mountFfaScrimAdmin\(ffaConfig,api\)/);
  assert.match(admin,/mountScrimEconomyAdmin\(sharedEconomy,api,'competition'\)/);
  assert.match(admin,/key === 'scrim\.beta_operational_state' && value === 'unavailable'/);
 });

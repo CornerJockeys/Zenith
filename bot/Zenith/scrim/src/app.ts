@@ -53,7 +53,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const roomPlanRepository = new PostgresRoomPlanRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
   const coordinator=new ScrimCoordinatorClient(options.apiBaseUrl,options.recordingCoordinator?.token);
-  const activation=new PostgresScrimActivation(pool,coordinator,TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??'',options.developmentQueue?.ffa===true);
+  const activation=new PostgresScrimActivation(pool,coordinator,TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??'',options.developmentQueue?.ffa===true,options.developmentQueue?.ffa?()=>coordinator.ffaConfig(TM_LEAGUE_CONFIG.league.id):undefined);
   const queueService = new QueueService({
     developmentQueue:options.developmentQueue,
     operationalState:leagueId=>coordinator.operationalState(leagueId),

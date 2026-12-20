@@ -25,9 +25,9 @@ it('enables only a 4-player no-credit development queue with operator-supplied o
 });
 
 it('enables FFA only with explicit isolated configuration and manual rooms',()=>{
- expect(env({SCRIM_DEVELOPMENT_FFA_ENABLED:'true'}).developmentQueue?.ffa).toBe(true);
- for(const bad of [{SCRIM_DEVELOPMENT_MAPS_JSON:undefined},{ZENITH_COMPETITION_ENVIRONMENT:'production'},{SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED:'true'},{SCRIM_DEVELOPMENT_FFA_ENABLED:'invalid'}]){
-  expect(()=>env({SCRIM_DEVELOPMENT_FFA_ENABLED:'true',...bad})).toThrow();vi.unstubAllEnvs();
+ expect(env({SCRIM_DEVELOPMENT_FFA_ENABLED:'true',SCRIM_DEVELOPMENT_MAPS_JSON:undefined}).developmentQueue).toEqual({queueKey:'development',queueSize:4,maps:[],ffa:true});
+ for(const bad of [{SCRIM_DEVELOPMENT_MAPS_JSON:fields.SCRIM_DEVELOPMENT_MAPS_JSON},{ZENITH_COMPETITION_ENVIRONMENT:'production'},{SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED:'true'},{SCRIM_DEVELOPMENT_FFA_ENABLED:'invalid'}]){
+  expect(()=>env({SCRIM_DEVELOPMENT_FFA_ENABLED:'true',SCRIM_DEVELOPMENT_MAPS_JSON:undefined,...bad})).toThrow();vi.unstubAllEnvs();
  }
 });
 

@@ -1,7 +1,8 @@
 import {transferDepartmentTicket} from "./ticket-department-transfer.js";
 import {handleFixtureAvailability} from "./scheduling/team-availability.js";
 import {handleAvailability} from "./scheduling/availability-http.js";
-import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
+import {readPanelJson} from "./testing/panel-http.js";
+import {BETA_SCRIM_SETTING,sandboxScrimAdmin,sandboxFfaConfigAdmin} from "./testing/scrim-admin.js";
 import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
@@ -921,6 +922,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.tmidNumber,
       caseId,
     );
+  }
+
+  if(url.pathname==="/api/activity/admin/scrims/ffa-configuration"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(url.search)return jsonError("invalid_scrim_ffa_config",400);
+    if(!["GET","POST"].includes(request.method))return methodNotAllowed();
+    const input=request.method==="POST"?await readPanelJson(request,16384).catch(()=>null):undefined;
+    if(request.method==="POST"&&!input)return jsonError("invalid_scrim_ffa_config",400);
+    try{return jsonNoStore(await sandboxFfaConfigAdmin(env,leagueId,auth.principal.userId,auth.tmidNumber,input));}
+    catch(e){const code=e?.message;return code==="scrim_ffa_config_changed"?jsonError(code,409):code==="invalid_scrim_ffa_config"?jsonError(code,400):jsonError("scrim_ffa_config_unavailable",503);}
   }
 
   if (url.pathname === "/api/activity/admin/community-membership/reconcile") {

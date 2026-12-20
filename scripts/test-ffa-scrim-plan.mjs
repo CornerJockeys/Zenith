@@ -7,6 +7,9 @@ import {registerScrimSession} from "../backend/api/src/scrim-session-coordinator
 import {readFrozenScrimPlan,normalizeScrimPlanRequest} from "../backend/api/src/scrim-frozen-plan.js";
 import {recordScrimValidityPolicy,readBoundScrimValidity} from "../backend/api/src/scrim-validity-policy.js";
 import {buildRawScrimRoundEvidence} from "../backend/api/src/scrim-round-evidence.js";
+import {readFfaConfig,recordFfaConfig} from "../backend/api/src/testing/scrim-ffa-config.js";
+import {handleSandboxScrimAdmin,sandboxFfaConfigAdmin} from "../backend/api/src/testing/scrim-admin.js";
+import {handleTestingScrimCoordinator} from "../backend/api/src/testing/scrim-coordinator.js";
 import {calculateScrimScoringCandidate} from "../backend/api/src/scrim-scoring-candidate.js";
 const policy={method:"ffa_map_placement_v1",dnfTreatment:"zero_only",dnfPenaltyMs:120000,tieTreatment:"average_time_then_review",minimumFinishesPerMap:0};
 test("full migration chain: FFA requires four identities, commissioning, isolated development and explicit frozen policy",async()=>{
@@ -46,6 +49,39 @@ test("full migration chain: FFA requires four identities, commissioning, isolate
  const legacy={...plan,sidePolicyVersion:"slot-order-v1",participants:plan.participants.map((p,i)=>({...p,side:i<2?"A":"B"}))};
  await assert.rejects(registerScrimSession(db,{...args,plan:legacy,scrimId:"wrong-method"},{now:now+2}),/scrim_validity_binding_conflict/);
  assert.equal((await registerScrimSession(db,{...args,queueKey:"legacy-development",plan:legacy,scrimId:"legacy"},{now:now+2})).status,"collecting");
+ // Dashboard config and validity policy are one atomic prospective revision.
+ const admin={actor:"111111111111111111",productionTmid:16,technicalActor:900001};
+ const configInput={confirm:true,expectedRevision:0,maps:[{key:"school",uid:"school",name:"School"}],reason:"Isolated config",minScoringRoundsPerMap:1,scoring:policy};
+ const configArgs={...args,queueKey:"development",plan:{...plan,configRevision:1}};
+ await assert.rejects(recordFfaConfig(db,leagueId,{...admin,technicalActor:16,input:configInput},now),/actor_unavailable/);
+ await assert.rejects(recordFfaConfig(db,leagueId,{...admin,input:{...configInput,maps:[...configInput.maps,...configInput.maps]}},now),/invalid_scrim_ffa_config/);
+ const saved=await recordFfaConfig(db,leagueId,{...admin,input:configInput},now);
+ assert.equal(saved.latestRevision,1);assert.equal(saved.effective,null);
+ assert.equal((await readFfaConfig(db,leagueId,now+2)).effective.revision,1);
+ const configured=await registerScrimSession(db,{...configArgs,scrimId:"configured-ffa"},{now:now+2,allowFfa:true,requireFfaConfig:true});
+ assert.equal((await readFrozenScrimPlan(db,{leagueId,scrimId:"configured-ffa"})).plan.configRevision,1);
+ await assert.rejects(registerScrimSession(db,{...configArgs,plan,scrimId:"no-config"},{now:now+2,allowFfa:true,requireFfaConfig:true}),/scrim_ffa_config_changed/);
+ await assert.rejects(registerScrimSession(db,{...configArgs,plan:{...configArgs.plan,maps:[{order:1,key:"other",uid:"other"}]},scrimId:"wrong-map"},{now:now+2,allowFfa:true,requireFfaConfig:true}),/scrim_ffa_config_changed/);
+ await assert.rejects(recordFfaConfig(db,leagueId,{...admin,input:configInput},now+3),/scrim_ffa_config_changed/);
+ await recordFfaConfig(db,leagueId,{...admin,input:{...configInput,expectedRevision:1,maps:[{key:"new",uid:"new",name:"New"}]}},now+3);
+ await assert.rejects(registerScrimSession(db,{...configArgs,scrimId:"old-revision"},{now:now+5,allowFfa:true,requireFfaConfig:true}),/scrim_ffa_config_changed/);
+ assert.equal((await registerScrimSession(db,{...configArgs,scrimId:"configured-ffa"},{now:now+5,allowFfa:true,requireFfaConfig:true})).planSha256,configured.planSha256);
+ assert.equal((await readBoundScrimValidity(db,{leagueId,scrimId:"configured-ffa"})).revision,1);
+ assert.throws(()=>sql.exec("UPDATE scrim_ffa_config_revisions SET maps_json='[]'"),/scrim_ffa_config_immutable/);
+ assert.equal(sql.prepare("SELECT count(*) n FROM ops_audit_events WHERE event_type='admin.scrim.ffa_config_changed'").get().n,2);
+ // Bridge uses the production actor only in the audit, never as a sandbox foreign key.
+ const bucket={},isolated={ZENITH_COMPETITION_ENVIRONMENT:"testing",OPS_CONTROL_DB:db,RECORDINGS_BUCKET:bucket};
+ const rawEnv={ZENITH_COMPETITION_ENVIRONMENT:"testing",TEST_CONTROL_DB:db,TEST_RECORDINGS_BUCKET:bucket,TEST_SCRIM_ADMIN_SECRET:"a".repeat(64),TEST_SCRIM_COORDINATOR_ENABLED:"true",TEST_SCRIM_COORDINATOR_TOKEN:"b".repeat(64),TEST_SCRIM_CONFIG_ACTOR_TMID:"900001"};
+ const u=new URL("https://zenith-api-test.zenithtrackmania.workers.dev/v1/sandbox/admin/scrim-operational-state");
+ const adminReq=token=>new Request(u,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({action:"read-ffa",actor:admin.actor,productionTmid:admin.productionTmid,leagueId,issuedAt:Math.floor(Date.now()/1000)})});
+ assert.equal((await handleSandboxScrimAdmin(adminReq(rawEnv.TEST_SCRIM_COORDINATOR_TOKEN),u,rawEnv,isolated,leagueId)).status,401);
+ assert.equal((await handleSandboxScrimAdmin(adminReq(rawEnv.TEST_SCRIM_ADMIN_SECRET),u,{...rawEnv,OPS_CONTROL_DB:db},isolated,leagueId)).status,503);
+ const service={fetch:(url,init)=>handleSandboxScrimAdmin(new Request(url,init),new URL(url),rawEnv,isolated,leagueId)};
+ const prod={ZENITH_COMPETITION_ENVIRONMENT:"production",OPS_CONTROL_DB:{},TEST_PANEL_SANDBOX:service,TEST_SCRIM_ADMIN_SECRET:rawEnv.TEST_SCRIM_ADMIN_SECRET};
+ assert.equal((await sandboxFfaConfigAdmin(prod,leagueId,admin.actor,admin.productionTmid)).latestRevision,2);
+ const runtime=new URL("https://zenith-api-test.zenithtrackmania.workers.dev/v1/internal/scrim-intake/admission/ffa-config");
+ const runtimeReq=()=>new Request(runtime,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+rawEnv.TEST_SCRIM_COORDINATOR_TOKEN},body:"{}"});
+ assert.equal((await handleTestingScrimCoordinator(runtimeReq(),runtime,rawEnv,isolated,leagueId)).status,403);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
  assert.equal(sql.prepare("SELECT count(*) n FROM scrim_accepted_results").get().n,0);
  sql.close();
