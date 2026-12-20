@@ -52,7 +52,10 @@ test("missing and stale results never expose old data; invalid scope never reads
 test("Activity route and navigation require flag, league guild and active membership",async()=>{
  const {readFileSync}=await import("node:fs");
  const source=readFileSync(new URL("../backend/api/src/activity-http.js",import.meta.url),"utf8");
- const segment=source.slice(source.indexOf('if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players"].includes(url.pathname))'),source.indexOf("const destinationDrafts=",source.indexOf('if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players"].includes(url.pathname))')));
+ const start=source.indexOf('if(["/api/activity/statistics",');
+ assert.ok(start>=0);
+ const segment=source.slice(start,source.indexOf("const destinationDrafts=",start));
+ for(const route of ["statistics/player","statistics/players","statistics/scrims","statistics/eligibility"])assert.ok(segment.includes('/api/activity/'+route+'"'));
  assert.match(segment,/ZENITH_STATISTICS_ENABLED/);assert.match(segment,/request.method!=="GET"/);assert.match(segment,/auth.principal.guildId!==LEAGUE_GUILD_ID/);assert.match(segment,/player\?\.membershipStatus!=="active"/);
  assert.ok(!segment.includes("startCompetitionRebuild"));assert.ok(!segment.includes("advanceCompetitionRebuild"));
  const main=readFileSync(new URL("../activity/src/main.ts",import.meta.url),"utf8");

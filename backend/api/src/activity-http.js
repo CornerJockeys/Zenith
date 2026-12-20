@@ -4,6 +4,7 @@ import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } 
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
 import {materializeScrimStatistics} from "./scrim-statistics-refresh.js";
+import {readStatisticsEligibility} from "./statistics-eligibility.js";
 import {readScrimStatistics} from "./scrim-statistics.js";
 import {readStatisticsCatalog,readLeagueStatistics,readStatisticsPlayer,searchStatisticsPlayers} from "./league-statistics.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
@@ -726,7 +727,7 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
-  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims"].includes(url.pathname)){
+  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims","/api/activity/statistics/eligibility"].includes(url.pathname)){
     if(String(env.ZENITH_STATISTICS_ENABLED)!=="true")return jsonError("statistics_disabled",404);
     if(request.method!=="GET")return methodNotAllowed();
     const auth=await activityPrincipal(request,env);
@@ -737,10 +738,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if(player?.membershipStatus!=="active")return jsonError("active_player_required",403);
     const profileRoute=url.pathname.endsWith("/player"),searchRoute=url.pathname.endsWith("/players");
     const scrimsRoute=url.pathname.endsWith("/scrims");
-    const allowed=scrimsRoute?["seasonId","queueKey","policy","window","tmid"]:searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
+    const eligibilityRoute=url.pathname.endsWith("/eligibility");
+    const allowed=eligibilityRoute?["seasonId","division","stage","scope"]:scrimsRoute?["seasonId","queueKey","policy","window","tmid"]:searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
     if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1))return jsonError("invalid_statistics_scope",400);
     const seasonId=url.searchParams.get("seasonId"),division=url.searchParams.get("division"),stage=url.searchParams.get("stage");
     try{
+      if(eligibilityRoute){
+        const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+        if(access.actorTmidNumber!==player.tmidNumber)return jsonError("active_player_required",403);
+        return jsonNoStore(await readStatisticsEligibility(db,{leagueId,seasonId,division,stage,scope:url.searchParams.get("scope")??"self"},access));
+      }
       if(scrimsRoute){
         const tmid=url.searchParams.get("tmid");
         if(tmid!==null&&!/^[1-9]\d{0,15}$/.test(tmid))return jsonError("invalid_statistics_scope",400);
@@ -756,6 +763,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       return jsonNoStore(await readLeagueStatistics(db,{leagueId,seasonId,division,stage}));
     }catch(e){
       if(e.message==="invalid_statistics_scope")return jsonError(e.message,400);
+      if(e.message==="statistics_team_access_required")return jsonError(e.message,403);
       if(e.message==="statistics_scope_unavailable")return jsonError(e.message,404);
       return jsonError("statistics_unavailable",503);
     }

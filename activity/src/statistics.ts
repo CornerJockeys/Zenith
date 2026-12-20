@@ -1,3 +1,4 @@
+import {mountStatisticsEligibility} from "./statistics-eligibility";
 import {mountScrimStatistics} from "./scrim-statistics";
 import {mountStatsPlayerProfile} from "./stats-player-profile";
 type Api=<T>(path:string,init?:RequestInit)=>Promise<T>;
@@ -42,7 +43,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  const profileRoot=el("div");profileRoot.hidden=true;
  let searchSerial=0;
  let serial=0,data:Snapshot|null=null,order="rank",descending=false;
- fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"},{value:"scrims",label:"Scrim leaders"},{value:"directory",label:"Player profiles"}]);
+ fillOptions(mode,[{value:"standings",label:"Standings"},{value:"players",label:"Match player stats"},{value:"teams",label:"Match team stats"},{value:"scrims",label:"Scrim leaders"},{value:"eligibility",label:"Eligibility and usage"},{value:"directory",label:"Player profiles"}]);
  const confControl=control("Conference",conference),searchControl=control("Search",query);
  toolbar.append(control("Season",season),control("Division",division),control("Stage",stage),action("Refresh",()=>{if(season.value&&division.value&&stage.value)void loadSnapshot();else void loadCatalog(season.value||undefined);}));
  viewBar.append(control("View",mode),confControl,searchControl);
@@ -77,6 +78,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   const view=mode.value;
   division.disabled=view==="scrims"||!division.options.length;stage.disabled=view==="scrims"||!stage.options.length;
   confControl.hidden=view!=="standings";searchControl.hidden=view!=="players";
+  if(view==="eligibility"){if(season.value&&division.value&&stage.value)mountStatisticsEligibility(output,api,{seasonId:season.value,division:division.value,stage:stage.value});return;}
   if(view==="scrims"){if(season.value)mountScrimStatistics(output,api,season.value,{onPlayer:openProfile});return;}
   if(view==="directory"){
    const form=el("form");form.className="stats-filter-row";const field=el("input");field.type="search";field.placeholder="Trackmania name or TMID";field.minLength=2;field.maxLength=80;field.required=true;
@@ -118,7 +120,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
  }
  async function loadSnapshot(){
   const token=++serial;searchSerial++;closeProfile();data=null;output.replaceChildren();
-  if(mode.value==="scrims"){status.textContent="";render();return;}
+  if(mode.value==="scrims"||mode.value==="eligibility"){status.textContent=mode.value==="eligibility"&&(!season.value||!division.value||!stage.value)?"No competition division is configured.":"";render();return;}
   if(!season.value||!division.value||!stage.value){status.textContent="No competition division is configured.";render();return;}
   status.textContent="Loading statistics…";
   try{
