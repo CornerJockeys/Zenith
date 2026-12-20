@@ -19,6 +19,7 @@ on:
       - "scripts/test-discord-role-sync.mjs"
       - "scripts/test-player-registry-privacy.mjs"
       - "scripts/test-applications.mjs"
+      - "scripts/test-registration-sheet-export.mjs"
       - "scripts/test-match-scheduling.mjs"
       - "scripts/test-recorder-scrim-storage.mjs"
       - "scripts/test-testing-scrim-coordinator.mjs"
@@ -161,6 +162,9 @@ jobs:
 
       - name: Test scheduling availability primitives
         run: node --test scripts/test-scheduling-availability.mjs scripts/test-availability-http.mjs
+
+      - name: Test registration export and age privacy
+        run: node --test scripts/test-registration-sheet-export.mjs
 
       - name: Test application workflow contract
         run: node --disable-warning=ExperimentalWarning scripts/test-applications.mjs

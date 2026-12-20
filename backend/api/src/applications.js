@@ -1,3 +1,4 @@
+import { applicationAgeEligibility, captureRegistrationExport } from "./registration-sheet-export.js";
 import { resolveTmioProfile } from "./player-records.js";
 import { getApplicationQuestions } from "./league-config.js";
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
@@ -471,6 +472,9 @@ export async function submitApplication(
   }
 
   const updated = await getLatestApplication(db, leagueId, discordUserId, seasonId);
+  // Capture only the validated submitted revision. Never contact Sheets in this request.
+  if (seasonId != null) try { await captureRegistrationExport(db, updated); }
+  catch { console.warn("registration_export_capture_pending"); }
   return jsonNoStore({
     status: "ok",
     application: publicApplication(updated),
@@ -596,7 +600,7 @@ function reviewApplicationPayload(row) {
     discordName: String(row.discord_name ?? "").trim() || String(row.tm_name ?? "").trim() || "Applicant",
     tmioLink: String(row.tmio_link ?? ""),
     tmName: String(row.tm_name ?? ""),
-    age: row.age_years == null ? null : Number(row.age_years),
+    ageEligibility: applicationAgeEligibility(row.age_years),
     answers,
     questionSchema,
     submittedAt: row.submitted_at == null ? null : Number(row.submitted_at),

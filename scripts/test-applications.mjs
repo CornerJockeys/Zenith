@@ -17,7 +17,7 @@ import { DISCORD_APPLICATION_ID, STAFF_GUILD_ID, LEAGUE_GUILD_ID, PLAYER_REGISTR
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql', '0112_application_review_audit.sql', '0115_season_registration_approval_notices.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0106_season_registration_applications.sql', '0107_season_registration_approval.sql', '0111_season_registration_notices.sql', '0112_application_review_audit.sql', '0115_season_registration_approval_notices.sql', '0123_registration_sheet_export.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -240,6 +240,8 @@ try {
   const reviewPayload = await getApplicationForReview(db, 'Zenith', applicationId);
   const reviewBody = await reviewPayload.json();
   assert(reviewBody.application?.discordName === 'Applicant Discord', 'review lost applicant name');
+  assert(reviewBody.application.ageEligibility === '16_plus' && !Object.hasOwn(reviewBody.application,'age'),
+    'staff review must expose age category only');
   assert(!Object.hasOwn(reviewBody.application, 'discordUserId'),
     'review response exposed unnecessary raw Discord ID');
 
@@ -379,6 +381,11 @@ try {
   assert(noticeRows(applicationId).length===0,'legacy admission queued notice');
   const underage=await submitSeason('s1','100000000000000004',applicantAccountId,15);
   assert(noticeRows(underage).length===0,'underage application queued notice');
+  const underAgeReview=await (await getApplicationForReview(db,'Zenith',underage)).json();
+  assert(underAgeReview.application.ageEligibility==='under_16'&&!Object.hasOwn(underAgeReview.application,'age'),'underage review exposed raw age');
+  const exportState=sqlite.prepare("SELECT * FROM registration_sheet_exports WHERE application_id=?").get(underage);
+  assert(exportState?.snapshot_json && !exportState.needs_capture,'submitted underage export missing redacted snapshot');
+  assert(!exportState.snapshot_json.includes(applicantAccountId),'export contains account identifier');
   assert(noticeRows(conflicting).length===1,'season submission did not queue exactly one notice');
   sqlite.prepare("UPDATE applications SET status='submitted' WHERE application_id=?").run(conflicting);
   assert(noticeRows(conflicting).length===1,'same-state update duplicated notice');

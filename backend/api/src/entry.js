@@ -1,3 +1,4 @@
+import {processRegistrationSheetExport} from "./registration-sheet-transport.js";
 import { processRegistrationReconciliation } from "./registration-reconciliation.js";
 import { processSeasonRegistrationNotices } from "./season-registration-notices.js";
 import {processMatchResultNotices} from "./match-result-notices.js";
@@ -99,10 +100,7 @@ export default {
     if (competitionEnvironment(env).mode === "testing") return; // Sandbox cron remains disabled until commissioned.
     ctx.waitUntil(
       Promise.all([
-        processAutomaticApplicationDecisions(
-          env,
-          ACTIVE_LEAGUE_ID,
-        ),
+        (async()=>{await processAutomaticApplicationDecisions(env,ACTIVE_LEAGUE_ID);return processRegistrationSheetExport(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         processExpiredAssignments(
           env,
           env?.OPS_CONTROL_DB,
