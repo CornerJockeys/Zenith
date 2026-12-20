@@ -23,5 +23,5 @@ export async function handleTestingScrimCoordinator(request,url,raw,isolated,lea
   return reply("test_scrim_coordinator_unavailable",503);
  // The original coordinator authenticates the distinct testing token using
  // its existing SHA-256 constant-time comparison and validates every payload.
- return handleScrimCoordinator(request,url,{...isolated,SCRIM_COORDINATOR_TOKEN:raw.TEST_SCRIM_COORDINATOR_TOKEN},leagueId);
+ return handleScrimCoordinator(request,url,{...isolated,SCRIM_COORDINATOR_TOKEN:raw.TEST_SCRIM_COORDINATOR_TOKEN,TEST_SCRIM_FFA_ENABLED:raw.TEST_SCRIM_FFA_ENABLED==="true"?"true":"false"},leagueId);
 }

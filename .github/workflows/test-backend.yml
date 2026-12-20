@@ -27,6 +27,8 @@ on:
       - "scripts/test-development-queue-command-client.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/test-department-tickets.mjs"
+      - "scripts/test-ffa-scrim-scoring.mjs"
+      - "scripts/test-ffa-scrim-plan.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
@@ -148,6 +150,9 @@ jobs:
 
       - name: Validate beta operations migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
+
+      - name: Test isolated four-player free-for-all scoring and frozen plans
+        run: node --test scripts/test-ffa-scrim-scoring.mjs scripts/test-ffa-scrim-plan.mjs
 
       - name: Test department ticket routing and private thread access
         run: node --test scripts/test-department-tickets.mjs

@@ -1,3 +1,4 @@
+import {FFA_PLAN_VERSION,TEAM_PLAN_VERSION,FFA_SLOTS,isFfaPlan,validFfaField} from "./scrim-format.js";
 import {checkScrimAdmission} from "./scrim-admission.js";
 import {buildParticipantResolver} from "./match-evidence-identity.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
@@ -6,16 +7,16 @@ const positive=x=>Number.isSafeInteger(x)&&x>0;
 const fail=x=>{throw Error(x)};
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,"0")).join("");
 export function normalizeScrimPlanRequest(plan,ids){
- if(!plan||typeof plan!=="object"||Array.isArray(plan)||plan.sidePolicyVersion!=="slot-order-v1"||
+ if(!plan||typeof plan!=="object"||Array.isArray(plan)||![TEAM_PLAN_VERSION,FFA_PLAN_VERSION].includes(plan.sidePolicyVersion)||
  !Array.isArray(plan.participants)||plan.participants.length!==ids.length||ids.length%2!==0||
  !Array.isArray(plan.maps)||plan.maps.length<1||plan.maps.length>32)fail("invalid_scrim_plan");
  const participants=plan.participants.map(p=>{
-  if(!p||!positive(p.tmidNumber)||typeof p.discordUserId!=="string"||!/^\d{5,32}$/.test(p.discordUserId)||!["A","B"].includes(p.side))fail("invalid_scrim_plan");
+  if(!p||!positive(p.tmidNumber)||typeof p.discordUserId!=="string"||!/^\d{5,32}$/.test(p.discordUserId)||!(isFfaPlan(plan)?FFA_SLOTS:["A","B"]).includes(p.side))fail("invalid_scrim_plan");
   return {tmidNumber:p.tmidNumber,discordUserId:p.discordUserId,side:p.side};
  }).sort((a,b)=>a.tmidNumber-b.tmidNumber);
  if(JSON.stringify(participants.map(p=>p.tmidNumber))!==JSON.stringify(ids)||
  new Set(participants.map(p=>p.discordUserId)).size!==ids.length||
- participants.filter(p=>p.side==="A").length!==ids.length/2)fail("invalid_scrim_plan");
+ (isFfaPlan(plan)?!validFfaField(participants):participants.filter(p=>p.side==="A").length!==ids.length/2))fail("invalid_scrim_plan");
  const maps=plan.maps.map((m,i)=>{
   if(!m||m.order!==i+1||!uid(m.uid)||!key(m.key))fail("invalid_scrim_plan");
   return {order:m.order,key:m.key,uid:m.uid};
@@ -58,6 +59,7 @@ export function inspectScrimPlanEvidence(parsed,plan){
  const resolve=buildParticipantResolver(plan.participants,{strict:true});
  const expected=plan.participants.map(p=>p.tmidNumber).sort((a,b)=>a-b);
  const partition=groups=>JSON.stringify(groups.map(g=>[...g].sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0]));
+ const ffa=isFfaPlan(plan);
  const expectedPartition=partition(["A","B"].map(side=>plan.participants.filter(p=>p.side===side).map(p=>p.tmidNumber)));
  const check=(players,podium,location)=>{
   const seen=new Set(),teams=new Map();
@@ -67,10 +69,12 @@ export function inspectScrimPlanEvidence(parsed,plan){
    if(!entry){incomplete=true;add("scrim_plan_participant_identity_unconfirmed","block",location);continue;}
    if(seen.has(entry.tmidNumber)){incomplete=true;add("scrim_plan_duplicate_participant","block",location);continue;}
    seen.add(entry.tmidNumber);
+   if(ffa)continue;
    if(p.team==null||!(typeof p.team==="string"&&p.team.trim()||Number.isSafeInteger(p.team))){incomplete=true;continue;}
    const team=String(p.team),group=teams.get(team)??[];group.push(entry.tmidNumber);teams.set(team,group);
   }
   if(JSON.stringify([...seen].sort((a,b)=>a-b))!==JSON.stringify(expected)){incomplete=true;add("scrim_plan_field_unconfirmed","review",location);}
+  if(ffa)return;
   if(incomplete){add("scrim_plan_side_partition_unconfirmed","review",location);return;}
   if(teams.size!==2||partition([...teams.values()])!==expectedPartition)add("scrim_plan_side_partition_mismatch","block",location);
  };

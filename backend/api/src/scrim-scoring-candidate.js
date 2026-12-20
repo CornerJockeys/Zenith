@@ -1,8 +1,11 @@
+import {FFA_SCORING_METHOD,isFfaPlan} from "./scrim-format.js";
+import {normalizeFfaScoringPolicy,calculateFfaCandidate} from "./scrim-ffa-scoring.js";
 import {selectReviewedScrimRounds} from "./scrim-round-evidence.js";
 const int=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
 const fail=x=>{throw Error(x)};
 export function normalizeScrimScoringPolicy(value){
  if(value==null)return null;
+ if(value.method===FFA_SCORING_METHOD)return normalizeFfaScoringPolicy(value);
  const keys=["method","dnfTreatment","tieTreatment","minimumFinishesPerMap"];
  if(typeof value!=="object"||Array.isArray(value)||Object.keys(value).length!==keys.length||Object.keys(value).some(k=>!keys.includes(k))||
  value.method!=="reported_round_points_sum_v1"||!["reported_points","zero_only","reject"].includes(value.dnfTreatment)||!["allow_draw","reject"].includes(value.tieTreatment)||!int(value.minimumFinishesPerMap,0,512))fail("invalid_scrim_scoring_policy");
@@ -15,6 +18,8 @@ export function calculateScrimScoringCandidate(evidence,validity,selection,plan)
  const rules=normalizeScrimScoringPolicy(validity?.scoring);
  if(!rules)fail("scrim_scoring_policy_required");
  const chosen=selectReviewedScrimRounds(evidence,validity,selection);
+ if(rules.method===FFA_SCORING_METHOD)return calculateFfaCandidate(chosen,validity,plan,rules);
+ if(isFfaPlan(plan))fail("invalid_scrim_scoring_policy");
  const findings=[...chosen.findings],sides=new Map(plan.participants.map(p=>[p.tmidNumber,p.side]));
  const add=(code,loc={})=>findings.push({code,severity:"review",...loc});
  const totals={A:0,B:0};

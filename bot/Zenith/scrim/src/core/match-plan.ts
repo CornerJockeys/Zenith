@@ -13,6 +13,14 @@ export interface PlannedScrimMap extends ScrimMapCandidate {
 }
 
 export const SLOT_ORDER_POLICY_VERSION = 'slot-order-v1';
+export const FFA_SLOT_ORDER_POLICY_VERSION = 'ffa-slot-order-v1';
+export type FfaSlot = 'A' | 'B' | 'C' | 'D';
+export function createFfaSlotAssignments(session: ScrimSession): {playerId:PlayerId;side:FfaSlot}[] {
+ const participants=[...session.participants].sort((a,b)=>a.slot-b.slot);
+ if(participants.length!==4||new Set(participants.map(p=>p.playerId)).size!==4||new Set(participants.map(p=>p.slot)).size!==4||participants.some(p=>!Number.isSafeInteger(p.slot)||p.slot<0))throw Error('Free-for-all requires four distinct players and queue slots');
+ const slots: FfaSlot[]=['A','B','C','D'];
+ return participants.map((p,i)=>({playerId:p.playerId,side:slots[i]!}));
+}
 
 export function createSlotOrderAssignments(session: ScrimSession): SideAssignment[] {
   const participants = [...session.participants].sort((a, b) => a.slot - b.slot);
