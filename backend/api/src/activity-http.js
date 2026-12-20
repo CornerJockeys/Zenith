@@ -1,3 +1,4 @@
+import {previewPlayerInitialPlacement} from './season-placement.js';
 import {transferDepartmentTicket} from "./ticket-department-transfer.js";
 import {handleFixtureAvailability} from "./scheduling/team-availability.js";
 import {handleAvailability} from "./scheduling/availability-http.js";
@@ -1279,6 +1280,23 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["invalid_salary_snapshot_scope","invalid_salary_cutoff","invalid_salary_snapshot_confirmation"].includes(code))return jsonError(code,400);
       if(code==="salary_snapshot_conflict")return jsonError(code,409);
       return jsonError("salary_snapshot_unavailable",503);
+    }
+  }
+
+  const placementRoute=url.pathname.match(/^\/api\/activity\/admin\/placement\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})\/preview$/);
+  if(placementRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="POST")return methodNotAllowed();
+    if(url.search)return jsonError("invalid_placement_input",400);
+    try{
+      const input=await readPanelJson(request,65536).catch(()=>null);
+      return jsonNoStore(await previewPlayerInitialPlacement(requireDb(env),{leagueId,seasonId:placementRoute[1],tmidNumber:Number(placementRoute[2]),actorTmidNumber:auth.tmidNumber,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="invalid_placement_input")return jsonError(code,400);
+      if(code==="placement_scope_unavailable")return jsonError(code,404);
+      return jsonError("placement_preview_unavailable",503);
     }
   }
 
