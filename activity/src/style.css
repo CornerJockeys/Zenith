@@ -886,3 +886,10 @@ button[aria-busy="true"] {
 .stats-player-profile { display: grid; gap: .75rem; min-width: 0; }
 .stats-player-profile .stats-table-scroll { margin-block: .5rem 1rem; }
 .stats-player-profile > .action { justify-self: start; }
+/* Availability uses actual local day boundaries and accessible labelled states. */
+.availability-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:6px;margin:12px 0;}
+.availability-grid button,.availability-cell{padding:8px;min-height:36px;border-radius:6px;text-align:center;}
+.availability-grid button[data-availability-state="1"]{background:#245e49;color:#fff;}
+.availability-grid button[data-availability-state="2"]{background:#397aa9;color:#fff;}
+.availability-grid button[data-availability-state="0"]{opacity:.85;}
+.availability-cell{border:1px solid #68707855;}

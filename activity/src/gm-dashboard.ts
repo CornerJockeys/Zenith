@@ -1,14 +1,15 @@
+import {mountTeamAvailability} from './availability';
 import type {ActivityApi} from './admin';
 import {mountEligibilityPanel} from './eligibility-panel';
 import {mountMatchesPanel} from './matches';
 
-type Assignment={franchiseKey:string;position:string;temporary:boolean;endsAt:number|null};
-type Context={serverScope:string;player:{membershipStatus:string}|null;franchiseStaff?:Assignment[];activeSeason:{seasonId:string;name:string}|null};
+type Assignment={franchiseKey:string;position:string;temporary:boolean;endsAt:number|null;captainSeasonId?:string|null;captainDivision?:string|null};
+type Context={availabilityEnabled?:boolean;serverScope:string;player:{membershipStatus:string}|null;franchiseStaff?:Assignment[];activeSeason:{seasonId:string;name:string}|null};
 type Person={tmid:string;tmName:string};
 type Franchise={franchiseKey:string;displayName:string;shortName:string;roster:(Person&{roleKey:string})[];staff:(Person&{position:string;temporary:boolean})[]};
 type Fixture={matchId:string;roundKey:string;division:string|null;homeTeamKey:string;awayTeamKey:string;homeName:string;awayName:string;status:string;scheduledStartAt:number|null};
 type League={activeSeason:{seasonId:string;name:string}|null;franchises:Franchise[];matches:Fixture[]};
-type Tab='overview'|'eligibility'|'schedule';
+type Tab='overview'|'eligibility'|'schedule'|'availability';
 
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string):HTMLElementTagNameMap[K]=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const date=(n:number|null)=>n===null?'Not scheduled':new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(n*1000));
@@ -74,9 +75,11 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
    const navigation=el('nav');navigation.className='admin-tab-nav';navigation.setAttribute('aria-label','GM dashboard sections');
    const body=el('section');body.className='subsection';
    const actions:[Tab,string][]=[['overview','Overview'],['eligibility','Eligibility'],['schedule','Schedule']];
+   if(context.availabilityEnabled)actions.splice(2,0,['availability','Availability']);
+   if(tab==='availability'&&!context.availabilityEnabled)tab='overview';
    const paint=()=>{
     const team=franchises.find(f=>f.franchiseKey===selected);if(!team)return;
-    const roles=(context.franchiseStaff??[]).filter(a=>a.franchiseKey===selected).map(a=>(config.labels['franchise.position.'+a.position]??a.position.toUpperCase())+(a.temporary?' · Temp':''));
+    const roles=(context.franchiseStaff??[]).filter(a=>a.franchiseKey===selected).map(a=>(config.labels['franchise.position.'+a.position]??a.position.toUpperCase())+(a.position==='captain'?(a.captainDivision&&a.captainSeasonId?' · '+a.captainDivision+' ('+a.captainSeasonId+')':' · Unscoped'):'')+(a.temporary?' · Temp':''));
     identity.textContent=team.displayName+' · '+roles.join(', ')+(league.activeSeason?' · '+league.activeSeason.name:' · No active season');
     body.replaceChildren();
     for(const btn of navigation.querySelectorAll<HTMLButtonElement>('button')){const active=btn.dataset.tab===tab;btn.classList.toggle('resolve',active);btn.setAttribute('aria-pressed',String(active));}
@@ -86,7 +89,8 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
     // replace the currently selected franchise or dashboard tab.
     const child=el('div');body.append(child);
     if(tab==='eligibility')mountEligibilityPanel(child,api,league.activeSeason.seasonId,'team',team.franchiseKey);
-    else mountMatchesPanel(child,api,league.activeSeason.seasonId,onChanged,team.franchiseKey);
+    else if(tab==='availability')mountTeamAvailability(child,api,league.activeSeason.seasonId,team.franchiseKey);
+    else mountMatchesPanel(child,api,league.activeSeason.seasonId,onChanged,team.franchiseKey,!!context.availabilityEnabled,(context.franchiseStaff??[]).some(a=>a.franchiseKey===team.franchiseKey&&a.position==='agm'));
    };
    for(const [key,label] of actions){const btn=el('button',label);btn.type='button';btn.className='mini-action';btn.dataset.tab=key;btn.onclick=()=>{tab=key;paint();};navigation.append(btn);}
    select.onchange=()=>{selected=select.value;paint();};

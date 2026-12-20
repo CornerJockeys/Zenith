@@ -1491,7 +1491,7 @@ test("competition controls preserve actor identity and scope roster reads",async
  const args={leagueId,seasonId:seed.seasonId,division:"ML",asOf:now+40};
  const player=await readCompetitionControlRoster(db,{...args,access:{actorTmidNumber:900002,isAdmin:false,franchiseAssignments:[]}});
  assert.equal(player.groups.length,1);assert.equal(player.groups[0].suspended[0].tmidNumber,900002);assert.equal(player.groups[0].active.length,0);assert.equal(player.roster,undefined);
- const home=await readCompetitionControlRoster(db,{...args,access:{actorTmidNumber:900002,isAdmin:false,franchiseAssignments:[{franchiseKey:"sandbox-home"}]}});
+ const home=await readCompetitionControlRoster(db,{...args,access:{actorTmidNumber:900002,isAdmin:false,franchiseAssignments:[{franchiseKey:"sandbox-home",position:"gm"}]}});
  assert.equal(home.groups.length,1);assert.equal(home.groups[0].franchiseKey,"sandbox-home");assert.ok(home.groups[0].capacity);
  await assert.rejects(dispatchCompetitionControl(db,null,{leagueId,actorTmidNumber:900003,action:"roster",body:{actorTmidNumber:900001,input:{confirm:true}}}),/league_admin_required/);
  await assert.rejects(dispatchCompetitionControl(db,null,{leagueId,actorTmidNumber:900001,action:"constructor",body:{input:{confirm:true}}}),/invalid_competition_control_action/);
@@ -2311,7 +2311,7 @@ test("scrim point ledger is independently gated, atomic and historical",async()=
  const cache=await readHourlyEligibility(db,{...divisionScope,now:hour});assert.equal(cache.status,"ready");assert.equal(cache.data.scrimEligibilityPreview.status,"preview");
  const player=await readCompetitionControlRoster(db,{...divisionScope,asOf:now+21,access:{actorTmidNumber:ids[0],isAdmin:false,franchiseAssignments:[]}});
  const visible=player.groups.flatMap(g=>[...g.active,...g.suspended,...g.substitutes,...g.displaced]);assert.equal(visible.length,1);assert.equal(visible[0].scrimEligibilityPreview.pointsPreview.activePoints,4);
- const panelAccess={actorTmidNumber:ids[0],isAdmin:true,franchiseAssignments:[{franchiseKey:"sandbox-home"}]};
+ const panelAccess={actorTmidNumber:ids[0],isAdmin:true,franchiseAssignments:[{franchiseKey:"sandbox-home",position:"gm"}]};
  const panel=await readEligibilityPanel(db,{...divisionScope,scope:"player",access:panelAccess,asOf:now+21});
  assert.equal(panel.groups.flatMap(g=>g.players).length,1);const panelPlayer=panel.groups[0].players[0];assert.equal(panelPlayer.candidate.qualifyingScrims,2);assert.equal(panelPlayer.salary,null);assert.equal(panelPlayer.competitiveClearance,null);assert.equal(panel.decision.automaticDecisionAllowed,false);assert.equal(panelPlayer.membershipId,undefined);
  const economyActor={leagueId,seasonId:seed.seasonId,division:"ML",tmidNumber:ids[0],discordUserId:seed.players.find(p=>p.tmid===ids[0]).discordId,environment:"testing"};
@@ -2392,9 +2392,13 @@ test("scrim eligibility comparison never overrides reviewed clearance or moderat
  assert.deepEqual(eligibilityDecisionBoundary("reviewed_window","preview").automaticDecisionAllowed,false);
  assert.equal(eligibilityDecisionBoundary("personal_rolling_calendar_days","preview").officialSource,null);
  const rows=[{franchiseKey:"home",active:[{tmidNumber:1,name:"One",eligible:true,competitiveClearance:true,reason:"private",elo:100},{tmidNumber:2,name:"Two"}]},{franchiseKey:"away",active:[{tmidNumber:3,name:"Three"}]}];
- const access={actorTmidNumber:1,isAdmin:true,franchiseAssignments:[{franchiseKey:"home"}]};
+ const access={actorTmidNumber:1,isAdmin:true,franchiseAssignments:[{franchiseKey:"home",position:"gm"}]};
  const player=projectEligibilityPanelRows(rows,access,"player").flatMap(g=>g.players);assert.deepEqual(player.map(p=>p.tmidNumber),[1]);assert.equal(player[0].reason,undefined);assert.equal(player[0].elo,undefined);
  assert.deepEqual(projectEligibilityPanelRows(rows,{...access,isAdmin:false},"team").flatMap(g=>g.players).map(p=>p.tmidNumber),[1,2]);
+ const captain={...access,isAdmin:false,franchiseAssignments:[{franchiseKey:'home',position:'captain',captainSeasonId:'s1',captainDivision:'ML'}]};
+ assert.deepEqual(projectEligibilityPanelRows(rows,captain,'team','s1','ML').flatMap(g=>g.players).map(p=>p.tmidNumber),[1,2]);
+ assert.deepEqual(projectEligibilityPanelRows(rows,captain,'team','s1','AL').flatMap(g=>g.players).map(p=>p.tmidNumber),[1]);
+ assert.deepEqual(projectEligibilityPanelRows(rows,captain,'team','s2','ML').flatMap(g=>g.players).map(p=>p.tmidNumber),[1]);
  assert.deepEqual(projectEligibilityPanelRows(rows,{...access,isAdmin:false,franchiseAssignments:[]},"team").flatMap(g=>g.players).map(p=>p.tmidNumber),[1]);
  });
 

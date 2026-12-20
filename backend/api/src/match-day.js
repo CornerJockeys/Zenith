@@ -1,7 +1,7 @@
 import {readMatchOfficialResultStatus} from "./match-official-result-status.js";
 import {readNcpWithdrawalState} from "./ncp-withdrawal.js";
 import {readMatchSubmissionStatus} from "./match-submission-status.js";
-import { getSchedulingAccess } from "./franchise-access.js";
+import { getSchedulingAccess, assignmentCoversScope } from "./franchise-access.js";
 import { getLeagueSetting } from "./league-config.js";
 import { notifyMatchCheckinDue, notifyNcpRequested, notifyNcpDecision } from "./match-discord.js";
 
@@ -41,7 +41,7 @@ function mayActForTeam(access, match, teamKey) {
   if (teamKey !== match.home_team_key && teamKey !== match.away_team_key) return false;
   // League administrators cannot impersonate a team's affirmative vote.
   return access.franchiseAssignments.some((assignment) =>
-    assignment.franchiseKey === teamKey
+    assignmentCoversScope(assignment, teamKey, match.season_id, match.division)
   );
 }
 

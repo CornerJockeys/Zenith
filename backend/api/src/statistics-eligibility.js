@@ -1,3 +1,4 @@
+import {assignmentCoversScope} from "./franchise-access.js";
 import {readCompetitionProjection,readHourlyEligibility} from "./competition-projections.js";
 import {getSeasonCompetitionPolicy} from "./season-competition-policy.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(x);
@@ -12,9 +13,12 @@ const stages=["regular","playoffs","event"];
 export function statisticsRosterScope(access,{seasonId,division,scope}){
  if(!pos(access?.actorTmidNumber)||!["self","team"].includes(scope))fail("invalid_statistics_scope");
  const actor=access.actorTmidNumber;
- const all=scope==="team"&&(access.isAdmin===true||access.opsLeadPlus===true);
- const teams=new Set(scope==="team"?(access.franchiseAssignments??[]).filter(a=>key(a.franchiseKey)&&(["gm","agm"].includes(a.position)||a.position==="captain"&&a.captainSeasonId===seasonId&&a.captainDivision===division)).map(a=>a.franchiseKey):[]);
- return {actor,all,teams,teamAvailable:access.isAdmin===true||access.opsLeadPlus===true||(access.franchiseAssignments??[]).some(a=>key(a.franchiseKey)&&(["gm","agm"].includes(a.position)||a.position==="captain"&&a.captainSeasonId===seasonId&&a.captainDivision===division)),visible:(franchise,tmid)=>scope==="self"?tmid===actor:all||teams.has(franchise)};
+ const staff=(access.staffAssignments??[]).some(a=>["ops","operations"].includes(String(a.department).toLowerCase())&&["lead","head"].includes(a.position)&&(a.scopeType==="league"||a.scopeType==="division"&&a.scopeKey===division));
+ const allowed=(access.franchiseAssignments??[]).filter(a=>key(a.franchiseKey)&&assignmentCoversScope(a,a.franchiseKey,seasonId,division));
+ const broad=access.isAdmin===true||staff;
+ const all=scope==="team"&&broad;
+ const teams=new Set(scope==="team"?allowed.map(a=>a.franchiseKey):[]);
+ return {actor,all,teams,teamAvailable:broad||allowed.length>0,visible:(franchise,tmid)=>scope==="self"?tmid===actor:all||teams.has(franchise)};
 }
 const context=(v,s,schema)=>v?.schema===schema&&v.leagueId===s.leagueId&&v.seasonId===s.seasonId&&v.division===s.division;
 export function projectStatisticsEligibility(s,access,eligibility,usage){

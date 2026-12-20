@@ -1,3 +1,4 @@
+import {assignmentCoversScope} from './franchise-access.js';
 import {readCompetitionControlRoster} from "./competition-controls.js";
 import {getSeasonCompetitionPolicy} from "./season-competition-policy.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(x);
@@ -11,11 +12,10 @@ export function eligibilityDecisionBoundary(source,previewStatus){
 const rowKeys=["active","substitutes","suspended","displaced"];
 // Always project a narrow DTO; never expose underlying policy/roster JSON, staff
 // notes, private Elo, or transaction metadata through the player-facing panel.
-export function projectEligibilityPanelRows(groups,access,scope){
+export function projectEligibilityPanelRows(groups,access,scope,seasonId=null,division=null){
  if(!pos(access?.actorTmidNumber)||!["player","team"].includes(scope))throw Error("invalid_eligibility_panel_scope");
- const teams=new Set((access.franchiseAssignments??[]).map(a=>a.franchiseKey));
  return groups.flatMap(g=>{
-  const whole=scope==="team"&&(access.isAdmin===true||teams.has(g.franchiseKey));
+  const whole=scope==="team"&&(access.isAdmin===true||(access.franchiseAssignments??[]).some(a=>assignmentCoversScope(a,g.franchiseKey,seasonId,division)));
   const players=rowKeys.flatMap(k=>(g[k]??[]).filter(x=>whole||x.tmidNumber===access.actorTmidNumber).map(x=>{
    const p=x.scrimEligibilityPreview;
    return {tmidNumber:x.tmidNumber,name:x.name,designation:x.designation,classification:x.classification,eligible:x.eligible??null,competitiveClearance:x.competitiveClearance??null,eligibleThrough:x.eligibleThrough??null,daysRemaining:x.daysRemaining??null,warning:x.warning===true,
@@ -37,7 +37,7 @@ export async function readEligibilityPanel(db,{leagueId,seasonId,division=null,s
  const filteredAccess=scope==="player"?{...access,isAdmin:false,franchiseAssignments:[]}:access;
  const roster=await readCompetitionControlRoster(db,{leagueId,seasonId,division,access:filteredAccess,asOf});
  if(roster.generation!==before||roster.policyRevision!==policy.revision)throw Error("eligibility_panel_context_changed");
- const groups=projectEligibilityPanelRows(roster.groups,filteredAccess,scope);
+ const groups=projectEligibilityPanelRows(roster.groups,filteredAccess,scope,seasonId,division);
  const ids=[...new Set(groups.flatMap(g=>g.players.map(x=>x.tmidNumber)))];
  // Bound the authorized payload, do not silently return a partial roster.
  if(ids.length>200)throw Error("eligibility_panel_limit");

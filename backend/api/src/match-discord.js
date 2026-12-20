@@ -1,9 +1,10 @@
+import {availabilityDiscordEnabled,proposalButtons,schedulingOpsIds,schedulingRecipientIds} from "./scheduling/availability-notices.js";
 import {deliverOperationalMessage} from "./discord-operational-delivery.js";
 
 async function getMatchDisplay(db, leagueId, matchId) {
   const row = await db
     .prepare(
-      `SELECT m.match_id, m.round_key, m.division,
+      `SELECT m.match_id, m.round_key, m.division, m.season_id,
               m.home_team_key, m.away_team_key,
               home.display_name AS home_name,
               away.display_name AS away_name
@@ -23,6 +24,7 @@ async function getMatchDisplay(db, leagueId, matchId) {
 
   return {
     matchId: String(row.match_id),
+    seasonId: String(row.season_id),
     roundKey: String(row.round_key),
     division: row.division == null ? null : String(row.division),
     homeTeamKey: String(row.home_team_key),
@@ -51,11 +53,16 @@ export async function notifyScheduleProposal(
     proposedStartAt,
     proposerTeamKey,
     proposedByTmidNumber,
+    availability,
   },
 ) {
   const match = await getMatchDisplay(db, leagueId, matchId);
   if (!match) return { posted: false, skipped: true };
 
+  if(availability&&availabilityDiscordEnabled(env)){
+    const ids=await schedulingRecipientIds(db,leagueId,{season_id:match.seasonId,division:match.division},[match.homeTeamKey,match.awayTeamKey],Math.floor(Date.now()/1000));
+    return deliverOperationalMessage(env,db,leagueId,"scheduling",env.OPERATIONAL_DELIVERY_KEY,["### Match time proposed",matchHeading(match),ids.map(id=>"<@"+id+">").join(" "),"Time: <t:"+Number(proposedStartAt)+":F>","Both teams must explicitly accept. Selecting or proposing a time alone does not schedule it."].join("\n"),{components:proposalButtons(proposalId),mentionUsers:ids});
+  }
   const proposer =
     proposerTeamKey === "league"
       ? "League staff"
@@ -230,7 +237,12 @@ export async function notifySchedulePostponed(env,db,leagueId,{matchId,startsAt,
 export async function notifyScheduleOverdue(env,db,leagueId,{matchId,deadlineAt}){
  const match=await getMatchDisplay(db,leagueId,matchId);
  if(!match)return {posted:false,skipped:true};
- return postSchedulingMessage(env,db,leagueId,matchId,["### Scheduling deadline passed",matchHeading(match),"Deadline: <t:"+Number(deadlineAt)+":F>.","No official time has been agreed. Contact the teams or Operations to resolve the schedule. No automatic penalty has been applied."].join("\n"));
+ const content=["### Scheduling deadline passed",matchHeading(match),"Deadline: <t:"+Number(deadlineAt)+":F>.","No official time has been agreed. Contact the teams or Operations to resolve the schedule. No automatic penalty has been applied."];
+ if(availabilityDiscordEnabled(env)){
+  const ids=await schedulingOpsIds(db,leagueId,{division:match.division,home_team_key:match.homeTeamKey,away_team_key:match.awayTeamKey},Math.floor(Date.now()/1000));
+  return deliverOperationalMessage(env,db,leagueId,"scheduling",env.OPERATIONAL_DELIVERY_KEY,[...content,ids.map(id=>"<@"+id+">").join(" ")].join("\n"),{mentionUsers:ids});
+ }
+ return postSchedulingMessage(env,db,leagueId,matchId,content.join("\n"));
 }
 
 export async function notifyMatchSubmissionMissing(env,db,leagueId,{matchId,teamKey,kind,deadlineAt}){

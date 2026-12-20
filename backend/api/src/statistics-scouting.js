@@ -1,3 +1,4 @@
+import {assignmentCoversScope} from "./franchise-access.js";
 import {getSeasonCompetitionPolicy,getSeasonDivisionRoster} from "./season-competition-policy.js";
 import {readCompetitionProjection} from "./competition-projections.js";
 import {readScrimStatistics} from "./scrim-statistics.js";
@@ -10,7 +11,7 @@ const MAX=500;
 export function canScoutDivision(access,seasonId,division){
  if(!pos(access?.actorTmidNumber)||!key(seasonId)||!key(division))return false;
  if(access.isAdmin===true)return true;
- if((access.franchiseAssignments??[]).some(x=>key(x.franchiseKey)&&(["gm","agm"].includes(x.position)||x.position==="captain"&&x.captainSeasonId===seasonId&&x.captainDivision===division)))return true;
+ if((access.franchiseAssignments??[]).some(x=>key(x.franchiseKey)&&assignmentCoversScope(x,x.franchiseKey,seasonId,division)))return true;
  // Do not infer league-wide permission from an unrelated staff or scoped assignment.
  return (access.staffAssignments??[]).some(x=>["ops","operations"].includes(String(x.department).toLowerCase())&&["lead","head"].includes(x.position)&&(x.scopeType==="league"||x.scopeType==="division"&&x.scopeKey===division));
 }

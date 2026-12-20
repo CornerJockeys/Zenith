@@ -207,3 +207,24 @@ test("staged /scrim consolidates queue and checkin; never registered or enabled 
  for(const options of [[],[{type:3,name:"status"}],[{type:1,name:"reset"}],[{type:1,name:"join",options:[{type:3,name:"queue",value:"production"}]}],[{type:1,name:"join"},{type:1,name:"leave"}]])assert.match((await call("scrim",options,enabled)).data.content,/not available yet/);
  for(const action of actions)assert.match((await call("scrim",[{type:1,name:action}],enabled,STAFF_GUILD_ID)).data.content,/denied/);
 });
+
+
+test("signed scheduling component ingress fails closed when disabled, expired, forged or outside league guild",async()=>{
+ const {handleDiscordInteraction}=await import("../backend/api/src/discord-interactions.js");
+ const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
+ const keys=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]);
+ const pub=Buffer.from(await crypto.subtle.exportKey("raw",keys.publicKey)).toString("hex");
+ const env={DISCORD_PUBLIC_KEY:pub,OPS_CONTROL_DB:{prepare:()=>assert.fail("unexpected database access")}};
+ const enabled={...env,ZENITH_AVAILABILITY_ENABLED:"true",ZENITH_AVAILABILITY_DISCORD_ENABLED:"true",ZENITH_COMPETITION_ENVIRONMENT:"production"};
+ const call=async(e=env,guild_id=LEAGUE_GUILD_ID,age=0,forged=false)=>{
+  const body=JSON.stringify({type:3,application_id:DISCORD_APPLICATION_ID,guild_id,token:"fixture_token",member:{user:{id:actor}},data:{custom_id:"zenith-av-accept:12345678-1234-1234-1234-123456789abc",component_type:2}});
+  const timestamp=String(Math.floor(Date.now()/1000)-age);
+  const signature=forged?"00".repeat(64):Buffer.from(await crypto.subtle.sign("Ed25519",keys.privateKey,new TextEncoder().encode(timestamp+body))).toString("hex");
+  return handleDiscordInteraction(new Request("https://fixture.invalid/interactions",{method:"POST",body,headers:{"x-signature-ed25519":signature,"x-signature-timestamp":timestamp}}),e,"Zenith",{waitUntil:()=>assert.fail("unexpected dispatch")});
+ };
+ assert.equal((await call(enabled,LEAGUE_GUILD_ID,0,true)).status,401);
+ assert.match((await (await call(enabled,LEAGUE_GUILD_ID,301)).json()).data.content,/expired/);
+ assert.match((await (await call()).json()).data.content,/unavailable/);
+ assert.match((await (await call(enabled,STAFF_GUILD_ID)).json()).data.content,/unavailable/);
+ assert.match((await (await call({...enabled,ZENITH_COMPETITION_ENVIRONMENT:"testing"})).json()).data.content,/unavailable/);
+});

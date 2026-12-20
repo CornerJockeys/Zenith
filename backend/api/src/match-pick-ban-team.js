@@ -1,7 +1,7 @@
 import {readMatchPickBanDraft,readCurrentPickBanPool} from "./match-pick-ban-drafts.js";
 import {replayPickBanDraft,applyPickBanDraftAction} from "./pick-ban-preview.js";
 import {getSeasonCompetitionPolicy} from "./season-competition-policy.js";
-import {getSchedulingAccess} from "./franchise-access.js";
+import {getSchedulingAccess,assignmentCoversScope} from "./franchise-access.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
 const int=(x,min)=>Number.isSafeInteger(x)&&x>=min;
 const fail=x=>{throw Error(x)};
@@ -38,13 +38,13 @@ function teamAccess(access,c,side){
  const team=side==="home"?c.m.home_team_key:c.m.away_team_key,other=side==="home"?c.m.away_team_key:c.m.home_team_key;
  const allowed=JSON.parse(c.s.positions_json);
  if(!access.actorTmidNumber||access.franchiseAssignments.some(x=>x.franchiseKey===other))fail("franchise_authority_required");
- const assignment=access.franchiseAssignments.find(x=>x.franchiseKey===team&&allowed.includes(x.position));
+ const assignment=access.franchiseAssignments.find(x=>assignmentCoversScope(x,team,c.m.season_id,c.m.division)&&allowed.includes(x.position));
  if(!assignment||assignment.tmidNumber!==access.actorTmidNumber)fail("franchise_authority_required");
  return assignment;
 }
 export async function readMatchPickBanForTeam(db,a,{now=Math.floor(Date.now()/1000)}={}){
  const c=await context(db,a,now),access=await getSchedulingAccess(db,a.leagueId,a.discordUserId);
- if(!access.actorTmidNumber||!access.franchiseAssignments.some(x=>[c.m.home_team_key,c.m.away_team_key].includes(x.franchiseKey)))fail("franchise_authority_required");
+ if(!access.actorTmidNumber||!access.franchiseAssignments.some(x=>[c.m.home_team_key,c.m.away_team_key].some(team=>assignmentCoversScope(x,team,c.m.season_id,c.m.division))))fail("franchise_authority_required");
  if(!c.s)return {scheduleVersion:c.m.schedule_version,status:"unconfigured",providerWriteAllowed:false};
  let canAct=false;if(!c.stale&&c.state.status==="awaiting_turn")try{teamAccess(access,c,c.state.nextTurn.side);canAct=true;}catch{}
  const locked=await readMatchPickBanMapLock(db,{leagueId:a.leagueId,matchId:a.matchId,scheduleVersion:c.m.schedule_version,seasonId:c.m.season_id,scheduledStartAt:c.m.scheduled_start_at,homeTeamKey:c.m.home_team_key,awayTeamKey:c.m.away_team_key});
