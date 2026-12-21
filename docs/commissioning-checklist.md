@@ -1,5 +1,7 @@
 # Zenith integration commissioning checklist (IF)
 
+**Match rating-specific preflight (2026-12-21):** #61 CI green; calibration deferred pending representative evidence. [Match ledger migration 0137](s1-match-rating-ledger.md) is locked at both policy and application. Before commissioning require actual verified round/participant/room/timing source, approved method/parameters/tie/DNF rules, chronological completeness and replay/correction plan, verified artifact and writer with isolated rollback tests. Confirm zero-count state is not proof of inactivity; retain FFA and EOS locks. No rollout.
+
 **Placement-specific preflight (2026-12-21):** [offline calibration and roster approvals](s1-placement-calibration.md). Required: representative private reviewed sample, in-band/coverage review and held-out cases, approved actual policy, isolated cap/eligibility/activation/frozen-lineup checks. First-time seed remains gated. No live acceptance claimed. #60 CI 3/3 green.
 
 ## Current S1 preflight — 2026-12-21 Central

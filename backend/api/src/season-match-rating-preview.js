@@ -32,25 +32,30 @@ export function matchRatingObservation(s){
  return {schema:'zenith.match-rating-observation.v1',leagueId:s.leagueId,seasonId:s.seasonId,matchId:s.matchId,eventId:s.eventId,sourceId:s.sourceId,sourceRawSha256:s.sourceRawSha256,
   participants:[...identity.keys()].sort((a,b)=>a-b),rounds:[...groups.values()],quality:'reported_points_proxy',competitiveCreditAllowed:false};
 }
-export function previewMatchElo(policy,states,statistics){
- policy=normalizeMatchEloPreviewPolicy(policy);
- const o=matchRatingObservation(statistics);
- if(!Array.isArray(states)||states.length!==o.participants.length||new Set(states.map(r=>r.tmidNumber)).size!==states.length||
- states.some(r=>!o.participants.includes(r.tmidNumber)||!integer(r.rating,0,2000)||!integer(r.matchesPlayed,0,Number.MAX_SAFE_INTEGER-1)))fail('invalid_match_rating_prior');
+// Pure calculation for normalized four-player round observations. Both callers
+// validate identity and completeness first. This routine grants no authority.
+export function calculateOpponentPairwiseMatchUpdates(policy,states,participants,rounds){
+ if(!Array.isArray(states)||states.length!==participants.length||new Set(states.map(r=>r.tmidNumber)).size!==states.length||
+ states.some(r=>!participants.includes(r.tmidNumber)||!integer(r.rating,0,2000)||!integer(r.matchesPlayed,0,Number.MAX_SAFE_INTEGER-1)))fail('invalid_match_rating_prior');
  const byId=new Map(states.map(r=>[r.tmidNumber,r])),totals=new Map(states.map(r=>[r.tmidNumber,{expected:0,actual:0,n:0}]));
- for(const round of o.rounds)for(const p of round){
+ for(const round of rounds)for(const p of round){
   const t=totals.get(p.tmidNumber),prior=byId.get(p.tmidNumber);
   for(const q of round)if(q.franchiseKey!==p.franchiseKey){
    t.expected+=1/(1+10**((byId.get(q.tmidNumber).rating-prior.rating)/policy.denominator));
    t.actual+=p.points===q.points?0.5:p.points>q.points?1:0;t.n++;
   }
  }
- const updates=o.participants.map(id=>{
+ return participants.map(id=>{
   const p=byId.get(id),t=totals.get(id),expectedScore=t.expected/t.n,actualScore=t.actual/t.n;
   const kFactor=policy.kBase+policy.kBonus*Math.exp(-policy.kDecay*p.matchesPlayed);
   const newRating=Math.max(0,Math.min(2000,Math.round(p.rating+kFactor*(actualScore-expectedScore))));
   return {tmidNumber:id,oldRating:p.rating,newRating,ratingDelta:newRating-p.rating,expectedScore,actualScore,kFactor,comparisons:t.n,oldMatchesPlayed:p.matchesPlayed,newMatchesPlayed:p.matchesPlayed+1,provisional:p.matchesPlayed+1<policy.provisionalMatches};
  });
+}
+export function previewMatchElo(policy,states,statistics){
+ policy=normalizeMatchEloPreviewPolicy(policy);
+ const o=matchRatingObservation(statistics);
+ const updates=calculateOpponentPairwiseMatchUpdates(policy,states,o.participants,o.rounds);
  return {schema:'zenith.match-elo-preview.v1',observation:o,policy,updates,competitiveCreditAllowed:false,officialRatingChanged:false,blockers:['reported_points_proxy_not_approved','current_run_evidence_not_validated','match_rating_stream_not_commissioned']};
 }
 // Canonical source, opening baseline only. Deliberately does not claim to be

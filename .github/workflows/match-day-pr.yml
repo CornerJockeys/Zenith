@@ -17,6 +17,8 @@ on:
       - "scripts/test-s1-placement-calibration.mjs"
       - "scripts/test-initial-placement.mjs"
       - "scripts/test-season-rating-opening.mjs"
+      - "scripts/test-season-match-rating-preview.mjs"
+      - "scripts/test-season-match-rating-ledger.mjs"
       - "scripts/test-discord-player-identity.mjs"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
@@ -66,6 +68,8 @@ jobs:
         run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs scripts/test-s1-discord-inventory.mjs
       - name: Test initial placement, offline calibration and season opening
         run: node --disable-warning=ExperimentalWarning --test scripts/test-initial-placement.mjs scripts/test-s1-placement-calibration.mjs scripts/test-season-rating-opening.mjs
+      - name: Test independent seasonal match rating preview and locked ledger
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-match-rating-preview.mjs scripts/test-season-match-rating-ledger.mjs
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema

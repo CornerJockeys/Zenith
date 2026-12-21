@@ -1,5 +1,7 @@
 # Zenith restructuring — living roadmap
 
+**S1 rating follow-up (2026-12-21):** [Independent match rating stream](s1-match-rating-ledger.md) stages 0137, immutable candidate/accounting with explicitly inactive policy and application locks. Shared math, one sample per racing participant, separate from salary/FFA; no changes to official ratings. Calibration deferred by operator pending samples; authoritative evidence and policy still required. Preserve EOS lock and focus next on coverage/readiness.
+
 **Placement follow-up (2026-12-21):** [private calibration and roster checklist](s1-placement-calibration.md) staged. Reuses the existing preview and reports disagreements/missing evidence, never approves or assigns salary. Real examples and approved division/cap/activation policy remain blockers; no new product scope or live release.
 
 ## Current S1 design checkpoint — 2026-12-21 Central

@@ -1,5 +1,7 @@
 # Zenith — authoritative delivery roadmap
 
+**Match rating checkpoint (2026-12-21):** #61 CI green; calibration deferred by owner pending samples. [Independent match ledger foundation](s1-match-rating-ledger.md) adds 0137, a distinct locked policy/application stream and read-only state. No source authority or method adopted; FFA, match and EOS credit locks retained. Proceed with EOS coverage/readiness while evidence and policy remain blockers.
+
 **Placement calibration increment (2026-12-21):** [offline calibration workflow](s1-placement-calibration.md) staged and locally tested, now supports private manual review against staff-assessed Elo bands. Real evidence and approved salary/cap/cutoff policy still outstanding; no automated API pulls, calibration or commissioning. Continue remaining S1 source work.
 
 ## Current S1 checkpoint — 2026-12-21 Central

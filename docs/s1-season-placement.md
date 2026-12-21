@@ -1,5 +1,7 @@
 # S1 initial salary placement (read-only foundation)
 
+**Match rating integration checkpoint:** [Independent match ledger and proposed placement candidate](s1-match-rating-ledger.md) now stages immutable migration 0137, one sample per participant, correction-fenced internal state and two unconditional insert locks. No live policy, input authority, writer, profile or salary mutation. The prior reported-points preview remains non-authoritative. #61 CI green; actual salary calibration deferred at operator direction. Next EOS coverage/readiness rather than finalization from missing history.
+
 **Calibration validation increment:** [private offline workflow](s1-placement-calibration.md) compares candidate curves to independent staff-assessed Elo ranges using the existing preview, without API calls or DB writes. Twelve focused tests passed locally; production parameters and actual Zenith sample remain missing. Public wrapper sources corroborate possible trophy/COTD fields, not Zenith live access or full history. No synthetic curve promotion.
 
 ## Current S1 checkpoint — 2026-12-21 Central
