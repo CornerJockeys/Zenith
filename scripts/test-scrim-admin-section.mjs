@@ -37,7 +37,7 @@ test('all existing operations render exactly once and mounting dispatches no API
    return section.children.find(n=>n.tag==='label'&&n.textContent==='Operation ').children[0].children.map(o=>o.value);
   };
   assert.deepEqual(render('scrims'),['validity policy','Elo policy','Elo player initialization','eligibility preview','scrim reconciliation','development review','scoring review','FFA observation review','frozen scrim access preview','scrim interrupted-worker authorization']);
-  assert.deepEqual(render('competition'),['player salary','initial salary placement','season rating opening policy','season rating seed','season rating state','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
+  assert.deepEqual(render('competition'),['player salary','initial salary placement','season rating opening policy','season rating seed','season rating state','EOS settlement readiness','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });
 
@@ -125,5 +125,28 @@ test('season seed reviews via POST preview then confirms distinct write route',a
   field('Confirm reviewed operation').checked=true;button('Submit confirmed operation').onclick();await settle();
   assert.equal(calls.length,2);assert.equal(calls[1].path,'/api/activity/admin/season-rating/s1/players/12');
   assert.equal(JSON.parse(calls[1].init.body).confirm,true);
+ }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
+});
+
+test('EOS readiness performs only a GET, never a finalization write',async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.style={};this.value='';}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(){}
+  addEventListener(){}
+ }
+ const prior=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+ try{
+  const {mountScrimEconomyAdmin}=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(source('scrim-economy-admin.ts'))));
+  const calls=[],section=new Element('section');
+  mountScrimEconomyAdmin(section,async(path,init)=>{calls.push({path,init});return {finalizationAvailable:false}},'competition');
+  const field=label=>section.children.find(n=>n.tag==='label'&&n.textContent===label+' ').children[0];
+  const button=label=>section.children.find(n=>n.tag==='button'&&n.textContent===label);
+  field('Operation').value='EOS settlement readiness';field('Season ID').value='s1';
+  button('Load current data').onclick();await new Promise(r=>setImmediate(r));
+  assert.deepEqual(calls,[{path:'/api/activity/admin/season-rating/s1/settlement-readiness',init:undefined}]);
+  assert.equal(button('Submit confirmed operation').disabled,true);
+  field('Confirm reviewed operation').checked=true;button('Submit confirmed operation').onclick();await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });
