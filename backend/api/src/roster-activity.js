@@ -25,6 +25,10 @@ export function projectRosterActivity(roster,{division,franchiseKey,tmidNumber,a
 async function authorize(db,args,now){
  const {leagueId,seasonId,division,franchiseKey,actorTmidNumber,input}=args;
  if(![leagueId,seasonId,division,franchiseKey,input?.requestId].every(key)||!pos(now)||!pos(actorTmidNumber)||!pos(input.tmidNumber)||!['activate','deactivate'].includes(input.action)||!pos(input.expectedPolicyRevision)||!pos(input.expectedRosterRevision)||!Number.isSafeInteger(input.expectedGeneration)||input.expectedGeneration<0||typeof input.reason!=='string'||!input.reason.trim()||input.reason.trim().length>500)fail('invalid_roster_activity');
+ await requireRosterActivityAuthority(db,{leagueId,franchiseKey,actorTmidNumber},now);
+}
+export async function requireRosterActivityAuthority(db,{leagueId,franchiseKey,actorTmidNumber},now=clock()){
+ if(![leagueId,franchiseKey].every(key)||!pos(actorTmidNumber)||!pos(now))fail('invalid_roster_activity');
  if(!await db.prepare("SELECT 1 AS ok FROM franchise_staff_assignments a JOIN player_records x ON x.league_id=a.league_id AND x.tmid_number=a.tmid_number WHERE a.league_id=? AND a.franchise_key=? AND a.tmid_number=? AND a.status='active' AND a.position IN('gm','agm') AND a.starts_at<=? AND (a.ends_at IS NULL OR a.ends_at>?) AND x.membership_status='active'").bind(leagueId,franchiseKey,actorTmidNumber,now,now).first())fail('roster_activity_authority_required');
 }
 async function prepare(db,args,now){
@@ -59,7 +63,7 @@ async function prepare(db,args,now){
  if(await gen(db,leagueId)!==input.expectedGeneration)fail('roster_activity_context_changed');
  return {p,r,projected,eligibility};
 }
-// Internal writer only, called with an authenticated actor by a future gated route.
+// Called with an authenticated actor by the gated Activity route.
 // The audit insert and the derived roster write share one SQLite statement.
 export async function recordRosterActivity(db,args,{now=clock()}={}){
  const {leagueId,seasonId,division,franchiseKey,actorTmidNumber,input}=args;

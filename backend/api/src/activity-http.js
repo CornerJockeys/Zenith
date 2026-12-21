@@ -1,3 +1,4 @@
+import {handleRosterActivityRequest} from './activity-roster-activity.js';
 import {readSeasonSettlementReadiness} from './season-settlement.js';
 import {previewFfaObservationReview,recordFfaObservationReview,readFfaObservationReview} from './scrim-ffa-observation-review.js';
 import {readSeasonFfaRating} from './season-ffa-rating.js';
@@ -526,6 +527,7 @@ async function getActivityContext(request, env, leagueId) {
   return jsonNoStore({
     guildId: auth.principal.guildId,
     serverScope,
+    rosterActivityEnabled: leagueContext && franchiseStaff.some(a=>['gm','agm'].includes(a.position)) && String(env.ZENITH_ROSTER_ACTIVITY_ENABLED)==='true',
     availabilityEnabled: leagueContext && String(env.ZENITH_AVAILABILITY_ENABLED)==="true",
     userId: auth.principal.userId,
     displayName: auth.principal.displayName,
@@ -738,6 +740,14 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  if(url.pathname==='/api/activity/roster-activity'){
+    if(String(env.ZENITH_ROSTER_ACTIVITY_ENABLED)!=='true')return jsonError('roster_activity_disabled',404);
+    if(!['GET','POST'].includes(request.method))return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method==='POST'});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError('league_server_required',403);
+    return handleRosterActivityRequest(request,url,requireDb(env),leagueId,auth.principal.userId);
+  }
   if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims","/api/activity/statistics/eligibility","/api/activity/statistics/scouting"].includes(url.pathname)){
     if(String(env.ZENITH_STATISTICS_ENABLED)!=="true")return jsonError("statistics_disabled",404);
     if(request.method!=="GET")return methodNotAllowed();

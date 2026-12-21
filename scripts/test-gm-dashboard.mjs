@@ -96,3 +96,59 @@ test('competitive journal scope fences reject wrong tier and legacy captain even
  for(const assignment of ['right','gm']) pick.run(assignment);
  sql.close();
 });
+
+test('Roster tab is only offered to the exact currently managed franchise',async()=>{
+ const {dashboardCanManageRoster}=await moduleFrom('gm-dashboard.ts',s=>s.replace(/^import .*;\s*$/gm,''));
+ const ctx={serverScope:'league',rosterActivityEnabled:true,player:{membershipStatus:'active'},franchiseStaff:[{franchiseKey:'a',position:'agm',endsAt:null},{franchiseKey:'b',position:'captain',endsAt:null},{franchiseKey:'c',position:'gm',endsAt:10}]};
+ assert.equal(dashboardCanManageRoster(ctx,'a',20),true);
+ for(const k of ['b','c','x'])assert.equal(dashboardCanManageRoster(ctx,k,20),false);
+ assert.equal(dashboardCanManageRoster({...ctx,rosterActivityEnabled:false},'a',20),false);
+ assert.equal(dashboardCanManageRoster({...ctx,serverScope:'staff'},'a',20),false);
+ const http=readFileSync(new URL('../backend/api/src/activity-http.js',import.meta.url),'utf8');
+ assert.match(http,/ZENITH_ROSTER_ACTIVITY_ENABLED\)!=='true'/);
+ assert.match(http,/authenticateActivityRequest\(request,env,\{requireFresh:request\.method==='POST'\}\)/);
+ assert.match(http,/handleRosterActivityRequest\(request,url,requireDb\(env\),leagueId,auth\.principal\.userId\)/);
+});
+
+test('roster panel confirms an immutable request, retries lost response and refreshes after commit',async()=>{
+ const {mountRosterActivity}=await moduleFrom('roster-activity-panel.ts',s=>s.replace(/^import .*;\s*$/gm,''));
+ const prior=globalThis.document;
+ class Node {
+  constructor(tag,text=''){this.tag=tag;this.textContent=text;this.children=[];this.isConnected=true;this.disabled=false;this.value='';this.checked=false;}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  insertBefore(node,other){this.children.splice(this.children.indexOf(other),0,node);}
+  setAttribute(){}
+  focus(){}
+ }
+ const find=(node,test)=>test(node)?node:node.children?.map(x=>find(x,test)).find(Boolean);
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ globalThis.document={createElement:tag=>new Node(tag),createTextNode:text=>new Node('#text',text)};
+ try{
+  const host=new Node('div'),sent=[];
+  const active={tmidNumber:1,tmid:'TM1',name:'<Player>',designation:'active',slotKey:'A',action:'deactivate',canRequest:true,blockers:[]};
+  const data={schema:'zenith.roster-activity-dashboard.v1',seasonId:'s',franchiseKey:'a',generation:3,policyRevision:1,rosterRevision:2,activationEndsAt:1893456000,blockers:[],groups:[{division:'ML',activeSlots:3,players:[active]}]};
+  let committed=false;
+  const api=async(path,init)=>{
+   assert.equal(path,'/api/activity/roster-activity?seasonId=s&franchiseKey=a');
+   if(!init)return committed?{...data,rosterRevision:3,groups:[{...data.groups[0],players:[{...active,designation:'inactive',action:'activate'}]}]}:data;
+   sent.push(JSON.parse(init.body));if(sent.length===1)throw Error('network unavailable');
+   committed=true;return {transactionId:sent.at(-1).requestId,action:'deactivate',tmidNumber:1,rosterRevision:3};
+  };
+  mountRosterActivity(host,api,'s','a');await tick();
+  assert.ok(find(host,n=>n.textContent==='<Player>'));
+  find(host,n=>n.tag==='button'&&n.textContent==='Set inactive').onclick();
+  const form=find(host,n=>n.tag==='form'),submit=find(form,n=>n.tag==='button'&&n.type==='submit');
+  const reason=find(form,n=>n.tag==='textarea'),confirm=find(form,n=>n.tag==='input');
+  assert.equal(submit.disabled,true);
+  form.onsubmit({preventDefault(){}});assert.equal(sent.length,0);
+  reason.value='Voluntary break';reason.oninput();assert.equal(submit.disabled,true);
+  confirm.checked=true;confirm.onchange();assert.equal(submit.disabled,false);
+  form.onsubmit({preventDefault(){}});await tick();assert.equal(sent.length,1);
+  assert.equal(submit.textContent,'Retry same request');
+  assert.equal(sent[0].expectedGeneration,3);assert.equal(sent[0].expectedRosterRevision,2);assert.equal(sent[0].tmidNumber,1);assert.equal(sent[0].division,'ML');
+  form.onsubmit({preventDefault(){}});await tick();await tick();assert.deepEqual(sent[1],sent[0]);
+  assert.ok(find(host,n=>n.textContent==='<Player> was moved to inactive.'));
+  assert.ok(find(host,n=>n.tag==='button'&&n.textContent==='Reactivate'));
+ }finally{globalThis.document=prior;}
+});

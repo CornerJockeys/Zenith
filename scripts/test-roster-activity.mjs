@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {projectRosterActivity,recordRosterActivity} from '../backend/api/src/roster-activity.js';
+import {handleRosterActivityRequest} from '../backend/api/src/activity-roster-activity.js';
 import {normalizeInactiveRosterPolicy} from '../backend/api/src/roster-management-policy.js';
 const day=1797868800; // Synthetic December 2026 fixture.
 const player=(n,slotKey)=>({membershipId:'m'+n,tmidNumber:n,accountId:'a'+n,name:'Player '+n,slotKey});
@@ -39,6 +40,7 @@ function fixture(){
   s.prepare("INSERT INTO player_records VALUES('Z',?,?,'active')").run(n,'a'+n);
   if(n<=4){s.prepare("INSERT INTO season_roster_memberships VALUES(?,'Z','s',?,?,'active','player',1,NULL)").run('m'+n,n===4?'away':'home',n);s.prepare("INSERT INTO season_registrations VALUES('Z','s',?,'active')").run(n);}
  }
+ s.exec("ALTER TABLE player_records ADD COLUMN discord_user_id; ALTER TABLE player_records ADD COLUMN discord_name; ALTER TABLE player_records ADD COLUMN tm_name; ALTER TABLE player_records ADD COLUMN tmio_url; ALTER TABLE player_records ADD COLUMN created_at; ALTER TABLE player_records ADD COLUMN updated_at; UPDATE player_records SET discord_user_id='10000'||CAST(tmid_number AS INTEGER),tm_name='Player '||CAST(tmid_number AS INTEGER);");
  s.prepare("INSERT INTO season_competition_policies VALUES('Z','s',1,?,?,5,'initial',?)").run(day-100,JSON.stringify(policy),day-100);
  s.prepare("INSERT INTO season_division_rosters VALUES('Z','s',1,?,1,?,5,'initial',?)").run(day-90,JSON.stringify(roster),day-90);
  s.prepare("INSERT INTO competition_eligibility_reviews VALUES('Z','s','ML','home','A',1,?,1,1,1,'window','2026-12-01','2026-12-31')").run(day-80);
@@ -50,7 +52,7 @@ function fixture(){
  const current=()=>s.prepare("SELECT * FROM season_division_rosters ORDER BY revision DESC LIMIT 1").get();
  const generation=()=>s.prepare("SELECT generation FROM verification_config_generations WHERE league_id='Z'").get().generation;
  const move=(action,now,extra={},sc={})=>recordRosterActivity(db,{...scope,...sc,input:{requestId:'tx-'+now,action,tmidNumber:1,confirm:true,expectedPolicyRevision:1,expectedRosterRevision:current().revision,expectedGeneration:generation(),reason:'test',...extra}},{now});
- return {s,move,current,generation};
+ return {s,db,move,current,generation};
 }
 test('projection preserves affiliation and other groups, original slot vacancy and exact return',()=>{
  assert.deepEqual(normalizeInactiveRosterPolicy({activationEndsAt:day+100}),policy.rosterManagement.inactiveRoster);
@@ -99,5 +101,41 @@ test('atomic same-slot reactivation, salary accounting and role/cutoff/lineup gu
   await assert.rejects(f.move('activate',day+100),/roster_activity_cutoff_closed/);
   const bad=JSON.parse(f.current().roster_json);bad.groups[0].inactivePlayers=[];
   assert.throws(()=>f.s.prepare("INSERT INTO season_division_rosters VALUES('Z','s',5,?,1,?,5,'bypass',?)").run(day+110,JSON.stringify(bad),day+110),/roster_activity_transaction_required/);
+ }finally{f.s.close()}
+});
+
+test('Activity route authorizes exact GM/AGM franchise, projects no private identities, and commits/retries through the journal',async()=>{
+ const f=fixture();try{
+ const route=(user='100005',method='GET',body=null,query='seasonId=s&franchiseKey=home',now=day)=>{
+  const url=new URL('https://zenith.example/api/activity/roster-activity?'+query);
+  const req=new Request(url,{method,...(body!==null?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+  return handleRosterActivityRequest(req,url,f.db,'Z',user,{now});
+ };
+ for(const [user,query] of [['100006','seasonId=s&franchiseKey=home'],['100005','seasonId=s&franchiseKey=away'],['100001','seasonId=s&franchiseKey=home']]){
+  assert.equal((await route(user,'GET',null,query)).status,403);
+ }
+ assert.equal((await route('100005','GET',null,'seasonId=s&franchiseKey=home&franchiseKey=away')).status,400);
+ const read=await route();assert.equal(read.status,200);assert.equal(read.headers.get('Cache-Control'),'no-store');
+ const data=await read.json();assert.equal(data.groups.length,1);assert.deepEqual(data.groups[0].players.map(p=>p.tmidNumber),[1,2,3]);
+ assert.equal(data.groups[0].players[0].canRequest,true);assert.equal(data.groups[0].players[0].action,'deactivate');
+ assert.doesNotMatch(JSON.stringify(data),/accountId|membershipId|discordUserId|Player 4/);
+ const body={division:'ML',requestId:'route-1',action:'deactivate',tmidNumber:1,confirm:true,expectedPolicyRevision:data.policyRevision,expectedRosterRevision:data.rosterRevision,expectedGeneration:data.generation,reason:'voluntary move'};
+ assert.equal((await route('100006','POST',body)).status,403);
+ assert.equal((await route('100005','POST',{...body,actorTmidNumber:5})).status,400);
+ assert.equal((await route('100005','POST',{...body,confirm:false})).status,400);
+ assert.equal((await route('100005','POST',{...body,tmidNumber:4})).status,409);
+ assert.equal(f.current().revision,1);
+ const committed=await route('100005','POST',body);assert.equal(committed.status,200);assert.equal((await committed.json()).rosterRevision,2);
+ const retry=await route('100005','POST',body,'seasonId=s&franchiseKey=home',day+1);assert.equal(retry.status,200);assert.equal(f.current().revision,2);
+ const state=await (await route('100005','GET',null,'seasonId=s&franchiseKey=home',day+1)).json();
+ assert.equal(state.groups[0].players.find(p=>p.tmidNumber===1).designation,'inactive');
+ assert.equal(state.groups[0].players.find(p=>p.tmidNumber===1).canRequest,true);
+ const active={...body,requestId:'route-2',action:'activate',expectedRosterRevision:state.rosterRevision,expectedGeneration:state.generation};
+ f.s.exec("DELETE FROM weekly_salary_snapshot_entries WHERE tmid_number=1");
+ const blocked=await route('100005','POST',active,'seasonId=s&franchiseKey=home',day+2);assert.equal(blocked.status,409);assert.equal((await blocked.json()).error,'salary_cap_salary_missing');assert.equal(f.current().revision,2);
+ f.s.exec("UPDATE franchise_staff_assignments SET position='agm' WHERE tmid_number=5; INSERT INTO weekly_salary_snapshot_entries VALUES('Z','s',1,'w',1,1)");
+ assert.equal((await route('100005','POST',active,'seasonId=s&franchiseKey=home',day+3)).status,200);
+ f.s.exec("UPDATE player_records SET membership_status='inactive' WHERE tmid_number=5");
+ assert.equal((await route()).status,403);
  }finally{f.s.close()}
 });
