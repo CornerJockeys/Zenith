@@ -1,3 +1,4 @@
+import {readPlayerSeasonProfile,formatDiscordSeasonProfile,handlePlayerSeasonProfile} from '../backend/api/src/player-season-profile.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -79,4 +80,37 @@ test('out-of-order overlapping sessions and duplicate racer positions are reject
   await assert.rejects(f.prepare(bad),/invalid_ffa_elo_field/);
   assert.equal(f.count(),0);
  }finally{f.s.close()}
+});
+
+test('season profile reads public opening and current salary independently, scopes identity and hides stale rating',async()=>{
+ const f=fixture();try{
+  f.s.exec(`ALTER TABLE season_rating_seeds ADD COLUMN salary_half_units;
+   UPDATE season_rating_seeds SET salary_half_units=rating/5;
+   ALTER TABLE season_rating_seeds ADD COLUMN evidence_json DEFAULT '{"private":"do-not-export"}';
+   CREATE TABLE player_records(league_id,tmid_number,tm_name,discord_user_id,membership_status,tm_account_id);
+   CREATE TABLE player_salary_history(league_id,season_id,tmid_number,revision,effective_at,salary_half_units,reason);
+   INSERT INTO player_records VALUES('Z',1,'One','10000000000000001','active','private-one'),('Z',2,'Two','10000000000000002','active','private-two'),('Z',3,'Three','10000000000000003','inactive','private-three'),('Z',4,'Four','10000000000000004','active','private-four'),('Other',1,'Wrong','10000000000000005','active','private-other'),('Z',5,'Unseeded','10000000000000006','active','private-five');
+   INSERT INTO player_salary_history VALUES('Z','s',1,1,20,320,'private-reason'),('Z','s',1,2,45,321,'private-reason'),('Z','s',1,3,900,999,'future'),('Other','s',1,1,20,100,'wrong');`);
+  const actor='10000000000000001',scope={leagueId:'Z',actorDiscordId:actor},profile=(overrides={})=>readPlayerSeasonProfile(f.db,{...scope,...overrides},{now:500});
+  let p=await profile();assert.equal(p.tmidNumber,1);assert.equal(p.opening.rating,1600);assert.equal(p.opening.salary,160);assert.equal(p.salary.value,160.5);assert.equal(p.scrimRating.entry.rating,1600);assert.equal(p.scrimRating.entry.scrimsPlayed,0);assert.equal(p.matchRating.status,'not_commissioned');
+  assert.doesNotMatch(JSON.stringify(p),/private-|do-not-export|discord|accountId|actorTmidNumber/);
+  assert.match(formatDiscordSeasonProfile(p),/Published salary: 160.5/);
+  assert.equal((await profile({tmidNumber:2})).tmidNumber,2);const unseeded=await profile({tmidNumber:5});assert.equal(unseeded.opening,null);assert.equal(unseeded.salary,null);assert.equal(unseeded.scrimRating.status,'uninitialized');
+  for(const attempt of [{actorDiscordId:'10000000000000003'},{actorDiscordId:'10000000000000005'},{tmidNumber:3},{seasonId:'missing'},{tmidNumber:999}])await assert.rejects(profile(attempt),/player_profile_unavailable/);
+  const url=(q='')=>new URL('https://internal/api/activity/player-season-profile'+q);
+  const ok=await handlePlayerSeasonProfile(f.db,url(), 'Z',actor);assert.equal(ok.status,200);assert.equal(ok.headers.get('cache-control'),'no-store');assert.equal((await ok.json()).tmidNumber,1);
+  for(const q of ['?tmid=2&tmid=1','?actorDiscordId=10000000000000002','?tmid=0','?tmid=1234567890123456','?seasonId=']){const r=await handlePlayerSeasonProfile(f.db,url(q),'Z',actor);assert.ok([400,404].includes(r.status),q);}
+  const result=await f.prepare(f.add('a',30,40));f.s.exec('DROP TRIGGER season_ffa_rating_uncommissioned');f.insert(result);
+  p=await profile();assert.equal(p.scrimRating.entry.scrimsPlayed,1);assert.notEqual(p.scrimRating.entry.rating,p.opening.rating);assert.equal(p.salary.value,160.5);
+  f.s.exec("INSERT INTO current_competition_correction_holds VALUES('Z','scrim','a')");
+  p=await profile();assert.equal(p.scrimRating.status,'stale_history');assert.equal(p.scrimRating.entry,null);assert.equal(p.salary.value,160.5);assert.match(formatDiscordSeasonProfile(p),/Under review/);
+  f.s.exec("UPDATE seasons SET status='closed'");await assert.rejects(profile(),/player_profile_unavailable/);assert.equal((await profile({seasonId:'s'})).seasonStatus,'closed');
+ }finally{f.s.close()}
+});
+
+test('self profile CSV preserves missing values and neutralizes spreadsheet formulas',async()=>{
+ const {playerSeasonProfileCsv}=await import('../activity/src/player-season-profile.ts');
+ const p={schema:'zenith.player-season-profile.v1',seasonId:'s',seasonStatus:'active',tmidNumber:1,displayName:'  =HYPERLINK("unsafe")',asOf:500,opening:null,salary:{value:0,effectiveAt:20},scrimRating:{status:'uninitialized',entry:null},matchRating:{status:'not_commissioned'},seasonFinalization:{status:'not_commissioned'}};
+ const csv=playerSeasonProfileCsv(p);assert.match(csv,/"'  =HYPERLINK\(""unsafe""\)"/);assert.match(csv,/"","0","20","uninitialized"/);assert.ok(csv.endsWith('\r\n'));
+ assert.doesNotMatch(csv,/private|undefined|null/);
 });

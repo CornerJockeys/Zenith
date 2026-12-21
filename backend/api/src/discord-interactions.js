@@ -1,3 +1,4 @@
+import {readPlayerSeasonProfile,formatDiscordSeasonProfile} from './player-season-profile.js';
 import {handleDiscordArchiveCommand} from './discord-archive-command.js';
 import {isSchedulingComponent,handleSchedulingComponent} from "./discord-scheduling-controls.js";
 import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
@@ -159,7 +160,11 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
     if(player.error)return interactionMessage(player.error);
     let roster={state:"unknown"};
     try{roster=await readDiscordPlayerRoster(requireDb(env),leagueId,player.tmid);}catch{}
-    return interactionMessage(`**${player.tmid}**\nTrackmania: **${safePlayerText(player.tmName)}**`+formatDiscordPlayerRoster(roster));
+    let seasonal="";
+    if(String(env.ZENITH_PLAYER_PROFILE_ENABLED)==="true"&&interaction.guild_id===LEAGUE_GUILD_ID){
+      try{seasonal=formatDiscordSeasonProfile(await readPlayerSeasonProfile(requireDb(env),{leagueId,actorDiscordId:String(actor.id),tmidNumber:Number(player.tmid.slice(2))}));}catch{seasonal="\nSeasonal profile unavailable.";}
+    }
+    return interactionMessage(`**${player.tmid}**\nTrackmania: **${safePlayerText(player.tmName)}**`+formatDiscordPlayerRoster(roster)+seasonal);
   }
   if (command.name === "nickname") {
     return deferDiscordNickname(interaction,env,leagueId,actor,displayName(actor),ctx);

@@ -33,7 +33,7 @@ function fillOptions(select:HTMLSelectElement,options:{value:string;label:string
 }
 function control(label:string,node:HTMLElement){const wrapper=el("label",label+" ");wrapper.append(node);return wrapper;}
 function action(label:string,click:()=>void){const node=el("button",label);node.type="button";node.className="action secondary";node.addEventListener("click",click);return node;}
-export function mountStatisticsPanel(panel:HTMLElement,api:Api){
+export function mountStatisticsPanel(panel:HTMLElement,api:Api,playerProfileEnabled=false){
  const root=el("section");root.className="zenith-statistics";panel.append(root);
  const season=el("select"),division=el("select"),stage=el("select"),conference=el("select"),mode=el("select"),query=el("input");
  query.type="search";query.placeholder="Player name or TMID";query.maxLength=80;
@@ -55,7 +55,7 @@ export function mountStatisticsPanel(panel:HTMLElement,api:Api){
   if(!season.value)return;
   searchSerial++;output.hidden=true;profileRoot.hidden=false;
   if(!division.value||!stage.value){profileRoot.replaceChildren(action("Back to players",closeProfile));mountScrimStatistics(profileRoot,api,season.value,{tmid});return;}
-  mountStatsPlayerProfile(profileRoot,api,{seasonId:season.value,division:division.value,stage:stage.value},tmid,()=>{closeProfile();});
+  mountStatsPlayerProfile(profileRoot,api,{seasonId:season.value,division:division.value,stage:stage.value},tmid,()=>{closeProfile();},playerProfileEnabled);
  }
  function showTable(list:Row[],columns:Column[]){
   const table=el("table");table.className="stats-table";

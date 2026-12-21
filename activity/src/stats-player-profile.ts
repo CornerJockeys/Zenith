@@ -1,3 +1,4 @@
+import {mountPlayerSeasonProfile} from './player-season-profile';
 import {mountScrimStatistics} from "./scrim-statistics";
 type Api=<T>(path:string,init?:RequestInit)=>Promise<T>;
 type Scope={seasonId:string;division:string;stage:string};
@@ -19,12 +20,14 @@ function table(section:HTMLElement,rows:Row[],columns:Column[]){
  t.append(body);scroll.append(t);section.append(scroll);
 }
 function button(text:string,action:()=>void){const b=el("button",text);b.type="button";b.className="action secondary";b.addEventListener("click",action);return b;}
-export function mountStatsPlayerProfile(section:HTMLElement,api:Api,scope:Scope,tmidNumber:number,onBack:()=>void){
+export function mountStatsPlayerProfile(section:HTMLElement,api:Api,scope:Scope,tmidNumber:number,onBack:()=>void,playerProfileEnabled=false){
  const view=el("div");view.className="stats-player-profile";section.replaceChildren(view);
  const title=el("h3","Player profile"),status=el("p");status.setAttribute("role","status");
  const content=el("div"),historyBox=el("div");
  const scrimContent=el("div");
- view.append(button("Back to players",onBack),title,status,content,scrimContent);
+ view.append(button("Back to players",onBack),title,status);
+ if(playerProfileEnabled){const rating=el('section');view.append(rating);mountPlayerSeasonProfile(rating,api,scope.seasonId,tmidNumber);}
+ view.append(content,scrimContent);
  mountScrimStatistics(scrimContent,api,scope.seasonId,{tmid:tmidNumber});
  let cursor:string|null=null,when:number|undefined,records:Row[]=[],pending=false;
  const more=button("Load older publications",()=>{if(cursor&&!pending)void load(cursor);});

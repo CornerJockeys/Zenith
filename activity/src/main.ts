@@ -1,3 +1,4 @@
+import {mountPlayerSeasonProfile} from './player-season-profile';
 import {mountMyAvailability} from './availability';
 import {mountLiveScrimStatus} from './live-scrim-status';
 import {mountScrimHistory} from './scrim-history';
@@ -33,6 +34,7 @@ type StaffAssignment = {
 
 type ActivityContext = {
   availabilityEnabled?:boolean;
+  playerProfileEnabled?:boolean;
   guildId: string;
   serverScope: 'league' | 'staff' | 'unknown';
   userId: string;
@@ -628,6 +630,10 @@ function renderView(viewId: string): void {
     wireBootstrapAdmin();
     wireRecorderPairing();
     wireRecorderDevices();
+    if(context?.playerProfileEnabled && context.player?.membershipStatus==='active' && context.activeSeason && context.serverScope==='league'){
+      const profile=document.createElement('section');profile.className='subsection';panel.append(profile);
+      mountPlayerSeasonProfile(profile,api,context.activeSeason.seasonId);
+    }
     if(context?.player?.tmid&&context.serverScope==='league'){
       const live=document.createElement('section');live.className='subsection';panel.append(live);mountLiveScrimStatus(live,api);
       const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
@@ -661,7 +667,7 @@ function renderView(viewId: string): void {
     mountStaffAdminPanel(panel, api, refreshContext);
   }
   if (view.id === 'statistics') {
-    mountStatisticsPanel(panel,api);
+    mountStatisticsPanel(panel,api,context?.playerProfileEnabled===true);
   }
   if (view.id === 'matches') {
     mountMatchesPanel(
