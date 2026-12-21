@@ -1,3 +1,4 @@
+import './test-season-rating-carry-forward.mjs';
 import './test-season-weekly-archive.mjs';
 import './test-competitive-archive-preview.mjs';
 import './test-season-archive-operations.mjs';

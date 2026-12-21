@@ -16,7 +16,7 @@ export async function prepareSeasonClosingDraft(input){
  if(encode.encode(inputJson).length>500000||encode.encode(settlementJson).length>1000000)fail('season_closing_draft_too_large');
  return {inputJson,settlementJson,inputSha256:await seasonArchiveHash(inputJson),settlementSha256:await seasonArchiveHash(settlementJson),finalizationAvailable:false};
 }
-export async function readSeasonClosingArchive(db,a){
+export async function readVerifiedSeasonClosingRecord(db,a){
  if(!key(a?.leagueId)||!key(a?.seasonId)||a?.revision!==1)fail('invalid_season_closing_scope');
  const row=await db.prepare(`SELECT c.*,s.status AS season_status,s.ends_at,
  COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=c.league_id),0) AS generation,
@@ -29,6 +29,10 @@ export async function readSeasonClosingArchive(db,a){
  if(!int(row.finalized_at,row.cutoff_at)||!int(row.actor_tmid_number,1)||await seasonArchiveHash(row.input_json)!==row.input_sha256||await seasonArchiveHash(row.settlement_json)!==row.settlement_sha256)fail('season_closing_record_corrupt');
  const input=JSON.parse(row.input_json),draft=await prepareSeasonClosingDraft(input);
  if(input.leagueId!==a.leagueId||input.seasonId!==a.seasonId||input.cutoffAt!==row.cutoff_at||draft.inputJson!==row.input_json||draft.settlementJson!==row.settlement_json||draft.settlementSha256!==row.settlement_sha256)fail('season_closing_record_corrupt');
+ return {row,input,settlement:JSON.parse(row.settlement_json)};
+}
+export async function readSeasonClosingArchive(db,a){
+ const {row,input}=await readVerifiedSeasonClosingRecord(db,a);
  const b=await buildSeasonRatingArchivePreview(input);
  // Publish only a fixed, separately versioned rating subset, never pretend
  // that this is the complete seasonal match/scrim statistics archive yet.
