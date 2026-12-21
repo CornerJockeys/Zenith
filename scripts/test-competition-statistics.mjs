@@ -1,3 +1,4 @@
+import {previewMatchElo} from "../backend/api/src/season-match-rating-preview.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {deriveCompetitionStatistics,calculateCompetitionStatistics} from "../backend/api/src/competition-statistics.js";
@@ -65,4 +66,18 @@ test("slot replacement never inherits performance; team history and player franc
  assert.equal(aggregate([...facts,ncp],{roundKey:"week-2"}).eventsCounted,1);
  const duplicate=aggregate([facts[0],facts[0],facts[1]]);assert.equal(duplicate.eventsCounted,1);assert.equal(duplicate.sourceCoverageComplete,false);
  assert.equal(aggregate([facts[0]],{coverageComplete:false}).sourceCoverageComplete,false);
+});
+
+test("season match rating preview consumes real derived statistics without awarding credit",()=>{
+ const f=fixture(),facts=deriveCompetitionStatistics(f.event,f.raw);
+ const policy={method:"opponent_pairwise_reported_points_v1",kBase:20,kBonus:40,kDecay:.1,denominator:400,provisionalMatches:10};
+ const states=[1,2,3,4,5].map(tmidNumber=>({tmidNumber,rating:1000,matchesPlayed:0}));
+ const result=previewMatchElo(policy,states,facts);
+ assert.deepEqual(result.observation.participants,[1,2,3,4,5]);
+ assert.equal(result.updates.find(r=>r.tmidNumber===3).comparisons,2);
+ assert.ok(result.updates.every(r=>r.newMatchesPlayed===1));
+ assert.equal(result.officialRatingChanged,false);
+ assert.equal(result.competitiveCreditAllowed,false);
+ delete f.raw.maps[0].rounds[0].players[0].roundPoints;f.refresh();
+ assert.throws(()=>previewMatchElo(policy,states,deriveCompetitionStatistics(f.event,f.raw)),/round_unconfirmed/);
 });

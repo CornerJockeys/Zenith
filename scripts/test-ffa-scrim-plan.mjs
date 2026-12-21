@@ -1,3 +1,4 @@
+import './test-season-match-rating-preview.mjs';
 import './test-ffa-observation-review.mjs';
 import './test-season-ffa-rating.mjs';
 import './test-season-rating-opening.mjs';
