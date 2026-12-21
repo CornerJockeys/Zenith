@@ -1,5 +1,9 @@
 # S1 voluntary active/inactive roster management
 
+## S1 calibration handoff — 2026-12-21 Central
+
+See [placement calibration and roster approval](s1-placement-calibration.md). Three active slots in the existing 2v2 policy; agreed one substitute slot per division is configured separately. Actual div keys, cap and substitute/displaced accounting, week basis and Eastern activation cutoff remain owner decisions. Keep feature off pending actual data, isolated cap/eligibility/cutoff tests and configuration approval; no new roster workflow or live change.
+
 Migration 0136 and the internal `recordRosterActivity` service distinguish a voluntary inactive designation from substitute signings, suspension/displacement and franchise membership. Deactivation moves the existing player record from `players` to `inactivePlayers` and empties the competitive slot. Membership remains active and indefinite; no new signing, role change, salary history change or scrim restriction is issued. The existing cap evaluator only charges active, substitute and displaced populations. Other roster writers must preserve the inactive population and cannot silently reclassify it.
 
 ## Policy and activation

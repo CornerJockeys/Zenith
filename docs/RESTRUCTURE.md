@@ -1,5 +1,7 @@
 # Zenith restructuring — living roadmap
 
+**Placement follow-up (2026-12-21):** [private calibration and roster checklist](s1-placement-calibration.md) staged. Reuses the existing preview and reports disagreements/missing evidence, never approves or assigns salary. Real examples and approved division/cap/activation policy remain blockers; no new product scope or live release.
+
 ## Current S1 design checkpoint — 2026-12-21 Central
 
 The [delivery roadmap](delivery-roadmap.md) governs scope; [current S1 release readiness and handover](s1-release-readiness.md) records the staged PR sequence, command audit, remaining calibration, rating/EOS, roster policy and release gates. Merged is not deployed; staged is not commissioned. Owner-approved hold: personal exports stay OFF (do not delete staged implementation); static public dataset publication is [post-S1 #59](https://github.com/CornerJockeys/Zenith/issues/59). Openplanet plugin review is in progress; live Scrims tab/queue/deployment troubleshooting deferred. Preserve historical decisions below and avoid widening S1.

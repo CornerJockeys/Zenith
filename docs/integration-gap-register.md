@@ -1,5 +1,7 @@
 # IG — Living gap, testing and remediation register
 
+**Placement increment (2026-12-21):** IG-S1-01 and IG-S1-03 remain OPEN. [Offline calibration aid](s1-placement-calibration.md) is staged; 12 focused tests pass locally. Await representative Zenith private sample, tested curves, reviewed cap/division/activation policy; third-party wrappers indicate fields but no live access or complete pagination verified. No automatic collection or roster changes. IG-S1-05: #60 CI 3/3 green, no commissioning.
+
 ## Current S1 gate update — 2026-12-21 Central
 
 Reference: [S1 release readiness and handover](s1-release-readiness.md). Older records remain historical; do not infer closure from staged implementation.

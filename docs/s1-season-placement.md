@@ -1,5 +1,7 @@
 # S1 initial salary placement (read-only foundation)
 
+**Calibration validation increment:** [private offline workflow](s1-placement-calibration.md) compares candidate curves to independent staff-assessed Elo ranges using the existing preview, without API calls or DB writes. Twelve focused tests passed locally; production parameters and actual Zenith sample remain missing. Public wrapper sources corroborate possible trophy/COTD fields, not Zenith live access or full history. No synthetic curve promotion.
+
 ## Current S1 checkpoint — 2026-12-21 Central
 
 See [S1 release readiness](s1-release-readiness.md). Next independent work is representative Zenith evidence feasibility/calibration and approval of actual placement/division/cap policy. Do not infer production parameters from MLE or treat staged preview/rating/EOS logic as commissioned. Archive and weekly publishing remain gated; individual Activity and Discord statistic exports are held OFF and static dataset publishing is post-S1 (#59).

@@ -1,5 +1,7 @@
 # Zenith — authoritative delivery roadmap
 
+**Placement calibration increment (2026-12-21):** [offline calibration workflow](s1-placement-calibration.md) staged and locally tested, now supports private manual review against staff-assessed Elo bands. Real evidence and approved salary/cap/cutoff policy still outstanding; no automated API pulls, calibration or commissioning. Continue remaining S1 source work.
+
 ## Current S1 checkpoint — 2026-12-21 Central
 
 Read [S1 release readiness and handover](s1-release-readiness.md) for the present staged stack, actual source versus live status, unresolved gates and next steps. #25–31 are merged; #34 and #36–58 are still draft integration work. No release or deployment is implied by source CI. Protect S1: complete salary calibration and roster policy, authoritative rating and EOS, then release integration and commissioning. Public automated dataset distribution is explicitly post-S1 ([#59](https://github.com/CornerJockeys/Zenith/issues/59)); leave personal Activity/Discord exports OFF pending measured cost approval. Closed-beta Scrims tab/redeployment and queue reenable are deferred pending Openplanet review; the reported missing tab is not evidence of a particular deployed version.

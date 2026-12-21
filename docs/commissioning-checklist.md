@@ -1,5 +1,7 @@
 # Zenith integration commissioning checklist (IF)
 
+**Placement-specific preflight (2026-12-21):** [offline calibration and roster approvals](s1-placement-calibration.md). Required: representative private reviewed sample, in-band/coverage review and held-out cases, approved actual policy, isolated cap/eligibility/activation/frozen-lineup checks. First-time seed remains gated. No live acceptance claimed. #60 CI 3/3 green.
+
 ## Current S1 preflight — 2026-12-21 Central
 
 [Release readiness and handover](s1-release-readiness.md) is the current checkpoint. The historical PR #25 status below describes an earlier source milestone, not the active release. #25–31 merged; stack #34 and #36–58 unmerged. Before activating any S1 features: approve salary/roster policy, verify rating/EOS evidence and lock behavior, rehearse isolated migrations/rollback, validate load/privacy and obtain fresh Worker command inventory with reviewed offline diff. Keep the two self-export gates OFF (post-S1 dataset publication #59); retain archive/weekly gates uncommissioned. Missing Scrims tab and failed dashboard sign-in are operator observations, not proof of a deployed version. Defer closed-beta queue and redeployment until official plugin review and operator resumption. No live checks claimed.

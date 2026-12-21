@@ -13,6 +13,10 @@ on:
       - "scripts/test-discord-ownership.mjs"
       - "scripts/audit-s1-discord-inventory.mjs"
       - "scripts/test-s1-discord-inventory.mjs"
+      - "scripts/audit-s1-placement-calibration.mjs"
+      - "scripts/test-s1-placement-calibration.mjs"
+      - "scripts/test-initial-placement.mjs"
+      - "scripts/test-season-rating-opening.mjs"
       - "scripts/test-discord-player-identity.mjs"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
@@ -60,6 +64,8 @@ jobs:
           if node scripts/register-beta-commands.mjs; then echo "Registration must remain blocked"; exit 1; fi
       - name: Test Discord read-only ownership inventory
         run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs scripts/test-s1-discord-inventory.mjs
+      - name: Test initial placement, offline calibration and season opening
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-initial-placement.mjs scripts/test-s1-placement-calibration.mjs scripts/test-season-rating-opening.mjs
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema

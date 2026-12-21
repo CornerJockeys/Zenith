@@ -1,5 +1,9 @@
 # Zenith S1 — current release readiness and handover
 
+## Placement calibration progress — 2026-12-21 Central
+
+PR #60 command release audit: all three reported GitHub CI workflows succeeded; unmerged. The [offline placement calibration workflow](s1-placement-calibration.md) is now staged: uses existing preview to compare a bounded, private, reviewed sample against independent expected Elo ranges, explicitly tracks coverage and refusal cases; 12 focused local tests pass, full PR checks pending. Third-party client documentation supports potential trophy/COTD field availability, but actual Zenith live access, coverage and production calibration remain unverified. No representative data or approved bands, caps, activation date, substitute/displaced salary treatment yet; keep opening/roster gates OFF. Continue other S1 source work while gathering actual sample and policy decisions; no additional API ingestion.
+
 **2026-12-21 Central.** This is the current source/release checkpoint; older dates and milestone names elsewhere are retained as historical evidence. Read this before acting on a historical commissioning instruction. The [authoritative delivery roadmap](delivery-roadmap.md) still governs scope and the [IG register](integration-gap-register.md) retains the individual acceptance obligations.
 
 ## Repository and live boundary
