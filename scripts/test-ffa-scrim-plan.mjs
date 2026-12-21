@@ -1,3 +1,4 @@
+import './test-competitive-archive-preview.mjs';
 import './test-season-archive-operations.mjs';
 import './test-season-closing-archive.mjs';
 import './test-season-settlement.mjs';
