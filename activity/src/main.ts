@@ -1,3 +1,4 @@
+import {mountPersonalStatisticsExport} from './personal-statistics-export';
 import {mountPlayerSeasonProfile} from './player-season-profile';
 import {mountMyAvailability} from './availability';
 import {mountLiveScrimStatus} from './live-scrim-status';
@@ -35,6 +36,7 @@ type StaffAssignment = {
 type ActivityContext = {
   availabilityEnabled?:boolean;
   playerProfileEnabled?:boolean;
+  personalStatisticsExportEnabled?:boolean;
   guildId: string;
   serverScope: 'league' | 'staff' | 'unknown';
   userId: string;
@@ -630,6 +632,10 @@ function renderView(viewId: string): void {
     wireBootstrapAdmin();
     wireRecorderPairing();
     wireRecorderDevices();
+    if(context?.personalStatisticsExportEnabled && context.player?.membershipStatus==='active' && context.serverScope==='league'){
+      const exports=document.createElement('section');exports.className='subsection';panel.append(exports);
+      mountPersonalStatisticsExport(exports,api);
+    }
     if(context?.playerProfileEnabled && context.player?.membershipStatus==='active' && context.activeSeason && context.serverScope==='league'){
       const profile=document.createElement('section');profile.className='subsection';panel.append(profile);
       mountPlayerSeasonProfile(profile,api,context.activeSeason.seasonId);

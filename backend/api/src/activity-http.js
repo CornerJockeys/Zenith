@@ -1,3 +1,4 @@
+import {handlePersonalStatisticsExport} from './personal-statistics-export.js';
 import {handlePlayerSeasonProfile} from './player-season-profile.js';
 import {handleRosterActivityRequest} from './activity-roster-activity.js';
 import {readSeasonSettlementReadiness} from './season-settlement.js';
@@ -544,6 +545,7 @@ async function getActivityContext(request, env, leagueId) {
     registration,
     roster,
     franchiseStaff,
+    personalStatisticsExportEnabled: leagueContext && player?.membershipStatus==='active' && env.ZENITH_COMPETITION_ENVIRONMENT==='production' && !env.TEST_CONTROL_DB && !env.TEST_RECORDINGS_BUCKET && String(env.ZENITH_PERSONAL_STAT_EXPORT_ENABLED)==='true',
     playerProfileEnabled: leagueContext && player?.membershipStatus==='active' && String(env.ZENITH_PLAYER_PROFILE_ENABLED)==='true',
     statisticsEnabled: leagueContext && player?.membershipStatus==='active' && String(env.ZENITH_STATISTICS_ENABLED)==='true',
     registrationWindow: registrationWindowState(
@@ -742,6 +744,14 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  if(url.pathname==='/api/activity/my-statistics-export'){
+    if(String(env.ZENITH_PERSONAL_STAT_EXPORT_ENABLED)!=='true'||env.ZENITH_COMPETITION_ENVIRONMENT!=='production'||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET)return jsonError('personal_export_disabled',404);
+    if(request.method!=='GET')return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError('league_server_required',403);
+    return handlePersonalStatisticsExport(requireDb(env),url,leagueId,auth.principal.userId);
+  }
   if(url.pathname==='/api/activity/player-season-profile'){
     if(String(env.ZENITH_PLAYER_PROFILE_ENABLED)!=='true')return jsonError('player_profile_disabled',404);
     if(request.method!=='GET')return methodNotAllowed();
