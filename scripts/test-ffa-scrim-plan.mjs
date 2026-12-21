@@ -1,3 +1,5 @@
+import './test-season-settlement.mjs';
+import {readSeasonSettlementReadiness} from '../backend/api/src/season-settlement.js';
 import './test-season-match-rating-preview.mjs';
 import './test-ffa-observation-review.mjs';
 import './test-season-ffa-rating.mjs';
@@ -39,6 +41,8 @@ test("full migration chain: FFA requires four identities, commissioning, isolate
  await assert.rejects(registerScrimSession(db,{...args,policy:"competitive",scrimId:"competitive"},{now:now+2,allowFfa:true}),/scrim_ffa_not_enabled/);
  const registered=await registerScrimSession(db,{...args,scrimId:"ffa"},{now:now+2,allowFfa:true});
  assert.equal(registered.status,"collecting");
+ const eos=await readSeasonSettlementReadiness(db,{leagueId,seasonId:seed.seasonId,actorTmidNumber:900001},{now});
+ assert.equal(eos.counts.competitiveScrims,0);assert.equal(eos.finalizationAvailable,false);
  const frozen=await readFrozenScrimPlan(db,{leagueId,scrimId:"ffa"});
  assert.equal(frozen.sha256,registered.planSha256);
  assert.equal(frozen.plan.sidePolicyVersion,"ffa-slot-order-v1");

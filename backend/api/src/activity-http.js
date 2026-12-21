@@ -1,3 +1,4 @@
+import {readSeasonSettlementReadiness} from './season-settlement.js';
 import {previewFfaObservationReview,recordFfaObservationReview,readFfaObservationReview} from './scrim-ffa-observation-review.js';
 import {readSeasonFfaRating} from './season-ffa-rating.js';
 import {readSeasonRatingOpeningPolicy,recordSeasonRatingOpeningPolicy,readSeasonRatingSeed,previewSeasonRatingSeed,recordSeasonRatingSeed} from './season-rating-opening.js';
@@ -1283,6 +1284,20 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["invalid_salary_snapshot_scope","invalid_salary_cutoff","invalid_salary_snapshot_confirmation"].includes(code))return jsonError(code,400);
       if(code==="salary_snapshot_conflict")return jsonError(code,409);
       return jsonError("salary_snapshot_unavailable",503);
+    }
+  }
+
+  const settlementRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9][A-Za-z0-9._:-]{0,119})\/settlement-readiness$/);
+  if(settlementRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    if(url.search)return jsonError("invalid_season_settlement_input",400);
+    try{return jsonNoStore(await readSeasonSettlementReadiness(requireDb(env),{leagueId,seasonId:settlementRoute[1],actorTmidNumber:auth.tmidNumber}));}
+    catch(e){
+      if(e?.message==="league_admin_required")return jsonError(e.message,403);
+      if(e?.message==="season_settlement_scope_unavailable")return jsonError(e.message,404);
+      if(e?.message==="invalid_season_settlement_input")return jsonError(e.message,400);
+      return jsonError("season_settlement_readiness_unavailable",503);
     }
   }
 
