@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {processWeeklyArchiveCapture,readWeeklyArchiveStatus,weeklyArchiveScopes} from '../backend/api/src/season-weekly-archive.js';
-import {processWeeklyArchivePublication,readWeeklyPublicationStatus} from '../backend/api/src/season-weekly-publication.js';
+import {processWeeklyArchivePublication,readWeeklyPublicationStatus,requestWeeklyArchivePublication} from '../backend/api/src/season-weekly-publication.js';
 import {buildMatchStatisticsArchivePreview,buildReviewedScrimArchivePreview} from '../backend/api/src/competitive-archive-preview.js';
 const monday=Date.parse('2026-12-21T17:00:00Z')/1000,leagueId='Zenith',seasonId='S1',dueDate='2026-12-21';
 const a={leagueId,seasonId,dueDate};
@@ -81,7 +81,7 @@ async function publicationFixture(){
   if(lose){lose=false;throw Error('lost acknowledgement')}
  };
  const publish=(now=monday+3600,extra={},override={})=>processWeeklyArchivePublication({...f.env,SEASON_ARCHIVE_DELIVERY_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'true',...override},leagueId,{now,finishClock:()=>now,configuration,putFile,...extra});
- return {...f,repo,calls,publish,losePublication:()=>{lose=true}};
+ return {...f,repo,calls,publish,configuration,losePublication:()=>{lose=true}};
 }
 test('weekly publication waits for complete capture; one file per tick, immutable manifests last',async()=>{
  const f=await publicationFixture();try{
@@ -136,5 +136,41 @@ test('publication leases prevent stale acknowledgement and cap failures',async()
    assert.equal(x.status,i===5?'failed':'retry');now+=300*2**(i-1);
   }
   assert.equal((await f.publish(now)).status,'idle');assert.equal(f.repo.size,0);
+ }finally{f.sql.close()}
+});
+
+test('manual weekly requests are atomic, staff-only, complete-capture-only and deduplicated',async()=>{
+ const f=await publicationFixture();try{
+  f.sql.exec("CREATE TABLE player_records(league_id,tmid_number,membership_status,PRIMARY KEY(league_id,tmid_number)); CREATE TABLE league_admins(league_id,tmid_number,status); INSERT INTO player_records VALUES('Zenith',16,'active'),('Zenith',17,'active'); INSERT INTO league_admins VALUES('Zenith',16,'active')");
+  f.sql.exec(readFileSync(new URL('../backend/api/migrations/0134_season_weekly_archive_manual_requests.sql',import.meta.url),'utf8'));
+  const env={...f.env,SEASON_ARCHIVE_COMMAND_ENABLED:'true',SEASON_ARCHIVE_DELIVERY_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'true'};
+  const n=monday+3600,req={...a,actorTmidNumber:16,requestId:'123456789012345678',confirm:true};
+  const request=(override={},e=env,now=n)=>requestWeeklyArchivePublication(e,{...req,...override},{now,configuration:f.configuration});
+  await assert.rejects(request(),/incomplete/);
+  for(let i=0;i<4;i++)await f.tick(monday+i*300);
+  await assert.rejects(request({actorTmidNumber:17}),/admin_required/);
+  await assert.rejects(request({confirm:false}),/invalid/);
+  await assert.rejects(request({}, {...env,SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'false'}),/disabled/);
+  const first=await request();assert.equal(first.status,'pending');assert.equal(first.priorStatus,'not_started');assert.equal(f.repo.size,0);
+  assert.equal((await request()).priorStatus,'not_started');
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM season_weekly_archive_manual_requests').get().n,1);
+  // One file has been verified, and then the next file exhausts retries.
+  assert.equal((await f.publish(n)).status,'progress');
+  let time=n+300;
+  for(let i=1;i<=5;i++){assert.equal((await f.publish(time,{putFile:async()=>{throw Error('network')}})).status,i===5?'failed':'retry');time+=300*2**(i-1);}
+  assert.equal((await request({},env,time)).status,'failed'); // replay cannot reset
+  assert.equal(f.repo.size,1);
+  assert.throws(()=>f.sql.exec("UPDATE season_weekly_archive_publications SET status='pending',failures=0"),/manual_retry_required/);
+  const retry=await request({requestId:'123456789012345679'},env,time);
+  assert.equal(retry.status,'pending');assert.equal(retry.priorStatus,'failed');assert.equal(retry.filesVerified,1);
+  assert.equal((await f.publish(time)).status,'progress');
+  assert.equal(f.repo.size,2);
+  for(let i=0;i<31;i++)assert.equal((await f.publish(time+300*(i+1))).status,i===30?'complete':'progress');
+  const completed=await request({requestId:'123456789012345682'},env,time+9600);assert.equal(completed.status,'complete');assert.equal(completed.priorStatus,'complete');assert.equal(f.repo.size,33);
+  const newReq={...req,requestId:'123456789012345680'};
+  await assert.rejects(requestWeeklyArchivePublication(env,newReq,{now:time,configuration:()=>({owner:'Other',repo:'new',branch:'test'})}),/destination_conflict/);
+  assert.throws(()=>f.sql.exec('DELETE FROM season_weekly_archive_manual_requests'),/immutable/);
+  f.sql.exec("UPDATE league_admins SET status='revoked'");
+  await assert.rejects(request({requestId:'123456789012345681'},env,time),/admin_required/);
  }finally{f.sql.close()}
 });

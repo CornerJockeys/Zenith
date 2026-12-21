@@ -57,8 +57,8 @@ test('an expired final lease becomes failed and cannot spin forever',async()=>{
 test('staff archive command is private, strict scope, confirmation required, no registration or publication on status',async()=>{
  const f=fixture();try{
   const base={type:2,application_id:DISCORD_APPLICATION_ID,guild_id:STAFF_GUILD_ID,member:{user:{id:'123456789012345678'}},data:{name:'archive',options:[{type:1,name:'status',options:[{type:3,name:'season',value:'s1'}]}]}};
-  let requests=0;
-  const run=async(i,e=f.env)=>(await handleDiscordArchiveCommand(i,e,'Zenith',{now:101,request:async()=>{requests++;return {status:'pending'};}})).json();
+  let requests=0,weeklyRequests=0;
+  const run=async(i,e=f.env)=>(await handleDiscordArchiveCommand(i,e,'Zenith',{now:101,request:async()=>{requests++;return {status:'pending'};},requestWeekly:async(_e,a)=>{weeklyRequests++;assert.equal(a.dueDate,'2026-12-21');assert.equal(a.actorTmidNumber,2);assert.equal(a.requestId,'123456789012345690');return {status:'pending'};}})).json();
   let r=await run(base);assert.equal(r.data.flags,64);assert.match(r.data.content,/present/);assert.equal(requests,0);
   r=await run({...base,guild_id:LEAGUE_GUILD_ID});assert.match(r.data.content,/denied/);
   r=await run({...base,member:{user:{id:'123456789012345679'}}});assert.match(r.data.content,/denied/);
@@ -72,6 +72,13 @@ test('staff archive command is private, strict scope, confirmation required, no 
   r=await run(weekly,{...f.env,SEASON_WEEKLY_ARCHIVE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_CAPTURE_ENABLED:'true'});assert.match(r.data.content,/Draft captures: 0\/0/);assert.match(r.data.content,/Repository publication is not commissioned/);
   f.sql.exec(readFileSync(new URL('../backend/api/migrations/0133_season_weekly_archive_publications.sql',import.meta.url),'utf8'));
   r=await run(weekly,{...f.env,SEASON_WEEKLY_ARCHIVE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_CAPTURE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'true'});assert.match(r.data.content,/Repository publication: not_started/);
+  const manual=structuredClone(base);manual.id='123456789012345690';manual.data.options=[{type:1,name:'weekly-publish',options:[{type:3,name:'season',value:'s1'},{type:3,name:'date',value:'2026-12-21'},{type:5,name:'confirm',value:false}]}];
+  r=await run(manual);assert.match(r.data.content,/confirm/);assert.equal(weeklyRequests,0);
+  manual.data.options[0].options[2].value=true;
+  r=await run({...manual,guild_id:LEAGUE_GUILD_ID});assert.match(r.data.content,/denied/);assert.equal(weeklyRequests,0);
+  manual.data.options[0].options[1].value='2026-02-31';r=await run(manual);assert.match(r.data.content,/confirm/);assert.equal(weeklyRequests,0);
+  manual.data.options[0].options[1].value='2026-12-21';r=await run(manual);assert.equal(r.data.flags,64);assert.match(r.data.content,/Request recorded/);assert.equal(weeklyRequests,1);
+  weekly.data.options[0].options=manual.data.options[0].options.slice(0,2);r=await run(weekly);assert.match(r.data.content,/Selected date: 2026-12-21/);assert.equal(weeklyRequests,1);
  }finally{f.sql.close();}
 });
 
@@ -79,7 +86,7 @@ test('archive command definition is staged only for staff guild, with explicit c
  const v=JSON.parse(execFileSync(process.execPath,['scripts/register-beta-commands.mjs','--dry-run'],{encoding:'utf8'}));
  assert.equal(v.stagedStaffCommands.guildId,STAFF_GUILD_ID);
  assert.deepEqual(v.stagedStaffCommands.commands.map(x=>x.name),['archive']);
- assert.deepEqual(v.stagedStaffCommands.commands[0].options.map(x=>x.name),['status','publish','weekly-status']);
+ assert.deepEqual(v.stagedStaffCommands.commands[0].options.map(x=>x.name),['status','publish','weekly-status','weekly-publish']);
  assert.ok(v.stagedStaffCommands.commands[0].options.find(x=>x.name==='publish').options.some(x=>x.name==='confirm'&&x.required===true&&x.type===5));
  assert.ok(v.guilds.every(g=>g.commands.every(x=>x.name!=='archive')));
 });

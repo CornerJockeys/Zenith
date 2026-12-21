@@ -1,4 +1,4 @@
-import {readFrozenWeeklyArchiveCapture} from './season-weekly-archive.js';
+import {readFrozenWeeklyArchiveCapture,readWeeklyArchiveStatus} from './season-weekly-archive.js';
 const clock=()=>Math.floor(Date.now()/1000),MAX_BYTES=1000000,LEASE=300;
 const encode=new TextEncoder();
 const hash=async body=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encode.encode(body))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -43,6 +43,36 @@ export async function readWeeklyPublicationStatus(db,a){
  if(!p)return {status:'not_started',filesVerified:0,scopesVerified:0};
  const row=await db.prepare("SELECT count(*) AS files,sum(file_name='manifest.json') AS scopes FROM season_weekly_archive_publication_files WHERE league_id=? AND season_id=? AND due_date=?").bind(...args(a)).first();
  return {status:p.status,filesVerified:Number(row?.files??0),scopesVerified:Number(row?.scopes??0),failures:p.failures,completedAt:p.completed_at};
+}
+// Manual requests do not upload inline or regenerate data. The signed
+// interaction ID is the idempotency key, and the SQL trigger atomically
+// records the staff action and creates/resumes the existing job.
+export async function requestWeeklyArchivePublication(env,a,{now=clock(),configuration}={}){
+ if(!allowed(env)||env.SEASON_ARCHIVE_COMMAND_ENABLED!=='true')fail('weekly_publication_disabled');
+ if(![a?.leagueId,a?.seasonId].every(key)||!dateKey(a.dueDate)||!Number.isSafeInteger(a.actorTmidNumber)||a.actorTmidNumber<1||!Number.isSafeInteger(now)||now<1||
+ typeof a.requestId!=='string'||!/^\d{5,32}$/.test(a.requestId)||a.confirm!==true)fail('invalid_weekly_archive_request');
+ const db=env.OPS_CONTROL_DB;
+ if(!await db.prepare("SELECT 1 AS ok FROM league_admins a JOIN player_records p ON p.league_id=a.league_id AND p.tmid_number=a.tmid_number WHERE a.league_id=? AND a.tmid_number=? AND a.status='active' AND p.membership_status='active'").bind(a.leagueId,a.actorTmidNumber).first())fail('league_admin_required');
+ const captured=await readWeeklyArchiveStatus(db,a);
+ if(captured.status!=='captured_draft')fail('weekly_publication_incomplete');
+ configuration??=(await import('./season-archive-delivery.js')).seasonArchiveRepositoryConfiguration;
+ const config=configuration(env),destination=config.owner+'/'+config.repo+'@'+config.branch+':'+root(a);
+ const old=await get(db,a);
+ if(old&&old.destination!==destination)fail('weekly_publication_destination_conflict');
+ const getRequest=()=>db.prepare('SELECT * FROM season_weekly_archive_manual_requests WHERE league_id=? AND request_id=?').bind(a.leagueId,a.requestId).first();
+ let request=await getRequest();
+ if(!request){
+  // Prior status evaluated inside the SQL statement, avoiding a race with a
+  // cron lease; duplicate IDs do not fire the AFTER INSERT trigger.
+  await db.prepare(`INSERT INTO season_weekly_archive_manual_requests(league_id,request_id,season_id,due_date,actor_tmid_number,requested_at,destination,prior_status)
+ SELECT ?,?,?,?,?,?,?,COALESCE((SELECT status FROM season_weekly_archive_publications WHERE league_id=? AND season_id=? AND due_date=?),'not_started')
+ WHERE NOT EXISTS(SELECT 1 FROM season_weekly_archive_manual_requests WHERE league_id=? AND request_id=?)`).bind(a.leagueId,a.requestId,a.seasonId,a.dueDate,a.actorTmidNumber,now,destination,...args(a),a.leagueId,a.requestId).run();
+  request=await getRequest();
+ }
+ if(!request||request.season_id!==a.seasonId||request.due_date!==a.dueDate||request.actor_tmid_number!==a.actorTmidNumber||request.destination!==destination)fail('weekly_publication_request_conflict');
+ const result=await readWeeklyPublicationStatus(db,a);
+ if(result.status==='not_started')fail('weekly_publication_request_conflict');
+ return {...result,requestRecorded:true,priorStatus:request.prior_status};
 }
 // Each call handles one file, or the final period manifest. File receipts are
 // immutable, leased writes are fenced, and retries use original captured bytes.
