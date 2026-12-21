@@ -1,3 +1,4 @@
+import './test-ffa-observation-review.mjs';
 import './test-season-ffa-rating.mjs';
 import './test-season-rating-opening.mjs';
 import {applySeasonFfaRating} from '../backend/api/src/season-ffa-rating.js';

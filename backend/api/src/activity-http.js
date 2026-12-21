@@ -1,3 +1,4 @@
+import {previewFfaObservationReview,recordFfaObservationReview,readFfaObservationReview} from './scrim-ffa-observation-review.js';
 import {readSeasonFfaRating} from './season-ffa-rating.js';
 import {readSeasonRatingOpeningPolicy,recordSeasonRatingOpeningPolicy,readSeasonRatingSeed,previewSeasonRatingSeed,recordSeasonRatingSeed} from './season-rating-opening.js';
 import {previewPlayerInitialPlacement} from './season-placement.js';
@@ -1420,6 +1421,27 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["invalid_scrim_identity","invalid_scrim_review_confirmation"].includes(code))return jsonError(code,400);
       if(["scrim_review_context_changed","scrim_review_already_recorded","scrim_review_requirements_unresolved"].includes(code))return jsonError(code,409);
       return jsonError("scrim_review_unavailable",503);
+    }
+  }
+
+  const ffaObservationReviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/ffa-observation-review(?:\/(preview))?$/);
+  if(ffaObservationReviewRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(url.search)return jsonError("invalid_scrim_identity",400);
+    const db=requireDb(env),args={leagueId,scrimId:ffaObservationReviewRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!ffaObservationReviewRoute[2])return jsonNoStore(await readFfaObservationReview(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      if(ffaObservationReviewRoute[2])return jsonNoStore(await previewFfaObservationReview(db,env.RECORDINGS_BUCKET,args));
+      const input=await readPanelJson(request,16384).catch(()=>null);
+      return jsonNoStore(await recordFfaObservationReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="scrim_not_found")return jsonError(code,404);
+      if(["invalid_scrim_identity","invalid_scrim_ffa_review_confirmation"].includes(code))return jsonError(code,400);
+      if(["scrim_ffa_review_context_changed","scrim_ffa_review_already_recorded","scrim_ffa_review_receipts_changed"].includes(code))return jsonError(code,409);
+      return jsonError("scrim_ffa_review_unavailable",503);
     }
   }
 

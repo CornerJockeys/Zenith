@@ -1,3 +1,4 @@
+import {isFfaPlan,validFfaField,FFA_SCORING_METHOD} from './scrim-format.js';
 import {calculateScrimScoringCandidate} from "./scrim-scoring-candidate.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
 // Shadow adapter only. Do not manufacture legacy exports or official podiums.
@@ -17,11 +18,13 @@ export function inspectRecorderScrimCandidate(parsed,plan,validity){
  if(parsed.maps.length!==plan.maps.length||parsed.maps.length!==validity.rules?.mapCount||parsed.maps.length<1||parsed.maps.length>32){
   add("recorder_scrim_map_scope_mismatch");return result();
  }
+ const ffa=isFfaPlan(plan);
+ if(ffa&&(validity.scoring.method!==FFA_SCORING_METHOD||!validFfaField(plan.participants)||validity.rules?.teamSize!==1)){add("recorder_scrim_roster_invalid");return result();}
  const accounts=new Map(plan.participants.map(p=>[p.accountId,p]));
  const ids=new Set(plan.participants.map(p=>p.tmidNumber));
  if(accounts.size!==plan.participants.length||ids.size!==plan.participants.length||ids.size<2||ids.size>64||
- plan.participants.some(p=>typeof p.accountId!=="string"||!p.accountId||!pos(p.tmidNumber)||!["A","B"].includes(p.side))||
- plan.participants.filter(p=>p.side==="A").length!==ids.size/2){
+ plan.participants.some(p=>typeof p.accountId!=="string"||!p.accountId||!pos(p.tmidNumber)||(!ffa&&!["A","B"].includes(p.side)))||
+ !ffa&&plan.participants.filter(p=>p.side==="A").length!==ids.size/2){
   add("recorder_scrim_roster_invalid");return result();
  }
  const sides=partition(["A","B"].map(s=>plan.participants.filter(p=>p.side===s).map(p=>p.tmidNumber)));
@@ -61,12 +64,12 @@ export function inspectRecorderScrimCandidate(parsed,plan,validity){
     players.push({tmidNumber,roundPoints:field(p.roundPoints),finished:field(true),dnf:field(false),reportedFinishTimeMs:field(p.finishTimeMs)});
    }
    if(seen.size!==ids.size||players.length!==ids.size||observed.length!==ids.size)add("recorder_scrim_field_unconfirmed",loc);
-   if(teams.size!==2||partition([...teams.values()])!==sides)add("recorder_scrim_side_partition_unconfirmed",loc);
+   if(!ffa&&(teams.size!==2||partition([...teams.values()])!==sides))add("recorder_scrim_side_partition_unconfirmed",loc);
    choices.push({roundIndex,kind:"scoring"});rounds.push({roundIndex,kind:"unclassified",players,issues:[]});
   }
   const podiums=m.podiumObservations??[],last=podiums[0],lastRound=m.rounds.at(-1);
   if(podiums.length!==1||!n(last?.sequence)||!n(lastRound?.endSequence)||last.sequence<=lastRound.endSequence||
-   !Array.isArray(last?.reportedClanScores)||!last.reportedClanScores.length||!last.reportedClanScores.every(n))add("recorder_scrim_podium_unconfirmed",{mapIndex});
+   (!ffa&&(!Array.isArray(last?.reportedClanScores)||!last.reportedClanScores.length||!last.reportedClanScores.every(n))))add("recorder_scrim_podium_unconfirmed",{mapIndex});
   // Preserve native scoreboard observations separately from the individual-award
   // calculation. Native clan numbering and score semantics are not commissioned.
   if(podiums.length===1)nativePodiumObservations.push({mapIndex,uid:m.uid,

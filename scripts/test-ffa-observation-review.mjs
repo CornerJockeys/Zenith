@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inspectRecorderScrimCandidate} from '../backend/api/src/recorder-scrim-candidate.js';
+import {compareRecorderScrimCandidates} from '../backend/api/src/recorder-scrim-comparison.js';
+import {buildFfaObservationReviewPreview} from '../backend/api/src/scrim-ffa-observation-review.js';
+const hash='a'.repeat(64),other='b'.repeat(64);
+const plan={sidePolicyVersion:'ffa-slot-order-v1',participants:[1,2,3,4].map((tmidNumber,i)=>({tmidNumber,side:'ABCD'[i],accountId:'account'+tmidNumber})),maps:[{uid:'map',key:'map',order:1}]};
+const validity={planSha256:hash,revision:1,rules:{enabled:true,teamSize:1,mapCount:1,minScoringRoundsPerMap:1,ratingAllowed:false,eligibilityPoints:0},scoring:{method:'ffa_map_placement_v1',dnfTreatment:'zero_only',dnfPenaltyMs:120000,tieTreatment:'average_time_then_review',minimumFinishesPerMap:1}};
+const parsed={format:'zenith.recorder-journal.observations.v3',complete:true,maps:[{uid:'map',rounds:[{roundIndex:0,endSequence:30,classification:{kind:'scoring_candidate',official:false},reconstruction:{official:false,players:plan.participants.map((p,i)=>({accountId:p.accountId,participation:'observed',outcome:'finish_observed',finishTimeMs:1000+i,teamNumber:0,pointsBefore:0,roundPoints:4-i,cumulativePoints:4-i,reasons:[]}))}}],podiumObservations:[{sequence:31,reportedClanScores:null}]}],warnings:[],unassociatedFinishes:[]};
+const receipt=(id,n,h,c)=>({receiptId:id,tmidNumber:n,rawSha256:h,parsedSha256:h,integrity:'verified',comparison:'observation_only',recorderCandidate:c});
+const compare=(receipts)=>compareRecorderScrimCandidates(receipts,plan,{coverageComplete:true,contextConfirmed:true});
+const args={leagueId:'Z',scrimId:'s',actorTmidNumber:5};
+test('individual slots need no native team partition; no clan podium scores are invented',()=>{
+ const c=inspectRecorderScrimCandidate(parsed,plan,validity);
+ assert.equal(c.status,'calculated_observation',JSON.stringify(c.findings));
+ assert.deepEqual(c.candidate.finishOrder.map(p=>p.tmidNumber),[1,2,3,4]);
+ assert.equal(c.nativePodiumObservations[0].reportedClanScores,null);
+ assert.equal(c.scoringVerified,false);
+ const e=structuredClone(parsed);e.maps[0].rounds[0].reconstruction.players[3].outcome='elimination_observed';
+ assert.equal(inspectRecorderScrimCandidate(e,plan,validity).status,'review');
+});
+test('distinct participants must agree on all facts, and independent reviewer cannot be a racer',()=>{
+ const c=inspectRecorderScrimCandidate(parsed,plan,validity),receipts=[receipt('r1',1,hash,c),receipt('r4',4,other,c)];
+ const comparison=compare(receipts);assert.equal(comparison.status,'observational_agreement');
+ assert.equal(compare([receipt('r1',1,hash,c),receipt('r4',4,hash,c)]).status,'review');
+ const changed=structuredClone(parsed);changed.maps[0].rounds[0].reconstruction.players[3].finishTimeMs++;
+ assert.equal(compare([receipts[0],receipt('r4',4,other,inspectRecorderScrimCandidate(changed,plan,validity))]).status,'review');
+ const report={policy:'development',sessionStatus:'closed',coverageComplete:true,frozenPlan:{...plan,sha256:hash},activation:{planSha256:hash},validityPolicy:validity,recorderComparison:comparison,receipts,findings:[],seasonId:'s1',queueKey:'development',evidenceRevision:1};
+ const p=buildFfaObservationReviewPreview(report,args);assert.equal(p.reviewReady,true,JSON.stringify(p.blockers));assert.equal(p.acceptanceReady,false);assert.equal(p.competitiveCreditAllowed,false);
+ assert.ok(p.preview.authorityBlockers.includes('scrim_room_identity_unconfirmed'));
+ assert.equal(buildFfaObservationReviewPreview(report,{...args,actorTmidNumber:4}).reviewReady,false);
+ assert.equal(buildFfaObservationReviewPreview({...report,policy:'competitive'},args).reviewReady,false);
+ assert.equal(buildFfaObservationReviewPreview({...report,findings:[{severity:'block',code:'recording_server_login_mismatch'}]},args).reviewReady,false);
+});

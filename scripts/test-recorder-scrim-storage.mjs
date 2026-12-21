@@ -1,3 +1,4 @@
+import {previewFfaObservationReview,recordFfaObservationReview,readFfaObservationReview} from '../backend/api/src/scrim-ffa-observation-review.js';
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -19,7 +20,7 @@ const uuid=id=>"10000000-0000-4000-8000-"+String(id).padStart(12,"0");
 const names=readdirSync(new URL("../backend/api/migrations/",import.meta.url)).filter(n=>/^\d+_.*\.sql$/.test(n)).sort();
 const migrations=names.map(n=>readFileSync(new URL("../backend/api/migrations/"+n,import.meta.url),"utf8"));
 
-async function fixture(){
+async function fixture({ffa=false}={}){
  const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON");
  for(const [i,m] of migrations.entries()){try{sql.exec(m);}catch(e){throw Error("migration "+names[i],{cause:e});}}
  const db={prepare(q){return {bind(...args){return {
@@ -34,18 +35,18 @@ async function fixture(){
  for(let id=1;id<=5;id++)sql.prepare("INSERT INTO player_records(league_id,tmid_number,discord_user_id,discord_name,tm_name,tmio_url,tm_account_id,created_by_discord_user_id,created_at,updated_at,membership_status) VALUES(?,?,?,?,?,?,?,?,?,?,'active')").run(leagueId,id,discord(id),"Discord "+id,"Driver "+id,"https://trackmania.io/#/player/"+account(id),account(id),discord(5),created-60,created-60);
  sql.prepare("INSERT INTO seasons(league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at) VALUES(?,?,?,'active',?,?,?)").run(leagueId,seasonId,"Fixture season",5,created-60,created-60);
  sql.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES(?,5,'active',5,'fixture',?,?)").run(leagueId,created-60,created-60);
- await recordScrimValidityPolicy(db,{leagueId,seasonId,queueKey,kind:"development",actorTmidNumber:5,input:{confirm:true,expectedRevision:0,effectiveAt:created-1,reason:"isolated fixture",rules:{enabled:true,teamSize:2,mapCount:1,minScoringRoundsPerMap:1,ratingAllowed:false,eligibilityPoints:0},scoring:{method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:1}}},{now:created-2});
+ await recordScrimValidityPolicy(db,{leagueId,seasonId,queueKey,kind:"development",actorTmidNumber:5,input:{confirm:true,expectedRevision:0,effectiveAt:created-1,reason:"isolated fixture",rules:{enabled:true,teamSize:ffa?1:2,mapCount:1,minScoringRoundsPerMap:1,ratingAllowed:false,eligibilityPoints:0},scoring:ffa?{method:"ffa_map_placement_v1",dnfTreatment:"zero_only",dnfPenaltyMs:120000,tieTreatment:"average_time_then_review",minimumFinishesPerMap:1}:{method:"reported_round_points_sum_v1",dnfTreatment:"zero_only",tieTreatment:"allow_draw",minimumFinishesPerMap:1}}},{now:created-2});
  sql.prepare("INSERT INTO scrim_intake_sessions(league_id,scrim_id,season_id,queue_key,policy,created_at) VALUES(?,?,?,?,'development',?)").run(leagueId,scrimId,seasonId,queueKey,created);
- const participants=[1,2,3,4].map(id=>({tmidNumber:id,discordUserId:discord(id),accountId:account(id),name:"Driver "+id,side:id<=2?"A":"B"}));
+ const participants=[1,2,3,4].map(id=>({tmidNumber:id,discordUserId:discord(id),accountId:account(id),name:"Driver "+id,side:ffa?"ABCD"[id-1]:id<=2?"A":"B"}));
  for(const p of participants)sql.prepare("INSERT INTO scrim_intake_participants VALUES(?,?,?)").run(leagueId,scrimId,p.tmidNumber);
- const plan={schema:"zenith.scrim-plan.v1",leagueId,scrimId,seasonId,queueKey,policy:"development",frozenAt:created,sidePolicyVersion:"slot-order-v1",participants,maps:[{order:1,key:"map-one",uid:"map-one"}],scoringPolicy:null};
+ const plan={schema:"zenith.scrim-plan.v1",leagueId,scrimId,seasonId,queueKey,policy:"development",frozenAt:created,sidePolicyVersion:ffa?"ffa-slot-order-v1":"slot-order-v1",participants,maps:[{order:1,key:"map-one",uid:"map-one"}],scoringPolicy:null};
  const json=JSON.stringify(plan),planSha256=await hash(new TextEncoder().encode(json));
  sql.prepare("INSERT INTO scrim_frozen_plans VALUES(?,?,?,?,?)").run(leagueId,scrimId,json,planSha256,created);
  await confirmScrimActivation(db,{...scope,planSha256,startedAt:created+1},{now:created+2});
  await recordManualScrimRoom(db,{...scope,input:{confirm:true,roomName:"Fixture room",serverLogin:"fixture-room"}},{now:created+3});
  return {sql,db,bucket,objects,plan,now};
 }
-function journal(observer,{conflict=false,room="fixture-room"}={}){
+function journal(observer,{conflict=false,room="fixture-room",ffa=false}={}){
  const ctx={mapUid:"map-one",roundIndex:0,roundActive:true},entries=[
   ["session_open",{observedRoomId:room,roomIdentifierType:"server_login"}],
   ["room_context",{requestedSessionId:scrimId,sessionType:"scrims",observedServerLogin:room}],
@@ -55,11 +56,11 @@ function journal(observer,{conflict=false,room="fixture-room"}={}){
   ["team_context_observation",{...ctx,source:"mlfeed_teams_mm_v1",startNewRace:1,roundNumber:0,warmupSignal:false}]
  ];
  for(const id of observer===1?[1,2,3,4]:[4,3,2,1]){
-  const p={...ctx,identityKey:"login:"+id,accountId:account(id),login:"login-"+id,displayName:"Driver "+id,raceStartTime:1000,spawnIndex:1,teamNumber:id<=2?2:1};
+  const p={...ctx,identityKey:"login:"+id,accountId:account(id),login:"login-"+id,displayName:"Driver "+id,raceStartTime:1000,spawnIndex:1,teamNumber:ffa?0:id<=2?2:1};
   entries.push(["player_observation",{...p,localPlayer:id===observer,playerIsRacing:true,reportedFinished:false,reportedEliminated:false,participantEvidence:"race_activity_observed_in_segment",totalPoints:0}]);
   entries.push(["finish_observation",{...p,finishEvidenceId:String(entries.length),finishTimeMs:1000+id+(conflict&&id===4?1:0),source:"mlfeed_explicit_finish",explicitFinish:true,attemptObservedInRound:true,roundAssociation:"observed_attempt",roundPoints:5-id,totalPoints:5-id}]);
  }
- entries.push(["round_end",{...ctx,boundary:"ui_podium",interrupted:false}],["podium",{mapUid:"map-one",reportedClanScores:[0,1,2]}],["capture_stopped",{}]);
+ entries.push(["round_end",{...ctx,boundary:"ui_podium",interrupted:false}],["podium",{mapUid:"map-one",reportedClanScores:ffa?null:[0,1,2]}],["capture_stopped",{}]);
  return {source:"zenith-recorder",schemaVersion:1,sessionId:scrimId,recordingId:uuid(observer),complete:true,eventCount:entries.length,events:entries.map(([kind,data],sequence)=>({kind,data,sequence,capturedAtMs:String(sequence*25)}))};
 }
 async function submit(f,id,{raw=journal(id),uploadUuid=uuid(id)}={}){
@@ -142,4 +143,44 @@ test("native scoreboard disagreement blocks agreement despite equal player award
   assert.equal(report.recorderComparison.nativePodiumObservations,null);
   await assertNoCredit(f);
  }finally{f.sql.close();}
+});
+
+test('full FFA recorder storage: matching independent recordings, staff review, stale late evidence and no credit',async()=>{
+ const f=await fixture({ffa:true}),a={...scope,actorTmidNumber:5};
+ try{
+  await submit(f,1,{raw:journal(1,{ffa:true})});await submit(f,4,{raw:journal(4,{ffa:true})});
+  close(f);assert.equal((await parsePendingScrimRecordings(f.db,f.bucket,leagueId)).parsed,2);
+  const report=await reconcile(f);
+  assert.equal(report.recorderComparison?.status,'observational_agreement',JSON.stringify(report.recorderComparison));
+  assert.deepEqual(report.recorderComparison.candidate.finishOrder.map(x=>x.tmidNumber),[1,2,3,4]);
+  const p=await previewFfaObservationReview(f.db,f.bucket,a);
+  assert.equal(p.reviewReady,true,JSON.stringify(p.blockers));assert.equal(p.acceptanceReady,false);
+  assert.ok(p.preview.authorityBlockers.includes('recorder_independence_not_verified'));
+  await assert.rejects(previewFfaObservationReview(f.db,f.bucket,{...a,actorTmidNumber:1}),/league_admin_required/);
+  f.sql.prepare("INSERT INTO league_admins(league_id,tmid_number,status,granted_by_tmid_number,reason,granted_at,updated_at) VALUES(?,1,'active',5,'fixture',?,?)").run(leagueId,f.now,f.now);
+  assert.ok((await previewFfaObservationReview(f.db,f.bucket,{...a,actorTmidNumber:1})).blockers.includes('scrim_independent_reviewer_required'));
+  const input={confirm:true,attestIndependentReview:true,attestNoCredit:true,expectedRevision:p.preview.evidenceRevision,previewHash:p.previewHash,reason:'Reviewed corroborated FFA observations'};
+  await assert.rejects(recordFfaObservationReview(f.db,f.bucket,{...a,input:{...input,previewHash:'0'.repeat(64)}}),/scrim_ffa_review_context_changed/);
+  const saved=await recordFfaObservationReview(f.db,f.bucket,{...a,input},{now:f.now+1});
+  assert.equal(saved.status,'reviewed_observation');assert.equal(saved.competitiveCreditAllowed,false);
+  assert.deepEqual(await recordFfaObservationReview(f.db,f.bucket,{...a,input},{now:f.now+2}),saved);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM scrim_ffa_observation_reviews').get().n,1);
+  assert.throws(()=>f.sql.exec('DELETE FROM scrim_ffa_observation_reviews'),/scrim_ffa_review_immutable/);
+  await assertNoCredit(f);
+  await submit(f,3,{raw:journal(3,{ffa:true,conflict:true})});await parsePendingScrimRecordings(f.db,f.bucket,leagueId);
+  assert.equal((await readFfaObservationReview(f.db,f.bucket,a)).status,'stale_evidence');
+  assert.equal((await previewFfaObservationReview(f.db,f.bucket,a)).reviewReady,false);
+  await assertNoCredit(f);
+ }finally{f.sql.close()}
+});
+test('FFA unknown/eliminated outcomes are not invented as DNF, and single recordings cannot qualify',async()=>{
+ const f=await fixture({ffa:true});
+ try{
+  const raw=journal(1,{ffa:true}),finish=raw.events.find(e=>e.kind==='finish_observation');
+  finish.data.explicitFinish=false;finish.data.source='observed_finish';
+  await submit(f,1,{raw});close(f);await parsePendingScrimRecordings(f.db,f.bucket,leagueId);
+  const p=await previewFfaObservationReview(f.db,f.bucket,{...scope,actorTmidNumber:5});
+  assert.equal(p.reviewReady,false);assert.equal(p.preview.candidate,null);
+  await assertNoCredit(f);
+ }finally{f.sql.close()}
 });
