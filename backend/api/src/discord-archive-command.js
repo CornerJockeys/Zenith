@@ -1,5 +1,6 @@
 import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID} from './discord-platform.js';
 import {readSeasonArchiveRequest,requestSeasonArchive,weeklyArchiveSchedule} from './season-archive-operations.js';
+import {readWeeklyArchiveStatus} from './season-weekly-archive.js';
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(x);
 export async function handleDiscordArchiveCommand(interaction,env,leagueId,{now=Math.floor(Date.now()/1000),read=readSeasonArchiveRequest,request=requestSeasonArchive}={}){
@@ -15,7 +16,12 @@ export async function handleDiscordArchiveCommand(interaction,env,leagueId,{now=
  if(sub.name==='weekly-status'){
   if(fields.length)return reply('Invalid archive command.');
   try{const s=weeklyArchiveSchedule(env,now),days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-   return reply('**Weekly archive schedule**\n'+days[s.weekdayEt]+' '+String(s.hourEt).padStart(2,'0')+':'+String(s.minuteEt).padStart(2,'0')+' Eastern. Next date: '+s.nextDueDate+'.\nWeekly statistics archive is not commissioned. No export was triggered.');
+   const title='**Weekly archive schedule**\n'+days[s.weekdayEt]+' '+String(s.hourEt).padStart(2,'0')+':'+String(s.minuteEt).padStart(2,'0')+' Eastern. Next date: '+s.nextDueDate+'.';
+   if(!s.enabled||env.SEASON_WEEKLY_ARCHIVE_CAPTURE_ENABLED!=='true')return reply(title+'\nWeekly statistics archive is not commissioned. No export was triggered.');
+   const active=(await db.prepare("SELECT season_id FROM seasons WHERE league_id=? AND status='active' ORDER BY season_id LIMIT 2").bind(leagueId).all()).results??[];
+   if(active.length!==1)return reply(title+'\nActive season unavailable. No export was triggered.');
+   const r=await readWeeklyArchiveStatus(db,{leagueId,seasonId:active[0].season_id,dueDate:s.latestDueDate});
+   return reply(title+'\nLatest due date: '+s.latestDueDate+'. Draft captures: '+r.captured+'/'+r.planned+' ('+r.status+').\nRepository publication is not commissioned. No export was triggered.');
   }catch{return reply('Weekly archive schedule is unavailable.');}
  }
  const season=fields.find(f=>f.name==='season'),confirm=fields.find(f=>f.name==='confirm');

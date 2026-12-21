@@ -17,7 +17,7 @@ function fixture(){
  INSERT INTO league_admins VALUES('Zenith',2,'active');INSERT INTO season_closing_records VALUES('Zenith','s1',1,100);
  `);
  sql.exec(readFileSync(new URL('../backend/api/migrations/0131_season_archive_requests.sql',import.meta.url),'utf8'));
- const db={prepare(q){return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,run:async()=>({meta:sql.prepare(q).run(...args)})};}};}};
+ const db={prepare(q){return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>({meta:sql.prepare(q).run(...args)})};}};}};
  const env={ZENITH_COMPETITION_ENVIRONMENT:'production',SEASON_ARCHIVE_COMMAND_ENABLED:'true',SEASON_ARCHIVE_DELIVERY_ENABLED:'true',OPS_CONTROL_DB:db,RECORDINGS_BUCKET:{}};
  const insert=()=>sql.exec("INSERT INTO season_archive_requests(league_id,season_id,revision,requested_by_tmid_number,last_requested_by_tmid_number,requested_at,last_requested_at,status,next_attempt_at) VALUES('Zenith','s1',1,2,2,101,101,'pending',101)");
  return {sql,db,env,insert};
@@ -67,6 +67,9 @@ test('staff archive command is private, strict scope, confirmation required, no 
   r=await run(publish);assert.equal(requests,0);assert.match(r.data.content,/confirm/);
   publish.data.options[0].options.push({type:5,name:'confirm',value:true});r=await run(publish);assert.equal(requests,1);assert.match(r.data.content,/pending/);
   const weekly=structuredClone(base);weekly.data.options=[{type:1,name:'weekly-status'}];r=await run(weekly);assert.match(r.data.content,/Monday 12:00 Eastern/);assert.match(r.data.content,/not commissioned/);
+  f.sql.exec("CREATE TABLE seasons(league_id,season_id,status,PRIMARY KEY(league_id,season_id)); INSERT INTO seasons VALUES('Zenith','s1','active')");
+  f.sql.exec(readFileSync(new URL('../backend/api/migrations/0132_season_weekly_archive_snapshots.sql',import.meta.url),'utf8'));
+  r=await run(weekly,{...f.env,SEASON_WEEKLY_ARCHIVE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_CAPTURE_ENABLED:'true'});assert.match(r.data.content,/Draft captures: 0\/0/);assert.match(r.data.content,/Repository publication is not commissioned/);
  }finally{f.sql.close();}
 });
 
