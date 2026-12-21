@@ -42,7 +42,7 @@ export function mountPersonalStatisticsExport(host:HTMLElement,api:ActivityApi){
    const c=await api<Catalog>('/api/activity/my-statistics-export?'+q);
    if(!view.isConnected||id!==seq)return;
    if(c.schema!=='zenith.statistics-catalog.v1'||!Number.isSafeInteger(c.tmidNumber)||c.tmidNumber<1||selected&&c.seasonId!==selected)throw Error();
-   tmid=c.tmidNumber;options(season,c.seasons.map(s=>({value:s.seasonId,label:s.name+' ('+s.status+')'})));if(c.seasonId)season.value=c.seasonId;
+   tmid=c.tmidNumber;options(season,c.seasons.map(s=>({value:s.seasonId,label:s.name+' ('+s.status+')'+(s.name===s.seasonId?'':' · ID: '+s.seasonId)})));if(c.seasonId)season.value=c.seasonId;
    options(division,c.divisions.map(d=>({value:d,label:d})));options(stage,c.stages.map(s=>({value:s,label:s})));
    busy=false;reset();if(!c.seasonId)status.textContent='No visible seasons are available.';
   }catch{

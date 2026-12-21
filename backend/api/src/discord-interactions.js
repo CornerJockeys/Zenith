@@ -1,5 +1,6 @@
 import {readPlayerSeasonProfile,formatDiscordSeasonProfile} from './player-season-profile.js';
 import {handleDiscordArchiveCommand} from './discord-archive-command.js';
+import {handleDiscordStatsCommand,personalStatsCommandEnabled} from './discord-stats-command.js';
 import {isSchedulingComponent,handleSchedulingComponent} from "./discord-scheduling-controls.js";
 import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
@@ -675,6 +676,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/recorder validate` — privately check your linked recorder.",
             "• `/team [franchise]` — list teams or view a roster.",
             "• `/schedule` — view the active season schedule.",
+            ...(interaction.guild_id===LEAGUE_GUILD_ID&&personalStatsCommandEnabled(env)?["• `/stats export` — privately download your own match or reviewed scrim history."]:[]),
             "• `/match upcoming [cursor]` — find your relevant matches.",
             "• `/match status match:<id>` — check evidence and official result status.",
             "• `/match pick-ban` — view authorized team selection; `/match pick-ban-act` records a confirmed turn.",
@@ -703,6 +705,9 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
       case "archive":
         if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Archive interaction expired.");
         return handleDiscordArchiveCommand(interaction,env,leagueId);
+      case "stats":
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Statistics export interaction expired.");
+        return handleDiscordStatsCommand(interaction,env,leagueId,ctx);
       case "testing":
         if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Testing interaction expired.");
         return handleDiscordTestingPanel(interaction,env,leagueId,fetch,ctx);

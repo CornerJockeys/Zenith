@@ -228,3 +228,22 @@ test("signed scheduling component ingress fails closed when disabled, expired, f
  assert.match((await (await call(enabled,STAFF_GUILD_ID)).json()).data.content,/unavailable/);
  assert.match((await (await call({...enabled,ZENITH_COMPETITION_ENVIRONMENT:"testing"})).json()).data.content,/unavailable/);
 });
+
+test("signed stats export ingress rejects forged, expired, disabled and out-of-scope requests before dispatch",async()=>{
+ const {handleDiscordInteraction}=await import("../backend/api/src/discord-interactions.js");
+ const {STAFF_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
+ const keys=await crypto.subtle.generateKey("Ed25519",true,["sign","verify"]);
+ const pub=Buffer.from(await crypto.subtle.exportKey("raw",keys.publicKey)).toString("hex");
+ const env={DISCORD_PUBLIC_KEY:pub,OPS_CONTROL_DB:{prepare:()=>assert.fail("unexpected database access")}};
+ const enabled={...env,ZENITH_COMPETITION_ENVIRONMENT:"production",ZENITH_PERSONAL_STAT_EXPORT_ENABLED:"true",ZENITH_STATS_EXPORT_COMMAND_ENABLED:"true"};
+ const call=async(e=env,{guild_id=LEAGUE_GUILD_ID,application_id=DISCORD_APPLICATION_ID,age=0,forged=false}={})=>{
+  const body=JSON.stringify({type:2,application_id,guild_id,token:"fixture_token",member:{user:{id:actor}},data:{name:"stats",options:[{type:1,name:"export",options:[{type:3,name:"season",value:"S"},{type:3,name:"data",value:"scrim"},{type:3,name:"format",value:"csv"},{type:3,name:"policy",value:"competitive"}]}]}});
+  const timestamp=String(Math.floor(Date.now()/1000)-age);
+  const signature=forged?"00".repeat(64):Buffer.from(await crypto.subtle.sign("Ed25519",keys.privateKey,new TextEncoder().encode(timestamp+body))).toString("hex");
+  return handleDiscordInteraction(new Request("https://fixture.invalid/interactions",{method:"POST",body,headers:{"x-signature-ed25519":signature,"x-signature-timestamp":timestamp}}),e,"Zenith",{waitUntil:()=>assert.fail("unexpected dispatch")});
+ };
+ assert.equal((await call(enabled,{forged:true})).status,401);
+ for(const [e,overrides,pattern] of [[enabled,{age:301},/expired/],[env,{},/not enabled/],[enabled,{guild_id:STAFF_GUILD_ID},/league server/],[enabled,{application_id:"wrong"},/league server/],[{...enabled,ZENITH_COMPETITION_ENVIRONMENT:"testing"},{},/not enabled/]]){
+  const r=await (await call(e,overrides)).json();assert.equal(r.type,4);assert.equal(r.data.flags,64);assert.match(r.data.content,pattern);
+ }
+});

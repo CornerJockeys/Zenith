@@ -1,4 +1,8 @@
 import {readPersonalStatisticsExport,handlePersonalStatisticsExport} from '../backend/api/src/personal-statistics-export.js';
+import {handleDiscordStatsCommand} from '../backend/api/src/discord-stats-command.js';
+import {formatPersonalStatisticsFile,personalStatisticsCsv as discordCsv} from '../backend/api/src/personal-statistics-format.js';
+import {DISCORD_APPLICATION_ID,LEAGUE_GUILD_ID,STAFF_GUILD_ID} from '../backend/api/src/discord-platform.js';
+import {spawnSync} from 'node:child_process';
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -128,4 +132,97 @@ test('export caps fail closed rather than returning silently truncated round his
   assert.equal((await readPersonalStatisticsExport(f.db,{leagueId:'L',actorDiscordId:actorId,kind:'catalog',seasonId:null},{now,catalog})).tmidNumber,1);
   await assert.rejects(readPersonalStatisticsExport(f.db,{leagueId:'L',actorDiscordId:'10000000000000002',kind:'catalog',seasonId:null},{now,catalog}),/personal_export_access_required/);
  }finally{f.sql.close()}
+});
+
+const discordFields=(kind='scrim',format='json')=>[
+ {name:'season',type:3,value:'S'},{name:'data',type:3,value:kind},{name:'format',type:3,value:format},
+ ...(kind==='scrim'?[{name:'policy',type:3,value:'competitive'}]:[{name:'division',type:3,value:'ML'},{name:'stage',type:3,value:'regular'}])
+];
+function statsInteraction(fields=discordFields()){
+ return {type:2,application_id:DISCORD_APPLICATION_ID,guild_id:LEAGUE_GUILD_ID,token:'fixture_token',member:{user:{id:actorId}},data:{name:'stats',options:[{name:'export',type:1,options:fields}]}};
+}
+const statsEnv=db=>({ZENITH_COMPETITION_ENVIRONMENT:'production',ZENITH_PERSONAL_STAT_EXPORT_ENABLED:'true',ZENITH_STATS_EXPORT_COMMAND_ENABLED:'true',OPS_CONTROL_DB:db});
+function delivery(){
+ const calls=[],pending=[];
+ return {calls,pending,ctx:{waitUntil(p){pending.push(p);}},fetchImpl:async(url,init)=>{calls.push({url,...init});return new Response('{}');}};
+}
+test('Discord export privately attaches real self-only reviewed scrim rows',async()=>{
+ const f=setup();try{
+  exportActors(f);f.session(1);f.session(2,{policy:'casual'});f.session(3,{league:'X'});
+  const d=delivery(),r=handleDiscordStatsCommand(statsInteraction(),statsEnv(f.db),'L',d.ctx,{fetchImpl:d.fetchImpl,read:(db,a)=>readPersonalStatisticsExport(db,a,{now})});
+  assert.deepEqual(await r.json(),{type:5,data:{flags:64}});
+  await Promise.all(d.pending);
+  assert.equal(d.calls.length,1);const call=d.calls[0];
+  assert.equal(call.url,'https://discord.com/api/v10/webhooks/'+DISCORD_APPLICATION_ID+'/fixture_token/messages/@original');
+  assert.equal(call.method,'PATCH');assert.equal(call.redirect,'error');assert.equal(call.headers,undefined);
+  assert.ok(call.body instanceof FormData);
+  const file=call.body.get('files[0]'),payload=JSON.parse(call.body.get('payload_json')),data=JSON.parse(await file.text());
+  assert.equal(file.name,'zenith-TM1-S-scrim-competitive.json');
+  assert.deepEqual(payload.attachments,[{id:0,filename:file.name}]);assert.deepEqual(payload.allowed_mentions,{parse:[]});
+  assert.match(payload.content,/1 personal observations.*Not a complete season guarantee/);
+  assert.equal(data.tmidNumber,1);assert.equal(data.rows.length,1);assert.equal(data.rows[0].reportedPoints,10);
+  assert.doesNotMatch(JSON.stringify(data),/players_json|displayName|result_sha256|discord|Two/);
+ }finally{f.sql.close()}
+});
+test('Discord export rejects unsupported scope, wrong guild, actor, flag and sandbox before any read or delivery',async()=>{
+ const i=statsInteraction(),env=statsEnv({});
+ const cases=[
+  [{...i,guild_id:STAFF_GUILD_ID},env],[{...i,guild_id:undefined},env],[{...i,application_id:'wrong'},env],
+  [{...i,member:undefined,user:{id:actorId}},env],[{...i,member:{user:{id:actorId,bot:true}}},env],
+  [i,{...env,ZENITH_STATS_EXPORT_COMMAND_ENABLED:'false'}],[i,{...env,ZENITH_PERSONAL_STAT_EXPORT_ENABLED:'false'}],
+  [i,{...env,ZENITH_COMPETITION_ENVIRONMENT:'testing'}],[i,{...env,TEST_CONTROL_DB:{}}],[i,{...env,TEST_RECORDINGS_BUCKET:{}}],
+  [{...i,token:'../token'},env],[{...i,attachment_size_limit:0},env],
+  [statsInteraction([...discordFields(),{name:'tmid',type:3,value:'2'}]),env],
+  [statsInteraction([...discordFields(),{name:'policy',type:3,value:'casual'}]),env],
+  [statsInteraction([...discordFields(),{name:'division',type:3,value:'ML'}]),env],
+  [statsInteraction(discordFields('match').filter(f=>f.name!=='stage')),env],
+  [statsInteraction(discordFields('match').map(f=>f.name==='stage'?{...f,value:'other'}:f)),env]
+ ];
+ for(const [interaction,e] of cases){
+  const d=delivery();
+  const r=await handleDiscordStatsCommand(interaction,e,'L',d.ctx,{read:()=>assert.fail('unexpected data access'),fetchImpl:d.fetchImpl}).json();
+  assert.equal(r.type,4);assert.equal(r.data.flags,64);assert.equal(d.pending.length,0);assert.equal(d.calls.length,0);
+ }
+});
+test('Discord export sends no attachment on inactive actor, unavailable sources or actual size limit',async()=>{
+ const f=setup();try{
+  exportActors(f);f.session(1);
+  const run=async(i)=>{
+   const d=delivery(),r=handleDiscordStatsCommand(i,statsEnv(f.db),'L',d.ctx,{fetchImpl:d.fetchImpl,read:(db,a)=>readPersonalStatisticsExport(db,a,{now})});
+   assert.equal((await r.json()).data.flags,64);await Promise.all(d.pending);assert.equal(d.calls.length,1);
+   assert.equal(d.calls[0].headers['Content-Type'],'application/json');
+   const payload=JSON.parse(d.calls[0].body);assert.deepEqual(payload.attachments,[]);assert.deepEqual(payload.allowed_mentions,{parse:[]});return payload.content;
+  };
+  assert.match(await run({...statsInteraction(),member:{user:{id:'10000000000000002'}}}),/membership/);
+  assert.match(await run({...statsInteraction(),attachment_size_limit:10}),/limit/);
+  f.session(2,{cache:false});
+  assert.match(await run(statsInteraction()),/not ready/);
+ }finally{f.sql.close()}
+});
+test('Discord match CSV has exact Activity parity; filters and format are passed strictly',async()=>{
+ const expected={schema:'zenith.personal-statistics-export.v1',tmidNumber:1,seasonId:'S',kind:'match',division:'ML',stage:'regular',asOf:100,coverage:{scope:'published_match_projection',sourceCoverageComplete:false,seasonCoverageComplete:false,validatedPerformance:false},rows:[{matchId:'m1',mapUid:' =HYPERLINK("bad")',reportedFinished:false,reportedDnf:null,reportedPoints:0,reportedRespawns:null}]};
+ const {personalStatisticsCsv}=await import('../activity/src/personal-statistics-export.ts');
+ assert.equal(discordCsv(expected),personalStatisticsCsv(expected));
+ assert.equal(discordCsv({...expected,rows:[]}),personalStatisticsCsv({...expected,rows:[]}));
+ assert.throws(()=>formatPersonalStatisticsFile(expected,'csv',1),/personal_export_too_large/);
+ const d=delivery(),read=async(db,args)=>{
+  assert.deepEqual(args,{leagueId:'L',actorDiscordId:actorId,seasonId:'S',kind:'match',division:'ML',stage:'regular'});
+  return expected;
+ };
+ const r=handleDiscordStatsCommand(statsInteraction(discordFields('match','csv')),statsEnv({}),'L',d.ctx,{read,fetchImpl:d.fetchImpl});
+ assert.equal((await r.json()).type,5);await Promise.all(d.pending);
+ const file=d.calls[0].body.get('files[0]');assert.equal(file.name,'zenith-TM1-S-match-ML-regular.csv');assert.equal(await file.text(),personalStatisticsCsv(expected));
+});
+test('offline manifest stages stats only in the league guild; no live registration',()=>{
+ const file=new URL('./register-beta-commands.mjs',import.meta.url);
+ const result=spawnSync(process.execPath,[file.pathname,'--dry-run'],{encoding:'utf8'});
+ assert.equal(result.status,0,result.stderr);
+ const manifest=JSON.parse(result.stdout);
+ assert.equal(manifest.mode,'offline_inventory');assert.equal(manifest.owner,'worker');
+ assert.equal(manifest.stagedLeagueCommands.guildId,LEAGUE_GUILD_ID);
+ const command=manifest.stagedLeagueCommands.commands[0];assert.equal(command.name,'stats');assert.equal(command.options[0].name,'export');
+ assert.ok(manifest.guilds.every(g=>g.commands.every(c=>c.name!=='stats')));
+ assert.ok(manifest.stagedStaffCommands.commands.every(c=>c.name!=='stats'));
+ assert.ok(manifest.globalCommands.every(c=>c.name!=='stats'));
+ assert.notEqual(spawnSync(process.execPath,[file.pathname],{encoding:'utf8'}).status,0);
 });
