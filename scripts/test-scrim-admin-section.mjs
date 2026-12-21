@@ -37,7 +37,7 @@ test('all existing operations render exactly once and mounting dispatches no API
    return section.children.find(n=>n.tag==='label'&&n.textContent==='Operation ').children[0].children.map(o=>o.value);
   };
   assert.deepEqual(render('scrims'),['validity policy','Elo policy','Elo player initialization','eligibility preview','scrim reconciliation','development review','scoring review','frozen scrim access preview','scrim interrupted-worker authorization']);
-  assert.deepEqual(render('competition'),['player salary','initial salary placement','season rating opening policy','season rating seed','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
+  assert.deepEqual(render('competition'),['player salary','initial salary placement','season rating opening policy','season rating seed','season rating state','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });
 

@@ -1,3 +1,4 @@
+import {readSeasonFfaRating} from './season-ffa-rating.js';
 import {readSeasonRatingOpeningPolicy,recordSeasonRatingOpeningPolicy,readSeasonRatingSeed,previewSeasonRatingSeed,recordSeasonRatingSeed} from './season-rating-opening.js';
 import {previewPlayerInitialPlacement} from './season-placement.js';
 import {transferDepartmentTicket} from "./ticket-department-transfer.js";
@@ -1282,6 +1283,15 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(code==="salary_snapshot_conflict")return jsonError(code,409);
       return jsonError("salary_snapshot_unavailable",503);
     }
+  }
+
+  const seasonalRatingRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})\/state$/);
+  if(seasonalRatingRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    if(url.search)return jsonError("invalid_season_ffa_scope",400);
+    try{return jsonNoStore(await readSeasonFfaRating(requireDb(env),{leagueId,seasonId:seasonalRatingRoute[1],tmidNumber:Number(seasonalRatingRoute[2])}));}
+    catch(e){return e?.message==="invalid_season_ffa_scope"?jsonError(e.message,400):jsonError("season_rating_state_unavailable",503);}
   }
 
   const openingPolicyRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/policy$/);

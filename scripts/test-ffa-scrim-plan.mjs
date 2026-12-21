@@ -1,4 +1,6 @@
+import './test-season-ffa-rating.mjs';
 import './test-season-rating-opening.mjs';
+import {applySeasonFfaRating} from '../backend/api/src/season-ffa-rating.js';
 import './test-initial-placement.mjs';
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -48,6 +50,9 @@ test("full migration chain: FFA requires four identities, commissioning, isolate
  const c=calculateScrimScoringCandidate(evidence,validity,[{mapIndex:0,rounds:[{roundIndex:0,kind:"scoring"}]}],frozen.plan);
  assert.equal(c.status,"calculated");assert.deepEqual(c.finishOrder.map(r=>r.tmidNumber),ids);
  assert.equal(c.competitiveCreditAllowed,false);
+ const blockedRating=await applySeasonFfaRating(db,null,{leagueId,scrimId:"ffa"});
+ assert.equal(blockedRating.status,"blocked");assert.deepEqual(blockedRating.updates,[]);
+ assert.equal(sql.prepare("SELECT count(*) n FROM season_ffa_rating_applications").get().n,0);
  // Legacy team format continues to bind to a legacy ruleset.
  const legacy={...plan,sidePolicyVersion:"slot-order-v1",participants:plan.participants.map((p,i)=>({...p,side:i<2?"A":"B"}))};
  await assert.rejects(registerScrimSession(db,{...args,plan:legacy,scrimId:"wrong-method"},{now:now+2}),/scrim_validity_binding_conflict/);

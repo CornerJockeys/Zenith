@@ -2,7 +2,7 @@ import type {ActivityApi} from './admin';
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string):HTMLElementTagNameMap[K]=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 // Fixed operation routes only. All mutation authority, confirmations and revision
 // checks remain in the existing backend services; no commissioning switch.
-const operations=['validity policy','Elo policy','Elo player initialization','player salary','initial salary placement','season rating opening policy','season rating seed','weekly salary snapshot','salary cap assessment','eligibility cache','eligibility preview','scrim reconciliation','development review','scoring review','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','frozen scrim access preview','match pick-ban dry run','match pick-ban team session','scrim interrupted-worker authorization'] as const;
+const operations=['validity policy','Elo policy','Elo player initialization','player salary','initial salary placement','season rating opening policy','season rating seed','season rating state','weekly salary snapshot','salary cap assessment','eligibility cache','eligibility preview','scrim reconciliation','development review','scoring review','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','frozen scrim access preview','match pick-ban dry run','match pick-ban team session','scrim interrupted-worker authorization'] as const;
 type AdminScope='scrims'|'competition';
 const scrimOperations=new Set<(typeof operations)[number]>([
  'validity policy','Elo policy','Elo player initialization','eligibility preview','scrim reconciliation',
@@ -22,6 +22,7 @@ export function mountScrimEconomyAdmin(section:HTMLElement,api:ActivityApi,scope
    case 'Elo policy':return root+'elo/'+s()+'/policy';
    case 'Elo player initialization':return root+'elo/'+s()+'/players/'+p()+(writing?'/initialize':'');
    case 'season rating opening policy':return root+'season-rating/'+s()+'/policy';
+   case 'season rating state':return root+'season-rating/'+s()+'/players/'+p()+'/state';
    case 'season rating seed':return root+'season-rating/'+s()+'/players/'+p()+(writing?'':'/preview');
    case 'initial salary placement':return root+'placement/'+s()+'/players/'+p()+'/preview';
    case 'player salary':return root+'salary/'+s()+'/players/'+p();
@@ -44,7 +45,7 @@ export function mountScrimEconomyAdmin(section:HTMLElement,api:ActivityApi,scope
    default:throw Error('Unknown operation.');
   }
  };
- const readOnly=new Set(['initial salary placement','salary cap assessment','eligibility cache','eligibility preview','scrim reconciliation','frozen scrim access preview']);
+ const readOnly=new Set(['season rating state','initial salary placement','salary cap assessment','eligibility cache','eligibility preview','scrim reconciliation','frozen scrim access preview']);
  let busy=false,loaded:string|null=null;
  const reset=()=>{loaded=null;confirm.checked=false;write.disabled=true;output.textContent='';};
  for(const n of [action,season,division,player,queue,kind,scrim,calendar,week,franchise,asOf,policy,revision])n.addEventListener('input',reset);
