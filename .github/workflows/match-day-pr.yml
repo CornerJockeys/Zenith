@@ -21,6 +21,10 @@ on:
       - "scripts/test-season-match-rating-ledger.mjs"
       - "scripts/test-season-settlement.mjs"
       - "scripts/test-season-settlement-coverage.mjs"
+      - "scripts/test-competitive-archive-preview.mjs"
+      - "scripts/test-ffa-observation-review.mjs"
+      - "scripts/test-season-archive-operations.mjs"
+      - "scripts/test-season-weekly-archive.mjs"
       - "scripts/test-season-closing-archive.mjs"
       - "scripts/test-season-rating-carry-forward.mjs"
       - "scripts/test-discord-player-identity.mjs"
@@ -76,6 +80,10 @@ jobs:
         run: node --disable-warning=ExperimentalWarning --test scripts/test-season-match-rating-preview.mjs scripts/test-season-match-rating-ledger.mjs
       - name: Test EOS coverage, settlement, archive and carry-forward safeguards
         run: node --disable-warning=ExperimentalWarning --test scripts/test-season-settlement.mjs scripts/test-season-settlement-coverage.mjs scripts/test-season-closing-archive.mjs scripts/test-season-rating-carry-forward.mjs
+      - name: Test reviewed FFA observation and competitive archive boundaries
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-ffa-observation-review.mjs scripts/test-competitive-archive-preview.mjs
+      - name: Test bounded EOS archive requests and weekly snapshot publication
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-archive-operations.mjs scripts/test-season-weekly-archive.mjs
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema
