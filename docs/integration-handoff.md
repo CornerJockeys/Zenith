@@ -1,5 +1,7 @@
 # Zenith integration handoff — 2026-12-01
 
+**Latest independent increment — 2026-12-21 Central:** #62 all six CI workflows successful, draft. [EOS coverage](s1-eos-coverage.md), migration 0138, matches/scrims aggregate diagnostics and exact closing downstream source fences; 19 local tests pass. Full PR CI pending. Readiness is metadata only, no source approval or zero-activity inference. Retain credit/closing, export and queue holds; no migration/deploy. Proceed with release integration/commissioning while awaiting actual evidence and approved parameters.
+
 **Latest independent increment — 2026-12-21 Central:** #61 CI 3/3 green and unmerged; owner deferred calibration pending samples. [S1 match rating ledger](s1-match-rating-ledger.md) adds migration 0137, no-credit explicit placement candidate, atomic isolated-ledger fixtures, and correction-fenced internal state. 10/10 focused local tests; no writer, raw-source authority, deployment or gate/flag change. Preserve all rating and EOS locks; next independent EOS coverage verification, not live settlement.
 
 **Latest independent increment — 2026-12-21 Central:** #60 CI 3/3 green, draft. [Placement calibration workflow](s1-placement-calibration.md) compares a bounded private sample with the existing model; 12 focused tests passed locally. Gather representative Zenith sample and independently assessed ranges, review coverage, approve roster parameters before any gate is enabled. Provider live access/completeness unverified. No scheduling, API calls, database operations, policy mutations or deployment.

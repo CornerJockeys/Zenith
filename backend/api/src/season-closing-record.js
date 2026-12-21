@@ -21,11 +21,12 @@ export async function readVerifiedSeasonClosingRecord(db,a){
  const row=await db.prepare(`SELECT c.*,s.status AS season_status,s.ends_at,
  COALESCE((SELECT generation FROM verification_config_generations WHERE league_id=c.league_id),0) AS generation,
  EXISTS(SELECT 1 FROM current_competition_correction_holds h WHERE h.league_id=c.league_id AND h.season_id=c.season_id) AS held,
- EXISTS(SELECT 1 FROM stale_season_ffa_rating h WHERE h.league_id=c.league_id AND h.season_id=c.season_id) AS stale
+ EXISTS(SELECT 1 FROM stale_season_ffa_rating h WHERE h.league_id=c.league_id AND h.season_id=c.season_id) AS stale,
+ EXISTS(SELECT 1 FROM season_closing_source_gaps g WHERE g.league_id=c.league_id AND g.season_id=c.season_id AND g.revision=c.revision) AS source_gaps
  FROM season_closing_records c JOIN seasons s ON s.league_id=c.league_id AND s.season_id=c.season_id
  WHERE c.league_id=? AND c.season_id=? AND c.revision=?`).bind(a.leagueId,a.seasonId,a.revision).first();
  if(!row)fail('season_closing_record_missing');
- if(!['closed','archived'].includes(row.season_status)||row.ends_at!==row.cutoff_at||row.source_generation!==row.generation||row.held||row.stale)fail('season_closing_context_changed');
+ if(!['closed','archived'].includes(row.season_status)||row.ends_at!==row.cutoff_at||row.source_generation!==row.generation||row.held||row.stale||row.source_gaps)fail('season_closing_context_changed');
  if(!int(row.finalized_at,row.cutoff_at)||!int(row.actor_tmid_number,1)||await seasonArchiveHash(row.input_json)!==row.input_sha256||await seasonArchiveHash(row.settlement_json)!==row.settlement_sha256)fail('season_closing_record_corrupt');
  const input=JSON.parse(row.input_json),draft=await prepareSeasonClosingDraft(input);
  if(input.leagueId!==a.leagueId||input.seasonId!==a.seasonId||input.cutoffAt!==row.cutoff_at||draft.inputJson!==row.input_json||draft.settlementJson!==row.settlement_json||draft.settlementSha256!==row.settlement_sha256)fail('season_closing_record_corrupt');

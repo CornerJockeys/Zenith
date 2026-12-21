@@ -43,8 +43,8 @@ export function previewSeasonSettlement(input){
  });
  return {schema:'zenith.season-settlement-preview.v1',leagueId,seasonId,cutoffAt,policy,coverage:{scrims:coverage.scrims,matches:coverage.matches},status:blockers.length||rows.some(r=>r.status==='review')?'review':'calculated',blockers,rows,officialSalaryChanged:false,competitiveCreditAllowed:false,finalizationAvailable:false};
 }
-// Live readiness is intentionally conservative. The current match component
-// is only a calibration preview; zero observed events cannot prove complete history.
+// Live readiness is intentionally conservative. Both rating streams are locked;
+// metadata agreement or zero observed events cannot prove complete history.
 // Aggregate counts, one statement, no player identities or caller-supplied facts.
 export async function readSeasonSettlementReadiness(db,a,{now=Math.floor(Date.now()/1000)}={}){
  if(!key(a?.leagueId)||!key(a?.seasonId)||!int(a?.actorTmidNumber,1)||!int(now,1))fail('invalid_season_settlement_input');
@@ -58,16 +58,27 @@ export async function readSeasonSettlementReadiness(db,a,{now=Math.floor(Date.no
  (SELECT count(*) FROM scrim_intake_sessions r WHERE r.league_id=z.league_id AND r.season_id=z.season_id AND r.policy='competitive' AND r.status<>'cancelled') AS scrims_total,
  (SELECT count(*) FROM scrim_intake_sessions r WHERE r.league_id=z.league_id AND r.season_id=z.season_id AND r.policy='competitive' AND r.status<>'cancelled' AND NOT EXISTS(SELECT 1 FROM season_ffa_rating_applications x WHERE x.league_id=r.league_id AND x.scrim_id=r.scrim_id AND x.season_id=r.season_id)) AS scrims_without_rating,
  (SELECT count(*) FROM current_competition_correction_holds h WHERE h.league_id=z.league_id AND h.season_id=z.season_id) AS correction_holds,
- (SELECT count(*) FROM stale_season_ffa_rating h WHERE h.league_id=z.league_id AND h.season_id=z.season_id) AS stale_scrim_history
+ (SELECT count(*) FROM stale_season_ffa_rating h WHERE h.league_id=z.league_id AND h.season_id=z.season_id) AS stale_scrim_history,
+ (SELECT count(*) FROM stale_season_match_rating h WHERE h.league_id=z.league_id AND h.season_id=z.season_id) AS stale_match_history,
+ (SELECT count(*) FROM season_match_rating_policies p WHERE p.league_id=z.league_id AND p.season_id=z.season_id AND p.recorded_at<z.ends_at) AS match_policies,
+ (SELECT json_group_object(coverage_status,n) FROM (SELECT coverage_status,count(*) AS n FROM season_settlement_match_coverage c WHERE c.league_id=z.league_id AND c.season_id=z.season_id GROUP BY coverage_status)) AS match_coverage,
+ (SELECT json_group_object(coverage_status,n) FROM (SELECT coverage_status,count(*) AS n FROM season_settlement_scrim_coverage c WHERE c.league_id=z.league_id AND c.season_id=z.season_id GROUP BY coverage_status)) AS scrim_coverage,
+ (SELECT count(*) FROM season_settlement_source_gaps g WHERE g.league_id=z.league_id AND g.season_id=z.season_id AND g.stream='match') AS match_gaps,
+ (SELECT count(*) FROM season_settlement_source_gaps g WHERE g.league_id=z.league_id AND g.season_id=z.season_id AND g.stream='scrim') AS scrim_gaps
  FROM seasons z WHERE z.league_id=? AND z.season_id=?`).bind(a.leagueId,a.seasonId).first();
  if(!s)fail('season_settlement_scope_unavailable');
  const blockers=['match_rating_stream_not_commissioned','competitive_ffa_rating_not_commissioned','settlement_policy_not_approved','archive_publication_not_commissioned'];
  if(s.status!=='closed')blockers.push('season_not_closed');
- if(!int(s.ends_at,1,now))blockers.push('season_cutoff_unconfirmed');
+ if(!int(s.starts_at,1)||!int(s.ends_at,s.starts_at+1,now))blockers.push('season_cutoff_unconfirmed');
  if(!s.opening_policies||!s.seeds||s.registrations_without_seed)blockers.push('opening_seeds_unconfirmed');
  if(s.matches_without_event)blockers.push('matches_without_official_event');
  if(s.scrims_without_rating)blockers.push('scrims_without_rating_application');
  if(s.correction_holds)blockers.push('competition_corrections_held');
  if(s.stale_scrim_history)blockers.push('scrim_history_stale');
- return {schema:'zenith.season-settlement-readiness.v1',leagueId:a.leagueId,seasonId:a.seasonId,seasonStatus:s.status,cutoffAt:s.ends_at,counts:{openingSeeds:s.seeds,registrationsWithoutSeed:s.registrations_without_seed,matches:s.matches_total,matchesWithoutEvent:s.matches_without_event,competitiveScrims:s.scrims_total,scrimsWithoutRating:s.scrims_without_rating,correctionHolds:s.correction_holds},blockers,finalizationAvailable:false,archivePublicationAvailable:false};
+ if(s.stale_match_history)blockers.push('match_history_stale');
+ if(!s.match_policies)blockers.push('match_rating_policy_unconfirmed');
+ if(s.match_gaps)blockers.push('match_source_coverage_unconfirmed');
+ if(s.scrim_gaps)blockers.push('scrim_source_coverage_unconfirmed');
+ const coverage=(counts,gaps,stale)=>({status:stale?'stale':gaps?'blocked':'metadata_only',counts:JSON.parse(counts??'{}'),gapCount:gaps,authorityVerified:false,coverageComplete:false});
+ return {schema:'zenith.season-settlement-readiness.v1',leagueId:a.leagueId,seasonId:a.seasonId,seasonStatus:s.status,cutoffAt:s.ends_at,counts:{openingSeeds:s.seeds,registrationsWithoutSeed:s.registrations_without_seed,matches:s.matches_total,matchesWithoutEvent:s.matches_without_event,competitiveScrims:s.scrims_total,scrimsWithoutRating:s.scrims_without_rating,correctionHolds:s.correction_holds},sourceCoverage:{matches:coverage(s.match_coverage,s.match_gaps,s.stale_match_history),scrims:coverage(s.scrim_coverage,s.scrim_gaps,s.stale_scrim_history)},blockers,finalizationAvailable:false,archivePublicationAvailable:false};
 }

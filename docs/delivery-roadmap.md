@@ -1,5 +1,7 @@
 # Zenith — authoritative delivery roadmap
 
+**EOS checkpoint (2026-12-21):** #62 CI 6/6 green. [Source coverage and closing safeguards](s1-eos-coverage.md) stages 0138, existing readiness distinguishes NCP, ledger, stale and cutoff gaps; closing delivery/carry-forward fenced against later source drift. No authority or finalization; preserve all holds. Next release integration/commissioning preflight, not more EOS product scope.
+
 **Match rating checkpoint (2026-12-21):** #61 CI green; calibration deferred by owner pending samples. [Independent match ledger foundation](s1-match-rating-ledger.md) adds 0137, a distinct locked policy/application stream and read-only state. No source authority or method adopted; FFA, match and EOS credit locks retained. Proceed with EOS coverage/readiness while evidence and policy remain blockers.
 
 **Placement calibration increment (2026-12-21):** [offline calibration workflow](s1-placement-calibration.md) staged and locally tested, now supports private manual review against staff-assessed Elo bands. Real evidence and approved salary/cap/cutoff policy still outstanding; no automated API pulls, calibration or commissioning. Continue remaining S1 source work.

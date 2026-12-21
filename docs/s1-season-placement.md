@@ -1,5 +1,7 @@
 # S1 initial salary placement (read-only foundation)
 
+**EOS integration checkpoint:** [source coverage and finalization safeguards](s1-eos-coverage.md) extends existing admin readiness with independent match/FFA metadata reconciliation, NCP/no-rating handling and closing downstream source fences (0138). 19 local tests green. Coverage remains unverified even if zero gaps; no official closing or successor seed authorized. #62 CI 6/6 green. Next release integration preflight; actual calibration, source acceptance and policy still pending.
+
 **Match rating integration checkpoint:** [Independent match ledger and proposed placement candidate](s1-match-rating-ledger.md) now stages immutable migration 0137, one sample per participant, correction-fenced internal state and two unconditional insert locks. No live policy, input authority, writer, profile or salary mutation. The prior reported-points preview remains non-authoritative. #61 CI green; actual salary calibration deferred at operator direction. Next EOS coverage/readiness rather than finalization from missing history.
 
 **Calibration validation increment:** [private offline workflow](s1-placement-calibration.md) compares candidate curves to independent staff-assessed Elo ranges using the existing preview, without API calls or DB writes. Twelve focused tests passed locally; production parameters and actual Zenith sample remain missing. Public wrapper sources corroborate possible trophy/COTD fields, not Zenith live access or full history. No synthetic curve promotion.

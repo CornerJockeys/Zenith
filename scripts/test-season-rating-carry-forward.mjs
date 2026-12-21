@@ -16,6 +16,9 @@ async function fixture(){
  CREATE TABLE player_records(league_id,tmid_number,tm_account_id,membership_status,PRIMARY KEY(league_id,tmid_number));
  CREATE TABLE league_admins(league_id,tmid_number,status);
  CREATE TABLE verification_config_generations(league_id,generation);
+ -- Existing synthetic settlement/transport fixture. The actual 0138 view is
+ -- independently exercised in test-season-settlement-coverage.mjs.
+ CREATE TABLE season_closing_source_gaps(league_id,season_id,revision);
  CREATE TABLE current_competition_correction_holds(league_id,season_id,target_kind,target_id);
  CREATE TABLE season_registrations(league_id,season_id,tmid_number,status);
  CREATE TABLE matches(league_id,season_id,match_id,status);

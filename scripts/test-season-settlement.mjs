@@ -55,6 +55,13 @@ test('canonical readiness is admin-only, season scoped, reports missing records 
  CREATE TABLE league_competition_events(league_id,match_id);CREATE TABLE scrim_intake_sessions(league_id,season_id,scrim_id,policy,status);
  CREATE TABLE season_ffa_rating_applications(league_id,season_id,scrim_id);CREATE TABLE current_competition_correction_holds(league_id,season_id);
  CREATE TABLE stale_season_ffa_rating(league_id,season_id);
+ -- Minimal legacy readiness fixture; real coverage views are exercised by
+ -- test-season-settlement-coverage.mjs using migration 0138.
+ CREATE TABLE stale_season_match_rating(league_id,season_id);
+ CREATE TABLE season_match_rating_policies(league_id,season_id,recorded_at);
+ CREATE TABLE season_settlement_match_coverage(league_id,season_id,coverage_status);
+ CREATE TABLE season_settlement_scrim_coverage(league_id,season_id,coverage_status);
+ CREATE TABLE season_settlement_source_gaps(league_id,season_id,stream,reason);
  INSERT INTO league_admins VALUES('Zenith',1,'active');INSERT INTO seasons VALUES('Zenith','s1','closed',1,100),('Zenith','s2','active',100,200);
  INSERT INTO season_rating_opening_policies VALUES('Zenith','s1');INSERT INTO season_rating_seeds VALUES('Zenith','s1',1);
  INSERT INTO season_registrations VALUES('Zenith','s1',1,'active'),('Zenith','s1',2,'active'),('Zenith','s2',3,'active');

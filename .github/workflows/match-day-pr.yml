@@ -19,6 +19,10 @@ on:
       - "scripts/test-season-rating-opening.mjs"
       - "scripts/test-season-match-rating-preview.mjs"
       - "scripts/test-season-match-rating-ledger.mjs"
+      - "scripts/test-season-settlement.mjs"
+      - "scripts/test-season-settlement-coverage.mjs"
+      - "scripts/test-season-closing-archive.mjs"
+      - "scripts/test-season-rating-carry-forward.mjs"
       - "scripts/test-discord-player-identity.mjs"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
@@ -70,6 +74,8 @@ jobs:
         run: node --disable-warning=ExperimentalWarning --test scripts/test-initial-placement.mjs scripts/test-s1-placement-calibration.mjs scripts/test-season-rating-opening.mjs
       - name: Test independent seasonal match rating preview and locked ledger
         run: node --disable-warning=ExperimentalWarning --test scripts/test-season-match-rating-preview.mjs scripts/test-season-match-rating-ledger.mjs
+      - name: Test EOS coverage, settlement, archive and carry-forward safeguards
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-settlement.mjs scripts/test-season-settlement-coverage.mjs scripts/test-season-closing-archive.mjs scripts/test-season-rating-carry-forward.mjs
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema

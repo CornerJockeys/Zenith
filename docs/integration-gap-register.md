@@ -1,5 +1,7 @@
 # IG — Living gap, testing and remediation register
 
+**EOS update (2026-12-21):** #62 CI 6/6 green. IG-S1-02: [EOS source reconciliation and downstream fences](s1-eos-coverage.md) staged 0138, 19 local tests. OPEN authoritative accepted result/chronological coverage, policy approval and corrected closing/replay workflow; no finalization. IG-S1-01/03 representative samples and cap/cutoff policy still deferred. IG-S1-05 next release integration/preflight; live acceptance not claimed.
+
 **Match stream update (2026-12-21):** IG-S1-01/03 remain OPEN, calibration explicitly deferred pending samples; #61 CI 3/3 green. IG-S1-02: [migration 0137 and candidate/state foundation](s1-match-rating-ledger.md) staged, 10 local tests green. OPEN actual current-run/accepted artifacts, method and params, chronology/coverage, correction replay, rating application and EOS approval. Both new SQL locks plus FFA/EOS locks remain installed; no credit, production change or closure. IG-S1-05 requires isolated full migration and live acceptance.
 
 **Placement increment (2026-12-21):** IG-S1-01 and IG-S1-03 remain OPEN. [Offline calibration aid](s1-placement-calibration.md) is staged; 12 focused tests pass locally. Await representative Zenith private sample, tested curves, reviewed cap/division/activation policy; third-party wrappers indicate fields but no live access or complete pagination verified. No automatic collection or roster changes. IG-S1-05: #60 CI 3/3 green, no commissioning.

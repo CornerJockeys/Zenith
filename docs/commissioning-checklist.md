@@ -1,5 +1,7 @@
 # Zenith integration commissioning checklist (IF)
 
+**EOS-specific preflight (2026-12-21):** use existing admin readiness after 0138; see [EOS coverage/finalization safeguards](s1-eos-coverage.md). Resolve all metadata gaps including legitimate NCP no-rating cases; independently establish actual coverage, verified chronological evidence and approved settlement policy. Check exact closing state and downstream archive/carry-forward fences in isolated rehearsal. Zero events cannot prove inactivity. Retain SQL locks; #62 CI 6/6 green, no deployment.
+
 **Match rating-specific preflight (2026-12-21):** #61 CI green; calibration deferred pending representative evidence. [Match ledger migration 0137](s1-match-rating-ledger.md) is locked at both policy and application. Before commissioning require actual verified round/participant/room/timing source, approved method/parameters/tie/DNF rules, chronological completeness and replay/correction plan, verified artifact and writer with isolated rollback tests. Confirm zero-count state is not proof of inactivity; retain FFA and EOS locks. No rollout.
 
 **Placement-specific preflight (2026-12-21):** [offline calibration and roster approvals](s1-placement-calibration.md). Required: representative private reviewed sample, in-band/coverage review and held-out cases, approved actual policy, isolated cap/eligibility/activation/frozen-lineup checks. First-time seed remains gated. No live acceptance claimed. #60 CI 3/3 green.
