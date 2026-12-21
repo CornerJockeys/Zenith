@@ -47,11 +47,27 @@ export async function previewFfaObservationReview(db,bucket,a){
  p.reviewReady=p.blockers.length===0;
  return {...p,previewHash:await digest(p.preview)};
 }
+// Recheck all reviewed facts using the original reviewer, not the current
+// staff reader. A matching revision alone is not proof that room assignments,
+// parser output or object availability are unchanged.
+export async function checkFfaObservationReviewCurrency(report,storedPreview,previewHash){
+ const fresh=buildFfaObservationReviewPreview(report,{leagueId:storedPreview.leagueId,scrimId:storedPreview.scrimId,actorTmidNumber:storedPreview.actorTmidNumber});
+ if(!fresh.reviewReady||await digest(fresh.preview)!==previewHash)return 'stale_context';
+ return 'reviewed_observation';
+}
 async function readStored(db,bucket,a,r){
  const value=await readDerivedJson(bucket,{key:r.result_object_key,sha256:r.result_sha256}),p=value?.preview,current=await state(db,a);
  const expected=['leagues',a.leagueId,'seasons',p?.seasonId,'scrims',a.scrimId,'published','ffa-observation-review-'+r.evidence_revision,r.result_sha256+'.json'].map(encodeURIComponent).join('/');
- if(value?.schema!=='zenith.scrim-ffa-reviewed-observation.v1'||!p||p.leagueId!==a.leagueId||p.scrimId!==a.scrimId||p.seasonId!==current?.season_id||p.queueKey!==current?.queue_key||p.evidenceRevision!==r.evidence_revision||p.actorTmidNumber!==r.actor_tmid_number||p.plan?.sha256!==r.plan_sha256||p.validity?.revision!==r.validity_revision||value.previewHash!==r.preview_sha256||await digest(p)!==r.preview_sha256||JSON.stringify(p.receipts)!==r.receipts_json||value.reason!==r.reason||value.competitiveCreditAllowed!==false||value.acceptanceReady!==false||value.scoringVerified!==false||r.result_object_key!==expected)fail('scrim_ffa_review_integrity_failure');
- return {status:await held(db,a)?'held':current.status!=='closed'||current.evidence_revision!==r.evidence_revision?'stale_evidence':'reviewed_observation',evidenceRevision:r.evidence_revision,resultSha256:r.result_sha256,recordedAt:r.recorded_at,result:value,acceptanceReady:false,competitiveCreditAllowed:false};
+ if(value?.schema!=='zenith.scrim-ffa-reviewed-observation.v1'||!p||p.leagueId!==a.leagueId||p.scrimId!==a.scrimId||p.seasonId!==current?.season_id||p.queueKey!==current?.queue_key||p.evidenceRevision!==r.evidence_revision||p.actorTmidNumber!==r.actor_tmid_number||p.plan?.sha256!==r.plan_sha256||p.validity?.revision!==r.validity_revision||value.previewHash!==r.preview_sha256||await digest(p)!==r.preview_sha256||JSON.stringify(p.receipts)!==r.receipts_json||value.reason!==r.reason||value.attestIndependentReview!==true||value.attestNoCredit!==true||value.competitiveCreditAllowed!==false||value.acceptanceReady!==false||value.scoringVerified!==false||r.result_object_key!==expected)fail('scrim_ffa_review_integrity_failure');
+ let status=await held(db,a)?'held':current.status!=='closed'||current.evidence_revision!==r.evidence_revision?'stale_evidence':null;
+ if(!status){
+  const report=await readScrimReconciliation(db,bucket,a);
+  status=await checkFfaObservationReviewCurrency(report,p,r.preview_sha256);
+  const after=await state(db,a);
+  if(await held(db,a))status='held';
+  else if(!after||JSON.stringify(current)!==JSON.stringify(after))status='stale_evidence';
+ }
+ return {status,evidenceRevision:r.evidence_revision,resultSha256:r.result_sha256,recordedAt:r.recorded_at,result:value,acceptanceReady:false,competitiveCreditAllowed:false};
 }
 export async function readFfaObservationReview(db,bucket,a){
  await authorize(db,a);const r=await row(db,a);return r?readStored(db,bucket,a,r):null;
