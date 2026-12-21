@@ -3,11 +3,15 @@ const finite=(x,min,max)=>typeof x==="number"&&Number.isFinite(x)&&x>=min&&x<=ma
 const integer=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
 // Proposal only: one equal-weight pairwise comparison per opponent per scrim,
 // all expectations from the same pre-scrim ratings. No ledger or authority.
-export function previewFfaScrimElo(policy,states,candidate){
+export function normalizeFfaEloPolicy(policy){
  const keys=["method","kBase","kBonus","kDecay","denominator"];
  if(!policy||Object.keys(policy).length!==keys.length||Object.keys(policy).some(k=>!keys.includes(k))||
  policy.method!=="ffa_pairwise_scrim_v1"||!finite(policy.kBase,0,1000)||!finite(policy.kBonus,0,1000)||policy.kBase+policy.kBonus<=0||
  !finite(policy.kDecay,0,100)||!finite(policy.denominator,1,1000000))throw Error("invalid_ffa_elo_policy");
+ return Object.fromEntries(keys.map(k=>[k,policy[k]]));
+}
+export function previewFfaScrimElo(policy,states,candidate){
+ policy=normalizeFfaEloPolicy(policy);
  if(candidate?.schema!=="zenith.scrim-ffa-scoring-candidate.v1"||candidate.rules?.method!==FFA_SCORING_METHOD||candidate.status!=="calculated"||candidate.findings?.length!==0||candidate.scoringVerified!==false||candidate.competitiveCreditAllowed!==false||
  !Array.isArray(states)||states.length!==4||!Array.isArray(candidate.finishOrder)||candidate.finishOrder.length!==4)throw Error("ffa_elo_candidate_unconfirmed");
  const ids=new Set(states.map(p=>p.tmidNumber)),ranks=new Map(candidate.finishOrder.map(p=>[p.tmidNumber,p.position]));

@@ -37,7 +37,7 @@ test('all existing operations render exactly once and mounting dispatches no API
    return section.children.find(n=>n.tag==='label'&&n.textContent==='Operation ').children[0].children.map(o=>o.value);
   };
   assert.deepEqual(render('scrims'),['validity policy','Elo policy','Elo player initialization','eligibility preview','scrim reconciliation','development review','scoring review','frozen scrim access preview','scrim interrupted-worker authorization']);
-  assert.deepEqual(render('competition'),['player salary','initial salary placement','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
+  assert.deepEqual(render('competition'),['player salary','initial salary placement','season rating opening policy','season rating seed','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });
 
@@ -97,5 +97,33 @@ test('initial placement posts preview only and never enables mutation',async()=>
   assert.equal(calls[0].init.method,'POST');assert.deepEqual(JSON.parse(calls[0].init.body),{policy:{},evidence:{}});
   assert.equal(button('Submit confirmed operation').disabled,true);
   field('Confirm reviewed operation').checked=true;button('Submit confirmed operation').onclick();await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);
+ }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
+});
+
+test('season seed reviews via POST preview then confirms distinct write route',async()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.style={};this.value='';}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(){}
+  addEventListener(){}
+ }
+ const prior=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+ try{
+  const {mountScrimEconomyAdmin}=await import('data:text/javascript,'+encodeURIComponent(stripTypeScriptTypes(source('scrim-economy-admin.ts'))));
+  const calls=[],section=new Element('section');
+  mountScrimEconomyAdmin(section,async(path,init)=>{calls.push({path,init});return {status:'candidate'}},'competition');
+  const field=label=>section.children.find(n=>n.tag==='label'&&n.textContent===label+' ').children[0];
+  const button=label=>section.children.find(n=>n.tag==='button'&&n.textContent===label);
+  const settle=()=>new Promise(r=>setImmediate(r));
+  field('Operation').value='season rating seed';field('Season ID').value='s1';field('Player TMID number').value='12';field('Operation JSON').value='{"expectedPolicyRevision":1,"evidence":{}}';
+  button('Submit confirmed operation').onclick();await settle();assert.equal(calls.length,0);
+  button('Load current data').onclick();await settle();
+  assert.equal(calls[0].path,'/api/activity/admin/season-rating/s1/players/12/preview');
+  assert.equal(calls[0].init.method,'POST');
+  field('Operation JSON').value='{"expectedPolicyRevision":1,"expectedRating":1000,"expectedEvidenceSha256":"abc","evidence":{},"reason":"Reviewed"}';
+  field('Confirm reviewed operation').checked=true;button('Submit confirmed operation').onclick();await settle();
+  assert.equal(calls.length,2);assert.equal(calls[1].path,'/api/activity/admin/season-rating/s1/players/12');
+  assert.equal(JSON.parse(calls[1].init.body).confirm,true);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });

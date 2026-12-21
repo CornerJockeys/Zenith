@@ -1,3 +1,4 @@
+import './test-season-rating-opening.mjs';
 import './test-initial-placement.mjs';
 import test from "node:test";
 import assert from "node:assert/strict";

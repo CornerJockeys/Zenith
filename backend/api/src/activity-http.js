@@ -1,3 +1,4 @@
+import {readSeasonRatingOpeningPolicy,recordSeasonRatingOpeningPolicy,readSeasonRatingSeed,previewSeasonRatingSeed,recordSeasonRatingSeed} from './season-rating-opening.js';
 import {previewPlayerInitialPlacement} from './season-placement.js';
 import {transferDepartmentTicket} from "./ticket-department-transfer.js";
 import {handleFixtureAvailability} from "./scheduling/team-availability.js";
@@ -1280,6 +1281,30 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(["invalid_salary_snapshot_scope","invalid_salary_cutoff","invalid_salary_snapshot_confirmation"].includes(code))return jsonError(code,400);
       if(code==="salary_snapshot_conflict")return jsonError(code,409);
       return jsonError("salary_snapshot_unavailable",503);
+    }
+  }
+
+  const openingPolicyRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/policy$/);
+  const openingSeedRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(preview))?$/);
+  if(openingPolicyRoute||openingSeedRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const preview=openingSeedRoute?.[3]==="preview";
+    if(url.search)return jsonError("invalid_season_rating_input",400);
+    if(preview?request.method!=="POST":!["GET","POST"].includes(request.method))return methodNotAllowed();
+    if(request.method==="POST"&&!preview&&env.SEASON_RATING_OPENING_ENABLED!=="true")return jsonError("season_rating_opening_disabled",403);
+    const db=requireDb(env),args={leagueId,seasonId:(openingPolicyRoute??openingSeedRoute)[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      const input=request.method==="POST"?await readPanelJson(request,65536).catch(()=>null):undefined;
+      if(openingPolicyRoute)return jsonNoStore(request.method==="GET"?await readSeasonRatingOpeningPolicy(db,args):await recordSeasonRatingOpeningPolicy(db,{...args,input}));
+      const player={...args,tmidNumber:Number(openingSeedRoute[2])};
+      return jsonNoStore(preview?await previewSeasonRatingSeed(db,{...player,input}):request.method==="GET"?await readSeasonRatingSeed(db,player):await recordSeasonRatingSeed(db,{...player,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_season_rating_input","invalid_placement_input","invalid_ffa_elo_policy"].includes(code))return jsonError(code,400);
+      if(code==="placement_scope_unavailable")return jsonError(code,404);
+      if(["season_rating_opening_conflict","season_rating_seed_conflict","season_rating_policy_required"].includes(code))return jsonError(code,409);
+      return jsonError("season_rating_opening_unavailable",503);
     }
   }
 

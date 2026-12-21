@@ -27,13 +27,18 @@ function interpolate(points,field,x,logarithmic=false){
  }
  return null;
 }
-export function previewInitialPlacement(policy,evidence,{asOf=Math.floor(Date.now()/1000)}={}){
- if(!policy||policy.method!=='zenith_trophy_cotd_v1'||!int(asOf,1)
+export function normalizeInitialPlacementPolicy(policy){
+ if(!policy||policy.method!=='zenith_trophy_cotd_v1'
   ||!num(policy.cotdWeight,0,1)||policy.cotdWeight===0||policy.cotdWeight===1
   ||!int(policy.minCotdSamples,1,512)||!int(policy.cotdWindowDays,1,365)
   ||!int(policy.maxEvidenceAgeDays,1,30)||!int(policy.maxSignalGap,0,2000))fail();
  curve(policy.trophyCurve,'points',0,Number.MAX_SAFE_INTEGER,true);
  curve(policy.cotdCurve,'division',1,100000,false);
+ return {method:policy.method,cotdWeight:policy.cotdWeight,minCotdSamples:policy.minCotdSamples,cotdWindowDays:policy.cotdWindowDays,maxEvidenceAgeDays:policy.maxEvidenceAgeDays,maxSignalGap:policy.maxSignalGap,trophyCurve:policy.trophyCurve.map(({points,rating})=>({points,rating})),cotdCurve:policy.cotdCurve.map(({division,rating})=>({division,rating}))};
+}
+export function previewInitialPlacement(policy,evidence,{asOf=Math.floor(Date.now()/1000)}={}){
+ policy=normalizeInitialPlacementPolicy(policy);
+ if(!int(asOf,1))fail();
  if(!evidence||evidence.source!=='tmio_staff_reviewed'||!uuid(evidence.accountId)
   ||!int(evidence.observedAt,1,asOf)||typeof evidence.cotdWindowComplete!=='boolean'
   ||!(evidence.trophyPoints===null||int(evidence.trophyPoints,0))
