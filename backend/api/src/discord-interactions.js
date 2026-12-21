@@ -1,3 +1,4 @@
+import {handleDiscordArchiveCommand} from './discord-archive-command.js';
 import {isSchedulingComponent,handleSchedulingComponent} from "./discord-scheduling-controls.js";
 import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
@@ -694,6 +695,9 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
         if(!action)return interactionMessage("That scrim action is not available yet.");
         return handleDiscordTestingPanel({...interaction,data:{name:"testing",options:[{type:1,name:"queue-"+action}]}},env,leagueId,fetch,ctx);
       }
+      case "archive":
+        if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Archive interaction expired.");
+        return handleDiscordArchiveCommand(interaction,env,leagueId);
       case "testing":
         if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Testing interaction expired.");
         return handleDiscordTestingPanel(interaction,env,leagueId,fetch,ctx);

@@ -1,3 +1,4 @@
+import {requestSeasonArchive} from '../backend/api/src/season-archive-operations.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -10,7 +11,7 @@ const env={ZENITH_COMPETITION_ENVIRONMENT:'production',SEASON_ARCHIVE_DELIVERY_E
 async function fixture(){
  const sql=new DatabaseSync(':memory:');sql.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE seasons(league_id,season_id,status,ends_at,PRIMARY KEY(league_id,season_id));
- CREATE TABLE player_records(league_id,tmid_number,PRIMARY KEY(league_id,tmid_number));
+ CREATE TABLE player_records(league_id,tmid_number,membership_status,PRIMARY KEY(league_id,tmid_number));
  CREATE TABLE league_admins(league_id,tmid_number,status);
  CREATE TABLE verification_config_generations(league_id,generation);
  CREATE TABLE current_competition_correction_holds(league_id,season_id);
@@ -23,7 +24,7 @@ async function fixture(){
  CREATE TABLE scrim_intake_sessions(league_id,season_id,scrim_id,policy,status);
  CREATE TABLE season_ffa_rating_applications(league_id,season_id,scrim_id);
  INSERT INTO seasons VALUES('Zenith','s1','closed',100),('Zenith','s2','active',200);
- INSERT INTO player_records VALUES('Zenith',1),('Zenith',2);INSERT INTO league_admins VALUES('Zenith',2,'active');
+ INSERT INTO player_records VALUES('Zenith',1,'active'),('Zenith',2,'active');INSERT INTO league_admins VALUES('Zenith',2,'active');
  INSERT INTO verification_config_generations VALUES('Zenith',10);
  INSERT INTO season_registrations VALUES('Zenith','s1',1,'active');
  INSERT INTO season_rating_seeds VALUES('Zenith','s1',1,1250);
@@ -32,6 +33,7 @@ async function fixture(){
  INSERT INTO scrim_intake_sessions VALUES('Zenith','s1','sr','competitive','closed');
  INSERT INTO season_ffa_rating_applications VALUES('Zenith','s1','sr');`);
  sql.exec(readFileSync(new URL('../backend/api/migrations/0130_season_closing_records.sql',import.meta.url),'utf8'));
+ sql.exec(readFileSync(new URL('../backend/api/migrations/0131_season_archive_requests.sql',import.meta.url),'utf8'));
  const db={prepare(q){return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)}),run:async()=>sql.prepare(q).run(...args)};}};}};
  const draft=await prepareSeasonClosingDraft(input);
  const insert=(d=draft)=>sql.prepare('INSERT INTO season_closing_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run('Zenith','s1',1,100,10,d.inputJson,d.inputSha256,d.settlementJson,d.settlementSha256,2,'Staff approved synthetic data',101);
@@ -128,5 +130,19 @@ test('a correction during delivery fences the remaining manifest and receipt',as
   await assert.rejects(deliverSeasonRatingArchive(f.db,t.bucket,env,a,{fetcher,clock:()=>102}),/context_changed/);
   assert.ok(!t.events.includes('GH manifest.json'));
   assert.equal(f.sql.prepare("SELECT count(*) n FROM season_archive_deliveries WHERE destination='github'").get().n,0);
+ }finally{f.sql.close();}
+});
+
+test('real canonical closing record is required for manual queue request and duplicate confirmation is idempotent',async()=>{
+ const f=await fixture();
+ const e={...env,OPS_CONTROL_DB:f.db,RECORDINGS_BUCKET:{},SEASON_ARCHIVE_COMMAND_ENABLED:'true'};
+ const scope={...a,actorTmidNumber:2,confirm:true};
+ try{
+  await assert.rejects(requestSeasonArchive(e,scope,{now:102}),/record_missing/);
+  f.unlock();f.insert();
+  await assert.rejects(requestSeasonArchive(e,{...scope,confirm:false},{now:102}),/invalid/);
+  const first=await requestSeasonArchive(e,scope,{now:102});
+  assert.equal(first.status,'pending');assert.deepEqual(first,await requestSeasonArchive(e,scope,{now:103}));
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM season_archive_requests').get().n,1);
  }finally{f.sql.close();}
 });

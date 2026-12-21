@@ -1,0 +1,37 @@
+import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID} from './discord-platform.js';
+import {readSeasonArchiveRequest,requestSeasonArchive,weeklyArchiveSchedule} from './season-archive-operations.js';
+const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(x);
+export async function handleDiscordArchiveCommand(interaction,env,leagueId,{now=Math.floor(Date.now()/1000),read=readSeasonArchiveRequest,request=requestSeasonArchive}={}){
+ const actor=interaction?.member?.user?.id;
+ if(interaction?.type!==2||interaction.data?.name!=='archive'||interaction.application_id!==DISCORD_APPLICATION_ID||!STAFF_GUILD_ID||interaction.guild_id!==STAFF_GUILD_ID||
+ typeof actor!=='string'||!/^\d{5,32}$/.test(actor)||interaction.member.user.bot===true)return reply('Archive command access denied.');
+ if(env?.ZENITH_COMPETITION_ENVIRONMENT!=='production'||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET||env.SEASON_ARCHIVE_COMMAND_ENABLED!=='true'||!env.OPS_CONTROL_DB)return reply('Archive commands are not enabled.');
+ const db=env.OPS_CONTROL_DB;
+ const admin=await db.prepare("SELECT p.tmid_number FROM player_records p JOIN league_admins a ON a.league_id=p.league_id AND a.tmid_number=p.tmid_number WHERE p.league_id=? AND p.discord_user_id=? AND p.membership_status='active' AND a.status='active'").bind(leagueId,actor).first();
+ if(!admin||!Number.isSafeInteger(admin.tmid_number)||admin.tmid_number<1)return reply('Archive command access denied.');
+ const options=interaction.data.options,sub=options?.[0],fields=sub?.options??[];
+ if(!Array.isArray(options)||options.length!==1||sub.type!==1||!Array.isArray(fields)||!['status','publish','weekly-status'].includes(sub.name))return reply('Invalid archive command.');
+ if(sub.name==='weekly-status'){
+  if(fields.length)return reply('Invalid archive command.');
+  try{const s=weeklyArchiveSchedule(env,now),days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+   return reply('**Weekly archive schedule**\n'+days[s.weekdayEt]+' '+String(s.hourEt).padStart(2,'0')+':'+String(s.minuteEt).padStart(2,'0')+' Eastern. Next date: '+s.nextDueDate+'.\nWeekly statistics archive is not commissioned. No export was triggered.');
+  }catch{return reply('Weekly archive schedule is unavailable.');}
+ }
+ const season=fields.find(f=>f.name==='season'),confirm=fields.find(f=>f.name==='confirm');
+ if(!season||season.type!==3||!key(season.value)||fields.length!==(sub.name==='publish'?2:1)||sub.name==='publish'&&(!confirm||confirm.type!==5||confirm.value!==true))return reply('Enter a season ID and explicitly confirm publication if requested.');
+ const a={leagueId,seasonId:season.value,revision:1,actorTmidNumber:admin.tmid_number};
+ try{
+  if(sub.name==='status'){
+   const r=await read(db,a);
+   return reply('**Season archive — '+a.seasonId+'**\nFinalized closing record: '+(r.closingRecordExists?'present':'not available')+'.\nDelivery request: '+(r.request?.status??'none')+'.'+(r.request?' Attempts: '+r.request.attempts+'.':'')+'\nThis command does not finalize a season.');
+  }
+  const r=await request(env,{...a,confirm:true},{now});
+  return reply('**Season archive — '+a.seasonId+'**\nDelivery request: '+r.status+'. Use /archive status to check progress. No season finalization or salary changes were requested.');
+ }catch(e){
+  if(e?.message==='season_closing_record_missing')return reply('No finalized closing record exists for that season. No archive requested.');
+  if(e?.message==='season_archive_delivery_disabled')return reply('Archive delivery is not enabled. No archive requested.');
+  if(e?.message==='league_admin_required')return reply('Archive command access denied.');
+  return reply('Archive request could not be confirmed. Check status before retrying.');
+ }
+}

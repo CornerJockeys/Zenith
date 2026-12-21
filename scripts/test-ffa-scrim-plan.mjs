@@ -1,3 +1,4 @@
+import './test-season-archive-operations.mjs';
 import './test-season-closing-archive.mjs';
 import './test-season-settlement.mjs';
 import {readSeasonSettlementReadiness} from '../backend/api/src/season-settlement.js';
