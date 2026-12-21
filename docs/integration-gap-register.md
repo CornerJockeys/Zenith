@@ -1,5 +1,22 @@
 # IG — Living gap, testing and remediation register
 
+## Current S1 gate update — 2026-12-21 Central
+
+Reference: [S1 release readiness and handover](s1-release-readiness.md). Older records remain historical; do not infer closure from staged implementation.
+
+| Gap | Current disposition |
+|---|---|
+| IG-CLIENT-01a | Offline command comparison added; WAIT fresh authorized live Worker inventory, reconcile extra staff roots and approve a minimal diff. |
+| IG-SCRIM-01/02/03 and IG-REC-01/04/06 | WAIT Openplanet official review, native evidence, actual room acceptance; operator reports Scrims tab absent and sign-in failed. Defer redevelopment/redeployment and queue reenable. |
+| IG-DATA-01/02 | WAIT projection acceptance, load/refresh evidence and cost-budget decision. |
+| IG-S1-01 | OPEN: representative Zenith placement/calibration data, approved salary rules, separately frozen salary and public Elo semantics. |
+| IG-S1-02 | OPEN: authoritative match/FFA rating application from accepted evidence; EOS settlement and successor carry-forward acceptance. |
+| IG-S1-03 | OPEN: agreed roster activation cutoff, divisional salary caps and substitute capacity; test active/inactive restoration and frozen lineups. |
+| IG-S1-04 | HELD: keep personal Activity and Discord export flags OFF until owner-approved measured costs; sanitized static datasets tracked post-S1 in #59. |
+| IG-S1-05 | OPEN: integrated migration/rollback rehearsal, authorization, privacy, command diff and live commissioning by feature. |
+
+No production mutation was performed in this checkpoint.
+
 Created 2026-11-29 at A4 code checkpoint a0b2880 (8/8 CI observed). User requested a persistent log of missing features and items deliberately left for testing, so future testing has a direction. IG is maintained NOW, alongside IB–IF, not postponed until the end. IF/P0-10 owns the isolated environment and integrated acceptance execution; IG owns individual uncertainties, dependencies, defects, tests, evidence and closure. Existing P0/P1 obligations and approved rules are not replaced or renumbered. This is a documentation register, not runtime diagnostic logging or automatic test execution.
 
 ## How to use this register

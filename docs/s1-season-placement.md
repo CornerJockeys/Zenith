@@ -1,5 +1,9 @@
 # S1 initial salary placement (read-only foundation)
 
+## Current S1 checkpoint — 2026-12-21 Central
+
+See [S1 release readiness](s1-release-readiness.md). Next independent work is representative Zenith evidence feasibility/calibration and approval of actual placement/division/cap policy. Do not infer production parameters from MLE or treat staged preview/rating/EOS logic as commissioned. Archive and weekly publishing remain gated; individual Activity and Discord statistic exports are held OFF and static dataset publishing is post-S1 (#59).
+
 New players can receive a candidate placement using staff-reviewed Trackmania.io trophy points and the arithmetic mean of their COTD divisions over an explicitly selected observation window. Zenith does not reuse another league's salary formula, player data or division bands. Trophies are a career signal; COTD is a recent competitive signal. Stronger evidence increases the suggested rating, other things equal.
 
 - The proposed calibration uses monotonic configurable anchor curves: log-point interpolation for trophies and linear interpolation for COTD. The blend, minimum number of unique competitions, time window, freshness limit and largest permitted signal disagreement are explicit; there is no production default.

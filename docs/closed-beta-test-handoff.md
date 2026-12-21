@@ -1,4 +1,8 @@
 # Closed beta commissioning handoff — 2026-12-18 (Central)
+
+## Operator update — 2026-12-21 Central
+
+Openplanet reviewer is examining the submitted plugin. Operator reports the Scrims tab is not present in the running Activity and the dashboard sign-in did not succeed. We have not verified active Worker/Activity versions, deployed flags or queue state. Owner explicitly deferred all queue reactivation/redeployment until official review and any reviewer-required fixes are addressed. The last recorded shutoff below is historical, not a fresh live observation. On resumption: verify deployed revisions and test-only gates first; use targeted, authorized release/commissioning steps rather than deploying the S1 draft stack just to recover this tab. Test Team only, no competitive credit. Refer to [current S1 release readiness](s1-release-readiness.md).
  
 ## Status and boundary
 Operator-reported live smoke checks passed: existing Activity opens after rebuilding with the configured Discord application ID; /help, /player show, /testing health preserved; authenticated isolated queue status, join, status after join (successful retest), leave, status empty; private no-credit responses; audited beta shutoff returns disabled and subsequent join is not confirmed, status shows disabled and zero entries/sessions. One transient access denial occurred on queue status; retest passed and no diagnostic error was observed on that retest. Root cause unconfirmed. This is not a successful four-player scrim, native Recorder acceptance, parser/statistics acceptance, competitive release, or merge authorization. No official points, production result publication, automatic room provisioning, transactions or card generator scope added. PR #25 remains open.

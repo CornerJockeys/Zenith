@@ -1,5 +1,9 @@
 # Zenith restructuring — living roadmap
 
+## Current S1 design checkpoint — 2026-12-21 Central
+
+The [delivery roadmap](delivery-roadmap.md) governs scope; [current S1 release readiness and handover](s1-release-readiness.md) records the staged PR sequence, command audit, remaining calibration, rating/EOS, roster policy and release gates. Merged is not deployed; staged is not commissioned. Owner-approved hold: personal exports stay OFF (do not delete staged implementation); static public dataset publication is [post-S1 #59](https://github.com/CornerJockeys/Zenith/issues/59). Openplanet plugin review is in progress; live Scrims tab/queue/deployment troubleshooting deferred. Preserve historical decisions below and avoid widening S1.
+
 **Authoritative delivery sequence:** [Three-milestone delivery roadmap](delivery-roadmap.md). Read first for current scope, step definitions of done and merge gates. Historical milestone numbering below is retained for technical traceability.
 
 Start here for new development sessions. [Current concise integration handoff](integration-handoff.md). Preserve the original milestone IDs; subsystem documents are the technical source of truth. Do not infer absent rules from the MLE reference or synthetic test data.

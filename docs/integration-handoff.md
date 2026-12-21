@@ -1,6 +1,8 @@
 # Zenith integration handoff — 2026-12-01
 
-**CURRENT ACTIVE CHECKPOINT — 2026-12-11, Round 20:** `f4eb2c4` passed all eight workflows; School Multiplayer now fails to connect with Recorder both enabled and disabled (operator report). Native auto-arm and finalization unaccepted; establish clean multiplayer baseline or defer live acceptance and continue independent milestone 1 work. No functional/remote changes; latest detailed entry below.
+**CURRENT ACTIVE CHECKPOINT — 2026-12-21 Central:** [S1 release readiness and handover](s1-release-readiness.md) supersedes older active-checkpoint instructions. Main source #25–31 merged; deployed version unverified. Draft stack through #58 has six successful source workflows; this checkpoint adds the offline command-inventory comparator and focused CI tests. No remote writes, deployments, registrations, migrations or feature enablements. Owner: keep exports OFF; repository publication post-S1 (#59); hold queue and Scrims tab troubleshooting until Openplanet reviewer feedback/approval and explicit resumption. Next salary calibration/roster policy, ratings and EOS, then controlled release integration. Keep gaps open until actual acceptance.
+
+**HISTORICAL CHECKPOINT — 2026-12-11, Round 20:** `f4eb2c4` passed all eight workflows; School Multiplayer now fails to connect with Recorder both enabled and disabled (operator report). Native auto-arm and finalization unaccepted; establish clean multiplayer baseline or defer live acceptance and continue independent milestone 1 work. No functional/remote changes; latest detailed entry below.
 
 **HISTORICAL CHECKPOINT — 2026-12-11, Round 19:** `b44e2e9` 8/8 CI; backend explicitly accepts 0.0.13/0.0.14. Testing package run 48781684785 available, plugin still 0.0.13. Next operator installs revised test package, checks native compilation/settings/manual capture; isolated 0114/approved rooms required before presence acceptance. No deployment, release or merge.
 
