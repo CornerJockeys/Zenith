@@ -1,6 +1,7 @@
 import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID} from './discord-platform.js';
 import {readSeasonArchiveRequest,requestSeasonArchive,weeklyArchiveSchedule} from './season-archive-operations.js';
 import {readWeeklyArchiveStatus} from './season-weekly-archive.js';
+import {readWeeklyPublicationStatus} from './season-weekly-publication.js';
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const key=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(x);
 export async function handleDiscordArchiveCommand(interaction,env,leagueId,{now=Math.floor(Date.now()/1000),read=readSeasonArchiveRequest,request=requestSeasonArchive}={}){
@@ -21,7 +22,10 @@ export async function handleDiscordArchiveCommand(interaction,env,leagueId,{now=
    const active=(await db.prepare("SELECT season_id FROM seasons WHERE league_id=? AND status='active' ORDER BY season_id LIMIT 2").bind(leagueId).all()).results??[];
    if(active.length!==1)return reply(title+'\nActive season unavailable. No export was triggered.');
    const r=await readWeeklyArchiveStatus(db,{leagueId,seasonId:active[0].season_id,dueDate:s.latestDueDate});
-   return reply(title+'\nLatest due date: '+s.latestDueDate+'. Draft captures: '+r.captured+'/'+r.planned+' ('+r.status+').\nRepository publication is not commissioned. No export was triggered.');
+   const progress=title+'\nLatest due date: '+s.latestDueDate+'. Draft captures: '+r.captured+'/'+r.planned+' ('+r.status+').';
+   if(env.SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED!=='true'||env.SEASON_ARCHIVE_DELIVERY_ENABLED!=='true')return reply(progress+'\nRepository publication is not commissioned. No export was triggered.');
+   const pub=await readWeeklyPublicationStatus(db,{leagueId,seasonId:active[0].season_id,dueDate:s.latestDueDate});
+   return reply(progress+'\nRepository publication: '+pub.status+'. Verified scopes: '+pub.scopesVerified+'/'+r.planned+'. Files: '+pub.filesVerified+'. No export was triggered.');
   }catch{return reply('Weekly archive schedule is unavailable.');}
  }
  const season=fields.find(f=>f.name==='season'),confirm=fields.find(f=>f.name==='confirm');

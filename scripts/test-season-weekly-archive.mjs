@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {processWeeklyArchiveCapture,readWeeklyArchiveStatus,weeklyArchiveScopes} from '../backend/api/src/season-weekly-archive.js';
+import {processWeeklyArchivePublication,readWeeklyPublicationStatus} from '../backend/api/src/season-weekly-publication.js';
 import {buildMatchStatisticsArchivePreview,buildReviewedScrimArchivePreview} from '../backend/api/src/competitive-archive-preview.js';
 const monday=Date.parse('2026-12-21T17:00:00Z')/1000,leagueId='Zenith',seasonId='S1',dueDate='2026-12-21';
 const a={leagueId,seasonId,dueDate};
@@ -19,7 +20,7 @@ function fixture(){
  const readMatch=async(_db,s)=>buildMatchStatisticsArchivePreview(s,{status:'ready',jobId:'job',generation:1,throughEventId:0,asOf:monday-300,data:{standings:{...s,schema:'zenith.standings.v1',complete:true,ranked:true,eventsCounted:0,rows:[]},statistics:{...s,schema:'zenith.competition-statistics.v1',sourceCoverageComplete:true,quality:'legacy_reported_unvalidated',validatedPerformance:false,eventsCounted:0,ncpExcluded:0,players:[],teams:[],playerFranchises:[],playerMaps:[],teamMaps:[]}}},[]);
  const readScrim=async(_db,s)=>buildReviewedScrimArchivePreview(s,[]);
  const tick=(now=monday,extra={},override={})=>processWeeklyArchiveCapture({...env,...override},leagueId,{now,finishClock:()=>now,schedule,policy,readMatch,readScrim,...extra});
- return {sql,db,objects,tick,puts:()=>putCount,lose:()=>{lost=true}};
+ return {sql,db,env,objects,tick,puts:()=>putCount,lose:()=>{lost=true}};
 }
 test('weekly capture scopes are bounded and canonical, no division/season mixing',()=>{
  assert.equal(weeklyArchiveScopes(['ML','AL']).length,7);
@@ -63,5 +64,77 @@ test('lost receipt recovers exact stored payload; malformed or mismatched object
   f.objects.set(k,bytes);
   const reject=async()=>{throw Error('must not regenerate')};
   assert.equal((await f.tick(monday,{readMatch:reject,readScrim:reject})).captured,1);assert.equal(f.puts(),1);
+ }finally{f.sql.close()}
+});
+
+async function publicationFixture(){
+ const f=fixture();
+ f.sql.exec(readFileSync(new URL('../backend/api/migrations/0133_season_weekly_archive_publications.sql',import.meta.url),'utf8'));
+ const repo=new Map(),calls=[];let lose=false;
+ const config={owner:'CornerJockeys',repo:'stat-archive',branch:'weekly',token:'fake'};
+ const configuration=()=>config;
+ const putFile=async(_fetch,c,path,body,sha)=>{
+  assert.equal(c.repo,'stat-archive');calls.push(path);
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body))),b=>b.toString(16).padStart(2,'0')).join('');
+  assert.equal(digest,sha);
+  if(repo.has(path))assert.equal(repo.get(path),body);else repo.set(path,body);
+  if(lose){lose=false;throw Error('lost acknowledgement')}
+ };
+ const publish=(now=monday+3600,extra={},override={})=>processWeeklyArchivePublication({...f.env,SEASON_ARCHIVE_DELIVERY_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'true',...override},leagueId,{now,finishClock:()=>now,configuration,putFile,...extra});
+ return {...f,repo,calls,publish,losePublication:()=>{lose=true}};
+}
+test('weekly publication waits for complete capture; one file per tick, immutable manifests last',async()=>{
+ const f=await publicationFixture();try{
+  assert.equal((await f.publish()).status,'idle');
+  for(let i=0;i<3;i++)await f.tick(monday+i*300);
+  assert.equal((await f.publish()).status,'idle');
+  await f.tick(monday+900);
+  assert.equal((await f.publish(monday+3600,{}, {SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'false'})).status,'disabled');
+  assert.equal((await f.publish(monday+3600,{}, {TEST_CONTROL_DB:{}})).status,'disabled');
+  for(let i=0;i<33;i++){
+   const before=f.calls.length,r=await f.publish(monday+3600+300*i);
+   assert.equal(r.status,i===32?'complete':'progress');assert.equal(f.calls.length,before+1);
+  }
+  const root='data/archives/weekly/Zenith/S1/2026-12-21/manifest.json';
+  assert.equal(f.calls.at(-1),root);const m=JSON.parse(f.repo.get(root));
+  assert.equal(m.seasonFinalized,false);assert.equal(m.seasonCoverageComplete,false);assert.equal(m.scopes.length,4);
+  for(const s of m.scopes){
+   const path=root.replace('manifest.json',s.path),body=f.repo.get(path),sm=JSON.parse(body);
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body))),b=>b.toString(16).padStart(2,'0')).join('');
+   assert.equal(digest,s.sha256);
+   for(const file of sm.files)assert.ok(f.calls.indexOf(path.replace('manifest.json',file.name))<f.calls.indexOf(path));
+  }
+  assert.equal((await f.publish(monday+15000)).status,'idle');
+  const r=await readWeeklyPublicationStatus(f.db,a);assert.equal(r.status,'complete');assert.equal(r.scopesVerified,4);assert.equal(r.filesVerified,32);
+  assert.throws(()=>f.sql.exec("DELETE FROM season_weekly_archive_publication_files"),/immutable/);
+ }finally{f.sql.close()}
+});
+test('weekly publication lost acknowledgement uses same bytes; destination change or altered capture blocked',async()=>{
+ const f=await publicationFixture();try{
+  for(let i=0;i<4;i++)await f.tick(monday+i*300);
+  const n=monday+3600;f.losePublication();
+  assert.equal((await f.publish(n)).status,'retry');assert.equal(f.repo.size,1);
+  assert.equal((await f.publish(n+1)).status,'idle');
+  assert.equal((await f.publish(n+300,{configuration:()=>({owner:'CornerJockeys',repo:'different',branch:'weekly'})})).status,'destination_conflict');
+  assert.equal((await f.publish(n+300)).status,'progress');assert.equal(f.repo.size,1);assert.equal(f.calls[0],f.calls[1]);
+  const k=[...f.objects.keys()].find(x=>x.includes('regular'));assert.ok(k);
+  const original=f.objects.get(k);f.objects.set(k,new TextEncoder().encode('{}'));
+  assert.equal((await f.publish(n+600)).status,'retry');assert.equal(f.repo.size,1);
+  f.objects.set(k,original);
+  assert.equal((await f.publish(n+900)).status,'progress');assert.equal(f.repo.size,2);
+ }finally{f.sql.close()}
+});
+test('publication leases prevent stale acknowledgement and cap failures',async()=>{
+ const f=await publicationFixture();try{
+  for(let i=0;i<4;i++)await f.tick(monday+i*300);
+  const n=monday+3600;let end=n;
+  const r=await f.publish(n,{finishClock:()=>end,putFile:async()=>{end=n+301;}});
+  assert.equal(r.status,'lease_lost');assert.equal((await readWeeklyPublicationStatus(f.db,a)).filesVerified,0);
+  let now=n+301;
+  for(let i=2;i<=5;i++){
+   const x=await f.publish(now,{putFile:async()=>{throw Error('transport')}});
+   assert.equal(x.status,i===5?'failed':'retry');now+=300*2**(i-1);
+  }
+  assert.equal((await f.publish(now)).status,'idle');assert.equal(f.repo.size,0);
  }finally{f.sql.close()}
 });

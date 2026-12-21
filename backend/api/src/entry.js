@@ -1,5 +1,6 @@
 import {processSeasonArchiveRequests} from './season-archive-operations.js';
 import {processWeeklyArchiveCapture} from './season-weekly-archive.js';
+import {processWeeklyArchivePublication} from './season-weekly-publication.js';
 import {processRegistrationSheetExport} from "./registration-sheet-transport.js";
 import { processRegistrationReconciliation } from "./registration-reconciliation.js";
 import { processSeasonRegistrationNotices } from "./season-registration-notices.js";
@@ -127,6 +128,7 @@ export default {
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         processSeasonArchiveRequests(env,ACTIVE_LEAGUE_ID,{now:Math.floor(_controller.scheduledTime/1000)}).catch(()=>{console.warn('season_archive_request_processor_unavailable');}),
         processWeeklyArchiveCapture(env,ACTIVE_LEAGUE_ID).catch(()=>{console.warn('weekly_archive_capture_unavailable');}),
+        processWeeklyArchivePublication(env,ACTIVE_LEAGUE_ID).catch(()=>{console.warn('weekly_archive_publication_unavailable');}),
         runStatisticsRefresh(env,ACTIVE_LEAGUE_ID,{now:Math.floor(_controller.scheduledTime/1000)}),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
           ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),pruneRecorderRoomPresence(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]

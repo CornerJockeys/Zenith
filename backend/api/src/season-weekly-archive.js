@@ -44,7 +44,18 @@ async function readObject(bucket,path,a,scope,createdAt){
  const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),capturedAt=value.capturedAt;
  if(value.schema!=='zenith.weekly-archive-capture.v1'||value.leagueId!==a.leagueId||value.seasonId!==a.seasonId||value.dueDate!==a.dueDate||value.scopeKey!==scope.scopeKey||!positive(capturedAt)||capturedAt<createdAt||etDate(capturedAt)!==a.dueDate)fail('weekly_archive_object_invalid');
  await verifyBundle(a,scope,value.archive,capturedAt);
- return {capturedAt,sha256:await hash(bytes),byteLength:bytes.length,objectKey:path};
+ return {capturedAt,sha256:await hash(bytes),byteLength:bytes.length,objectKey:path,archive:value.archive};
+}
+// Readback for delivery: exact immutable D1 receipt and R2 bytes, never rebuild.
+export async function readFrozenWeeklyArchiveCapture(db,bucket,a,scope){
+ if(![a?.leagueId,a?.seasonId].every(key)||!dateKey(a.dueDate))fail('invalid_weekly_archive_scope');
+ const p=await get(db,a);
+ if(!p||!JSON.parse(p.scopes_json).some(x=>JSON.stringify(x)===JSON.stringify(scope)))fail('weekly_archive_capture_scope_mismatch');
+ const receipt=await getCapture(db,a,scope);
+ if(!receipt||receipt.object_key!==objectKey(a,scope))fail('weekly_archive_receipt_conflict');
+ const info=await readObject(bucket,receipt.object_key,a,scope,p.created_at);
+ if(!info||receipt.sha256!==info.sha256||receipt.byte_length!==info.byteLength||receipt.captured_at!==info.capturedAt)fail('weekly_archive_receipt_conflict');
+ return info;
 }
 async function capture(db,bucket,a,period,scope,now,finishClock,readMatch,readScrim){
  const path=objectKey(a,scope);

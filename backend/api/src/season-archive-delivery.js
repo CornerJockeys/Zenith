@@ -4,7 +4,7 @@ const fail=x=>{throw Error(x)};
 const b64=v=>{let s='';const b=encode.encode(v);for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode(...b.subarray(i,i+0x8000));return btoa(s);};
 const shaOk=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const segment=x=>encodeURIComponent(x);
-function configuration(env){
+export function seasonArchiveRepositoryConfiguration(env){
  if(env?.ZENITH_COMPETITION_ENVIRONMENT!=='production'||env?.SEASON_ARCHIVE_DELIVERY_ENABLED!=='true')fail('season_archive_delivery_disabled');
  const owner=env.SEASON_ARCHIVE_GITHUB_OWNER,repo=env.SEASON_ARCHIVE_GITHUB_REPO,branch=env.SEASON_ARCHIVE_GITHUB_BRANCH,token=env.SEASON_ARCHIVE_GITHUB_TOKEN;
  if(!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner??'')||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(repo??'')||
@@ -32,14 +32,14 @@ async function verifyGitHub(fetcher,url,headers,branch,body,hash){
  if(bytes.length!==j.size||await seasonArchiveHash(bytes)!==hash)fail('season_archive_github_conflict');
  return true;
 }
-async function putGitHub(fetcher,config,path,body,hash){
+export async function putArchiveGitHubFile(fetcher,config,path,body,hash,message='Archive finalized Zenith rating data'){
  const {owner,repo,branch,token}=config,url='https://api.github.com/repos/'+owner+'/'+repo+'/contents/'+path.split('/').map(segment).join('/');
  const headers={Accept:'application/vnd.github+json',Authorization:'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28','User-Agent':'zenith-season-archive'};
  if(await verifyGitHub(fetcher,url,headers,branch,body,hash))return;
  // No existing blob SHA: create only, never overwrite. A racing identical
  // creator is accepted only after reading and verifying the stored bytes.
  let response;
- try{response=await fetcher(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},redirect:'error',body:JSON.stringify({message:'Archive finalized Zenith rating data',branch,content:b64(body)})});}
+ try{response=await fetcher(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},redirect:'error',body:JSON.stringify({message,branch,content:b64(body)})});}
  catch{if(await verifyGitHub(fetcher,url,headers,branch,body,hash))return;fail('season_archive_github_write_unconfirmed');}
  if(!await verifyGitHub(fetcher,url,headers,branch,body,hash))fail(response.ok?'season_archive_github_write_unconfirmed':'season_archive_github_write_failed');
 }
@@ -56,7 +56,7 @@ async function receipt(db,a,destination,location,manifestSha256,now){
 // Internal staged function. No scheduled trigger, admin mutation route or
 // live secrets configured. All bytes come from a stored immutable closing row.
 export async function deliverSeasonRatingArchive(db,bucket,env,a,{fetcher=fetch,clock=()=>Math.floor(Date.now()/1000)}={}){
- const config=configuration(env);
+ const config=seasonArchiveRepositoryConfiguration(env);
  if(!bucket)fail('season_archive_bucket_unavailable');
  const archive=await readSeasonClosingArchive(db,a),{manifest,files,manifestSha256}=archive;
  if(!shaOk(manifest.settlementSha256))fail('season_closing_record_corrupt');
@@ -74,9 +74,9 @@ export async function deliverSeasonRatingArchive(db,bucket,env,a,{fetcher=fetch,
  await assertCurrent();
  await putR2(bucket,location+'/manifest.json',files['manifest.json'],manifestSha256);
  await assertCurrent();await receipt(db,a,'r2',location,manifestSha256,clock());
- for(const f of entries)await putGitHub(fetcher,config,folder+'/'+f.name,files[f.name],f.sha256);
+ for(const f of entries)await putArchiveGitHubFile(fetcher,config,folder+'/'+f.name,files[f.name],f.sha256);
  await assertCurrent();
- await putGitHub(fetcher,config,folder+'/manifest.json',files['manifest.json'],manifestSha256);
+ await putArchiveGitHubFile(fetcher,config,folder+'/manifest.json',files['manifest.json'],manifestSha256);
  await assertCurrent();await receipt(db,a,'github',githubLocation,manifestSha256,clock());
  return {schema:'zenith.season-archive-delivery.v1',leagueId:a.leagueId,seasonId:a.seasonId,revision:a.revision,manifestSha256,scope:manifest.scope,r2:'verified',github:'verified',salaryChanged:false};
 }

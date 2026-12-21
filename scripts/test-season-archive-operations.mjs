@@ -70,6 +70,8 @@ test('staff archive command is private, strict scope, confirmation required, no 
   f.sql.exec("CREATE TABLE seasons(league_id,season_id,status,PRIMARY KEY(league_id,season_id)); INSERT INTO seasons VALUES('Zenith','s1','active')");
   f.sql.exec(readFileSync(new URL('../backend/api/migrations/0132_season_weekly_archive_snapshots.sql',import.meta.url),'utf8'));
   r=await run(weekly,{...f.env,SEASON_WEEKLY_ARCHIVE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_CAPTURE_ENABLED:'true'});assert.match(r.data.content,/Draft captures: 0\/0/);assert.match(r.data.content,/Repository publication is not commissioned/);
+  f.sql.exec(readFileSync(new URL('../backend/api/migrations/0133_season_weekly_archive_publications.sql',import.meta.url),'utf8'));
+  r=await run(weekly,{...f.env,SEASON_WEEKLY_ARCHIVE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_CAPTURE_ENABLED:'true',SEASON_WEEKLY_ARCHIVE_PUBLICATION_ENABLED:'true'});assert.match(r.data.content,/Repository publication: not_started/);
  }finally{f.sql.close();}
 });
 
