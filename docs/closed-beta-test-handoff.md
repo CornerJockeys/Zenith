@@ -4,6 +4,8 @@
 
 Operator clarified bursty demand (at least five simultaneous scrims near eligibility lock) and Discord-first, not Discord-only. Keep Activity administration and decide capacity from measured peak load and approved cost limits rather than a guessed fixed ceiling. See roadmap design review.
 
+Operator additionally reported a ~$1 charge associated with the fourth infrastructure setup job run. The underlying billing line has not been verified; inspect itemized charges/quotas before load testing, monitor normal usage and set an explicitly approved cost/pause policy before broader opening. ~$5/day is an unacceptable cost scenario, not permission to spend.
+
 ## Operator update — 2026-12-21 Central
 
 Openplanet review is ongoing (operator report). The owner subsequently authorized redeploying **only** merged beta `main` and opening the isolated Test Team scrim queue before the official plugin is available, with no competitive/casual credit. The S1 draft remains undeployed. 
