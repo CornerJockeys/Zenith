@@ -28,11 +28,13 @@ const set=(name,value)=>{const n=label(name).children[0];n.value=value;n.listene
 mountScrimEconomyAdmin(host,api,'scrims',[{seasonId:'s1',name:'Season One',status:'active'}]);
 assert.ok(button('Queue rules'));assert.ok(button('Review a scrim'));assert.ok(button('Ratings & eligibility'));assert.ok(button('Advanced recovery'));
 assert.equal(label('Season').children[0].value,'s1');
+const choices=()=>host.querySelectorAll('select').find(n=>n.parent?._text.trim()==='Task').children.map(n=>n.value);
+assert.deepEqual(choices(),['validity policy']);
 assert.ok(label('Queue key'));assert.equal(label('Scrim ID'),undefined);assert.equal(label('Player TMID (number only)'),undefined);
 assert.equal(calls.length,0,'No read or mutation until requested');
 set('Queue key','development');set('Scrim kind','development');button('Load queue validity rules').onclick();await wait();
 assert.equal(calls[0].path,'/api/activity/admin/scrim-validity/s1/development/development');assert.match(host.textContent,/No policy recorded/);
-button('Review a scrim').onclick();assert.equal(label('Queue key'),undefined);assert.ok(label('Scrim ID'));
+button('Review a scrim').onclick();assert.deepEqual(choices(),['scrim reconciliation','development review','scoring review']);assert.equal(label('Queue key'),undefined);assert.ok(label('Scrim ID'));
 set('Task','development review');set('Scrim ID','scrim-one');button('Load evidence for review').onclick();await wait();
 assert.equal(calls[1].path,'/api/activity/admin/scrims/scrim-one/development-review');
 const accept=button('Record development-only review');assert.equal(accept.disabled,false);assert.equal(visible(accept),true);
@@ -43,6 +45,6 @@ label('I confirm this is development-only and awards no competitive credit').chi
 accept.onclick();await wait();assert.equal(calls.length,3);
 assert.deepEqual(JSON.parse(calls[2].init.body),{confirm:true,attestIndependentEvidence:true,attestDevelopmentOnly:true,expectedRevision:3,previewHash:'a'.repeat(64),reason:'Reviewed independent evidence'});
 assert.equal(visible(accept),false);
-button('Ratings & eligibility').onclick();assert.ok(label('Season'));assert.equal(label('Scrim ID'),undefined);assert.equal(calls.length,3);
-button('Advanced recovery').onclick();assert.ok(label('Access policy ID'));assert.ok(label('Policy revision'));assert.equal(calls.length,3);
+button('Ratings & eligibility').onclick();assert.deepEqual(choices(),['Elo policy','Elo player initialization','eligibility preview']);assert.ok(label('Season'));assert.equal(label('Scrim ID'),undefined);assert.equal(calls.length,3);
+button('Advanced recovery').onclick();assert.deepEqual(choices(),['frozen scrim access preview','scrim interrupted-worker authorization']);assert.ok(label('Access policy ID'));assert.ok(label('Policy revision'));assert.equal(calls.length,3);
 console.log('Scrim task navigation, scoped reads, and explicitly confirmed no-credit review passed.');

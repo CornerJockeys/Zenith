@@ -61,7 +61,7 @@ it('acknowledges check-in privately before backend I/O',async()=>{
 
 it('does not publicize an unavailable or invalid identity',async()=>{
  const x=setup('queue','join');
- x.resolveByDiscordId.mockResolvedValueOnce(null as never);
+ x.resolveByDiscordId.mockImplementationOnce(async()=>{x.events.push('resolve');return null as never;});
  await x.handler.handle(x.interaction);
  expect(x.events).toEqual(['defer','resolve','edit']);
  expect(x.editReply).toHaveBeenCalledWith(expect.objectContaining({content:expect.stringContaining('could not find')}));
