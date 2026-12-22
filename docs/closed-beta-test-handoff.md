@@ -1,5 +1,7 @@
 # Closed beta commissioning handoff — 2026-12-18 (Central)
 
+**Closed-beta UX/cost design review — 2026-12-21 Central:** Operator requested accurate queue fill counts, a task-oriented Scrim Admin redesign, and budget/capacity containment before wider access; wishes to revisit Discord-first design after seeing NeatQueue. See the [design review](delivery-roadmap.md#closed-beta-ux-and-cost-control-design-review--2026-12-21-central). Requirements and proposals recorded only, no source, runtime, spend or activation changes. Existing closed-beta operational state must be verified separately. Keep S1 release gates and scope intact.
+
 ## Operator update — 2026-12-21 Central
 
 Openplanet review is ongoing (operator report). The owner subsequently authorized redeploying **only** merged beta `main` and opening the isolated Test Team scrim queue before the official plugin is available, with no competitive/casual credit. The S1 draft remains undeployed. 
