@@ -150,6 +150,7 @@ export class PostgresScrimRepository implements ScrimRepository {
     queueSize: number,
     scrimId: ScrimId,
     formedAt: Date,
+    observeSelection?: (entryIds: readonly QueueEntryId[]) => void,
   ): Promise<ScrimSession | null> {
     const client = await this.pool.connect();
     try {
@@ -172,6 +173,7 @@ export class PostgresScrimRepository implements ScrimRepository {
         [leagueId, queueKey, queueSize],
       );
 
+      observeSelection?.(queued.rows.map(row => row.id));
       if (queued.rows.length < queueSize) {
         await client.query('COMMIT');
         return null;

@@ -70,10 +70,19 @@ export async function executeDevelopmentQueueCommand(env,scope,fetcher=fetch){
  const data=await boundedJson(response);
  const fields={join:['formed','joined'],leave:['left'],retry:['formed'],checkin:['sessionStatus']}[action];
  const expected=['schema','requestId','action','competitiveCreditConfirmed',...fields].sort().join(',');
- if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join(',')!==expected||
+ // Worker-first rolling upgrade: accept old durable receipts as well as the
+ // single new, tightly validated optional snapshot field on join responses.
+ const progressPresent=action==='join'&&data!=null&&Object.hasOwn(data,'queueProgress');
+ const progress=data?.queueProgress;
+ const keys=progressPresent?['schema','requestId','action','competitiveCreditConfirmed',...fields,'queueProgress'].sort().join(','):expected;
+ const validProgress=progress===null?data?.formed===false:
+  progress!=null&&typeof progress==='object'&&!Array.isArray(progress)&&Object.keys(progress).sort().join(',')==='capacity,players'&&
+  progress.capacity===4&&Number.isSafeInteger(progress.players)&&progress.players>=1&&progress.players<=progress.capacity&&
+  (!data.formed||progress.players===progress.capacity);
+ if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).sort().join(',')!==keys||
   data.schema!=='zenith.development-command-result.v1'||data.requestId!==scope.requestId||
   data.action!==action||data.competitiveCreditConfirmed!==false||
-  (action==='join'&&(data.joined!==true||typeof data.formed!=='boolean'))||
+  (action==='join'&&(data.joined!==true||typeof data.formed!=='boolean'||(progressPresent&&!validProgress)))||
   (action==='leave'&&typeof data.left!=='boolean')||
   (action==='retry'&&typeof data.formed!=='boolean')||
   (action==='checkin'&&!['checkin','active','cancelled','submitted','completed'].includes(data.sessionStatus)))fail();

@@ -62,6 +62,8 @@ export interface JoinQueueInput {
 export interface QueueJoinResult {
   entry: QueueEntry;
   formedScrim: ScrimSession | null;
+  // Snapshot of the next FIFO field, only if this exact entry was selected.
+  queueProgress: { players: number; capacity: number } | null;
 }
 
 export class QueueService {
@@ -146,7 +148,12 @@ export class QueueService {
       occurredAt: joinedAt,
     });
 
-    return { entry, formedScrim: await this.tryFormation(input.leagueId,input.queueKey) };
+    let queueProgress: QueueJoinResult['queueProgress'] = null;
+    const capacity = this.deps.developmentQueue?.queueSize??TM_SCRIM_RULES.queueSize;
+    const formedScrim = await this.tryFormation(input.leagueId,input.queueKey,ids => {
+      if(ids.includes(entry.id)) queueProgress={players:ids.length,capacity};
+    });
+    return {entry,formedScrim,queueProgress};
   }
 
   // Recovery is explicit: a queued owner can retry the existing FIFO without
@@ -160,7 +167,7 @@ export class QueueService {
     return this.tryFormation(input.leagueId,input.queueKey);
   }
 
-  private async tryFormation(leagueId: LeagueId, queueKey: string): Promise<ScrimSession | null> {
+  private async tryFormation(leagueId: LeagueId, queueKey: string, observeSelection?: (entryIds: readonly string[]) => void): Promise<ScrimSession | null> {
     if(await this.state(leagueId)!=='enabled')return null;
     const formedAt = this.now();
     const formedScrim = await this.deps.scrimRepository.formFromQueue(
@@ -169,6 +176,7 @@ export class QueueService {
       this.deps.developmentQueue?.queueSize??TM_SCRIM_RULES.queueSize,
       this.newId(),
       formedAt,
+      observeSelection,
     );
 
     if (formedScrim && !this.deps.scrimRepository.lifecycleEventsAtomic) {

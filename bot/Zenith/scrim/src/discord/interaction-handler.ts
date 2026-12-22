@@ -204,13 +204,13 @@ export class InteractionHandler {
           }
 
           const input={leagueId:TM_LEAGUE_CONFIG.league.id,queueKey,playerId:player.playerId,discordUserId:interaction.user.id};
-          const formed=action==='retry'
-            ? await this.deps.queueService.retryFormation(input)
-            : (await this.deps.queueService.join(input)).formedScrim;
+          const joined=action==='join'?await this.deps.queueService.join(input):null;
+          const formed=joined?joined.formedScrim:await this.deps.queueService.retryFormation(input);
+          const p=joined?.queueProgress;
 
           if (!formed) {
             await interaction.editReply({
-              content: action==='retry' ? 'No scrim formed. Use /queue status to check your existing entry.' : `${player.leagueName} joined the ${queueKey} queue.`,
+              content: action==='retry' ? 'No scrim formed. Use /queue status to check your existing entry.' : `${player.leagueName} joined the ${queueKey} queue${p?` — ${p.players}/${p.capacity} players`:''}.${p&&p.players===p.capacity?' Waiting for formation.':p?'':' Check /queue status.'}`,
               });
             return;
           }
@@ -218,7 +218,8 @@ export class InteractionHandler {
           const mentions = formed.participants
             .map((participant) => `<@${participant.discordUserId}>`)
             .join(' ');
-          await interaction.editReply({content:`Scrim ${formed.id} formed. Use /checkin to confirm your spot.`,allowedMentions:{parse:[]}});
+          const included=formed.participants.some(p=>p.discordUserId===interaction.user.id);
+          await interaction.editReply({content:included?`Scrim ${formed.id} formed — ${formed.participants.length}/${p?.capacity??formed.participants.length}. Use /checkin to confirm your spot.`:'A scrim formed for an earlier group. Use /queue status to check your entry.',allowedMentions:{parse:[]}});
           try {
             await interaction.followUp({content:`Scrim formed for ${queueKey}: ${mentions}\nUse /checkin to confirm your spot.`,ephemeral:false,allowedMentions:{parse:[],users:formed.participants.map(p=>p.discordUserId)}});
           } catch {console.error('Scrim formation notice unavailable; session remains formed.');}

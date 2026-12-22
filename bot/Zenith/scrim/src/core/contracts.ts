@@ -26,6 +26,9 @@ export interface ScrimRepository {
     queueSize: number,
     scrimId: ScrimId,
     formedAt: Date,
+    // Observe the bounded FIFO selection inside the formation transaction.
+    // No additional database read; callers must not treat it as a live count.
+    observeSelection?: (entryIds: readonly QueueEntryId[]) => void,
   ): Promise<ScrimSession | null>;
   get(scrimId: ScrimId): Promise<ScrimSession | null>;
   // Return the sole check-in session; reject ambiguity rather than selecting a newest session.
