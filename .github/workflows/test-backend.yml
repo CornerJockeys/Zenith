@@ -24,6 +24,7 @@ on:
       - "scripts/test-testing-scrim-coordinator.mjs"
       - "scripts/test-zenith-recorder-real-capture.mjs"
       - "scripts/test-development-queue-command-client.mjs"
+      - "scripts/test-scrim-task-admin.mjs"
       - "scripts/validate-ticketing-migration.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
@@ -182,6 +183,8 @@ jobs:
 
       - name: Test canonical Worker development queue bridge client
         run: node scripts/test-development-queue-command-client.mjs
+      - name: Test Activity scrim task navigation and review
+        run: node scripts/test-scrim-task-admin.mjs
 
       - name: Test real Zenith Recorder journal fixture
         run: node scripts/test-zenith-recorder-real-capture.mjs

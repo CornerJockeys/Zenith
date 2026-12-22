@@ -869,3 +869,21 @@ button[aria-busy="true"] {
 #view-panel .scrim-own-row td:first-child { border-inline-start: 3px solid #79c8ff; }
 #view-panel table:has(.scrim-own-row) { border-collapse: collapse; width: 100%; margin-block: .5rem 1rem; }
 #view-panel table:has(.scrim-own-row) th, #view-panel table:has(.scrim-own-row) td { text-align: left; padding: .45rem .6rem; white-space: nowrap; border-bottom: 1px solid rgba(128,128,128,.25); }
+
+/* Scrim tasks: keep routine reads and the explicitly advanced editor separate. */
+.scrim-task-nav { display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px; }
+.scrim-task-nav button { min-height:44px;white-space:normal; }
+.scrim-task-nav button[aria-pressed="true"] { border-color:#79c8ff;background:#203c57;font-weight:700; }
+.scrim-task-select { display:grid;gap:6px; }
+.scrim-task-select select { width:100%;min-height:44px; }
+.scrim-task-summary:empty { display:none; }
+.scrim-task-summary dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 14px;margin:10px 0; }
+.scrim-task-summary dt,.scrim-task-summary dd { overflow-wrap:anywhere;margin:0; }
+.scrim-task-summary dt { color:#a7b4c7; }
+.scrim-task-detail,.scrim-task-review { border:1px solid #273244;border-radius:12px;padding:12px;min-width:0; }
+.scrim-task-detail summary { cursor:pointer;font-weight:600; }
+.scrim-task-detail[open] > :not(summary) { margin-top:10px; }
+.scrim-task-detail pre { overflow:auto;max-height:340px;overflow-wrap:anywhere; }
+.scrim-task-review:not([hidden]) { display:grid;gap:12px; }
+.scrim-task-review textarea { display:block;width:100%; }
+.scrim-task-review[hidden],.scrim-task-detail[hidden],.scrim-task-select[hidden] { display:none!important; }
