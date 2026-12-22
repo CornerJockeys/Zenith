@@ -4,7 +4,7 @@
 
 Operator clarified bursty demand (at least five simultaneous scrims near eligibility lock) and Discord-first, not Discord-only. Keep Activity administration and decide capacity from measured peak load and approved cost limits rather than a guessed fixed ceiling. See roadmap design review.
 
-Operator additionally reported a ~$1 charge associated with the fourth infrastructure setup job run. The underlying billing line has not been verified; inspect itemized charges/quotas before load testing, monitor normal usage and set an explicitly approved cost/pause policy before broader opening. ~$5/day is an unacceptable cost scenario, not permission to spend.
+Operator initially observed a ~$1 Northflank transaction around the fourth setup run, then reported it disappeared from the banking app. It may have been a temporary card authorization; no usage charge verified; inspect itemized charges/quotas before load testing, monitor normal usage and set an explicitly approved cost/pause policy before broader opening. ~$5/day is an unacceptable cost scenario, not permission to spend.
 
 ## Operator update — 2026-12-21 Central
 
