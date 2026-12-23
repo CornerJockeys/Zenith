@@ -62,7 +62,8 @@ CREATE VIEW season_settlement_scrim_coverage AS
 
 -- Explicitly include unscoped/cross-season applications and season-wide
 -- stale-history fences. A clean metadata report is still NOT complete coverage.
-CREATE VIEW season_settlement_source_gaps AS
+-- D1 permits at most five SELECT terms in any compound statement.
+CREATE VIEW season_settlement_scope_gaps AS
  SELECT league_id,season_id,'match' AS stream,coverage_status AS reason FROM season_settlement_match_coverage
  WHERE coverage_status NOT IN('cancelled','ncp_metadata_only','rated_metadata_only')
  UNION ALL SELECT league_id,season_id,'scrim',coverage_status FROM season_settlement_scrim_coverage
@@ -73,6 +74,9 @@ CREATE VIEW season_settlement_source_gaps AS
  WHERE NOT EXISTS(SELECT 1 FROM matches m WHERE m.league_id=a.league_id AND m.season_id=a.season_id AND m.match_id=a.match_id)
  UNION ALL SELECT a.league_id,a.season_id,'scrim','application_scope_mismatch' FROM season_ffa_rating_applications a
  WHERE NOT EXISTS(SELECT 1 FROM scrim_intake_sessions s WHERE s.league_id=a.league_id AND s.season_id=a.season_id AND s.scrim_id=a.scrim_id)
+;
+CREATE VIEW season_settlement_source_gaps AS
+ SELECT league_id,season_id,stream,reason FROM season_settlement_scope_gaps
  UNION ALL SELECT league_id,season_id,'match','stale_history' FROM stale_season_match_rating
  UNION ALL SELECT league_id,season_id,'scrim','stale_history' FROM stale_season_ffa_rating;
 
