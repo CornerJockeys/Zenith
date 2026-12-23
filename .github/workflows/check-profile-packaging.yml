@@ -13,6 +13,7 @@ on:
       - "zenith-recorder/**"
       - "scripts/package-zenith-recorder.py"
       - "scripts/test-recorder-manifest.py"
+      - "scripts/test-recorder-diagnostic-evidence.mjs"
       - "scripts/package-profile.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "scripts/sync-league-config*.mjs"
@@ -93,6 +94,7 @@ jobs:
       - name: Check Recorder profiles and package sandbox-only artifact
         run: |
           python3 scripts/test-recorder-manifest.py
+          node scripts/test-recorder-diagnostic-evidence.mjs
           python3 scripts/package-zenith-recorder.py --profile testing --out dist/ci/recorder-testing
           (cd dist/ci/recorder-testing && sha256sum -c *.op.sha256)
       - name: Attach recorder source package for in-game testing

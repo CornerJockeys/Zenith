@@ -147,7 +147,7 @@ namespace CaptureJournal {
         record["data"] = payload;
         records.Add(record);
         // Player finishes and later scoring observations are durability boundaries, independently of map/round rollover.
-        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium" || kind == "finish_observation" || kind == "finish_score_observation" || kind == "finish_confirmation" || kind == "respawn_observation" || kind == "finish_order_observation" || kind == "race_context_observation" || kind == "player_not_observed") Flush();
+        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium" || kind == "finish_observation" || kind == "finish_score_observation" || kind == "finish_confirmation" || kind == "elimination_observation" || kind == "room_identity_observation" || kind == "respawn_observation" || kind == "finish_order_observation" || kind == "race_context_observation" || kind == "player_not_observed") Flush();
     }
 
     uint64 nextCheckpointAt = 0;

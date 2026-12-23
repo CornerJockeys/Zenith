@@ -28,6 +28,7 @@ namespace RecordingDelivery {
         uint64 retryAt=0;
         uint delay=5;
         bool complete=false, consent=false, declined=false, archived=false, blocked=false;
+        bool hasMapObservation = false;
         string mode="matches";
     }
     array<Item@> items;
@@ -89,6 +90,16 @@ namespace RecordingDelivery {
             if(SessionDiscovery::Text(item.attributionOptions[i]["claim"])==item.team)return true;
         return false;
     }
+    bool HasMapObservation(Json::Value@ journal) {
+        auto events = journal["events"];
+        for (uint i = 0; i < events.Length; i++) {
+            string kind = SessionDiscovery::Text(events[i]["kind"]);
+            if (kind != "map_observed" && kind != "round_begin") continue;
+            if (SessionDiscovery::Text(events[i]["data"]["mapUid"]).Length > 0) return true;
+        }
+        return false;
+    }
+
     // Optional historical metadata only. Never alter raw bytes or treat the
     // captured target as a trusted receipt binding.
     void ReadCaptureHint(Item@ item) {
@@ -311,18 +322,22 @@ namespace RecordingDelivery {
             for(uint i=0;i<items.Length;i++){
                 auto item=items[i];
                 for(uint j=0;j<misplacedIds.Length;j++)if(misplacedIds[j]==item.id)item.blocked=true;
-                LocalRecordingManager::Load(item);
+                LocalRecordingManager::Load(item, paths);
                 if(item.pinnedHash.Length>0){
                     if(item.pinnedPath.Length==0)item.blocked=true;
                     else{item.path=item.pinnedPath;item.count=item.pinnedCount;item.complete=item.pinnedComplete;}
                 }
-                if(item.path.Length>0){ReadCaptureHint(item);LoadState(item);}
+                if(item.path.Length>0){
+                    item.hasMapObservation = HasMapObservation(Json::FromFile(item.path));
+                    ReadCaptureHint(item);
+                    LoadState(item);
+                }
             }
             status="Local recordings: "+tostring(items.Length)+"; unreadable or invalid files retained: "+tostring(invalidSnapshots);
         }catch{for(uint i=0;i<items.Length;i++)items[i].blocked=true;status="Could not scan local recordings; delivery paused";}
     }
     void Confirm(Item@ item) {
-        if(busy||item.blocked||item.localStateInvalid||item.consent||!RecorderPairing::IsLinked()||!Key(item.target)||(item.mode!="matches"&&item.mode!="scrims")||(item.mode=="matches"&&!Offered(item)))return;
+        if(busy||item.blocked||!item.hasMapObservation||item.localStateInvalid||item.consent||!RecorderPairing::IsLinked()||!Key(item.target)||(item.mode!="matches"&&item.mode!="scrims")||(item.mode=="matches"&&!Offered(item)))return;
         if(CaptureJournal::sessionId.Length>0)return;
         try{
             string body=Read(item.path);
@@ -345,7 +360,7 @@ namespace RecordingDelivery {
     Item@ Next(){
         for(uint i=0;i<items.Length;i++){
             auto item=items[i];
-            if(item.consent&&!item.blocked&&!item.localStateInvalid&&((!item.archived&&!item.deliveryPaused)||(item.archived&&item.manualReupload))&&Time::Stamp>=item.retryAt&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderBuild::ApiBaseUrl)return item;
+            if(item.consent&&item.hasMapObservation&&!item.blocked&&!item.localStateInvalid&&((!item.archived&&!item.deliveryPaused)||(item.archived&&item.manualReupload))&&Time::Stamp>=item.retryAt&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderBuild::ApiBaseUrl)return item;
         }
         return null;
     }
@@ -428,6 +443,7 @@ namespace RecordingDelivery {
                 if(item.path.Length>0&&UI::Button("Copy local file path"))IO::SetClipboard(item.path);
                 LocalRecordingManager::Draw(item);
                 if(item.blocked) UI::TextWrapped("Conflicting or missing evidence/consent. Originals retained; no automatic upload.");
+                else if (!item.hasMapObservation) UI::TextWrapped("No map observed; retained locally for export, not eligible for upload.");
                 if(item.consent){
                     UI::TextWrapped("Consented destination: "+item.mode+" / "+item.target);
                     if(item.mode=="matches"){
@@ -437,7 +453,7 @@ namespace RecordingDelivery {
                     if(item.owner!=RecorderPairing::playerTmid||item.origin!=RecorderBuild::ApiBaseUrl)UI::TextWrapped("Saved consent belongs to a different linked identity or environment; no upload.");
                 }
                 ReceiptTracking::Draw(item);
-                if(!item.consent&&!item.blocked&&!item.localStateInvalid&&!busy&&CaptureJournal::sessionId.Length==0){
+                if(!item.consent&&item.hasMapObservation&&!item.blocked&&!item.localStateInvalid&&!busy&&CaptureJournal::sessionId.Length==0){
                     if(UI::Button(item.mode=="matches"?"Type: Match":"Type: Scrim")){
                         item.mode=item.mode=="matches"?"scrims":"matches";ClearAttribution(item);
                     }

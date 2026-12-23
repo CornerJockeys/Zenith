@@ -21,7 +21,7 @@ export function parseRecorderJournal(input){
  if(!string(input.sessionId)||!string(input.recordingId)||typeof input.complete!=="boolean"||
  !Array.isArray(input.events)||input.eventCount!==input.events.length||!input.events.length)invalid();
  const maps=[],rounds=new Map(),finishes=new Map(),unassociatedFinishes=[],warnings=new Set(["recorder_observation_only"]);
- const counts=Object.create(null),spectatorObservations=new Map();
+ const counts=Object.create(null),spectatorObservations=new Map(),roomIdentityObservations=[];
  let current=null,active=null,session=null,roomContext=null,stopped=false;
  if(!input.complete)warnings.add("recording_not_finalized");
  function newMap(uid){
@@ -47,6 +47,13 @@ export function parseRecorderJournal(input){
    session=pick(d,["observedRoomId","expectedRoomId","roomIdentifierType","expectedRoomSource","roomComparison","captureAdapter"]);
   }else if(e.kind==="room_context"){
    roomContext=pick(d,["sessionType","requestedSessionId","backendContextAvailable","observedServerLogin","expectedRoomName","observedRoomName","manualRoomNumber","roomNameComparison","roomNameComparisonSource"]);
+  }else if(e.kind==="room_identity_observation"){
+   // Client-observed metadata is diagnostic only. The raw journal remains the
+   // complete archive, and neither club ID nor room name proves room membership.
+   if(d.source==="native_server_info_and_club_probe"&&string(d.serverLogin)&&roomIdentityObservations.length<64){
+    roomIdentityObservations.push({sequence:i,serverLogin:d.serverLogin,serverName:string(d.serverName),
+     clubId:positive(d.clubId),stableRoomId:null,source:d.source,official:false});
+   }
   }else if(e.kind==="map_observed"){
    if(!string(d.mapUid)||active)invalid();newMap(d.mapUid);
   }else if(e.kind==="round_begin"){
@@ -77,6 +84,13 @@ export function parseRecorderJournal(input){
     respawnRequests:integer(d.respawnRequests),respawnTimesMs:numbers(d.respawnTimesMs)};
    if(!row.firstObservation)row.firstObservation=row.lastObservation;
    r.attempts.set(key,row);
+  }else if(e.kind==="elimination_observation"){
+   const r=getRound(d),row=r?.attempts.get(attemptKey(d));
+   if(row&&d.source==="mlfeed_elimination_signal"&&d.reportedEliminated===true&&!row.eliminationObservation){
+    row.eliminationObservation={sequence:i,reportedEliminated:true,reportedFinished:bool(d.reportedFinished),
+     reportedRoundPoints:integer(d.roundPoints),reportedTotalPoints:integer(d.totalPoints),dnf:null,
+     source:d.source,official:false};
+   }
   }else if(e.kind==="checkpoint_observation"||e.kind==="respawn_observation"){
    const r=getRound(d),row=r?.attempts.get(attemptKey(d));if(!row)continue;
    if(e.kind==="checkpoint_observation"){
@@ -112,7 +126,16 @@ export function parseRecorderJournal(input){
     row.teamNumber=integer(d.teamNumber);row.scoreObservationSequence=i;
    }
   }else if(e.kind==="race_context_observation"||e.kind==="team_context_observation"||e.kind==="finish_order_observation"){
-   const r=getRound(d);observeWarmup(r,d);
+   const r=getRound(d);
+   if(d.source!=="mlfeed_race_clock_only")observeWarmup(r,d);
+   // Race-only clocks are diagnostic, without a mode/counter/warmup observation.
+   if(r&&d.source==="mlfeed_race_clock_only"&&e.kind==="race_context_observation"){
+    r.raceClockObservations??=[];
+    if(r.raceClockObservations.length<64)r.raceClockObservations.push({sequence:i,
+     rulesStartTimeMs:Number.isSafeInteger(d.rulesStartTimeMs)?d.rulesStartTimeMs:null,
+     rulesEndTimeMs:Number.isSafeInteger(d.rulesEndTimeMs)?d.rulesEndTimeMs:null,
+     roundActive:r===active&&d.roundActive===true,official:false});
+   }
    // Do not use context from after a round closes to classify that round.
    if(r&&r===active&&d.roundActive===true&&
       (e.kind==="race_context_observation"&&d.source==="mlfeed_race_and_teams_counters"||
@@ -123,7 +146,10 @@ export function parseRecorderJournal(input){
     if(!r.classificationSignals.has(signature))r.classificationSignals.set(signature,{...observation,sequence:i});
    }
    if(r&&e.kind==="team_context_observation")r.reportedTeamContext=pick(d,["source","roundNumber","startNewRace","clanScores","roundWinningClan","pointsLimit","pointsRepartition"]);
-   if(r&&e.kind==="finish_order_observation")r.reportedFinishOrder=Array.isArray(d.reportedFinishOrder)?d.reportedFinishOrder:null;
+   if(r&&e.kind==="finish_order_observation"){
+    r.reportedFinishOrder=Array.isArray(d.reportedFinishOrder)?d.reportedFinishOrder:null;
+    if(typeof d.reportedFinishOrderTruncated==="boolean")r.reportedFinishOrderTruncated=d.reportedFinishOrderTruncated;
+   }
   }else if(e.kind==="spectator_observation"){
    const account=string(d.accountId);
    if(!account||! /^[A-Za-z0-9_-]{1,120}$/.test(account)||d.requestsSpectate!==true||d.source!=="native_spectate_request_without_race_evidence"){
@@ -161,5 +187,5 @@ export function parseRecorderJournal(input){
  }
  return {format:RECORDER_OBSERVATION_FORMAT,publicationReady:false,sourceName:input.sessionId,sessionId:input.sessionId,
   recordingId:input.recordingId,complete:input.complete,createdTs:null,gameMode:null,session,roomContext,eventCount:input.eventCount,
-  eventCounts:counts,...(spectatorObservations.size?{spectatorObservations:[...spectatorObservations.values()]}:{}),unassociatedFinishes,maps,warnings:[...warnings].map(code=>({code}))};
+  eventCounts:counts,...(roomIdentityObservations.length?{roomIdentityObservations}:{}),...(spectatorObservations.size?{spectatorObservations:[...spectatorObservations.values()]}:{}),unassociatedFinishes,maps,warnings:[...warnings].map(code=>({code}))};
 }

@@ -32,14 +32,24 @@ namespace LocalRecordingManager {
 
     // Immutable local-only state journal. Invalid state protects evidence and
     // stops delivery rather than guessing what the user's choice was.
-    void Load(RecordingDelivery::Item@ item) {
+    void Load(RecordingDelivery::Item@ item, const array<string> &in scannedPaths) {
         item.localRevision = 0;
         item.protectedLocal = false;
         item.deliveryPaused = false;
+        // The existing folder scan lets us detect gaps or malformed names,
+        // rather than treating a missing revision as proof that the journal ended.
+        uint stateFileCount = 0;
+        for (uint i = 0; i < scannedPaths.Length; i++) {
+            if (scannedPaths[i].Contains(item.id + "-local-") &&
+                scannedPaths[i].EndsWith(".json")) stateFileCount++;
+        }
         try {
             for (uint revision = 1; revision <= MaxStateRevisions; revision++) {
                 string path = Path(item, revision);
-                if (!IO::FileExists(path)) return;
+                if (!IO::FileExists(path)) {
+                    if (item.localRevision != stateFileCount) throw("local state revision gap");
+                    return;
+                }
                 auto value = Json::FromFile(path);
                 if (!ValidRevision(item, value, revision)) throw("invalid local state");
                 item.protectedLocal = bool(value["protected"]);
@@ -131,7 +141,7 @@ namespace LocalRecordingManager {
         if(!item.localStateInvalid&&UI::Button(item.protectedLocal?"Remove local protection":"Protect recording"))
             Set(item,!item.protectedLocal,item.deliveryPaused);
         if(!item.blocked&&item.path.Length>0&&UI::Button("Export exact JSON copy"))Export(item);
-        if(item.blocked||item.localStateInvalid||!OwnsConsent(item))return;
+        if(item.blocked||!item.hasMapObservation||item.localStateInvalid||!OwnsConsent(item))return;
         if(!item.archived){
             if(!item.deliveryPaused&&UI::Button("Pause delivery"))Set(item,item.protectedLocal,true);
             if(item.deliveryPaused&&UI::Button("Resume original submission")){
