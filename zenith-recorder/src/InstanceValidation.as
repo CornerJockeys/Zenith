@@ -239,10 +239,8 @@ namespace InstanceValidation {
             if (login.Length > 0) request.Headers["X-Zenith-Observed-Room"] = login;
             if (account.Length > 0) request.Headers["X-Zenith-Observed-Account"] = account;
 
-            failureStage = "request start";
-            request.Start();
-            failureStage = "request interrupted or timed out";
-            if (!RecorderPairing::Wait(request, generation)) throw("instance unavailable");
+            failureStage = "request start, transport or timeout";
+            if (!RecorderPairing::SendAndWait(request, generation, "GET /v1/recorder/instance")) throw("instance unavailable");
 
             failureStage = "HTTP " + tostring(request.ResponseCode());
             if (request.ResponseCode() != 200) throw("instance unavailable");

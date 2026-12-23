@@ -2,6 +2,7 @@
 """Test Zenith's conservative manifest contract without Openplanet."""
 from pathlib import Path
 import runpy
+import re
 import hashlib
 import zipfile
 from tempfile import TemporaryDirectory
@@ -95,6 +96,46 @@ class ProfileTests(unittest.TestCase):
                         self.assertEqual(test.read(name), prod.read(name))
             digest = hashlib.sha256(testing.read_bytes()).hexdigest()
             self.assertEqual(hashlib.sha256(package(Path(directory), "testing").read_bytes()).hexdigest(), digest)
+
+
+class HttpAuditContractTests(unittest.TestCase):
+    def test_all_recorder_http_routes_use_one_send_path(self):
+        source_dir = ROOT / "zenith-recorder/src"
+        sources = {p.name: p.read_text(encoding="utf-8") for p in source_dir.glob("*.as")}
+        starts = [(name, len(re.findall(r"\.Start\(\)", source))) for name, source in sources.items()
+                  if re.search(r"\.Start\(\)", source)]
+        self.assertEqual(starts, [("Pairing.as", 1)])
+        expected = {
+            "POST /v1/recorder/pairings",
+            "POST /v1/recorder/pairings/{pairingId}/redeem",
+            "POST /v1/recorder/devices/{deviceId}/renew",
+            "POST /v1/recorder/devices/{deviceId}/revoke",
+            "GET /v1/recorder/instance",
+            "GET /v1/recorder/whitelist",
+            "POST /v1/recorder/presence",
+            "GET /v1/recorder/sessions",
+            "GET /v1/recorder/matches/{sessionId}/context",
+            "GET /v1/recorder/scrims/{sessionId}/context",
+            "GET /v1/recorder/matches/{matchId}/attribution",
+            "GET /v1/recorder/matches/{sessionId}/receipts/{receiptId}",
+            "GET /v1/recorder/scrims/{sessionId}/receipts/{receiptId}",
+            "POST /v1/recorder/matches/{sessionId}/recordings",
+            "POST /v1/recorder/scrims/{sessionId}/recordings",
+        }
+        templates = set()
+        for source in sources.values():
+            for line in source.splitlines():
+                if "SendAndWait(" in line and not line.strip().startswith("bool SendAndWait"):
+                    templates.update(re.findall(r'"((?:GET|POST) /v1/recorder/[^"]+)"', line))
+        self.assertEqual(templates, expected)
+
+    def test_audit_has_no_request_access(self):
+        source = (ROOT / "zenith-recorder/src/HttpAudit.as").read_text(encoding="utf-8")
+        self.assertIn("bool enabled = false;", source)
+        self.assertIn("const uint MaxEntries = 200;", source)
+        self.assertNotIn("Net::HttpRequest", source)
+        self.assertNotIn("IO::File(", source)
+        self.assertNotIn("RecorderPairing::", source)
 
 
 if __name__ == "__main__":

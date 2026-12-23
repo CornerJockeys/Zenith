@@ -140,8 +140,7 @@ namespace RecordingDelivery {
             req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/matches/"+target+"/attribution";
             req.Method=Net::HttpMethod::Get;
             req.Headers["Authorization"]="Bearer "+RecorderPairing::capability;
-            req.Start();
-            if(!RecorderPairing::Wait(req,attempt))throw("attribution timeout");
+            if(!RecorderPairing::SendAndWait(req, attempt, "GET /v1/recorder/matches/{matchId}/attribution"))throw("attribution timeout");
             int code=req.ResponseCode();
             if(code!=200){
                 item.attributionStatus=code==404?"Match not found; check the destination":code==409?"Match or affiliation changed; reload choices":SessionDiscovery::ErrorStatus(code);
@@ -382,8 +381,8 @@ namespace RecordingDelivery {
             if(item.mode=="matches")req.Headers["X-Franchise-Key"]=item.team;
             uint attempt=RecorderPairing::generation;
             string token=RecorderPairing::capability, device=RecorderPairing::deviceId, account=RecorderPairing::accountId;
-            req.Body=body;req.Start();
-            if(!RecorderPairing::Wait(req,attempt)||attempt!=RecorderPairing::generation||device!=RecorderPairing::deviceId||account!=RecorderPairing::accountId||item.owner!=RecorderPairing::playerTmid)throw("upload not confirmed for current identity");
+            req.Body=body;
+            if(!RecorderPairing::SendAndWait(req, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings")||attempt!=RecorderPairing::generation||device!=RecorderPairing::deviceId||account!=RecorderPairing::accountId||item.owner!=RecorderPairing::playerTmid)throw("upload not confirmed for current identity");
             int code=req.ResponseCode();
             if(code==401){if(token==RecorderPairing::capability){RecorderPairing::capability="";RecorderPairing::expiresAt=0;}throw("renewal required");}
             if(code!=200){

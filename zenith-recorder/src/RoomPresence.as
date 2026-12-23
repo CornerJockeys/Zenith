@@ -78,8 +78,7 @@ namespace RoomPresence {
             req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/whitelist";
             req.Method = Net::HttpMethod::Get;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            req.Start();
-            if (!RecorderPairing::Wait(req, generation) || req.ResponseCode() != 200 ||
+            if (!RecorderPairing::SendAndWait(req, generation, "GET /v1/recorder/whitelist") || req.ResponseCode() != 200 ||
                 req.String().Length > MaxResponse || !RecorderPairing::IsLinked() ||
                 device != RecorderPairing::deviceId || account != RecorderPairing::accountId) throw("configuration unavailable");
             auto data = Json::Parse(req.String());
@@ -191,8 +190,7 @@ namespace RoomPresence {
             req.Body = Json::Write(payload);
             // A timeout does not prove that the server rejected this report.
             if (room.Length > 0) presencePossiblyStored = true;
-            req.Start();
-            if (!RecorderPairing::Wait(req,generation) || req.ResponseCode() != 200 ||
+            if (!RecorderPairing::SendAndWait(req, generation, "POST /v1/recorder/presence") || req.ResponseCode() != 200 ||
                 req.String().Length > 1024 || !RecorderPairing::IsLinked() ||
                 device != RecorderPairing::deviceId || account != RecorderPairing::accountId) throw("presence unavailable");
             auto ack = Json::Parse(req.String());

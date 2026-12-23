@@ -75,8 +75,7 @@ namespace SessionDiscovery {
             req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/sessions" + (cursor.Length > 0 ? "?cursor=" + cursor : "");
             req.Method = Net::HttpMethod::Get;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            req.Start();
-            if (!RecorderPairing::Wait(req, attempt)) throw("discovery timeout");
+            if (!RecorderPairing::SendAndWait(req, attempt, "GET /v1/recorder/sessions")) throw("discovery timeout");
             if (req.ResponseCode() != 200) {
                 status = ErrorStatus(req.ResponseCode()); busy = false; return;
             }

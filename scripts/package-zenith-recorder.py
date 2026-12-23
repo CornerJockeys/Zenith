@@ -11,7 +11,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "zenith-recorder"
 REQUIRED = {
-    "RecorderBuild.as", "Main.as", "CaptureJournal.as", "RaceEvents.as", "GameplayCapture.as",
+    "RecorderBuild.as", "HttpAudit.as", "Main.as", "CaptureJournal.as", "RaceEvents.as", "GameplayCapture.as",
     "CheckpointSpeed.as", "Pairing.as", "RecordingDelivery.as", "RoomContext.as", "SessionDiscovery.as", "ReceiptTracking.as", "LocalRecordingManager.as", "RecordingFolders.as", "InstanceValidation.as", "RoomPresence.as",
 }
 # Production origin is pinned to config/leagues/Zenith/platform.json.

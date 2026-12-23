@@ -41,6 +41,8 @@ void Main() {
 }
 
 void RenderMenu() {
+    if (UI::MenuItem("Zenith Recorder - HTTP audit", "", HttpAudit::windowOpen))
+        HttpAudit::windowOpen = !HttpAudit::windowOpen;
     if (UI::MenuItem("Zenith Recorder - Account", "", RecorderPairing::windowOpen))
         RecorderPairing::windowOpen = !RecorderPairing::windowOpen;
     if (UI::MenuItem("Zenith Recorder - Recordings", "", RecordingDelivery::windowOpen))
@@ -51,6 +53,7 @@ void RenderMenu() {
 
 void RenderInterface() {
     RecorderPairing::Draw();
+    HttpAudit::Draw();
     RecordingDelivery::Draw();
     GameplayCapture::Draw();
 }

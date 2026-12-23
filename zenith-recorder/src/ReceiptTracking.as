@@ -105,8 +105,7 @@ namespace ReceiptTracking {
             req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/receipts/"+item.receipt;
             req.Method=Net::HttpMethod::Get;
             req.Headers["Authorization"]="Bearer "+token;
-            req.Start();
-            if(!RecorderPairing::Wait(req,generation)||!Current(item,attempt))throw("status context changed");
+            if(!RecorderPairing::SendAndWait(req, generation, item.mode == "matches" ? "GET /v1/recorder/matches/{sessionId}/receipts/{receiptId}" : "GET /v1/recorder/scrims/{sessionId}/receipts/{receiptId}")||!Current(item,attempt))throw("status context changed");
             int code=req.ResponseCode();
             if(code==401){
                 if(token==RecorderPairing::capability){RecorderPairing::capability="";RecorderPairing::expiresAt=0;}

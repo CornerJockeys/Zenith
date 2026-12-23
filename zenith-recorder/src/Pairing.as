@@ -83,24 +83,48 @@ namespace RecorderPairing {
         return userCode.SubStr(0,4) + "-" + userCode.SubStr(4,4) + "-" + userCode.SubStr(8,4) + "-" + userCode.SubStr(12,4);
     }
 
-    Net::HttpRequest@ Post(const string &in path, const string &in bearer = "") {
+    Net::HttpRequest@ CreatePost(const string &in path, const string &in bearer = "") {
         auto req = Net::HttpRequest();
         req.Url = RecorderBuild::ApiBaseUrl + path;
         req.Method = Net::HttpMethod::Post;
         req.Headers["Content-Type"] = "application/json";
         if (bearer.Length > 0) req.Headers["Authorization"] = "Bearer " + bearer;
         req.Body = "{}";
-        req.Start();
         return req;
     }
 
-    bool Wait(Net::HttpRequest@ req, uint attempt) {
-        uint64 started = Time::Now;
-        while (!req.Finished()) {
-            if (attempt != generation || Time::Now - started > 15000) return false;
-            yield();
+    const uint64 RequestTimeoutMs = 15000;
+
+    // Every HTTP operation uses this path, including retries and timeouts.
+    // The audit receives a fixed route template, never the request URL.
+    bool SendAndWait(Net::HttpRequest@ request, uint attempt, const string &in routeTemplate) {
+        uint64 startedAt = Time::Now;
+        try {
+            if (attempt != generation) {
+                HttpAudit::Record(routeTemplate, "cancelled before send", startedAt);
+                return false;
+            }
+            request.Start();
+            while (!request.Finished()) {
+                if (attempt != generation) {
+                    HttpAudit::Record(routeTemplate, "cancelled while awaiting response", startedAt);
+                    return false;
+                }
+                if (Time::Now - startedAt > RequestTimeoutMs) {
+                    HttpAudit::Record(routeTemplate, "timeout (no HTTP status received)", startedAt);
+                    return false;
+                }
+                yield();
+            }
+            int responseCode = request.ResponseCode();
+            string outcome = responseCode > 0 ? "HTTP " + tostring(responseCode) : "no HTTP response";
+            if (attempt != generation) outcome += " (account context changed)";
+            HttpAudit::Record(routeTemplate, outcome, startedAt);
+            return attempt == generation;
+        } catch {
+            HttpAudit::Record(routeTemplate, "request start or transport error", startedAt);
+            return false;
         }
-        return attempt == generation;
     }
 
     void Pair() {
@@ -114,8 +138,8 @@ namespace RecorderPairing {
         busy = true;
         status = "Requesting pairing code...";
         try {
-            auto req = Post("/v1/recorder/pairings");
-            if (!Wait(req, attempt) || req.ResponseCode() != 200) throw("pairing request failed");
+            auto req = CreatePost("/v1/recorder/pairings");
+            if (!SendAndWait(req, attempt, "POST /v1/recorder/pairings") || req.ResponseCode() != 200) throw("pairing request failed");
             auto data = ReadResponse(req);
             pairingId = SessionDiscovery::Text(data["pairingId"]);
             pairingSecret = SessionDiscovery::Text(data["secret"]);
@@ -133,8 +157,8 @@ namespace RecorderPairing {
                 sleep(PairPollSeconds * 1000);
                 if (attempt != generation) return;
                 if (Time::Stamp >= deadline || Time::Now - startedAt >= PairLifetimeMs) break;
-                @req = Post("/v1/recorder/pairings/" + pairingId + "/redeem", pairingSecret);
-                if (!Wait(req, attempt)) {
+                @req = CreatePost("/v1/recorder/pairings/" + pairingId + "/redeem", pairingSecret);
+                if (!SendAndWait(req, attempt, "POST /v1/recorder/pairings/{pairingId}/redeem")) {
                     if (attempt != generation) return;
                     continue;
                 }
@@ -236,8 +260,8 @@ namespace RecorderPairing {
         busy=true;
         uint attempt=generation;
         try {
-            auto req=Post("/v1/recorder/devices/"+deviceId+"/renew",deviceCredential);
-            if (!Wait(req,attempt)) throw("timeout");
+            auto req=CreatePost("/v1/recorder/devices/"+deviceId+"/renew",deviceCredential);
+            if (!SendAndWait(req, attempt, "POST /v1/recorder/devices/{deviceId}/renew")) throw("timeout");
             if (req.ResponseCode()==401) {
                 ForgetDevice(); if (!storageBlocked) status="Authorization expired or revoked - link again"; return;
             }
@@ -259,8 +283,8 @@ namespace RecorderPairing {
         bool saved=SaveDevice(); // Preserve the intent across restart before contacting backend.
         busy=true; uint attempt=generation;
         try {
-            auto req=Post("/v1/recorder/devices/"+deviceId+"/revoke",deviceCredential);
-            if (!Wait(req,attempt)) throw("timeout");
+            auto req=CreatePost("/v1/recorder/devices/"+deviceId+"/revoke",deviceCredential);
+            if (!SendAndWait(req, attempt, "POST /v1/recorder/devices/{deviceId}/revoke")) throw("timeout");
             if (req.ResponseCode()!=200 && req.ResponseCode()!=401) throw("revocation failed");
             ForgetDevice(); return;
         } catch {

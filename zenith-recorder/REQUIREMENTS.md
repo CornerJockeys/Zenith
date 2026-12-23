@@ -423,3 +423,7 @@ The operator requires the complete four-part [full-rewrite standard](../docs/rec
 ## 2026-12-22 — Evidence/recovery source checkpoint and HTTP audit
 
 See [Recorder reviewability](../docs/recorder-reviewability.md#2026-12-22--capture-evidence-and-recovery-checkpoint). Durable observed club metadata, race-only clock and elimination diagnostics; no inferred room ID/DNF/official scoring, improved UI-round context and exit/UID timeout handling, state revision gap protection and no-map upload denial. Synthetic parser and package tests pass; native acceptance and owner audit remain open. Retain current backend structure and scope reduction for rewrite; add opt-in bounded sanitized route-template HTTP status/timeout diagnostics in rewrite, separate from native API audit. No production activation, release or merge.
+
+## 2026-12-22 — HTTP audit source
+
+See [reviewability and verified API design](../docs/recorder-reviewability.md#2026-12-22--first-rewrite-aid-http-audit). Added opt-in launch-local bounded sanitized HTTP audit covering 15 explicit route templates via shared send/completion path. Twelve local source/package contract tests and two parser fixture cases pass. Runtime and comprehensive source review outstanding; no release, deployment or merge.

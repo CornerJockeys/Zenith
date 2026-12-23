@@ -123,8 +123,7 @@ namespace RoomContext {
             req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
             req.Method = Net::HttpMethod::Get;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            req.Start();
-            if (!RecorderPairing::Wait(req, attempt) || req.ResponseCode() != 200)
+            if (!RecorderPairing::SendAndWait(req, attempt, kind == "matches" ? "GET /v1/recorder/matches/{sessionId}/context" : "GET /v1/recorder/scrims/{sessionId}/context") || req.ResponseCode() != 200)
                 throw("context request not confirmed");
             string body = req.String();
             if (body.Length > SessionDiscovery::MaxResponse) throw("context too large");
