@@ -143,19 +143,16 @@ namespace ReceiptTracking {
             return;
         }
         status = "Checking receipt...";
-        string token = RecorderPairing::capability;
+        string token = ZenithApi::capability;
         try {
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + item.mode + "/" + item.target + "/receipts/" + item.receipt;
-            request.Method = Net::HttpMethod::Get;
-            request.Headers["Authorization"] = "Bearer " + token;
-            if (!RecorderPairing::SendAndWait(request, generation, item.mode == "matches" ? "GET /v1/recorder/matches/{sessionId}/receipts/{receiptId}" : "GET /v1/recorder/scrims/{sessionId}/receipts/{receiptId}") || !Current(item, attempt)) throw("status context changed");
-            int code = request.ResponseCode();
+            ZenithApi::Reply@ reply;
+            if (item.mode == "matches") @reply = ZenithApi::MatchReceipt(item.target, item.receipt, token, generation);
+            else if (item.mode == "scrims") @reply = ZenithApi::ScrimReceipt(item.target, item.receipt, token, generation);
+            else throw("invalid receipt destination");
+            if (!reply.completed || !Current(item, attempt)) throw("status context changed");
+            int code = reply.code;
             if (code == 401) {
-                if (token == RecorderPairing::capability) {
-                    RecorderPairing::capability = "";
-                    RecorderPairing::expiresAt = 0;
-                }
+                ZenithApi::InvalidateCapability(token);
                 status = "Authorization expired or revoked; reconnect and select receipt again";
                 paused = true;
             } else if (code == 403 || code == 404 || code == 400 || code == 405) {
@@ -167,9 +164,9 @@ namespace ReceiptTracking {
                 status = code == 409 ? "Receipt context changed; retrying status only" : "Receipt status unavailable; retrying status only";
                 ScheduleStatusRetry();
             } else {
-                string body = request.String();
+                string body = reply.body;
                 if (body.Length > SessionDiscovery::MaxResponse) throw("status response too large");
-                auto data = Json::Parse(body);
+                auto data = ZenithApi::Decode(reply, SessionDiscovery::MaxResponse);
                 Validate(item, data);
                 if (!Current(item, attempt)) throw("status context changed");
                 @view = data;

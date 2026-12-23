@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "zenith-recorder"
 REQUIRED = {
     "RecorderBuild.as", "HttpAudit.as", "Main.as", "CaptureJournal.as", "RaceEvents.as", "GameplayCapture.as",
-    "CheckpointSpeed.as", "Pairing.as", "RecordingDelivery.as", "RoomContext.as", "SessionDiscovery.as", "ReceiptTracking.as", "LocalRecordingManager.as", "RecordingFolders.as", "InstanceValidation.as", "RoomPresence.as",
+    "CheckpointSpeed.as", "ZenithApi.as", "Pairing.as", "RecordingDelivery.as", "RoomContext.as", "SessionDiscovery.as", "ReceiptTracking.as", "LocalRecordingManager.as", "RecordingFolders.as", "InstanceValidation.as", "RoomPresence.as",
 }
 # Production origin is pinned to config/leagues/Zenith/platform.json.
 # A profile change must not share credentials or evidence storage with testing.

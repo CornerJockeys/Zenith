@@ -7,10 +7,8 @@ namespace RecorderPairing {
     string pairingId;
     string pairingSecret;
     string userCode;
-    string capability;
     string playerTmid;
     string accountId;
-    uint64 expiresAt = 0;
     string deviceId;
     string deviceCredential;
     uint64 retryAt = 0;
@@ -27,17 +25,16 @@ namespace RecorderPairing {
     bool initialized = false;
 
     bool IsLinked() {
-        return !revokePending && capability.Length > 0 && Time::Stamp < expiresAt;
+        return !revokePending && ZenithApi::capability.Length > 0 && Time::Stamp < ZenithApi::expiresAt;
     }
 
     void ClearSession() {
         generation++;
         busy = false;
         ClearChallenge();
-        capability = "";
+        ZenithApi::ClearCapability();
         playerTmid = "";
         accountId = "";
-        expiresAt = 0;
         status = "Not linked";
     }
 
@@ -70,65 +67,14 @@ namespace RecorderPairing {
     void AcceptSession(Json::Value@ response) {
         auto session = response["session"];
         auto actor = session["actor"];
-        capability = SessionDiscovery::Text(response["capability"]);
+        ZenithApi::SetCapability(SessionDiscovery::Text(response["capability"]), uint64(session["expiresAt"]));
         playerTmid = SessionDiscovery::Text(actor["tmid"]);
         accountId = SessionDiscovery::Text(actor["tmAccountId"]);
-        expiresAt = uint64(session["expiresAt"]);
-    }
-
-    Json::Value@ ReadResponse(Net::HttpRequest@ request) {
-        string body = request.String();
-        if (body.Length == 0 || body.Length > MaxResponseBytes) throw("invalid response size");
-        return Json::Parse(body);
     }
 
     string DisplayCode() {
         if (userCode.Length != 16) return userCode;
         return userCode.SubStr(0, 4) + "-" + userCode.SubStr(4, 4) + "-" + userCode.SubStr(8, 4) + "-" + userCode.SubStr(12, 4);
-    }
-
-    Net::HttpRequest@ CreatePost(const string &in path, const string &in bearer = "") {
-        auto request = Net::HttpRequest();
-        request.Url = RecorderBuild::ApiBaseUrl + path;
-        request.Method = Net::HttpMethod::Post;
-        request.Headers["Content-Type"] = "application/json";
-        if (bearer.Length > 0) request.Headers["Authorization"] = "Bearer " + bearer;
-        request.Body = "{}";
-        return request;
-    }
-
-    const uint64 RequestTimeoutMs = 15000;
-
-    // Every HTTP operation uses this path, including retries and timeouts.
-    // The audit receives a fixed route template, never the request URL.
-    bool SendAndWait(Net::HttpRequest@ request, uint attempt, const string &in routeTemplate) {
-        uint64 startedAt = Time::Now;
-        try {
-            if (attempt != generation) {
-                HttpAudit::Record(routeTemplate, "cancelled before send", startedAt);
-                return false;
-            }
-            request.Start();
-            while (!request.Finished()) {
-                if (attempt != generation) {
-                    HttpAudit::Record(routeTemplate, "cancelled while awaiting response", startedAt);
-                    return false;
-                }
-                if (Time::Now - startedAt > RequestTimeoutMs) {
-                    HttpAudit::Record(routeTemplate, "timeout (no HTTP status received)", startedAt);
-                    return false;
-                }
-                yield();
-            }
-            int responseCode = request.ResponseCode();
-            string outcome = responseCode > 0 ? "HTTP " + tostring(responseCode) : "no HTTP response";
-            if (attempt != generation) outcome += " (account context changed)";
-            HttpAudit::Record(routeTemplate, outcome, startedAt);
-            return attempt == generation;
-        } catch {
-            HttpAudit::Record(routeTemplate, "request start or transport error", startedAt);
-            return false;
-        }
     }
 
     void Pair() {
@@ -142,9 +88,9 @@ namespace RecorderPairing {
         busy = true;
         status = "Requesting pairing code...";
         try {
-            auto request = CreatePost("/v1/recorder/pairings");
-            if (!SendAndWait(request, attempt, "POST /v1/recorder/pairings") || request.ResponseCode() != 200) throw("pairing request failed");
-            auto data = ReadResponse(request);
+            auto reply = ZenithApi::CreatePairing(attempt);
+            if (!reply.completed || reply.code != 200) throw("pairing request failed");
+            auto data = ZenithApi::Decode(reply, MaxResponseBytes);
             pairingId = SessionDiscovery::Text(data["pairingId"]);
             pairingSecret = SessionDiscovery::Text(data["secret"]);
             userCode = SessionDiscovery::Text(data["userCode"]);
@@ -161,14 +107,14 @@ namespace RecorderPairing {
                 sleep(PairPollSeconds * 1000);
                 if (attempt != generation) return;
                 if (Time::Stamp >= deadline || Time::Now - startedAt >= PairLifetimeMs) break;
-                @request = CreatePost("/v1/recorder/pairings/" + pairingId + "/redeem", pairingSecret);
-                if (!SendAndWait(request, attempt, "POST /v1/recorder/pairings/{pairingId}/redeem")) {
+                @reply = ZenithApi::RedeemPairing(pairingId, pairingSecret, attempt);
+                if (!reply.completed) {
                     if (attempt != generation) return;
                     continue;
                 }
-                if (request.ResponseCode() == 202 || request.ResponseCode() >= 500) continue;
-                if (request.ResponseCode() != 200) throw("pairing unavailable");
-                auto sessionResponse = ReadResponse(request);
+                if (reply.code == 202 || reply.code >= 500) continue;
+                if (reply.code != 200) throw("pairing unavailable");
+                auto sessionResponse = ZenithApi::Decode(reply, MaxResponseBytes);
                 string issuedDevice = SessionDiscovery::Text(sessionResponse["deviceId"]);
                 string issuedCredential = SessionDiscovery::Text(sessionResponse["deviceCredential"]);
                 if (issuedDevice != pairingId || issuedCredential != pairingSecret ||
@@ -281,15 +227,15 @@ namespace RecorderPairing {
         busy = true;
         uint attempt = generation;
         try {
-            auto request = CreatePost("/v1/recorder/devices/" + deviceId + "/renew", deviceCredential);
-            if (!SendAndWait(request, attempt, "POST /v1/recorder/devices/{deviceId}/renew")) throw("timeout");
-            if (request.ResponseCode() == 401) {
+            auto reply = ZenithApi::RenewDevice(deviceId, deviceCredential, attempt);
+            if (!reply.completed) throw("timeout");
+            if (reply.code == 401) {
                 ForgetDevice();
                 if (!storageBlocked) status = "Authorization expired or revoked - link again";
                 return;
             }
-            if (request.ResponseCode() != 200) throw("renewal failed");
-            auto sessionResponse = ReadResponse(request);
+            if (reply.code != 200) throw("renewal failed");
+            auto sessionResponse = ZenithApi::Decode(reply, MaxResponseBytes);
             if (!ValidSession(sessionResponse, deviceId)) throw("invalid session");
             AcceptSession(sessionResponse);
             retryDelay = RetryStartSeconds;
@@ -304,15 +250,14 @@ namespace RecorderPairing {
     void Revoke() {
         if (busy || deviceCredential.Length == 0) return;
         revokePending = true;
-        capability = "";
-        expiresAt = 0;
+        ZenithApi::ClearCapability();
         bool saved = SaveDevice(); // Preserve the intent across restart before contacting backend.
         busy = true;
         uint attempt = generation;
         try {
-            auto request = CreatePost("/v1/recorder/devices/" + deviceId + "/revoke", deviceCredential);
-            if (!SendAndWait(request, attempt, "POST /v1/recorder/devices/{deviceId}/revoke")) throw("timeout");
-            if (request.ResponseCode() != 200 && request.ResponseCode() != 401) throw("revocation failed");
+            auto reply = ZenithApi::RevokeDevice(deviceId, deviceCredential, attempt);
+            if (!reply.completed) throw("timeout");
+            if (reply.code != 200 && reply.code != 401) throw("revocation failed");
             ForgetDevice();
             return;
         } catch {
@@ -331,7 +276,7 @@ namespace RecorderPairing {
             startnew(Revoke);
             return;
         }
-        if (capability.Length == 0 || expiresAt <= Time::Stamp + RenewLeadSeconds) startnew(Renew);
+        if (ZenithApi::capability.Length == 0 || ZenithApi::expiresAt <= Time::Stamp + RenewLeadSeconds) startnew(Renew);
     }
 
     void Draw() {

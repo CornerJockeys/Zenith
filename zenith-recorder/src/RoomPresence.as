@@ -120,14 +120,11 @@ namespace RoomPresence {
         uint generation = RecorderPairing::generation;
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/whitelist";
-            request.Method = Net::HttpMethod::Get;
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(request, generation, "GET /v1/recorder/whitelist") || request.ResponseCode() != 200 ||
-                request.String().Length > MaxResponse || !RecorderPairing::IsLinked() ||
+            auto reply = ZenithApi::Whitelist(generation);
+            if (!reply.completed || reply.code != 200 ||
+                reply.body.Length > MaxResponse || !RecorderPairing::IsLinked() ||
                 device != RecorderPairing::deviceId || account != RecorderPairing::accountId) throw("configuration unavailable");
-            auto data = Json::Parse(request.String());
+            auto data = ZenithApi::Decode(reply, MaxResponse);
             auto rooms = data["rooms"], maps = data["maps"];
             ValidateWhitelist(data, rooms, maps);
             @centralRooms = rooms;
@@ -213,18 +210,13 @@ namespace RoomPresence {
                 payload["observedAccounts"] = stableObservedAccounts;
                 payload["recording"] = recording;
             }
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/presence";
-            request.Method = Net::HttpMethod::Post;
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            request.Headers["Content-Type"] = "application/json";
-            request.Body = Json::Write(payload);
             // A timeout does not prove that the server rejected this report.
             if (room.Length > 0) presencePossiblyStored = true;
-            if (!RecorderPairing::SendAndWait(request, generation, "POST /v1/recorder/presence") || request.ResponseCode() != 200 ||
-                request.String().Length > MaxAckBytes || !RecorderPairing::IsLinked() ||
+            auto reply = ZenithApi::ReportPresence(payload, generation);
+            if (!reply.completed || reply.code != 200 ||
+                reply.body.Length > MaxAckBytes || !RecorderPairing::IsLinked() ||
                 device != RecorderPairing::deviceId || account != RecorderPairing::accountId) throw("presence unavailable");
-            auto ack = Json::Parse(request.String());
+            auto ack = ZenithApi::Decode(reply, MaxAckBytes);
             if (SessionDiscovery::Text(ack["schema"]) != "zenith.recorder-presence.v1" ||
                 SessionDiscovery::Text(ack["status"]) != (room.Length > 0 ? "reported" : "cleared")) throw("invalid acknowledgement");
             presencePossiblyStored = room.Length > 0;

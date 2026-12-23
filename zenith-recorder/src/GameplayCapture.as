@@ -227,8 +227,7 @@ namespace GameplayCapture {
         }
     }
 
-    // Native network metadata is advisory. The prior debug declaration probe
-    // did not establish a stable room ID and is not required for recording.
+    // Server login/name are advisory; stable club and room IDs are unknown.
     void ObserveRoomIdentity() {
         if (currentServer.Length == 0) return;
         auto observation = RaceEvents::Context();

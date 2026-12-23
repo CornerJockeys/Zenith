@@ -104,7 +104,7 @@ class HttpAuditContractTests(unittest.TestCase):
         sources = {p.name: p.read_text(encoding="utf-8") for p in source_dir.glob("*.as")}
         starts = [(name, len(re.findall(r"\.Start\(\)", source))) for name, source in sources.items()
                   if re.search(r"\.Start\(\)", source)]
-        self.assertEqual(starts, [("Pairing.as", 1)])
+        self.assertEqual(starts, [("ZenithApi.as", 1)])
         expected = {
             "POST /v1/recorder/pairings",
             "POST /v1/recorder/pairings/{pairingId}/redeem",
@@ -125,9 +125,32 @@ class HttpAuditContractTests(unittest.TestCase):
         templates = set()
         for source in sources.values():
             for line in source.splitlines():
-                if "SendAndWait(" in line and not line.strip().startswith("bool SendAndWait"):
+                if "return Execute(" in line:
                     templates.update(re.findall(r'"((?:GET|POST) /v1/recorder/[^"]+)"', line))
         self.assertEqual(templates, expected)
+
+
+    def test_transport_and_capability_mutation_are_isolated(self):
+        root = ROOT / "zenith-recorder/src"
+        sources = {p.name: p.read_text(encoding="utf-8") for p in root.glob("*.as")}
+        api = sources.pop("ZenithApi.as")
+        for name, source in sources.items():
+            for prohibited in ("Net::HttpRequest", "Net::HttpMethod", ".Headers[", ".ResponseCode(", "/v1/recorder/", "Json::Parse(reply.body"):
+                self.assertNotIn(prohibited, source, name)
+            self.assertNotRegex(source, r"ZenithApi::(?:capability|expiresAt)\s*=(?!=)")
+        self.assertEqual(api.count("request.Start()"), 1)
+        self.assertEqual(api.count("Json::Parse(reply.body)"), 1)
+        self.assertEqual(api.count("Reply@ Execute("), 1)
+        self.assertNotIn("NadeoServices::", api)
+
+    def test_fixed_endpoint_functions_have_consumers(self):
+        root = ROOT / "zenith-recorder/src"
+        api = (root / "ZenithApi.as").read_text(encoding="utf-8")
+        consumers = "\n".join(p.read_text(encoding="utf-8") for p in root.glob("*.as") if p.name != "ZenithApi.as")
+        endpoints = set(re.findall(r"^    Reply@ (\w+)\(", api, re.M)) - {"Execute"}
+        self.assertEqual(len(endpoints), 15)
+        for endpoint in endpoints:
+            self.assertEqual(consumers.count("ZenithApi::" + endpoint + "("), 1, endpoint)
 
     def test_audit_has_no_request_access(self):
         source = (ROOT / "zenith-recorder/src/HttpAudit.as").read_text(encoding="utf-8")
@@ -161,6 +184,37 @@ class CrossFileSourceChecks(unittest.TestCase):
             for namespace, symbol in re.findall(r"\b(\w+)::(\w+)", source):
                 if namespace in namespaces:
                     self.assertIn(symbol, namespaces[namespace], f"{name}: {namespace}::{symbol}")
+
+
+    def test_top_level_functions_have_lexical_path_from_callbacks(self):
+        # A conservative name-reference graph, including startnew callbacks;
+        # not a compiler, and does not prove an actual runtime path.
+        functions = {}
+        for source in self.sources.values():
+            match = re.search(r"^namespace (\w+)", source, re.M)
+            namespace = match[1] if match else ""
+            indentation = "    " if namespace else ""
+            pattern = r"^" + indentation + r"[\w:<>@]+\s+(\w+)\([^;{}]*\)\s*\{"
+            for function in re.finditer(pattern, source, re.M):
+                depth = 1
+                for end in range(function.end(), len(source)):
+                    depth += (source[end] == "{") - (source[end] == "}")
+                    if depth == 0:
+                        break
+                functions[(namespace, function[1])] = source[function.end():end]
+        pending = [("", name) for name in ("Main", "RenderMenu", "RenderInterface", "OnDestroyed")]
+        visited = set()
+        while pending:
+            key = pending.pop()
+            if key in visited or key not in functions:
+                continue
+            visited.add(key)
+            body = functions[key]
+            pending.extend(re.findall(r"\b(\w+)::(\w+)\b", body))
+            identifiers = re.findall(r"(?<![:\w])(\w+)\b", body)
+            pending.extend((key[0], name) for name in identifiers)
+            pending.extend(("", name) for name in identifiers)
+        self.assertEqual(set(functions) - visited, set())
 
     def test_no_unreviewed_retention_or_room_debug_probe(self):
         deletion_sites = [

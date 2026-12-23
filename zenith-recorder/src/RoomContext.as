@@ -162,15 +162,14 @@ namespace RoomContext {
         uint attempt = RecorderPairing::generation;
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
-            request.Method = Net::HttpMethod::Get;
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(request, attempt, kind == "matches" ? "GET /v1/recorder/matches/{sessionId}/context" : "GET /v1/recorder/scrims/{sessionId}/context") || request.ResponseCode() != 200)
+            ZenithApi::Reply@ reply;
+            if (kind == "matches") @reply = ZenithApi::MatchContext(id, attempt);
+            else @reply = ZenithApi::ScrimContext(id, attempt);
+            if (!reply.completed || reply.code != 200)
                 throw("context request not confirmed");
-            string body = request.String();
+            string body = reply.body;
             if (body.Length > SessionDiscovery::MaxResponse) throw("context too large");
-            auto value = Json::Parse(body);
+            auto value = ZenithApi::Decode(reply, SessionDiscovery::MaxResponse);
             if (GameplayCapture::sessionLabel != id || GameplayCapture::sessionMode != kind ||
                 actor != RecorderPairing::playerTmid || device != RecorderPairing::deviceId ||
                 account != RecorderPairing::accountId || attempt != RecorderPairing::generation ||

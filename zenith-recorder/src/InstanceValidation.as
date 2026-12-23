@@ -225,26 +225,18 @@ namespace InstanceValidation {
                     tostring(Time::Now) + ":" + device).ToLower();
             }
 
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/instance";
-            request.Method = Net::HttpMethod::Get;
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            request.Headers["X-Zenith-Recorder-Instance"] = instanceId;
-            request.Headers["X-Zenith-Recorder-Version"] = Version;
-            if (login.Length > 0) request.Headers["X-Zenith-Observed-Room"] = login;
-            if (account.Length > 0) request.Headers["X-Zenith-Observed-Account"] = account;
-
             failureStage = "request start, transport or timeout";
-            if (!RecorderPairing::SendAndWait(request, generation, "GET /v1/recorder/instance")) throw("instance unavailable");
+            auto reply = ZenithApi::Instance(instanceId, Version, login, account, generation);
+            if (!reply.completed) throw("instance unavailable");
 
-            failureStage = "HTTP " + tostring(request.ResponseCode());
-            if (request.ResponseCode() != 200) throw("instance unavailable");
+            failureStage = "HTTP " + tostring(reply.code);
+            if (reply.code != 200) throw("instance unavailable");
 
             failureStage = "response size";
-            if (request.String().Length > SessionDiscovery::MaxResponse) throw("instance unavailable");
+            if (reply.body.Length > SessionDiscovery::MaxResponse) throw("instance unavailable");
 
             failureStage = "response JSON";
-            auto response = Json::Parse(request.String());
+            auto response = ZenithApi::Decode(reply, SessionDiscovery::MaxResponse);
             string state = SessionDiscovery::Text(response["accountMatch"]);
 
             failureStage = "response or local context changed";

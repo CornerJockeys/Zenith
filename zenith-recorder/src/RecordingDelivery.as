@@ -224,12 +224,9 @@ namespace RecordingDelivery {
         string target = item.target, owner = RecorderPairing::playerTmid, device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         uint attempt = RecorderPairing::generation;
         try {
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/matches/" + target + "/attribution";
-            request.Method = Net::HttpMethod::Get;
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(request, attempt, "GET /v1/recorder/matches/{matchId}/attribution")) throw("attribution timeout");
-            int code = request.ResponseCode();
+            auto reply = ZenithApi::MatchAttribution(target, attempt);
+            if (!reply.completed) throw("attribution timeout");
+            int code = reply.code;
             if (code != 200) {
                 if (code == 404) item.attributionStatus = "Match not found; check the destination";
                 else if (code == 409) item.attributionStatus = "Match or affiliation changed; reload choices";
@@ -237,11 +234,11 @@ namespace RecordingDelivery {
                 busy = false;
                 return;
             }
-            string responseBody = request.String();
+            string responseBody = reply.body;
             if (responseBody.Length > SessionDiscovery::MaxResponse || !RecorderPairing::IsLinked() || attempt != RecorderPairing::generation ||
                 owner != RecorderPairing::playerTmid || device != RecorderPairing::deviceId || account != RecorderPairing::accountId ||
                 item.target != target || item.mode != "matches" || item.consent || item.blocked || CaptureJournal::sessionId.Length> 0) throw("attribution changed");
-            auto response = Json::Parse(responseBody);
+            auto response = ZenithApi::Decode(reply, SessionDiscovery::MaxResponse);
             auto options = response["options"];
             ValidateAttribution(response, options, target);
             @item.attributionOptions = options;
@@ -657,31 +654,23 @@ namespace RecordingDelivery {
                 throw("local evidence changed");
             }
 
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + item.mode + "/" + item.target + "/recordings";
-            request.Method = Net::HttpMethod::Post;
-            request.Headers["Content-Type"] = "application/json";
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            request.Headers["X-Recording-Id"] = item.id;
-            request.Headers["X-Recording-Filename"] = item.id + ".json";
-            if (item.mode == "matches") request.Headers["X-Franchise-Key"] = item.team;
             uint attempt = RecorderPairing::generation;
-            string token = RecorderPairing::capability;
+            string token = ZenithApi::capability;
             string device = RecorderPairing::deviceId;
             string account = RecorderPairing::accountId;
-            request.Body = recordingBytes;
-            if (!RecorderPairing::SendAndWait(request, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings"))
+            ZenithApi::Reply@ reply;
+            if (item.mode == "matches") @reply = ZenithApi::UploadMatch(item.target, item.id, item.team, recordingBytes, token, attempt);
+            else if (item.mode == "scrims") @reply = ZenithApi::UploadScrim(item.target, item.id, recordingBytes, token, attempt);
+            else throw("invalid upload destination");
+            if (!reply.completed)
                 throw("upload transport not confirmed");
             if (attempt != RecorderPairing::generation || device != RecorderPairing::deviceId ||
                 account != RecorderPairing::accountId || item.owner != RecorderPairing::playerTmid)
                 throw("upload not confirmed for current identity");
 
-            int code = request.ResponseCode();
+            int code = reply.code;
             if (code == 401) {
-                if (token == RecorderPairing::capability) {
-                    RecorderPairing::capability = "";
-                    RecorderPairing::expiresAt = 0;
-                }
+                ZenithApi::InvalidateCapability(token);
                 throw("renewal required");
             }
             if (code != 200) {
@@ -690,9 +679,9 @@ namespace RecordingDelivery {
                 throw("upload not confirmed");
             }
 
-            string responseBody = request.String();
+            string responseBody = reply.body;
             if (responseBody.Length > SessionDiscovery::MaxResponse) throw("acknowledgment too large");
-            auto acknowledgment = Json::Parse(responseBody);
+            auto acknowledgment = ZenithApi::Decode(reply, SessionDiscovery::MaxResponse);
             ValidateArchiveAck(item, acknowledgment);
             if (reupload) ConfirmReupload(item, acknowledgment);
             else SaveArchiveAck(item, acknowledgment);

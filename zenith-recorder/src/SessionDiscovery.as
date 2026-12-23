@@ -132,21 +132,18 @@ namespace SessionDiscovery {
         busy = true;
         status = "Loading relevant sessions...";
         try {
-            auto request = Net::HttpRequest();
-            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/sessions" + (cursor.Length > 0 ? "?cursor=" + cursor : "");
-            request.Method = Net::HttpMethod::Get;
-            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(request, attempt, "GET /v1/recorder/sessions")) throw("discovery timeout");
-            if (request.ResponseCode() != 200) {
-                status = ErrorStatus(request.ResponseCode());
+            auto reply = ZenithApi::DiscoverSessions(cursor, attempt);
+            if (!reply.completed) throw("discovery timeout");
+            if (reply.code != 200) {
+                status = ErrorStatus(reply.code);
                 busy = false;
                 return;
             }
-            string body = request.String();
+            string body = reply.body;
             if (body.Length > MaxResponse || !RecorderPairing::IsLinked() || actor != RecorderPairing::playerTmid ||
                 linkedDevice != RecorderPairing::deviceId || linkedAccount != RecorderPairing::accountId ||
                 attempt != RecorderPairing::generation || !CanSelect()) throw("discovery changed");
-            auto response = Json::Parse(body);
+            auto response = ZenithApi::Decode(reply, MaxResponse);
             auto rows = response["sessions"];
             ValidatePage(response, rows);
             string continuation = Text(response["nextCursor"]);
