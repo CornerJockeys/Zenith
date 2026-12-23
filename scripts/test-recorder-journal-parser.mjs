@@ -91,14 +91,18 @@ test("journal classification uses matching active context and pre-finish score b
 // Static integration guards, not an AngelScript runtime/filesystem test.
 test("recorder local layout keeps UUID metadata stable and scans known categories",()=>{
  const source=name=>readFileSync(new URL("../zenith-recorder/src/"+name,import.meta.url),"utf8");
- const folders=source("RecordingFolders.as"),capture=source("CaptureJournal.as"),delivery=source("RecordingDelivery.as"),local=source("LocalRecordingManager.as");
+ const folders=source("RecordingFolders.as"),capture=source("CaptureJournal.as"),delivery=source("RecordingDelivery.as"),local=source("LocalRecordingManager.as"),build=source("RecorderBuild.as");
  assert.match(folders,/Matches/);assert.match(folders,/Scrims/);assert.match(folders,/Unassigned/);
- assert.ok(folders.includes('IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false)'));
- assert.ok(capture.includes('RecordingFolders::CapturePath(captureKey'));
- assert.ok(delivery.includes('RecordingFolders::Scan(paths,misplacedIds)'));
- assert.ok(delivery.includes('IO::FromStorageFolder("ZenithRecorder/"+item.id+"-"+suffix+".json")'));
- assert.ok(local.includes('IO::FromStorageFolder("ZenithRecorder/"+item.id+"-local-"'));
- assert.ok(local.includes('IO::FromStorageFolder("ZenithRecorderExports/"+category+"/"'));
+ assert.match(build,/const string RecordingsRoot\s*=\s*"ZenithRecorder";/);
+ assert.match(build,/const string ExportsRoot\s*=\s*"ZenithRecorderExports";/);
+ assert.match(folders,/string root\s*=\s*RecorderBuild::RecordingsRoot;/);
+ assert.match(folders,/IO::IndexFolder\(\s*IO::FromStorageFolder\(root\),\s*false\)/);
+ assert.match(folders,/IO::IndexFolder\(\s*IO::FromStorageFolder\(root\s*\+\s*"\/"\s*\+\s*category\),\s*false\)/);
+ assert.match(capture,/RecordingFolders::CapturePath\(\s*captureKey/);
+ assert.match(delivery,/RecordingFolders::Scan\(\s*paths,\s*misplacedIds\)/);
+ assert.match(delivery,/IO::FromStorageFolder\(RecorderBuild::RecordingsRoot\s*\+\s*"\/"\s*\+\s*item\.id\s*\+\s*"-"\s*\+\s*suffix\s*\+\s*"\.json"\)/);
+ assert.match(local,/IO::FromStorageFolder\(RecorderBuild::RecordingsRoot\s*\+\s*"\/"\s*\+\s*item\.id\s*\+\s*"-local-"/);
+ assert.match(local,/IO::FromStorageFolder\(RecorderBuild::ExportsRoot\s*\+\s*"\/"\s*\+\s*category\s*\+\s*"\/"/);
  assert.ok(source("GameplayCapture.as").includes('bound ? sessionMode : ""'));
 });
 
@@ -123,7 +127,10 @@ test("spectator dedup set belongs to session, not round reset (source guard only
  assert.match(s,/dictionary observedSpectatorAccounts;/);
  assert.doesNotMatch(s.slice(s.indexOf("void ResetPlayers()"),s.indexOf("string ObservedServerLogin()")),/observedSpectatorAccounts/);
  assert.match(s,/ResetPlayers\(\);\s*observedSpectatorAccounts.DeleteAll\(\);/);
- assert.match(s,/!observedSpectatorAccounts.Exists\(account\)/);
+ assert.match(s,/InstanceValidation::ValidIdentifier\(accountId\)\s*&&\s*spectateRequest == "yes"/);
+ assert.match(s,/!observedSpectatorAccounts\.Exists\(accountId\)/);
+ assert.match(s,/spectator\["accountId"\]\s*=\s*accountId;/);
+ assert.match(s,/observedSpectatorAccounts\.Set\(accountId,\s*true\)/);
  assert.match(s,/spectateRequest == "yes"/);
 });
 
