@@ -104,8 +104,12 @@ namespace RecordingDelivery {
     bool Claim(const string &in s) { return s==UncreditedClaim || Key(s); }
     void ClearAttribution(Item@ item) {
         @item.attributionOptions=Json::Array();
-        item.attributionFetchedAt=0;item.attributionTarget="";item.attributionScope="";
-        item.attributionOwner="";item.attributionDevice="";item.attributionAccount="";
+        item.attributionFetchedAt = 0;
+        item.attributionTarget = "";
+        item.attributionScope = "";
+        item.attributionOwner = "";
+        item.attributionDevice = "";
+        item.attributionAccount = "";
         if(!item.consent)item.team="";
         item.attributionStatus="Load available franchise choices";
     }
@@ -154,6 +158,42 @@ namespace RecordingDelivery {
             }
         }catch{}
     }
+    void ValidateAttribution(Json::Value@ response, Json::Value@ options, const string &in target) {
+        if (SessionDiscovery::Text(response["schema"]) != "zenith.match-attribution-options.v1" ||
+            SessionDiscovery::Text(response["matchId"]) != target ||
+            !SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(response["seasonId"])))
+            throw("invalid attribution scope");
+
+        if (Json::Write(response["selectionRequired"]) != "true" ||
+            Json::Write(response["creditGuaranteed"]) != "false" ||
+            Json::Write(response["independentQuorumGuaranteed"]) != "false" ||
+            !Json::Write(options).StartsWith("[") || options.Length < 1 || options.Length > 3)
+            throw("invalid attribution schema");
+
+        uint uncreditedCount = 0;
+        for (uint i = 0; i < options.Length; i++) {
+            auto option = options[i];
+            string claim = SessionDiscovery::Text(option["claim"]);
+            string kind = SessionDiscovery::Text(option["kind"]);
+            if (!Claim(claim) || SessionDiscovery::Text(option["label"]).Length == 0)
+                throw("invalid option");
+
+            if (claim == UncreditedClaim) {
+                if (kind != "uncredited" || Json::Write(option["franchiseKey"]) != "null")
+                    throw("invalid uncredited option");
+                uncreditedCount++;
+            } else if (kind != "franchise" || SessionDiscovery::Text(option["franchiseKey"]) != claim) {
+                throw("invalid franchise option");
+            }
+            for (uint j = 0; j < i; j++) {
+                if (SessionDiscovery::Text(options[j]["claim"]) == claim) throw("duplicate option");
+            }
+        }
+
+        if (uncreditedCount != 1 || Json::Write(response["ambiguous"]) != (options.Length > 2 ? "true" : "false"))
+            throw("invalid choice count");
+    }
+
     // The single delivery lock serializes preview, refresh, consent and upload.
     // No attribution response is stored to disk; only the explicitly chosen claim is pinned.
     void FetchAttribution() {
@@ -175,8 +215,11 @@ namespace RecordingDelivery {
             if(!RecorderPairing::SendAndWait(req, attempt, "GET /v1/recorder/matches/{matchId}/attribution"))throw("attribution timeout");
             int code=req.ResponseCode();
             if(code!=200){
-                item.attributionStatus=code==404?"Match not found; check the destination":code==409?"Match or affiliation changed; reload choices":SessionDiscovery::ErrorStatus(code);
-                busy=false;return;
+                if (code == 404) item.attributionStatus = "Match not found; check the destination";
+                else if (code == 409) item.attributionStatus = "Match or affiliation changed; reload choices";
+                else item.attributionStatus = SessionDiscovery::ErrorStatus(code);
+                busy = false;
+                return;
             }
             string body=req.String();
             if(body.Length>SessionDiscovery::MaxResponse||!RecorderPairing::IsLinked()||attempt!=RecorderPairing::generation||
@@ -184,27 +227,15 @@ namespace RecordingDelivery {
                 item.target!=target||item.mode!="matches"||item.consent||item.blocked||CaptureJournal::sessionId.Length>0)throw("attribution changed");
             auto value=Json::Parse(body);
             auto options=value["options"];
-            if(SessionDiscovery::Text(value["schema"])!="zenith.match-attribution-options.v1"||
-                SessionDiscovery::Text(value["matchId"])!=target||!SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(value["seasonId"]))||
-                Json::Write(value["selectionRequired"])!="true"||Json::Write(value["creditGuaranteed"])!="false"||
-                Json::Write(value["independentQuorumGuaranteed"])!="false"||!Json::Write(options).StartsWith("[")||
-                options.Length<1||options.Length>3)throw("invalid attribution schema");
-            uint uncredited=0;
-            for(uint i=0;i<options.Length;i++){
-                auto opt=options[i];
-                string claim=SessionDiscovery::Text(opt["claim"]),kind=SessionDiscovery::Text(opt["kind"]);
-                if(!Claim(claim)||SessionDiscovery::Text(opt["label"]).Length==0)throw("invalid option");
-                if(claim==UncreditedClaim){
-                    if(kind!="uncredited"||Json::Write(opt["franchiseKey"])!="null")throw("invalid uncredited option");
-                    uncredited++;
-                }else if(kind!="franchise"||SessionDiscovery::Text(opt["franchiseKey"])!=claim)throw("invalid franchise option");
-                for(uint j=0;j<i;j++)if(SessionDiscovery::Text(options[j]["claim"])==claim)throw("duplicate option");
-            }
-            if(uncredited!=1||Json::Write(value["ambiguous"])!=(options.Length>2?"true":"false"))throw("invalid choice count");
+            ValidateAttribution(value, options, target);
             @item.attributionOptions=options;
             item.attributionScope=tostring(uint64(value["scheduleVersion"]));
-            item.attributionOwner=actor;item.attributionDevice=device;item.attributionAccount=account;
-            item.attributionGeneration=attempt;item.attributionTarget=target;item.attributionFetchedAt=Time::Now;
+            item.attributionOwner = actor;
+            item.attributionDevice = device;
+            item.attributionAccount = account;
+            item.attributionGeneration = attempt;
+            item.attributionTarget = target;
+            item.attributionFetchedAt = Time::Now;
             item.attributionStatus=options.Length>2?"Multiple franchise options; select one explicitly":"Select a submission attribution";
         }catch{
             ClearAttribution(item);
@@ -218,45 +249,80 @@ namespace RecordingDelivery {
     }
     // Read optional credit from an archive ack or a newer receipt sidecar.
     // Older receipts have no such field; unknown must not be rendered as uncredited.
-    void ReadCredit(Item@ item,Json::Value@ v) {
-        item.creditKnown=false;item.creditedTeam="";
-        if(item.mode!="matches")return;
+    void ParseCredit(Item@ item, Json::Value@ response, bool &out known, string &out creditedTeam) {
+        known = false;
+        creditedTeam = "";
+        if (item.mode != "matches") return;
         Json::Value@ credit;
-        try { @credit=v["creditedFranchiseKey"]; } catch { return; }
-        if(credit is null)return;
-        string encoded=Json::Write(credit);
-        if(encoded=="null"){item.creditKnown=true;return;}
-        string team=SessionDiscovery::Text(credit);
-        if(!Key(team)||team!=item.team||item.team==UncreditedClaim)throw("invalid credited franchise");
-        item.creditKnown=true;item.creditedTeam=team;
+        // Historical receipt files may not include the field.
+        try { @credit = response["creditedFranchiseKey"]; } catch { return; }
+        if (credit is null) return;
+        if (Json::Write(credit) == "null") {
+            known = true;
+            return;
+        }
+        string team = SessionDiscovery::Text(credit);
+        if (!Key(team) || team != item.team || item.team == UncreditedClaim)
+            throw("invalid credited franchise");
+        known = true;
+        creditedTeam = team;
+    }
+
+    void ReadCredit(Item@ item, Json::Value@ response) {
+        bool known;
+        string creditedTeam;
+        ParseCredit(item, response, known, creditedTeam);
+        item.creditKnown = known;
+        item.creditedTeam = creditedTeam;
     }
     Item@ Find(const string &in id) {
         for(uint i=0;i<items.Length;i++)if(items[i].id==id)return items[i];
         return null;
     }
+    void LoadConsent(Item@ item, Json::Value@ consent) {
+        item.target = string(consent["target"]);
+        item.team = string(consent["team"]);
+        item.mode = string(consent["mode"]);
+        item.owner = string(consent["owner"]);
+        item.origin = string(consent["origin"]);
+        item.hash = string(consent["sha256"]);
+        item.bytes = uint(consent["byteLength"]);
+
+        if (item.origin.Length == 0 || item.owner.Length == 0 || !Key(item.target) ||
+            (item.mode != "matches" && item.mode != "scrims") ||
+            (item.mode == "matches" && !Claim(item.team)))
+            throw("invalid consent destination");
+
+        string body = Read(item.path);
+        if (item.hash != Crypto::Sha256(body).ToLower() || item.bytes != body.Length)
+            throw("consented evidence differs");
+        item.consent = true;
+    }
+
+    void LoadReceipt(Item@ item, Json::Value@ receipt) {
+        if (!item.consent || string(receipt["sha256"]) != item.hash ||
+            uint(receipt["byteLength"]) != item.bytes || string(receipt["receiptId"]).Length == 0 ||
+            !bool(receipt["archived"]))
+            throw("invalid receipt");
+        ReadCredit(item, receipt);
+        item.receipt = string(receipt["receiptId"]);
+        item.archived = true;
+        // Older acknowledgments may lack an age. Such files never qualify for cleanup.
+        try { item.acknowledgedAt = uint64(receipt["acknowledgedAt"]); }
+        catch { item.acknowledgedAt = 0; }
+    }
+
     void LoadState(Item@ item) {
         try {
-            string path=Sidecar(item,"consent");
-            if(IO::FileExists(path)){
-                auto v=Json::FromFile(path);
-                item.target=string(v["target"]);item.team=string(v["team"]);item.mode=string(v["mode"]);
-                item.owner=string(v["owner"]);item.origin=string(v["origin"]);item.hash=string(v["sha256"]);
-                item.bytes=uint(v["byteLength"]);
-                string body=Read(item.path);
-                if(item.origin.Length==0||item.owner.Length==0||!Key(item.target)||(item.mode!="matches"&&item.mode!="scrims")||(item.mode=="matches"&&!Claim(item.team))||item.hash!=Crypto::Sha256(body).ToLower()||item.bytes!=body.Length)throw("invalid consent");
-                item.consent=true;
-            }
-            path=Sidecar(item,"declined");
-            item.declined=IO::FileExists(path)&&!item.consent;
-            path=Sidecar(item,"receipt");
-            if(IO::FileExists(path)){
-                auto v=Json::FromFile(path);
-                if(!item.consent||string(v["sha256"])!=item.hash||uint(v["byteLength"])!=item.bytes||string(v["receiptId"]).Length==0||!bool(v["archived"]))throw("invalid receipt");
-                ReadCredit(item,v);
-                item.receipt=string(v["receiptId"]);item.archived=true;
-                try { item.acknowledgedAt=uint64(v["acknowledgedAt"]); } catch { item.acknowledgedAt=0; }
-            }
-        }catch{item.blocked=true;}
+            string consentPath = Sidecar(item, "consent");
+            if (IO::FileExists(consentPath)) LoadConsent(item, Json::FromFile(consentPath));
+
+            item.declined = IO::FileExists(Sidecar(item, "declined")) && !item.consent;
+            string receiptPath = Sidecar(item, "receipt");
+            if (IO::FileExists(receiptPath)) LoadReceipt(item, Json::FromFile(receiptPath));
+        } catch {
+            item.blocked = true;
+        }
     }
     // This is a local routing guard, not cryptographic proof of provenance.
     // Older unmarked recordings are accepted only in the original testing root.
@@ -440,24 +506,42 @@ namespace RecordingDelivery {
 
     void Confirm(Item@ item) {
         if (!CanConsent(item)) return;
-        try{
-            string body=Read(item.path);
-            if(body.Length==0||body.Length>UploadLimit){status="Recording exceeds upload limit or is empty; retained locally";return;}
-            auto v=Json::Object();
-            v["target"]=item.target;v["team"]=item.mode=="matches"?item.team:"";v["mode"]=item.mode;
+        try {
+            string body = Read(item.path);
+            if (body.Length == 0 || body.Length > UploadLimit) {
+                status = "Recording exceeds upload limit or is empty; retained locally";
+                return;
+            }
+            auto consent = Json::Object();
+            consent["target"] = item.target;
+            consent["team"] = item.mode == "matches" ? item.team : "";
+            consent["mode"] = item.mode;
             // Preview scope is a historical consent hint, not a server credit grant.
-            if(item.mode=="matches")v["attributionScheduleVersion"]=item.attributionScope;
-            v["owner"]=RecorderPairing::playerTmid;v["origin"]=RecorderBuild::ApiBaseUrl;
-            v["sha256"]=Crypto::Sha256(body).ToLower();v["byteLength"]=body.Length;
-            if(!SaveNew(Sidecar(item,"consent"),v)){status="Could not persist consent; no upload started";return;}
-            LoadState(item);item.retryAt=0;item.delay=InitialRetrySeconds;
-        }catch{status="Consent could not be saved; recording retained";}
+            if (item.mode == "matches") consent["attributionScheduleVersion"] = item.attributionScope;
+            consent["owner"] = RecorderPairing::playerTmid;
+            consent["origin"] = RecorderBuild::ApiBaseUrl;
+            consent["sha256"] = Crypto::Sha256(body).ToLower();
+            consent["byteLength"] = body.Length;
+            if (!SaveNew(Sidecar(item, "consent"), consent)) {
+                status = "Could not persist consent; no upload started";
+                return;
+            }
+            LoadState(item);
+            item.retryAt = 0;
+            item.delay = InitialRetrySeconds;
+        } catch {
+            status = "Consent could not be saved; recording retained";
+        }
     }
-    void Decline(Item@ item){
-        if(busy||item.consent||item.blocked)return;
-        auto v=Json::Object();v["declined"]=true;
-        if(SaveNew(Sidecar(item,"declined"),v))item.declined=true;
+
+    void Decline(Item@ item) {
+        if (busy || item.consent || item.blocked || item.declined) return;
+        auto decision = Json::Object();
+        decision["declined"] = true;
+        if (SaveNew(Sidecar(item, "declined"), decision)) item.declined = true;
+        else status = "Could not save decline decision; no upload started";
     }
+
     bool DeliveryReady(Item@ item) {
         if (!item.consent || !item.hasMapObservation || item.blocked || item.localStateInvalid) return false;
         if (Time::Stamp < item.retryAt) return false;
@@ -473,73 +557,135 @@ namespace RecordingDelivery {
         return null;
     }
 
-    void Upload(){
-        if(!RecorderPairing::IsLinked()||CaptureJournal::sessionId.Length>0){busy=false;return;}
-        auto item=Next();if(item is null){busy=false;return;}
-        bool reupload=item.archived&&item.manualReupload;item.manualReupload=false;
-        status=reupload?"Re-uploading original recording with same UUID...":"Uploading recording...";
-        try{
-            string body=Read(item.path);
-            if(body.Length!=item.bytes||Crypto::Sha256(body).ToLower()!=item.hash){item.blocked=true;throw("local evidence changed");}
-            auto req=Net::HttpRequest();
-            req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/recordings";
-            req.Method=Net::HttpMethod::Post;
-            req.Headers["Content-Type"]="application/json";
-            req.Headers["Authorization"]="Bearer "+RecorderPairing::capability;
-            req.Headers["X-Recording-Id"]=item.id;
-            req.Headers["X-Recording-Filename"]=item.id+".json";
-            if(item.mode=="matches")req.Headers["X-Franchise-Key"]=item.team;
-            uint attempt=RecorderPairing::generation;
-            string token=RecorderPairing::capability, device=RecorderPairing::deviceId, account=RecorderPairing::accountId;
-            req.Body=body;
-            if (!RecorderPairing::SendAndWait(req, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings")) {
+    void ValidateArchiveAck(Item@ item, Json::Value@ acknowledgment) {
+        if (string(acknowledgment["status"]) != "archived" || !bool(acknowledgment["archived"]) ||
+            string(acknowledgment["sha256"]) != item.hash || uint(acknowledgment["byteLength"]) != item.bytes ||
+            string(acknowledgment["receiptId"]).Length == 0)
+            throw("invalid acknowledgment");
+    }
+
+    void ConfirmReupload(Item@ item, Json::Value@ acknowledgment) {
+        if (string(acknowledgment["receiptId"]) != item.receipt)
+            throw("retry returned different receipt");
+
+        bool creditKnown;
+        string creditedTeam;
+        ParseCredit(item, acknowledgment, creditKnown, creditedTeam);
+        if (item.creditKnown && creditKnown && item.creditedTeam != creditedTeam)
+            throw("retry credit differs");
+
+        // Validation never changes the original acknowledgment or its credit.
+        status = "Original receipt confirmed again; archive acknowledgment unchanged";
+    }
+
+    void SaveArchiveAck(Item@ item, Json::Value@ acknowledgment) {
+        auto receipt = Json::Object();
+        receipt["acknowledgedAt"] = Time::Stamp;
+        receipt["archived"] = true;
+        receipt["sha256"] = item.hash;
+        receipt["byteLength"] = item.bytes;
+        receipt["receiptId"] = string(acknowledgment["receiptId"]);
+
+        bool creditKnown;
+        string creditedTeam;
+        ParseCredit(item, acknowledgment, creditKnown, creditedTeam);
+        if (creditKnown) {
+            if (creditedTeam.Length > 0) receipt["creditedFranchiseKey"] = creditedTeam;
+            else receipt["creditedFranchiseKey"] = Json::Value();
+        }
+        if (!SaveNew(Sidecar(item, "receipt"), receipt)) throw("could not persist receipt");
+        LoadState(item);
+        if (item.blocked || !item.archived) throw("saved receipt could not be verified");
+        item.delay = InitialRetrySeconds;
+        item.retryAt = 0;
+        status = "Archive confirmed; original recording retained";
+    }
+
+    void ScheduleUploadRetry(Item@ item, bool reupload) {
+        item.retryAt = Time::Stamp + item.delay;
+        item.delay = Math::Min(item.delay * 2, MaxRetrySeconds);
+        if (reupload) status = "Re-upload not confirmed; saved acknowledgment unchanged";
+        else if (item.blocked) status = "Recording needs review; local evidence retained";
+        else if (item.deliveryPaused) status = "Delivery paused; inspect destination or retry explicitly";
+        else status = "Delivery not confirmed; retry scheduled";
+    }
+
+    void Upload() {
+        if (!RecorderPairing::IsLinked() || CaptureJournal::sessionId.Length > 0) {
+            busy = false;
+            return;
+        }
+        auto item = Next();
+        if (item is null) {
+            busy = false;
+            return;
+        }
+
+        bool reupload = item.archived && item.manualReupload;
+        item.manualReupload = false;
+        status = reupload ? "Re-uploading original recording with same UUID..." : "Uploading recording...";
+        try {
+            string body = Read(item.path);
+            if (body.Length != item.bytes || Crypto::Sha256(body).ToLower() != item.hash) {
+                item.blocked = true;
+                throw("local evidence changed");
+            }
+
+            auto req = Net::HttpRequest();
+            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + item.mode + "/" + item.target + "/recordings";
+            req.Method = Net::HttpMethod::Post;
+            req.Headers["Content-Type"] = "application/json";
+            req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            req.Headers["X-Recording-Id"] = item.id;
+            req.Headers["X-Recording-Filename"] = item.id + ".json";
+            if (item.mode == "matches") req.Headers["X-Franchise-Key"] = item.team;
+            uint attempt = RecorderPairing::generation;
+            string token = RecorderPairing::capability;
+            string device = RecorderPairing::deviceId;
+            string account = RecorderPairing::accountId;
+            req.Body = body;
+            if (!RecorderPairing::SendAndWait(req, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings"))
                 throw("upload transport not confirmed");
-            }
             if (attempt != RecorderPairing::generation || device != RecorderPairing::deviceId ||
-                account != RecorderPairing::accountId || item.owner != RecorderPairing::playerTmid) {
+                account != RecorderPairing::accountId || item.owner != RecorderPairing::playerTmid)
                 throw("upload not confirmed for current identity");
+
+            int code = req.ResponseCode();
+            if (code == 401) {
+                if (token == RecorderPairing::capability) {
+                    RecorderPairing::capability = "";
+                    RecorderPairing::expiresAt = 0;
+                }
+                throw("renewal required");
             }
-            int code=req.ResponseCode();
-            if(code==401){if(token==RecorderPairing::capability){RecorderPairing::capability="";RecorderPairing::expiresAt=0;}throw("renewal required");}
-            if(code!=200){
-                if(!reupload&&code>=400&&code<500&&code!=408&&code!=429)LocalRecordingManager::Set(item,item.protectedLocal,true);
+            if (code != 200) {
+                if (!reupload && code >= 400 && code < 500 && code != 408 && code != 429)
+                    LocalRecordingManager::Set(item, item.protectedLocal, true);
                 throw("upload not confirmed");
             }
-            auto ack=Json::Parse(req.String());
-            if(string(ack["status"])!="archived"||!bool(ack["archived"])||string(ack["sha256"])!=item.hash||uint(ack["byteLength"])!=item.bytes||string(ack["receiptId"]).Length==0)throw("invalid acknowledgment");
-            if(reupload){
-                if(string(ack["receiptId"])!=item.receipt)throw("retry returned different receipt");
-                bool known=item.creditKnown;string previous=item.creditedTeam;
-                // Validate credit without overwriting the durable acknowledgment.
-                ReadCredit(item,ack);
-                bool conflict=known&&item.creditKnown&&previous!=item.creditedTeam;
-                item.creditKnown=known;item.creditedTeam=previous;
-                if(conflict)throw("retry credit differs");
-                status="Original receipt confirmed again; archive acknowledgment unchanged";
-                busy=false;return;
-            }
-            auto receipt=Json::Object();
-            receipt["acknowledgedAt"]=Time::Stamp;
-            receipt["archived"]=true;receipt["sha256"]=item.hash;receipt["byteLength"]=item.bytes;receipt["receiptId"]=string(ack["receiptId"]);
-            ReadCredit(item,ack);
-            if(item.creditKnown){
-                if(item.creditedTeam.Length>0)receipt["creditedFranchiseKey"]=item.creditedTeam;
-                else receipt["creditedFranchiseKey"]=Json::Value();
-            }
-            if(!SaveNew(Sidecar(item,"receipt"),receipt))throw("could not persist receipt");
-            LoadState(item);
-            item.delay=InitialRetrySeconds;item.retryAt=0;status="Archive confirmed; original recording retained";
-        }catch{
-            item.retryAt=Time::Stamp+item.delay;
-            item.delay=Math::Min(item.delay*2,MaxRetrySeconds);
-            status=reupload?"Re-upload not confirmed; saved acknowledgment unchanged":item.blocked?"Recording needs review; local evidence retained":item.deliveryPaused?"Delivery paused; inspect destination or retry explicitly":"Delivery not confirmed; retry scheduled";
+
+            string responseBody = req.String();
+            if (responseBody.Length > SessionDiscovery::MaxResponse) throw("acknowledgment too large");
+            auto acknowledgment = Json::Parse(responseBody);
+            ValidateArchiveAck(item, acknowledgment);
+            if (reupload) ConfirmReupload(item, acknowledgment);
+            else SaveArchiveAck(item, acknowledgment);
+        } catch {
+            ScheduleUploadRetry(item, reupload);
         }
-        busy=false;
+        busy = false;
     }
-    void Tick(){
-        if(!initialized){initialized=true;Refresh();}
-        if(refreshPending&&!busy&&CaptureJournal::sessionId.Length==0)Refresh();
-        if(!busy&&CaptureJournal::sessionId.Length==0&&RecorderPairing::IsLinked()&&Next() !is null){busy=true;startnew(Upload);}
+
+    void Tick() {
+        if (!initialized) {
+            initialized = true;
+            Refresh();
+        }
+        if (refreshPending && !busy && CaptureJournal::sessionId.Length == 0) Refresh();
+        if (!busy && CaptureJournal::sessionId.Length == 0 && RecorderPairing::IsLinked() && Next() !is null) {
+            busy = true;
+            startnew(Upload);
+        }
     }
     string RecordingStatus(Item@ item) {
         if (item.blocked) return "Needs review";
@@ -550,67 +696,100 @@ namespace RecordingDelivery {
         return "Awaiting consent";
     }
 
-    void Draw(){
-        if(!windowOpen)return;
-        if(UI::Begin("Zenith Recorder - Recordings",windowOpen)){
+    void DrawSavedConsent(Item@ item) {
+        if (!item.consent) return;
+        UI::TextWrapped("Consented destination: " + item.mode + " / " + item.target);
+        if (item.mode == "matches") {
+            UI::TextWrapped("Consented claim: " + (item.team == UncreditedClaim ? "Uncredited evidence" : item.team));
+            if (item.archived) {
+                string creditLabel = "Uncredited";
+                if (!item.creditKnown) creditLabel = "Unknown (older acknowledgment)";
+                else if (item.creditedTeam.Length > 0) creditLabel = item.creditedTeam;
+                UI::TextWrapped("Recorded credit: " + creditLabel + " - not verification");
+            }
+        }
+        if (item.owner != RecorderPairing::playerTmid || item.origin != RecorderBuild::ApiBaseUrl)
+            UI::TextWrapped("Saved consent belongs to a different linked identity or environment; no upload.");
+    }
+
+    void DrawAttribution(Item@ item) {
+        if (RecorderPairing::IsLinked() && Key(item.target) && UI::Button("Load franchise choices"))
+            RequestAttribution(item);
+        UI::TextWrapped(item.attributionStatus);
+        if (busy || !AttributionFresh(item)) {
+            if (item.attributionFetchedAt > 0)
+                UI::TextWrapped("Choices expired or identity changed; reload before consenting.");
+            return;
+        }
+        UI::TextWrapped("Current schedule revision: " + item.attributionScope);
+        if (item.capturedScope.Length > 0 && item.capturedKind == "matches" &&
+            item.capturedScope != item.attributionScope)
+            UI::TextWrapped("WARNING: Capture revision differs from current match. Evidence may need review.");
+
+        for (uint i = 0; i < item.attributionOptions.Length; i++) {
+            auto option = item.attributionOptions[i];
+            string claim = SessionDiscovery::Text(option["claim"]);
+            UI::PushID(claim);
+            if (UI::Button((item.team == claim ? "Selected: " : "Select: ") + SessionDiscovery::Text(option["label"])))
+                item.team = claim;
+            UI::TextWrapped(SessionDiscovery::Text(option["basis"]));
+            UI::PopID();
+        }
+        UI::TextWrapped("Credit is checked again at submission. Uncredited evidence cannot satisfy either team's quorum.");
+    }
+
+    void DrawConsentControls(Item@ item) {
+        if (item.consent || !item.hasMapObservation || item.blocked || item.localStateInvalid ||
+            busy || CaptureJournal::sessionId.Length > 0) return;
+        if (UI::Button(item.mode == "matches" ? "Type: Match" : "Type: Scrim")) {
+            item.mode = item.mode == "matches" ? "scrims" : "matches";
+            ClearAttribution(item);
+        }
+        string target = UI::InputText(item.mode == "matches" ? "Match ID" : "Scrim ID", item.target);
+        if (target != item.target) {
+            item.target = target;
+            ClearAttribution(item);
+        }
+        if (item.target != item.sessionLabel || (item.capturedKind.Length > 0 && item.mode != item.capturedKind))
+            UI::TextWrapped("WARNING: Destination differs from capture label/type. Verify before consenting; original evidence is unchanged.");
+
+        if (item.mode == "matches") DrawAttribution(item);
+        else UI::TextWrapped("Scrim submission has no franchise claim; participant authorization is checked by the backend.");
+
+        if (!busy && RecorderPairing::IsLinked() && Key(item.target) && (item.mode == "scrims" || Offered(item))) {
+            UI::TextWrapped("Submit original recording bytes to " + item.mode + " / " +
+                item.target + " as " + RecorderPairing::playerTmid + "?");
+            if (UI::Button("Confirm submission")) Confirm(item);
+        } else {
+            UI::TextWrapped("Recording remains local until valid destination, linked account and required attribution are selected.");
+        }
+        if (!busy && UI::Button("Do not upload")) Decline(item);
+    }
+
+    void DrawRecording(Item@ item) {
+        UI::PushID(item.id);
+        UI::Separator();
+        UI::Text(item.id + " - " + (item.complete ? "Finalized" : "Recovered checkpoint"));
+        UI::TextWrapped("Session: " + item.sessionLabel + " | events: " + tostring(item.count));
+        UI::Text(RecordingStatus(item));
+        if (item.path.Length > 0 && UI::Button("Copy local file path")) IO::SetClipboard(item.path);
+        LocalRecordingManager::Draw(item);
+        if (item.blocked) UI::TextWrapped("Conflicting or missing evidence/consent. Originals retained; no automatic upload.");
+        else if (!item.hasMapObservation) UI::TextWrapped("No map observed; retained locally for export, not eligible for upload.");
+        DrawSavedConsent(item);
+        ReceiptTracking::Draw(item);
+        DrawConsentControls(item);
+        UI::PopID();
+    }
+
+    void Draw() {
+        if (!windowOpen) return;
+        if (UI::Begin("Zenith Recorder - Recordings", windowOpen)) {
             UI::Text("Recorder environment: " + RecorderBuild::Environment);
             UI::TextWrapped(status);
-            if(!busy&&UI::Button("Refresh recordings"))Refresh();
+            if (!busy && UI::Button("Refresh recordings")) Refresh();
             LocalRecordingManager::DrawSettings();
-            for(uint i=0;i<items.Length;i++){
-                auto item=items[i];
-                UI::PushID(item.id);
-                UI::Separator();
-                UI::Text(item.id+" - "+(item.complete?"Finalized":"Recovered checkpoint"));
-                UI::TextWrapped("Session: "+item.sessionLabel+" | events: "+tostring(item.count));
-                UI::Text(RecordingStatus(item));
-                if(item.path.Length>0&&UI::Button("Copy local file path"))IO::SetClipboard(item.path);
-                LocalRecordingManager::Draw(item);
-                if(item.blocked) UI::TextWrapped("Conflicting or missing evidence/consent. Originals retained; no automatic upload.");
-                else if (!item.hasMapObservation) UI::TextWrapped("No map observed; retained locally for export, not eligible for upload.");
-                if(item.consent){
-                    UI::TextWrapped("Consented destination: "+item.mode+" / "+item.target);
-                    if(item.mode=="matches"){
-                        UI::TextWrapped("Consented claim: "+(item.team==UncreditedClaim?"Uncredited evidence":item.team));
-                        if(item.archived)UI::TextWrapped("Recorded credit: "+(!item.creditKnown?"Unknown (older acknowledgment)":item.creditedTeam.Length==0?"Uncredited":item.creditedTeam)+" - not verification");
-                    }
-                    if(item.owner!=RecorderPairing::playerTmid||item.origin!=RecorderBuild::ApiBaseUrl)UI::TextWrapped("Saved consent belongs to a different linked identity or environment; no upload.");
-                }
-                ReceiptTracking::Draw(item);
-                if(!item.consent&&item.hasMapObservation&&!item.blocked&&!item.localStateInvalid&&!busy&&CaptureJournal::sessionId.Length==0){
-                    if(UI::Button(item.mode=="matches"?"Type: Match":"Type: Scrim")){
-                        item.mode=item.mode=="matches"?"scrims":"matches";ClearAttribution(item);
-                    }
-                    string target=UI::InputText(item.mode=="matches"?"Match ID":"Scrim ID",item.target);
-                    if(target!=item.target){item.target=target;ClearAttribution(item);}
-                    if(item.target!=item.sessionLabel||(item.capturedKind.Length>0&&item.mode!=item.capturedKind))
-                        UI::TextWrapped("WARNING: Destination differs from capture label/type. Verify before consenting; original evidence is unchanged.");
-                    if(item.mode=="matches"){
-                        if(RecorderPairing::IsLinked()&&Key(item.target)&&UI::Button("Load franchise choices"))RequestAttribution(item);
-                        UI::TextWrapped(item.attributionStatus);
-                        if(!busy&&AttributionFresh(item)){
-                            UI::TextWrapped("Current schedule revision: "+item.attributionScope);
-                            if(item.capturedScope.Length>0&&item.capturedKind=="matches"&&item.capturedScope!=item.attributionScope)
-                                UI::TextWrapped("WARNING: Capture revision differs from current match. Evidence may need review.");
-                            for(uint j=0;j<item.attributionOptions.Length;j++){
-                                auto option=item.attributionOptions[j];
-                                string claim=SessionDiscovery::Text(option["claim"]);
-                                UI::PushID(claim);
-                                if(UI::Button((item.team==claim?"Selected: ":"Select: ")+SessionDiscovery::Text(option["label"])))item.team=claim;
-                                UI::TextWrapped(SessionDiscovery::Text(option["basis"]));
-                                UI::PopID();
-                            }
-                            UI::TextWrapped("Credit is checked again at submission. Uncredited evidence cannot satisfy either team's quorum.");
-                        }else if(item.attributionFetchedAt>0)UI::TextWrapped("Choices expired or identity changed; reload before consenting.");
-                    }else UI::TextWrapped("Scrim submission has no franchise claim; participant authorization is checked by the backend.");
-                    if(!busy&&RecorderPairing::IsLinked()&&Key(item.target)&&(item.mode=="scrims"||Offered(item))){
-                        UI::TextWrapped("Submit original recording bytes to "+item.mode+" / "+item.target+" as "+RecorderPairing::playerTmid+"?");
-                        if(UI::Button("Confirm submission"))Confirm(item);
-                    }else UI::TextWrapped("Recording remains local until valid destination, linked account and required attribution are selected.");
-                    if(!busy&&UI::Button("Do not upload"))Decline(item);
-                }
-                UI::PopID();
-            }
+            for (uint i = 0; i < items.Length; i++) DrawRecording(items[i]);
         }
         UI::End();
     }
