@@ -16,6 +16,14 @@ namespace SessionDiscovery {
         string encoded = Json::Write(value);
         return encoded.StartsWith("\"") ? string(value) : "";
     }
+    // The trusted origin determines the environment; the backend provides the
+    // actual season. Sandbox fixtures never become production destinations.
+    bool SeasonAllowed(const string &in season) {
+        if (!RecordingDelivery::Key(season)) return false;
+        if (RecorderBuild::IsTesting()) return season == "sandbox-weekend";
+        return season != "sandbox-weekend";
+    }
+
     bool Cursor(const string &in value) {
         if (value.Length == 0 || value.Length > 1024) return false;
         for (uint i = 0; i < value.Length; i++) {
@@ -64,7 +72,7 @@ namespace SessionDiscovery {
         status = "Loading relevant sessions...";
         try {
             auto req = Net::HttpRequest();
-            req.Url = RecorderPairing::baseUrl + "/v1/recorder/sessions" + (cursor.Length > 0 ? "?cursor=" + cursor : "");
+            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/sessions" + (cursor.Length > 0 ? "?cursor=" + cursor : "");
             req.Method = Net::HttpMethod::Get;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
             req.Start();
@@ -90,7 +98,7 @@ namespace SessionDiscovery {
             for (uint i = 0; i < rows.Length; i++) {
                 auto row = rows[i];
                 string kind = Text(row["sessionType"]), id = Text(row["sessionId"]), season = Text(row["seasonId"]), scope = Text(row["scopeToken"]);
-                if ((kind != "matches" && kind != "scrims") || !RecordingDelivery::Key(id) || season != "sandbox-weekend" ||
+                if ((kind != "matches" && kind != "scrims") || !RecordingDelivery::Key(id) || !SeasonAllowed(season) ||
                     Text(row["status"]).Length == 0 || (kind == "matches" && scope.Length == 0) ||
                     (kind == "scrims" && Json::Write(row["scopeToken"]) != "null" && !RecorderPairing::Hex(scope, 64)) ||
                     Json::Write(row["joinAuthorized"]) != "false" || Json::Write(row["automaticBindingAllowed"]) != "false") throw("invalid session");

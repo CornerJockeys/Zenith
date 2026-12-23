@@ -14,7 +14,7 @@ namespace ReceiptTracking {
         return item !is null && item.consent && item.archived && !item.blocked &&
             RecordingDelivery::Key(item.target) && RecordingDelivery::Key(item.receipt) &&
             (item.mode=="matches"||item.mode=="scrims") &&
-            item.owner==RecorderPairing::playerTmid && item.origin==RecorderPairing::baseUrl &&
+            item.owner==RecorderPairing::playerTmid && item.origin==RecorderBuild::ApiBaseUrl &&
             RecorderPairing::IsLinked();
     }
     bool SameOwner(){
@@ -52,7 +52,7 @@ namespace ReceiptTracking {
     void Validate(RecordingDelivery::Item@ item,Json::Value@ v){
         if(Text(v["schema"])!="zenith.owned-receipt-status.v1" ||
            Text(v["sessionType"])!=item.mode || Text(v["sessionId"])!=item.target ||
-           Text(v["seasonId"])!="sandbox-weekend" || uint64(v["asOf"])==0 ||
+           !SessionDiscovery::SeasonAllowed(Text(v["seasonId"])) || uint64(v["asOf"])==0 ||
            Text(v["sessionStatus"]).Length==0)throw("invalid receipt scope");
         auto r=v["receipt"];auto p=v["progress"];
         if(Text(r["receiptId"])!=item.receipt || Text(r["source"])!="recorder" ||
@@ -102,7 +102,7 @@ namespace ReceiptTracking {
         string token=RecorderPairing::capability;
         try{
             auto req=Net::HttpRequest();
-            req.Url=RecorderPairing::baseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/receipts/"+item.receipt;
+            req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/receipts/"+item.receipt;
             req.Method=Net::HttpMethod::Get;
             req.Headers["Authorization"]="Bearer "+token;
             req.Start();

@@ -2,14 +2,11 @@
 [Setting category="Zenith Recorder" name="Enable experimental capture"]
 bool ZR_Enabled = false;
 
-[Setting category="Zenith Recorder" name="Automatically record approved rooms"]
+[Setting category="Zenith Recorder" name="Automatically record eligible sessions"]
 bool ZR_AutoArm = false;
 
 [Setting category="Zenith Recorder" name="Report approved-room presence to Zenith"]
 bool ZR_SharePresence = false;
-
-[Setting category="Zenith Recorder" name="Local approved server logins (comma-separated, exact)"]
-string ZR_AutoRoomLogins = "";
 
 [Setting category="Zenith Recorder" name="Archived retention days (0 = forever; preview only)"]
 uint ZR_RetentionDays = 30;

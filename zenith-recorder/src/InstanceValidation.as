@@ -44,7 +44,22 @@ namespace InstanceValidation {
         return true;
     }
 
-    string LocalAccount() {
+    // The existing Zenith PROD whitelist reads this same local game identity.
+    // It does not depend on the player appearing in the current racing feed.
+    string NativeLocalAccount() {
+        try {
+            auto app = cast<CTrackMania>(GetApp());
+            if (app is null || app.LocalPlayerInfo is null) return "";
+            string account = app.LocalPlayerInfo.WebServicesUserId;
+            if (!ValidIdentifier(account)) return "";
+            return account;
+        } catch {
+            return "";
+        }
+    }
+
+    string RaceFeedAccount(bool &out ambiguous) {
+        ambiguous = false;
         try {
             auto playground = cast<CSmArenaClient>(GetApp().CurrentPlayground);
             auto app = cast<CTrackMania>(GetApp());
@@ -61,7 +76,10 @@ namespace InstanceValidation {
             if (feed.SortedPlayers_Race_Respawns is null) return "";
 
             auto players = feed.SortedPlayers_Race_Respawns;
-            if (players.Length > 128) return "";
+            if (players.Length > 128) {
+                ambiguous = true;
+                return "";
+            }
 
             string account = "";
             uint localPlayerCount = 0;
@@ -74,11 +92,28 @@ namespace InstanceValidation {
             }
 
             // No unique local account observation is an unknown identity.
+            if (localPlayerCount > 1) ambiguous = true;
             if (localPlayerCount != 1 || !ValidIdentifier(account)) return "";
             return account;
         } catch {
             return "";
         }
+    }
+
+    string LocalAccount() {
+        string nativeAccount = NativeLocalAccount();
+        bool ambiguous = false;
+        string racingAccount = RaceFeedAccount(ambiguous);
+
+        // Conflicting or ambiguous observations cannot authorize auto capture.
+        if (ambiguous) return "";
+        if (nativeAccount.Length > 0 && racingAccount.Length > 0 &&
+            nativeAccount != racingAccount) return "";
+
+        // Spectators need not appear in the race feed. Never substitute the
+        // paired account to manufacture a game identity observation.
+        if (nativeAccount.Length > 0) return nativeAccount;
+        return racingAccount;
     }
 
     // Only the current central whitelist can authorize an automatic capture.
@@ -155,7 +190,7 @@ namespace InstanceValidation {
 
         if (kind != "matches" && kind != "scrims") return false;
         if (!RecordingDelivery::Key(id)) return false;
-        if (SessionDiscovery::Text(assignment["seasonId"]) != "sandbox-weekend") return false;
+        if (!SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(assignment["seasonId"]))) return false;
         if (scope.Length == 0) return false;
         if (SessionDiscovery::Text(room["serverLogin"]) != login) return false;
         if (SessionDiscovery::Text(room["status"]) != "ready") return false;
@@ -196,7 +231,7 @@ namespace InstanceValidation {
 
         try {
             auto request = Net::HttpRequest();
-            request.Url = RecorderPairing::baseUrl + "/v1/recorder/instance";
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/instance";
             request.Method = Net::HttpMethod::Get;
             request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
             request.Headers["X-Zenith-Recorder-Instance"] = instanceId;

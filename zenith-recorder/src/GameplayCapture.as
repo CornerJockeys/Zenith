@@ -172,6 +172,8 @@ namespace GameplayCapture {
         context["sessionType"] = sessionMode;
         context["requestedSessionId"] = sessionLabel;
         context["backendContextAvailable"] = bound;
+        // Preserve the reported frozen context as evidence. In FFA, A/B/C/D
+        // are queue slots; do not use those labels to reinterpret team numbers.
         if (bound) context["backendContext"] = RoomContext::snapshot;
         else context["backendContext"] = Json::Value();
         context["manualExpectedLogin"] = expectedServerLogin;
@@ -776,7 +778,7 @@ namespace GameplayCapture {
     void Draw() {
         if (!windowOpen) return;
         if (UI::Begin("Zenith Recorder - Capture", windowOpen)) {
-            UI::Text("Development capture - sandbox only");
+            UI::Text("Recorder environment: " + RecorderBuild::Environment);
             UI::Text(status);
             UI::Text("Server login: " + ObservedServerLogin());
             UI::TextWrapped("Observed room name: " + ObservedServerName());
@@ -798,6 +800,9 @@ namespace GameplayCapture {
                 if (RecorderPairing::IsLinked() && !RoomContext::busy && UI::Button("Load backend room context")) startnew(RoomContext::Fetch);
                 UI::TextWrapped(RoomContext::status);
                 if (RoomContext::Fresh(sessionMode, sessionLabel)) {
+                    UI::TextWrapped("Format: " + RoomContext::FormatLabel());
+                    string slot = RoomContext::AssignedSlot();
+                    if (slot.Length > 0) UI::Text("Assigned FFA slot: " + slot);
                     UI::TextWrapped("Scope: " + (RoomContext::Scope().Length > 0 ? RoomContext::Scope() : "unknown / no frozen plan"));
                     UI::TextWrapped("Room assignment: " + RoomContext::RoomState() + " (not admission authority)");
                     if (RoomContext::RoomName().Length > 0) UI::TextWrapped("Expected room name: " + RoomContext::RoomName());
@@ -809,7 +814,7 @@ namespace GameplayCapture {
                 if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::RoomName().Length > 0 && observedName.Length > 0 && RoomContext::RoomName() != observedName) UI::TextWrapped("WARNING: observed room name differs from assigned name. Name comparison is advisory.");
                 if (RoomContext::Fresh(sessionMode, sessionLabel) && RoomContext::ServerLogin().Length > 0 && RoomContext::ServerLogin() != ObservedServerLogin()) UI::TextWrapped("WARNING: observed room differs from backend expected server login. Evidence will be retained with mismatch.");
                 expectedServerLogin = UI::InputText("Expected server login (optional)", expectedServerLogin);
-                UI::Text("Arm only in the intended test room. Room label is not a backend match binding.");
+                UI::Text("Arm only in the intended room. A local label is not a backend session binding.");
                 if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) UI::TextWrapped("Selected session needs fresh context; refresh or explicitly choose manual capture.");
                 if (!ZR_Enabled) UI::TextWrapped("Enable experimental capture in Zenith Recorder settings to arm.");
                 else if (sessionLabel.Length == 0) UI::TextWrapped("A session ID or local label is required to arm manual recording.");
@@ -822,7 +827,7 @@ namespace GameplayCapture {
             UI::Text("Events: " + tostring(CaptureJournal::records.Length));
             UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));
             UI::Text("Latest checkpoint: " + tostring(CaptureJournal::lastSavedBytes) + " bytes");
-            UI::TextWrapped("Recording folder: ZenithRecorder/" + CaptureJournal::captureFolder);
+            UI::TextWrapped("Recording folder: " + RecorderBuild::RecordingsRoot + "/" + CaptureJournal::captureFolder);
             if (CaptureJournal::fileName.Length > 0) {
                 UI::TextWrapped("Last saved: " + CaptureJournal::fileName);
                 if (UI::Button("Copy saved recording path")) IO::SetClipboard(IO::FromStorageFolder(CaptureJournal::fileName));

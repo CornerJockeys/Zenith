@@ -42,7 +42,7 @@ namespace RecordingDelivery {
         return file.ReadToEnd();
     }
     string Sidecar(Item@ item,const string &in suffix) {
-        return IO::FromStorageFolder("ZenithRecorder/"+item.id+"-"+suffix+".json");
+        return IO::FromStorageFolder(RecorderBuild::RecordingsRoot + "/" + item.id+"-"+suffix+".json");
     }
     bool SaveNew(const string &in path,Json::Value@ value) {
         if(IO::FileExists(path))return false;
@@ -126,7 +126,7 @@ namespace RecordingDelivery {
         uint attempt=RecorderPairing::generation;
         try {
             auto req=Net::HttpRequest();
-            req.Url=RecorderPairing::baseUrl+"/v1/recorder/matches/"+target+"/attribution";
+            req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/matches/"+target+"/attribution";
             req.Method=Net::HttpMethod::Get;
             req.Headers["Authorization"]="Bearer "+RecorderPairing::capability;
             req.Start();
@@ -143,7 +143,7 @@ namespace RecordingDelivery {
             auto value=Json::Parse(body);
             auto options=value["options"];
             if(SessionDiscovery::Text(value["schema"])!="zenith.match-attribution-options.v1"||
-                SessionDiscovery::Text(value["matchId"])!=target||SessionDiscovery::Text(value["seasonId"])!="sandbox-weekend"||
+                SessionDiscovery::Text(value["matchId"])!=target||!SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(value["seasonId"]))||
                 Json::Write(value["selectionRequired"])!="true"||Json::Write(value["creditGuaranteed"])!="false"||
                 Json::Write(value["independentQuorumGuaranteed"])!="false"||!Json::Write(options).StartsWith("[")||
                 options.Length<1||options.Length>3)throw("invalid attribution schema");
@@ -216,6 +216,14 @@ namespace RecordingDelivery {
             }
         }catch{item.blocked=true;}
     }
+    // This is a local routing guard, not cryptographic proof of provenance.
+    // Older unmarked recordings are accepted only in the original testing root.
+    bool CaptureEnvironmentAllowed(Json::Value@ root) {
+        auto marker = root["captureEnvironment"];
+        if (Json::Write(marker) == "null") return RecorderBuild::IsTesting();
+        return SessionDiscovery::Text(marker) == RecorderBuild::Environment;
+    }
+
     // Compatible snapshots must share every event in their common prefix.
     // A completed snapshot cannot have a longer successor under the same recording ID.
     bool Compatible(Json::Value@ a, Json::Value@ b) {
@@ -260,7 +268,10 @@ namespace RecordingDelivery {
                     auto v=Json::FromFile(path);
                     if(string(v["source"])!="zenith-recorder"||uint(v["schemaVersion"])!=1)continue;
                     string id=string(v["recordingId"]),key=string(v["captureKey"]);
-                    if(key.Length==0){invalidSnapshots++;continue;}
+                    if (!CaptureEnvironmentAllowed(v) || key.Length == 0) {
+                        invalidSnapshots++;
+                        continue;
+                    }
                     if(!ValidId(id)){
                         string h=Crypto::Sha256("legacy:"+key).ToLower();
                         id=h.SubStr(0,8)+"-"+h.SubStr(8,4)+"-8"+h.SubStr(13,3)+"-8"+h.SubStr(17,3)+"-"+h.SubStr(20,12);
@@ -320,7 +331,7 @@ namespace RecordingDelivery {
             v["target"]=item.target;v["team"]=item.mode=="matches"?item.team:"";v["mode"]=item.mode;
             // Preview scope is a historical consent hint, not a server credit grant.
             if(item.mode=="matches")v["attributionScheduleVersion"]=item.attributionScope;
-            v["owner"]=RecorderPairing::playerTmid;v["origin"]=RecorderPairing::baseUrl;
+            v["owner"]=RecorderPairing::playerTmid;v["origin"]=RecorderBuild::ApiBaseUrl;
             v["sha256"]=Crypto::Sha256(body).ToLower();v["byteLength"]=body.Length;
             if(!SaveNew(Sidecar(item,"consent"),v)){status="Could not persist consent; no upload started";return;}
             LoadState(item);item.retryAt=0;item.delay=5;
@@ -334,7 +345,7 @@ namespace RecordingDelivery {
     Item@ Next(){
         for(uint i=0;i<items.Length;i++){
             auto item=items[i];
-            if(item.consent&&!item.blocked&&!item.localStateInvalid&&((!item.archived&&!item.deliveryPaused)||(item.archived&&item.manualReupload))&&Time::Stamp>=item.retryAt&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderPairing::baseUrl)return item;
+            if(item.consent&&!item.blocked&&!item.localStateInvalid&&((!item.archived&&!item.deliveryPaused)||(item.archived&&item.manualReupload))&&Time::Stamp>=item.retryAt&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderBuild::ApiBaseUrl)return item;
         }
         return null;
     }
@@ -347,7 +358,7 @@ namespace RecordingDelivery {
             string body=Read(item.path);
             if(body.Length!=item.bytes||Crypto::Sha256(body).ToLower()!=item.hash){item.blocked=true;throw("local evidence changed");}
             auto req=Net::HttpRequest();
-            req.Url=RecorderPairing::baseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/recordings";
+            req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/recordings";
             req.Method=Net::HttpMethod::Post;
             req.Headers["Content-Type"]="application/json";
             req.Headers["Authorization"]="Bearer "+RecorderPairing::capability;
@@ -403,6 +414,7 @@ namespace RecordingDelivery {
     void Draw(){
         if(!windowOpen)return;
         if(UI::Begin("Zenith Recorder - Recordings",windowOpen)){
+            UI::Text("Recorder environment: " + RecorderBuild::Environment);
             UI::TextWrapped(status);
             if(!busy&&UI::Button("Refresh recordings"))Refresh();
             LocalRecordingManager::DrawSettings();
@@ -422,7 +434,7 @@ namespace RecordingDelivery {
                         UI::TextWrapped("Consented claim: "+(item.team==UncreditedClaim?"Uncredited evidence":item.team));
                         if(item.archived)UI::TextWrapped("Recorded credit: "+(!item.creditKnown?"Unknown (older acknowledgment)":item.creditedTeam.Length==0?"Uncredited":item.creditedTeam)+" - not verification");
                     }
-                    if(item.owner!=RecorderPairing::playerTmid||item.origin!=RecorderPairing::baseUrl)UI::TextWrapped("Saved consent belongs to a different linked identity or environment; no upload.");
+                    if(item.owner!=RecorderPairing::playerTmid||item.origin!=RecorderBuild::ApiBaseUrl)UI::TextWrapped("Saved consent belongs to a different linked identity or environment; no upload.");
                 }
                 ReceiptTracking::Draw(item);
                 if(!item.consent&&!item.blocked&&!item.localStateInvalid&&!busy&&CaptureJournal::sessionId.Length==0){

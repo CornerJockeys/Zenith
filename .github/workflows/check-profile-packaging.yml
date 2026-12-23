@@ -90,10 +90,10 @@ jobs:
           test ! -e dist/ci/zenith-production/runtime
           node --check dist/ci/zenith-production/backend/api/src/league-data.js
 
-      - name: Package sandbox-only Zenith Recorder
+      - name: Check Recorder profiles and package sandbox-only artifact
         run: |
           python3 scripts/test-recorder-manifest.py
-          python3 scripts/package-zenith-recorder.py --out dist/ci/recorder-testing
+          python3 scripts/package-zenith-recorder.py --profile testing --out dist/ci/recorder-testing
           (cd dist/ci/recorder-testing && sha256sum -c *.op.sha256)
       - name: Attach recorder source package for in-game testing
         uses: actions/upload-artifact@v4

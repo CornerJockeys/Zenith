@@ -35,6 +35,28 @@ namespace RoomContext {
             selectedDevice == RecorderPairing::deviceId && selectedOwner == RecorderPairing::playerTmid &&
             selectedAccount == RecorderPairing::accountId && selectedKind == GameplayCapture::sessionMode && selectedId == GameplayCapture::sessionLabel;
     }
+    // FFA is a scrim format, not a separate backend route or native team.
+    string FormatLabel() {
+        try {
+            if (SessionDiscovery::Text(snapshot["sessionType"]) != "scrims") return "Match";
+            if (SessionDiscovery::Text(snapshot["sidePolicyVersion"]) == "ffa-slot-order-v1")
+                return "Free-for-all scrim";
+            return "Scrim";
+        } catch {
+            return "Session format unknown";
+        }
+    }
+
+    string AssignedSlot() {
+        try {
+            if (SessionDiscovery::Text(snapshot["sessionType"]) != "scrims") return "";
+            if (SessionDiscovery::Text(snapshot["sidePolicyVersion"]) != "ffa-slot-order-v1") return "";
+            string slot = SessionDiscovery::Text(snapshot["side"]);
+            if (slot == "A" || slot == "B" || slot == "C" || slot == "D") return slot;
+        } catch {}
+        return "";
+    }
+
     string Scope() { try { return SessionDiscovery::Text(snapshot["scopeToken"]); } catch { return ""; } }
     string RoomState() {
         try {
@@ -82,7 +104,7 @@ namespace RoomContext {
         owner = RecorderPairing::playerTmid; ownerGeneration = RecorderPairing::generation;
         ownerDevice = RecorderPairing::deviceId; ownerAccount = RecorderPairing::accountId;
         fetchedAt = Time::Now;
-        status = "Automatically selected reported room context (evidence only)";
+        status = FormatLabel() + " selected from reported room context (evidence only)";
     }
     void Fetch() {
         if (busy || GameplayCapture::armed || !RecorderPairing::IsLinked() ||
@@ -98,7 +120,7 @@ namespace RoomContext {
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
             auto req = Net::HttpRequest();
-            req.Url = RecorderPairing::baseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
+            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
             req.Method = Net::HttpMethod::Get;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
             req.Start();
@@ -111,7 +133,7 @@ namespace RoomContext {
                 GameplayCapture::sessionLabel != id || GameplayCapture::sessionMode != kind ||
                 actor != RecorderPairing::playerTmid || device != RecorderPairing::deviceId || account != RecorderPairing::accountId ||
                 attempt != RecorderPairing::generation || !RecorderPairing::IsLinked() || GameplayCapture::armed || CaptureJournal::sessionId.Length > 0 ||
-                SessionDiscovery::Text(value["seasonId"]) != "sandbox-weekend" || Json::Write(value["joinAuthorized"]) != "false" || Json::Write(value["automaticBindingAllowed"]) != "false")
+                !SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(value["seasonId"])) || Json::Write(value["joinAuthorized"]) != "false" || Json::Write(value["automaticBindingAllowed"]) != "false")
                 throw("context changed during request");
             string scope = SessionDiscovery::Text(value["scopeToken"]);
             if ((kind == "matches" && (scope.Length == 0 || scope != tostring(uint64(value["scheduleVersion"])))) ||

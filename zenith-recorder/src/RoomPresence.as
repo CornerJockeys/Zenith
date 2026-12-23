@@ -75,7 +75,7 @@ namespace RoomPresence {
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
             auto req = Net::HttpRequest();
-            req.Url = RecorderPairing::baseUrl + "/v1/recorder/whitelist";
+            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/whitelist";
             req.Method = Net::HttpMethod::Get;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
             req.Start();
@@ -184,7 +184,7 @@ namespace RoomPresence {
                 payload["recording"] = recording;
             }
             auto req = Net::HttpRequest();
-            req.Url = RecorderPairing::baseUrl + "/v1/recorder/presence";
+            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/presence";
             req.Method = Net::HttpMethod::Post;
             req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
             req.Headers["Content-Type"] = "application/json";

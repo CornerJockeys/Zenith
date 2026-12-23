@@ -47,7 +47,7 @@ namespace CaptureJournal {
         cleanupWarning = false;
         recordingId = "";
         try {
-            RecordingFolders::Ensure("ZenithRecorder",captureFolder);
+            RecordingFolders::Ensure(RecorderBuild::RecordingsRoot, captureFolder);
         } catch {}
         recordingId = RecordingDelivery::NewId(captureKey);
         Flush();
@@ -60,7 +60,7 @@ namespace CaptureJournal {
         if (prior.Length == 0) return true;
         if (prior == fileName || priorHash.Length != 64) return false;
         try {
-            string sidecar = IO::FromStorageFolder("ZenithRecorder/" + recordingId);
+            string sidecar = IO::FromStorageFolder(RecorderBuild::RecordingsRoot + "/" + recordingId);
             if (IO::FileExists(sidecar + "-consent.json") || IO::FileExists(sidecar + "-receipt.json")) return false;
             string path = IO::FromStorageFolder(prior);
             if (!IO::FileExists(path)) return true;
@@ -87,6 +87,7 @@ namespace CaptureJournal {
         auto root = Json::Object();
         root["schemaVersion"] = 1;
         root["source"] = "zenith-recorder";
+        root["captureEnvironment"] = RecorderBuild::Environment;
         root["sessionId"] = sessionId;
         root["captureKey"] = captureKey;
         root["recordingId"] = recordingId;
@@ -98,11 +99,12 @@ namespace CaptureJournal {
             candidate = RecordingFolders::CapturePath(captureKey + "-" + tostring(checkpointNumber++) + ".json",captureFolder);
         } while (IO::FileExists(IO::FromStorageFolder(candidate)));
         try {
-            RecordingFolders::Ensure("ZenithRecorder",captureFolder);
+            RecordingFolders::Ensure(RecorderBuild::RecordingsRoot, captureFolder);
             string path = IO::FromStorageFolder(candidate);
             Json::ToFile(path, root);
             auto check = Json::FromFile(path);
-            if (string(check["captureKey"]) != captureKey ||
+            if (SessionDiscovery::Text(check["captureEnvironment"]) != RecorderBuild::Environment ||
+                string(check["captureKey"]) != captureKey ||
                 uint(check["eventCount"]) != records.Length ||
                 check["events"].Length != records.Length ||
                 bool(check["complete"]) != closing ||

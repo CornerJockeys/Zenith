@@ -1,47 +1,79 @@
 // Local management is intentionally non-destructive until Openplanet acceptance.
 // No deletion or automatic retention activation in this experimental build.
 namespace LocalRecordingManager {
-    const uint MaxStateRevisions=1024;
-    string Path(RecordingDelivery::Item@ item,uint revision){
-        return IO::FromStorageFolder("ZenithRecorder/"+item.id+"-local-"+tostring(revision)+".json");
+    const uint MaxStateRevisions = 1024;
+
+    string Path(RecordingDelivery::Item@ item, uint revision) {
+        return IO::FromStorageFolder(RecorderBuild::RecordingsRoot + "/" +
+            item.id + "-local-" + tostring(revision) + ".json");
     }
-    bool RetentionValid(uint days){return days==0||days==7||days==14||days==30||days==90;}
-    // Immutable local-only state journal. A failed or malformed state read
-    // protects evidence and stops delivery rather than guessing.
-    void Load(RecordingDelivery::Item@ item){
-        item.localRevision=0;item.protectedLocal=false;item.deliveryPaused=false;
-        try{
-            // Read exact sequential revisions. No arbitrary path from a sidecar.
-            for(uint i=1;i<=MaxStateRevisions;i++){
-                string path=Path(item,i);
-                if(!IO::FileExists(path))return;
-                auto v=Json::FromFile(path);
-                if(SessionDiscovery::Text(v["schema"])!="zenith.recorder-local-state.v1"||
-                    SessionDiscovery::Text(v["recordingId"])!=item.id||uint(v["revision"])!=i||
-                    (Json::Write(v["protected"])!="true"&&Json::Write(v["protected"])!="false")||
-                    (Json::Write(v["paused"])!="true"&&Json::Write(v["paused"])!="false"))throw("invalid local state");
-                item.protectedLocal=bool(v["protected"]);item.deliveryPaused=bool(v["paused"]);
-                item.localRevision=i;
+
+    bool RetentionValid(uint days) {
+        return days == 0 || days == 7 || days == 14 || days == 30 || days == 90;
+    }
+
+    bool IsBoolean(Json::Value@ value) {
+        string encoded = Json::Write(value);
+        return encoded == "true" || encoded == "false";
+    }
+
+    void ProtectInvalidState(RecordingDelivery::Item@ item) {
+        item.localStateInvalid = true;
+        item.protectedLocal = true;
+        item.deliveryPaused = true;
+    }
+
+    bool ValidRevision(RecordingDelivery::Item@ item, Json::Value@ value, uint revision) {
+        return SessionDiscovery::Text(value["schema"]) == "zenith.recorder-local-state.v1" &&
+            SessionDiscovery::Text(value["recordingId"]) == item.id &&
+            uint(value["revision"]) == revision &&
+            IsBoolean(value["protected"]) && IsBoolean(value["paused"]);
+    }
+
+    // Immutable local-only state journal. Invalid state protects evidence and
+    // stops delivery rather than guessing what the user's choice was.
+    void Load(RecordingDelivery::Item@ item) {
+        item.localRevision = 0;
+        item.protectedLocal = false;
+        item.deliveryPaused = false;
+        try {
+            for (uint revision = 1; revision <= MaxStateRevisions; revision++) {
+                string path = Path(item, revision);
+                if (!IO::FileExists(path)) return;
+                auto value = Json::FromFile(path);
+                if (!ValidRevision(item, value, revision)) throw("invalid local state");
+                item.protectedLocal = bool(value["protected"]);
+                item.deliveryPaused = bool(value["paused"]);
+                item.localRevision = revision;
             }
             throw("local state limit");
-        }catch{item.localStateInvalid=true;item.protectedLocal=true;item.deliveryPaused=true;}
+        } catch {
+            ProtectInvalidState(item);
+        }
     }
-    bool Set(RecordingDelivery::Item@ item,bool protect,bool pause){
-        if(item.localStateInvalid||item.localRevision>=MaxStateRevisions-1)return false;
-        uint revision=item.localRevision+1;
-        auto v=Json::Object();
-        v["schema"]="zenith.recorder-local-state.v1";v["recordingId"]=item.id;v["revision"]=revision;
-        v["protected"]=protect;v["paused"]=pause;
-        if(!RecordingDelivery::SaveNew(Path(item,revision),v)){
-            item.localStateInvalid=true;item.protectedLocal=true;item.deliveryPaused=true;
-            RecordingDelivery::status="Local state could not be saved; evidence retained and delivery paused for this launch";
+
+    bool Set(RecordingDelivery::Item@ item, bool protect, bool pause) {
+        if (item.localStateInvalid || item.localRevision >= MaxStateRevisions - 1) return false;
+        uint revision = item.localRevision + 1;
+        auto value = Json::Object();
+        value["schema"] = "zenith.recorder-local-state.v1";
+        value["recordingId"] = item.id;
+        value["revision"] = revision;
+        value["protected"] = protect;
+        value["paused"] = pause;
+        if (!RecordingDelivery::SaveNew(Path(item, revision), value)) {
+            ProtectInvalidState(item);
+            RecordingDelivery::status = "Local state could not be saved; evidence retained and delivery paused for this launch";
             return false;
         }
-        item.localRevision=revision;item.protectedLocal=protect;item.deliveryPaused=pause;
+        item.localRevision = revision;
+        item.protectedLocal = protect;
+        item.deliveryPaused = pause;
         return true;
     }
+
     bool OwnsConsent(RecordingDelivery::Item@ item){
-        return item.consent&&RecorderPairing::IsLinked()&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderPairing::baseUrl;
+        return item.consent&&RecorderPairing::IsLinked()&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderBuild::ApiBaseUrl;
     }
     bool ExactBytes(RecordingDelivery::Item@ item){
         if(!item.consent||item.blocked||item.path.Length==0)return false;
@@ -58,9 +90,9 @@ namespace LocalRecordingManager {
                 throw("source bytes differ");
             string kind=item.consent?item.mode:(item.capturedContextConfirmed?item.capturedKind:"");
             string category=RecordingFolders::Category(kind);
-            RecordingFolders::Ensure("ZenithRecorderExports",category);
+            RecordingFolders::Ensure(RecorderBuild::ExportsRoot,category);
             string digest=Crypto::Sha256(bytes).ToLower();
-            string path=IO::FromStorageFolder("ZenithRecorderExports/"+category+"/"+item.id+"-"+digest+".json");
+            string path=IO::FromStorageFolder(RecorderBuild::ExportsRoot + "/" + category+"/"+item.id+"-"+digest+".json");
             if(!IO::FileExists(path)){
                 {IO::File output(path,IO::FileMode::Write);output.Write(bytes);}
             }
@@ -81,7 +113,7 @@ namespace LocalRecordingManager {
         return "Retention: "+tostring((interval-age+86399)/86400)+" day(s) remaining";
     }
     void DrawSettings(){
-        UI::TextWrapped("Local retention after archive acknowledgment (cleanup disabled in testing)");
+        UI::TextWrapped("Local retention after archive acknowledgment (cleanup disabled pending filesystem acceptance)");
         UI::TextWrapped(ZR_RetentionDays==0?"Indefinitely":tostring(ZR_RetentionDays)+" days");
         array<uint> choices={7,14,30,90,0};
         for(uint i=0;i<choices.Length;i++){
