@@ -1,8 +1,9 @@
 [meta]
 name = "Zenith Recorder"
-author = "Zenith"
+author = "CornerJockeys"
 category = "Utilities"
-version = "0.0.13"
+version = "0.0.14"
+siteid = 1016
 
 [script]
 dependencies = ["MLHook", "MLFeedRaceData"]

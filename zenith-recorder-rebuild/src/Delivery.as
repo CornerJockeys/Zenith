@@ -26,13 +26,13 @@ namespace Delivery {
 
     bool Offered(Recordings::Entry@ entry) {
         if (!FreshChoices(entry)) return false;
-        for (uint i = 0; i < choices.Length; i++) if (Text(choices[i]["claim"]) == entry.claim) return true;
+        for (uint i = 0; i < choices.Length; i++) if (JsonText(choices[i]["claim"]) == entry.claim) return true;
         return false;
     }
 
     bool ValidChoices(Json::Value@ response, const string &in target) {
-        if (Text(response["schema"]) != "zenith.match-attribution-options.v1" ||
-            Text(response["matchId"]) != target || !IsSeason(Text(response["seasonId"])) ||
+        if (JsonText(response["schema"]) != "zenith.match-attribution-options.v1" ||
+            JsonText(response["matchId"]) != target || !IsSeason(JsonText(response["seasonId"])) ||
             !IsTrue(response["selectionRequired"]) || !IsFalse(response["creditGuaranteed"]) ||
             !IsFalse(response["independentQuorumGuaranteed"])) return false;
         auto options = response["options"];
@@ -42,15 +42,17 @@ namespace Delivery {
         for (uint i = 0; i < options.Length; i++) {
             auto option = options[i];
             if (!IsObject(option)) return false;
-            string claim = Text(option["claim"]);
-            if (!IsClaim(claim) || Text(option["label"]).Length == 0 || seen.Exists(claim)) return false;
+            string claim = JsonText(option["claim"]);
+            if (!IsClaim(claim) || JsonText(option["label"]).Length == 0 || seen.Exists(claim)) return false;
             seen.Set(claim, true);
             if (claim == Config::uncredited) {
-                if (Text(option["kind"]) != "uncredited" || !IsNull(option["franchiseKey"])) return false;
+                if (JsonText(option["kind"]) != "uncredited" || !IsNull(option["franchiseKey"])) return false;
                 uncreditedCount++;
-            } else if (Text(option["kind"]) != "franchise" || Text(option["franchiseKey"]) != claim) return false;
+            } else if (JsonText(option["kind"]) != "franchise" || JsonText(option["franchiseKey"]) != claim) return false;
         }
-        return uncreditedCount == 1 && Json::Write(response["ambiguous"]) == (options.Length > 2 ? "true" : "false");
+        return uncreditedCount == 1 && IsNumber(response["scheduleVersion"]) &&
+            uint64(response["scheduleVersion"]) > 0 &&
+            (options.Length > 2 ? IsTrue(response["ambiguous"]) : IsFalse(response["ambiguous"]));
     }
 
     void FetchChoices() {
@@ -81,41 +83,57 @@ namespace Delivery {
 
     bool CanConsent(Recordings::Entry@ entry) {
         return !busy && !Journal::Active() && !entry.Consented() && !entry.blocked && entry.hasMap &&
-            !entry.stateInvalid && Account::Linked() && IsKey(entry.target) &&
+            !entry.stateInvalid && Account::Linked() && ValidId(entry.target) &&
             (entry.kind == "scrims" || Offered(entry));
     }
 
     void Confirm(Recordings::Entry@ entry) {
         if (!CanConsent(entry)) return;
-        try {
-            string bytes = Files::Read(entry.path);
-            auto journal = Json::Parse(bytes);
-            if (bytes.Length > Config::uploadLimit || Files::Hash(bytes) != entry.scannedHash || !Files::ValidJournal(journal) ||
-                Text(journal["recordingId"]) != entry.id || Text(journal["sessionId"]) != entry.session) {
-                Recordings::status = "Recording invalid or above upload limit; retained locally";
-                return;
-            }
-            auto consent = Json::Object();
-            consent["target"] = entry.target;
-            consent["mode"] = entry.kind;
-            consent["team"] = entry.kind == "matches" ? entry.claim : "";
-            consent["owner"] = Account::owner;
-            consent["origin"] = Config::apiOrigin;
-            consent["sha256"] = Files::Hash(bytes);
-            consent["byteLength"] = bytes.Length;
-            if (!Files::SaveNew(entry.Sidecar("consent"), consent)) {
-                Recordings::status = "Consent write failed; no upload started";
-                entry.blocked = true;
-                return;
-            }
-            @entry.consent = consent;
-            entry.declined = false;
-            entry.retryAt = 0;
-            entry.retrySeconds = 5;
-            ClearChoices();
-        } catch {
-            Recordings::status = "Consent failed; original retained";
+        string bytes;
+        try { bytes = Files::Read(entry.path); }
+        catch {
+            Recordings::status = "Could not read recording; no upload started";
+            return;
         }
+        if (bytes.Length == 0 || bytes.Length > Config::uploadLimit) {
+            Recordings::status = "Recording empty or above upload limit; retained locally";
+            return;
+        }
+        string hash = Files::Hash(bytes);
+        if (hash != entry.scannedHash) {
+            Recordings::status = "Recording changed; refresh before confirming";
+            return;
+        }
+        try {
+            auto journal = Json::Parse(bytes);
+            if (!Files::ValidJournal(journal) || JsonText(journal["recordingId"]) != entry.id ||
+                JsonText(journal["sessionId"]) != entry.session) {
+                Recordings::status = "Invalid recording; no upload started";
+                return;
+            }
+        } catch {
+            Recordings::status = "Could not parse recording; no upload started";
+            return;
+        }
+        auto consent = Json::Object();
+        consent["target"] = entry.target;
+        consent["mode"] = entry.kind;
+        consent["team"] = entry.kind == "matches" ? entry.claim : "";
+        consent["owner"] = Account::owner;
+        consent["origin"] = Config::apiOrigin;
+        consent["sha256"] = hash;
+        consent["byteLength"] = bytes.Length;
+        if (!Files::SaveNew(entry.Sidecar("consent"), consent)) {
+            Recordings::status = "Consent write failed; no upload started";
+            entry.issue = "Could not save upload confirmation";
+            entry.blocked = true;
+            return;
+        }
+        @entry.consent = consent;
+        entry.declined = false;
+        entry.retryAt = 0;
+        entry.retrySeconds = 5;
+        ClearChoices();
     }
 
     void Decline(Recordings::Entry@ entry) {
@@ -136,22 +154,29 @@ namespace Delivery {
     }
 
     bool ConfirmArchive(Recordings::Entry@ entry, Json::Value@ response, bool reupload) {
-        if (Text(response["status"]) != "archived" || !Recordings::ValidReceipt(entry, response)) return false;
+        if (JsonText(response["status"]) != "archived" || !Recordings::ValidReceipt(entry, response)) {
+            Recordings::status = "Archive acknowledgment does not match recording";
+            return false;
+        }
         if (reupload) {
-            if (Text(response["receiptId"]) != Text(entry.receipt["receiptId"]) ||
-                Text(response["creditedFranchiseKey"]) != Text(entry.receipt["creditedFranchiseKey"])) return false;
+            if (JsonText(response["receiptId"]) != JsonText(entry.receipt["receiptId"]) ||
+                JsonText(response["creditedFranchiseKey"]) != JsonText(entry.receipt["creditedFranchiseKey"])) {
+                Recordings::status = "Re-upload receipt differs from original receipt";
+                return false;
+            }
             Recordings::status = "Original archive receipt confirmed again";
             return true;
         }
         auto receipt = Json::Object();
-        receipt["receiptId"] = Text(response["receiptId"]);
+        receipt["receiptId"] = JsonText(response["receiptId"]);
         receipt["archived"] = true;
-        receipt["sha256"] = Text(response["sha256"]);
+        receipt["sha256"] = JsonText(response["sha256"]);
         receipt["byteLength"] = uint(response["byteLength"]);
         receipt["acknowledgedAt"] = Time::Stamp;
         if (entry.kind == "matches") receipt["creditedFranchiseKey"] = response["creditedFranchiseKey"];
         if (!Files::SaveNew(entry.Sidecar("receipt"), receipt)) {
             entry.blocked = true;
+            entry.issue = "Could not save archive receipt";
             Recordings::status = "Receipt write failed; refresh to inspect";
             return false;
         }
@@ -181,12 +206,14 @@ namespace Delivery {
         try { bytes = Files::Read(entry.path); }
         catch {
             entry.blocked = true;
+            entry.issue = "Could not read original recording";
             busy = false;
             Recordings::status = "Original recording could not be read";
             return;
         }
         if (!Recordings::ExactBytes(entry, bytes)) {
             entry.blocked = true;
+            entry.issue = "Recording changed after upload confirmation";
             busy = false;
             Recordings::status = "Original recording differs from consent";
             return;
@@ -203,16 +230,18 @@ namespace Delivery {
             return;
         }
         if (!reply.Ok()) {
-            if (!reupload && reply.code >= 400 && reply.code < 500 && reply.code != 408 && reply.code != 429)
-                LocalState::Save(entry, entry.protectedLocal, true);
-            Retry(entry, reupload ? "Re-upload not confirmed; original receipt unchanged" : "Upload not confirmed");
+            if (!reupload && reply.code >= 400 && reply.code < 500 && reply.code != 408 && reply.code != 429) {
+                if (!LocalState::Save(entry, entry.protectedLocal, true)) return;
+            }
+            string failure = reply.error.Length > 0 ? reply.error : "HTTP " + tostring(reply.code);
+            Retry(entry, (reupload ? "Re-upload not confirmed: " : "Upload not confirmed: ") + failure);
             return;
         }
         bool confirmed = false;
         try { confirmed = ConfirmArchive(entry, reply.json, reupload); }
         catch { Recordings::status = "Invalid archive response"; }
         if (!confirmed) {
-            Retry(entry, "Archive acknowledgment not confirmed");
+            if (!entry.blocked) Retry(entry, Recordings::status);
             return;
         }
         entry.retryAt = 0;
@@ -228,7 +257,7 @@ namespace Delivery {
     }
 
     void DrawChoices(Recordings::Entry@ entry) {
-        if (Account::Linked() && IsKey(entry.target) && UI::Button("Load franchise choices")) {
+        if (Account::Linked() && ValidId(entry.target) && UI::Button("Load franchise choices")) {
             busy = true;
             choiceId = entry.id;
             startnew(FetchChoices);
@@ -241,10 +270,10 @@ namespace Delivery {
             UI::TextWrapped("Capture revision differs; verify the destination before consenting.");
         for (uint i = 0; i < choices.Length; i++) {
             auto option = choices[i];
-            string claim = Text(option["claim"]);
+            string claim = JsonText(option["claim"]);
             UI::PushID(claim);
-            if (UI::Button((entry.claim == claim ? "Selected: " : "Select: ") + Text(option["label"]))) entry.claim = claim;
-            UI::Text(Text(option["basis"]));
+            if (UI::Button((entry.claim == claim ? "Selected: " : "Select: ") + JsonText(option["label"]))) entry.claim = claim;
+            UI::Text(JsonText(option["basis"]));
             UI::PopID();
         }
         UI::TextWrapped("Credit is checked at submission. Uncredited evidence cannot satisfy either team's quorum.");
@@ -281,7 +310,7 @@ namespace Delivery {
         UI::TextWrapped("Consent: " + entry.kind + " / " + entry.target);
         if (entry.kind == "matches") UI::TextWrapped("Claim: " + entry.claim);
         if (entry.Archived() && entry.kind == "matches") {
-            string credit = Text(entry.receipt["creditedFranchiseKey"]);
+            string credit = JsonText(entry.receipt["creditedFranchiseKey"]);
             UI::TextWrapped("Receipt credit: " + (credit.Length > 0 ? credit : "Uncredited") + " (not verification)");
         }
         if (!entry.Owned()) {

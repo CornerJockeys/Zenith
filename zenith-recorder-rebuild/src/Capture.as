@@ -15,7 +15,7 @@ namespace Capture {
     const uint64 loginTimeoutMs = 60000;
     const uint64 loadingTimeoutMs = 120000;
 
-    string Compare(const string &in expected, const string &in observed) {
+    string RoomMatch(const string &in expected, const string &in observed) {
         if (expected.Length == 0 || observed.Length == 0) return "unknown";
         return expected == observed ? "matches" : "mismatch";
     }
@@ -26,7 +26,7 @@ namespace Capture {
         opening["observedRoomId"] = room;
         if (expected.Length > 0) opening["expectedRoomId"] = expected;
         else opening["expectedRoomId"] = Json::Value();
-        opening["roomComparison"] = Compare(expected, room);
+        opening["roomComparison"] = RoomMatch(expected, room);
         opening["roomIdentifierType"] = "server_login";
         opening["expectedRoomSource"] = bound ? "backend_assignment" : "operator_entered";
         opening["captureAdapter"] = "mlfeed_v4_poll";
@@ -50,7 +50,7 @@ namespace Capture {
         string name = Game::RoomName();
         context["roomNameComparisonSource"] = name.Length > 0 ? "native_server_info" : "operator_transcription";
         if (name.Length == 0) name = Sessions::manualRoomName;
-        context["roomNameComparison"] = Compare(Sessions::ExpectedName(), name);
+        context["roomNameComparison"] = RoomMatch(Sessions::ExpectedName(), name);
         Journal::Add("room_context", context, true);
     }
 

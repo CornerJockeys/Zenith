@@ -30,44 +30,51 @@ namespace ZenithAPI {
         logSaved = Files::Write(logPath, contents);
     }
 
+    void RunRequest(Net::HttpRequest@ request, Reply@ reply, uint epoch, uint64 started) {
+        if (epoch != Account::epoch) {
+            reply.error = "Cancelled";
+            return;
+        }
+        request.Start();
+        while (!request.Finished()) {
+            if (epoch != Account::epoch) {
+                reply.error = "Account changed";
+                return;
+            }
+            if (Time::Now - started >= timeoutMs) {
+                reply.error = "Timeout";
+                return;
+            }
+            yield();
+        }
+        reply.code = request.ResponseCode();
+        if (epoch != Account::epoch) {
+            reply.error = "Account changed";
+            return;
+        }
+        if (reply.code <= 0) {
+            reply.error = "No HTTP response";
+            return;
+        }
+        if (reply.code != 200) return;
+        string body = request.String();
+        if (body.Length == 0 || body.Length > maxResponse) {
+            reply.error = "Invalid response size";
+            return;
+        }
+        try { @reply.json = Json::Parse(body); }
+        catch {
+            reply.error = "Invalid JSON";
+            return;
+        }
+        if (!IsObject(reply.json)) reply.error = "Expected JSON object";
+    }
+
     Reply@ Send(Net::HttpRequest@ request, const string &in route, uint epoch) {
         auto reply = Reply();
         uint64 started = Time::Now;
-        try {
-            if (epoch != Account::epoch) reply.error = "Cancelled";
-            else {
-                request.Start();
-                while (!request.Finished()) {
-                    if (epoch != Account::epoch) {
-                        reply.error = "Account changed";
-                        break;
-                    }
-                    if (Time::Now - started >= timeoutMs) {
-                        reply.error = "Timeout";
-                        break;
-                    }
-                    yield();
-                }
-                if (reply.error.Length == 0) {
-                    reply.code = request.ResponseCode();
-                    if (epoch != Account::epoch) reply.error = "Account changed";
-                    else if (reply.code <= 0) reply.error = "No HTTP response";
-                    else if (reply.code == 200) {
-                        string body = request.String();
-                        if (body.Length == 0 || body.Length > maxResponse) reply.error = "Invalid response size";
-                        else {
-                            try {
-                                @reply.json = Json::Parse(body);
-                                if (!IsObject(reply.json)) reply.error = "Expected JSON object";
-                            }
-                            catch { reply.error = "Invalid JSON"; }
-                        }
-                    }
-                }
-            }
-        } catch {
-            reply.error = "Transport error";
-        }
+        try { RunRequest(request, reply, epoch, started); }
+        catch { reply.error = "Transport error"; }
         string outcome = reply.code > 0 ? "HTTP " + tostring(reply.code) : "No HTTP status";
         if (reply.error.Length > 0) outcome += " - " + reply.error;
         Record(route, outcome, started);

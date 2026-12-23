@@ -1,6 +1,6 @@
 # Recorder data flow
 
-Reference: zenith-recorder on main, commit 21e3569733ab946b418f8b68dd0d1399ebc6ea26. Rebuild source begins in a separate directory; the reference files are read-only.
+Original reference: zenith-recorder on main, commit 21e3569733ab946b418f8b68dd0d1399ebc6ea26. This v0.0.14 review candidate is a separate targeted revision of the clean rebuild at ec35acca246c8cc776f928c6fbe977d15366a384. The previous source remained read-only during the revision.
 
 | Trigger | System | Input | Output |
 |---|---|---|---|
@@ -20,4 +20,4 @@ Reference: zenith-recorder on main, commit 21e3569733ab946b418f8b68dd0d1399ebc6e
 
 The API layer is the only network caller. No Nadeo endpoint or guessed URL. The current backend expects server logins, not numeric club-room IDs. MLHook is a documented dependency of MLFeedRaceData, but no verified stable live club/room lookup is wired into this build. Room identity remains advisory. Data contract field names, event names, source labels, UUID, byte hashes and exact consent checks are preserved for backend compatibility. Unknown official scores/roles are never inferred. All raw rounds are retained; classification and quorum belong to the backend.
 
-Fresh storage is separate from prior test builds. No legacy import, automatic archive deletion, retention countdown, probe artifacts or prior logs. The user can protect, pause, resume, retry, export or keep local. The actual archived deletion policy remains deferred until filesystem acceptance. No new third-party API call is required for the rebuild. Runtime validation remains separate.
+Storage remains compatible with the clean rebuild, and separate from the original recorder. No legacy import, automatic archive deletion, retention countdown, probe artifacts or prior logs. The user can protect, pause, resume, retry, export or keep local. The actual archived deletion policy remains deferred until filesystem acceptance. No new third-party API call is required for the rebuild. Runtime validation remains separate.

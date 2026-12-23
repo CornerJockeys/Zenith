@@ -31,9 +31,9 @@ namespace Rooms {
     }
 
     bool Approved(const string &in login) {
-        if (!ConfigCurrent() || !IsKey(login, false)) return false;
+        if (!ConfigCurrent() || !ValidId(login, false)) return false;
         for (uint i = 0; i < approvedRooms.Length; i++) {
-            if (Text(approvedRooms[i]["serverLogin"]) == login) return true;
+            if (JsonText(approvedRooms[i]["serverLogin"]) == login) return true;
         }
         return false;
     }
@@ -41,7 +41,7 @@ namespace Rooms {
     bool ApprovedMap(const string &in uid) {
         if (!ConfigCurrent() || uid.Length == 0) return false;
         for (uint i = 0; i < approvedMaps.Length; i++) {
-            if (Text(approvedMaps[i]["mapUid"]) == uid) return true;
+            if (JsonText(approvedMaps[i]["mapUid"]) == uid) return true;
         }
         return false;
     }
@@ -51,8 +51,8 @@ namespace Rooms {
         dictionary seen;
         for (uint i = 0; i < rows.Length; i++) {
             if (!IsObject(rows[i])) return false;
-            string key = Text(rows[i][field]);
-            if (!IsKey(key, punctuation, punctuation ? 128 : 120) || Text(rows[i][name]).Length == 0 ||
+            string key = JsonText(rows[i][field]);
+            if (!ValidId(key, punctuation, punctuation ? 128 : 120) || JsonText(rows[i][name]).Length == 0 ||
                 seen.Exists(key)) return false;
             seen.Set(key, true);
         }
@@ -69,7 +69,8 @@ namespace Rooms {
         nextConfig = Time::Now + 30000;
         if (!reply.Ok() || !Account::Current(epoch)) return;
         auto response = reply.json;
-        if (Text(response["schema"]) != "zenith.recorder-whitelist.v1" || uint(response["refreshSeconds"]) != 300 ||
+        if (JsonText(response["schema"]) != "zenith.recorder-whitelist.v1" ||
+            !IsNumber(response["refreshSeconds"]) || uint(response["refreshSeconds"]) != 300 ||
             !ValidList(response["rooms"], "serverLogin", "roomName", 128, false) ||
             !ValidList(response["maps"], "mapUid", "name", 512, true)) return;
         @approvedRooms = response["rooms"];
@@ -124,8 +125,8 @@ namespace Rooms {
         auto reply = ZenithAPI::Presence(snapshot);
         reportBusy = false;
         if (reply.Ok() && Account::Current(epoch) &&
-            Text(reply.json["schema"]) == "zenith.recorder-presence.v1" &&
-            Text(reply.json["status"]) == (reporting ? "reported" : "cleared")) {
+            JsonText(reply.json["schema"]) == "zenith.recorder-presence.v1" &&
+            JsonText(reply.json["status"]) == (reporting ? "reported" : "cleared")) {
             mayBeStored = reporting;
             lastReport = Json::Write(snapshot);
             nextReport = Time::Now + refreshMs;
@@ -164,10 +165,10 @@ namespace Rooms {
         }
         string login = sharePresence ? Game::RoomLogin() : "";
         string account = sharePresence ? Game::LocalAccount() : "";
-        bool canReport = sharePresence && Approved(login) && account == Account::gameAccount && IsKey(account, false);
+        bool canReport = sharePresence && Approved(login) && account == Account::gameAccount && ValidId(account, false);
         string nextRoom = canReport ? login : "";
         string nextMap = canReport ? Game::MapUid() : "";
-        if (!IsKey(nextMap, true, 128)) nextMap = "";
+        if (!ValidId(nextMap, true, 128)) nextMap = "";
         if (nextRoom != room || nextMap != map) ResetAccounts();
         room = nextRoom;
         map = nextMap;

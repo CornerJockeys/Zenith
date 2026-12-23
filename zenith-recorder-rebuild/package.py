@@ -26,7 +26,8 @@ def package(profile, output):
     manifest = ROOT / "info.toml"
     config = tomllib.loads(manifest.read_text())
     assert set(config) == {"meta", "script"}
-    assert set(config["meta"]) == {"name", "author", "category", "version"}
+    assert set(config["meta"]) == {"name", "author", "category", "version", "siteid"}
+    assert config["meta"]["siteid"] == 1016
     assert config["script"] == {"dependencies": ["MLHook", "MLFeedRaceData"]}
     version = config["meta"]["version"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", version)
@@ -46,7 +47,7 @@ def package(profile, output):
         if source.name != "Config.as":
             assert "https://" not in text and "http://" not in text, source
     output.mkdir(parents=True, exist_ok=True)
-    target = output / f"ZenithRecorder-CleanRebuild-{profile}-{version}.op"
+    target = output / f"ZenithRecorder-Review-{profile}-{version}.op"
     entries = {"info.toml": manifest.read_bytes()}
     for source in sources:
         entries[source.relative_to(ROOT).as_posix()] = profile_source.encode() if source.name == "Config.as" else source.read_bytes()

@@ -89,15 +89,17 @@ namespace Account {
             auto actor = session["actor"];
             if (!IsObject(actor)) return false;
             auto scopes = session["scopes"];
-            string capability = Text(response["capability"]);
-            string playerId = Text(actor["tmid"]);
-            string account = Text(actor["tmAccountId"]);
+            string capability = JsonText(response["capability"]);
+            string playerId = JsonText(actor["tmid"]);
+            string account = JsonText(actor["tmAccountId"]);
+            if (!IsNumber(session["expiresAt"]) ||
+                !IsNumber(session["slidingTtlSeconds"])) return false;
             uint64 expiry = uint64(session["expiresAt"]);
-            if (Text(response["status"]) != "ok" || capability.Length == 0 ||
-                Text(session["source"]) != "recorder" || Text(session["deviceId"]) != expectedDevice ||
-                !IsArray(scopes) || scopes.Length != 1 || Text(scopes[0]) != "submission.upload" ||
+            if (JsonText(response["status"]) != "ok" || capability.Length == 0 ||
+                JsonText(session["source"]) != "recorder" || JsonText(session["deviceId"]) != expectedDevice ||
+                !IsArray(scopes) || scopes.Length != 1 || JsonText(scopes[0]) != "submission.upload" ||
                 expiry <= Time::Stamp || uint(session["slidingTtlSeconds"]) != 3600 ||
-                !IsKey(playerId, false) || !IsKey(account, false)) return false;
+                !ValidId(playerId, false) || !ValidId(account, false)) return false;
             if (owner.Length > 0 && (owner != playerId || gameAccount != account)) epoch++;
             owner = playerId;
             gameAccount = account;
@@ -115,31 +117,52 @@ namespace Account {
         uint64 started = Time::Now;
         while (Time::Stamp < deadline && Time::Now - started < pairLifetimeMs) {
             sleep(pollSeconds * 1000);
-            if (pairEpoch != epoch || Time::Stamp >= deadline || Time::Now - started >= pairLifetimeMs) return false;
+            if (pairEpoch != epoch) return false;
+            if (Time::Stamp >= deadline || Time::Now - started >= pairLifetimeMs) break;
             auto reply = ZenithAPI::Redeem(pairingId, secret);
             if (pairEpoch != epoch) return false;
             if (reply.code == 202 || reply.code >= 500 || reply.code <= 0) continue;
-            if (!reply.Ok() || Text(reply.json["deviceId"]) != pairingId ||
-                Text(reply.json["deviceCredential"]) != secret || !Accept(reply.json, pairingId)) return false;
+            if (!reply.Ok()) {
+                status = "Pairing rejected; request a new code";
+                return false;
+            }
+            if (JsonText(reply.json["deviceId"]) != pairingId ||
+                JsonText(reply.json["deviceCredential"]) != secret || !Accept(reply.json, pairingId)) {
+                status = "Invalid pairing response";
+                return false;
+            }
             deviceId = pairingId;
             credential = secret;
             code = "";
             status = SaveDevice() ? "Linked" : "Linked for this launch; credential save failed";
             return true;
         }
+        if (pairEpoch == epoch) status = "Pairing expired; try again";
         return false;
     }
 
     bool RequestPairing(uint pairEpoch) {
         auto reply = ZenithAPI::OpenPairing();
-        if (pairEpoch != epoch || !reply.Ok()) return false;
+        if (pairEpoch != epoch) return false;
+        if (!reply.Ok()) {
+            status = "Could not request pairing code";
+            return false;
+        }
         auto challenge = reply.json;
-        string pairingId = Text(challenge["pairingId"]);
-        string secret = Text(challenge["secret"]);
-        string userCode = Text(challenge["userCode"]);
+        string pairingId = JsonText(challenge["pairingId"]);
+        string secret = JsonText(challenge["secret"]);
+        string userCode = JsonText(challenge["userCode"]);
+        if (!IsNumber(challenge["expiresAt"]) ||
+            !IsNumber(challenge["pollIntervalSeconds"])) {
+            status = "Invalid pairing expiry or poll interval";
+            return false;
+        }
         uint64 deadline = uint64(challenge["expiresAt"]);
         if (!IsHex(pairingId, 32) || !IsHex(secret, 64) || !IsHex(userCode.ToLower(), 16) ||
-            deadline <= Time::Stamp || uint(challenge["pollIntervalSeconds"]) != pollSeconds) return false;
+            deadline <= Time::Stamp || uint(challenge["pollIntervalSeconds"]) != pollSeconds) {
+            status = "Invalid pairing response";
+            return false;
+        }
         code = userCode;
         status = Config::environment == "testing" ? "Ask the sandbox operator to approve this code" :
             "Approve with /recorder pair in Zenith Discord";
@@ -161,7 +184,6 @@ namespace Account {
             return;
         }
         Reset();
-        status = "Pairing expired or failed; try again";
     }
 
     void Retry(const string &in message) {
@@ -185,7 +207,8 @@ namespace Account {
             status = "Linked";
             return;
         }
-        Retry("Renewal not confirmed; authorization retained");
+        Retry(reply.Ok() ? "Invalid renewal response; authorization retained" :
+            "Renewal not confirmed; authorization retained");
     }
 
     void Revoke() {
@@ -196,7 +219,7 @@ namespace Account {
         ClearToken();
         bool saved = SaveDevice();
         auto reply = ZenithAPI::Revoke(deviceId, credential);
-        if (reply.code == 401 || (reply.Ok() && Text(reply.json["status"]) == "revoked")) {
+        if (reply.code == 401 || (reply.Ok() && JsonText(reply.json["status"]) == "revoked")) {
             ForgetDevice();
             return;
         }

@@ -78,7 +78,7 @@ namespace Journal {
         return journal;
     }
 
-    bool Retire(const string &in oldPath, const string &in oldHash, Json::Value@ latest) {
+    bool RetireCheckpoint(const string &in oldPath, const string &in oldHash, Json::Value@ latest) {
         if (oldPath.Length == 0) return true;
         try {
             if (IO::FileExists(Files::Path(id + "-consent.json")) || IO::FileExists(Files::Path(id + "-receipt.json"))) return false;
@@ -104,7 +104,12 @@ namespace Journal {
             do {
                 path = Files::Path(category + "/" + captureKey + "-" + tostring(revision++) + ".json");
             } while (IO::FileExists(path));
-            if (!Files::Write(path, body)) throw("checkpoint write not confirmed");
+            if (!Files::Write(path, body)) {
+                diskError = true;
+                nextSave = Time::Now + retryMs;
+                status = "Recording file write not confirmed; recording remains in memory";
+                return false;
+            }
             string oldPath = savedPath, oldHash = savedHash;
             savedPath = path;
             savedHash = Files::Hash(body);
@@ -113,7 +118,7 @@ namespace Journal {
             totalBytes += savedBytes;
             diskError = false;
             status = closing ? "Final recording saved" : "Checkpoint saved";
-            if (!Retire(oldPath, oldHash, snapshot)) cleanupWarning = true;
+            if (!RetireCheckpoint(oldPath, oldHash, snapshot)) cleanupWarning = true;
             if (cleanupWarning) status += " | superseded file retained";
             if (closing) {
                 finalized = true;
@@ -126,7 +131,7 @@ namespace Journal {
         } catch {
             diskError = true;
             nextSave = Time::Now + retryMs;
-            status = "Disk write failed; evidence retained in memory";
+            status = "Could not save recording; recording remains in memory";
             return false;
         }
     }

@@ -35,45 +35,46 @@ namespace Sessions {
     }
 
     bool ValidScope(Json::Value@ row, const string &in rowKind) {
-        string scope = Text(row["scopeToken"]);
-        if (rowKind == "matches") return scope.Length > 0 && scope == tostring(uint64(row["scheduleVersion"]));
+        string scope = JsonText(row["scopeToken"]);
+        if (rowKind == "matches") return IsNumber(row["scheduleVersion"]) && scope.Length > 0 &&
+            scope == tostring(uint64(row["scheduleVersion"]));
         return rowKind == "scrims" && (IsNull(row["scopeToken"]) || IsHex(scope, 64));
     }
 
     bool ValidContext(Json::Value@ row, const string &in rowKind, const string &in id) {
-        return IsObject(row) && IsKind(rowKind) && Text(row["sessionType"]) == rowKind && Text(row["sessionId"]) == id &&
-            IsSeason(Text(row["seasonId"])) && ValidScope(row, rowKind) &&
+        return IsObject(row) && IsKind(rowKind) && JsonText(row["sessionType"]) == rowKind && JsonText(row["sessionId"]) == id &&
+            IsSeason(JsonText(row["seasonId"])) && ValidScope(row, rowKind) &&
             IsFalse(row["joinAuthorized"]) && IsFalse(row["automaticBindingAllowed"]);
     }
 
     bool Fresh() {
         if (contextBusy || !Account::Current(contextEpoch) || contextAt == 0 || Time::Now - contextAt > freshMs) return false;
-        return Text(context["sessionType"]) == kind && Text(context["sessionId"]) == label &&
+        return JsonText(context["sessionType"]) == kind && JsonText(context["sessionId"]) == label &&
             (!selected || Account::Current(selectedEpoch));
     }
 
     string ExpectedLogin() {
         if (!Fresh()) return manualLogin;
         auto room = context["expectedRoom"];
-        return IsObject(room) ? Text(room["serverLogin"]) : "";
+        return IsObject(room) ? JsonText(room["serverLogin"]) : "";
     }
 
     string ExpectedName() {
         if (!Fresh()) return "";
         auto room = context["expectedRoom"];
-        return IsObject(room) ? Text(room["roomName"]) : "";
+        return IsObject(room) ? JsonText(room["roomName"]) : "";
     }
 
     string Format() {
         if (kind == "matches") return "Match";
-        if (Fresh() && Text(context["sidePolicyVersion"]) == "ffa-slot-order-v1") return "Free-for-all scrim";
+        if (Fresh() && JsonText(context["sidePolicyVersion"]) == "ffa-slot-order-v1") return "Free-for-all scrim";
         return "Scrim";
     }
 
     void Adopt(Json::Value@ assignment) {
         Clear();
-        kind = Text(assignment["sessionType"]);
-        label = Text(assignment["sessionId"]);
+        kind = JsonText(assignment["sessionType"]);
+        label = JsonText(assignment["sessionId"]);
         manualLogin = "";
         manualRoomName = "";
         @context = assignment;
@@ -83,7 +84,7 @@ namespace Sessions {
     }
 
     void FetchContext() {
-        if (!CanSelect() || !Account::Linked() || !IsKey(label)) return;
+        if (!CanSelect() || !Account::Linked() || !ValidId(label)) return;
         if (selected && !Account::Current(selectedEpoch)) {
             contextStatus = "Account changed; select again";
             return;
@@ -100,7 +101,7 @@ namespace Sessions {
             contextStatus = "Session context unavailable; manual capture remains possible";
             return;
         }
-        if (selected && (Text(reply.json["seasonId"]) != selectedSeason || Text(reply.json["scopeToken"]) != selectedScope)) {
+        if (selected && (JsonText(reply.json["seasonId"]) != selectedSeason || JsonText(reply.json["scopeToken"]) != selectedScope)) {
             contextStatus = "Session revision changed; refresh and select again";
             return;
         }
@@ -115,20 +116,20 @@ namespace Sessions {
     }
 
     bool ValidPage(Json::Value@ response) {
-        if (Text(response["schema"]) != "zenith.session-discovery.v1" ||
-            Text(response["coverage"]) != "relevant_live_list" || !IsFalse(response["automaticBindingAllowed"]) ||
+        if (JsonText(response["schema"]) != "zenith.session-discovery.v1" ||
+            JsonText(response["coverage"]) != "relevant_live_list" || !IsFalse(response["automaticBindingAllowed"]) ||
             !IsFalse(response["joinAuthorized"]) || !IsTrue(response["manualCaptureAllowed"])) return false;
         auto rows = response["sessions"];
         if (!IsArray(rows) || rows.Length > 10) return false;
         if (IsTrue(response["hasMore"])) {
-            if (rows.Length != 10 || !IsKey(Text(response["nextCursor"]), false, 1024)) return false;
+            if (rows.Length != 10 || !ValidId(JsonText(response["nextCursor"]), false, 1024)) return false;
         } else if (!IsFalse(response["hasMore"]) || !IsNull(response["nextCursor"])) return false;
         dictionary seen;
         for (uint i = 0; i < rows.Length; i++) {
             auto row = rows[i];
             if (!IsObject(row)) return false;
-            string rowKind = Text(row["sessionType"]), id = Text(row["sessionId"]);
-            if (!IsKey(id) || !ValidContext(row, rowKind, id) || Text(row["status"]).Length == 0 ||
+            string rowKind = JsonText(row["sessionType"]), id = JsonText(row["sessionId"]);
+            if (!ValidId(id) || !ValidContext(row, rowKind, id) || JsonText(row["status"]).Length == 0 ||
                 seen.Exists(rowKind + ":" + id)) return false;
             seen.Set(rowKind + ":" + id, true);
         }
@@ -157,7 +158,7 @@ namespace Sessions {
             return;
         }
         @page = reply.json["sessions"];
-        cursor = Text(reply.json["nextCursor"]);
+        cursor = JsonText(reply.json["nextCursor"]);
         pageEpoch = epoch;
         pageAt = Time::Now;
         pageStatus = page.Length == 0 ? "No relevant sessions" : "Select a session";
@@ -165,14 +166,14 @@ namespace Sessions {
 
     void Select(Json::Value@ row) {
         Clear();
-        kind = Text(row["sessionType"]);
-        label = Text(row["sessionId"]);
+        kind = JsonText(row["sessionType"]);
+        label = JsonText(row["sessionId"]);
         manualLogin = "";
         manualRoomName = "";
         selected = true;
         selectedEpoch = Account::epoch;
-        selectedSeason = Text(row["seasonId"]);
-        selectedScope = Text(row["scopeToken"]);
+        selectedSeason = JsonText(row["seasonId"]);
+        selectedScope = JsonText(row["scopeToken"]);
         startnew(FetchContext);
     }
 
@@ -183,14 +184,14 @@ namespace Sessions {
         if (pageBusy || !PageFresh()) return;
         for (uint i = 0; i < page.Length; i++) {
             auto row = page[i];
-            string id = Text(row["sessionId"]), rowKind = Text(row["sessionType"]);
+            string id = JsonText(row["sessionId"]), rowKind = JsonText(row["sessionType"]);
             UI::PushID(rowKind + ":" + id);
-            string name = rowKind == "matches" ? Text(row["homeTeam"]["name"]) + " vs " + Text(row["awayTeam"]["name"]) :
-                "Scrim - " + Text(row["queueKey"]);
-            UI::TextWrapped(name + " | " + Text(row["status"]) + " | " + id);
+            string name = rowKind == "matches" ? JsonText(row["homeTeam"]["name"]) + " vs " + JsonText(row["awayTeam"]["name"]) :
+                "Scrim - " + JsonText(row["queueKey"]);
+            UI::TextWrapped(name + " | " + JsonText(row["status"]) + " | " + id);
             if (rowKind == "matches") UI::Text("Scheduled UTC epoch: " + tostring(uint64(row["scheduledStartAt"])));
             auto expectedRoom = row["expectedRoom"];
-            string expected = IsObject(expectedRoom) ? Text(expectedRoom["serverLogin"]) : "";
+            string expected = IsObject(expectedRoom) ? JsonText(expectedRoom["serverLogin"]) : "";
             if (expected.Length > 0) UI::Text(expected == Game::RoomLogin() ? "Room login matches (advisory)" : "Room login differs");
             else UI::Text("Room identity unavailable");
             if (UI::Button("Select session")) Select(row);
@@ -224,18 +225,18 @@ namespace Sessions {
         if (Account::Linked() && UI::Button("Load room context")) startnew(FetchContext);
         UI::TextWrapped(contextStatus);
         if (Fresh()) {
-            UI::Text(Format() + " | scope: " + Text(context["scopeToken"]));
-            if (Format() == "Free-for-all scrim") UI::Text("Assigned slot: " + Text(context["side"]));
+            UI::Text(Format() + " | scope: " + JsonText(context["scopeToken"]));
+            if (Format() == "Free-for-all scrim") UI::Text("Assigned slot: " + JsonText(context["side"]));
             auto expectedRoom = context["expectedRoom"];
             if (IsObject(expectedRoom)) {
-                string roomStatus = IsTrue(expectedRoom["stale"]) ? "stale" : Text(expectedRoom["status"]);
+                string roomStatus = IsTrue(expectedRoom["stale"]) ? "stale" : JsonText(expectedRoom["status"]);
                 UI::TextWrapped("Expected room: " + ExpectedName() + " | " + roomStatus);
             } else UI::Text("Expected room unavailable");
             string name = Game::RoomName();
             if (name.Length == 0) name = manualRoomName;
             if (ExpectedName().Length > 0 && name.Length > 0 && ExpectedName() != name)
                 UI::TextWrapped("Room name differs from assignment (advisory).");
-            string scheduledRoom = Text(context["manualRoomNumber"]);
+            string scheduledRoom = JsonText(context["manualRoomNumber"]);
             if (scheduledRoom.Length > 0) UI::Text("Scheduled room: " + scheduledRoom);
             if (ExpectedLogin().Length > 0 && ExpectedLogin() != Game::RoomLogin())
                 UI::TextWrapped("Room login differs from assignment; evidence will retain the mismatch.");

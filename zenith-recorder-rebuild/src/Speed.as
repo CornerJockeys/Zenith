@@ -2,6 +2,7 @@ namespace Speed {
     const uint maxSamples = 64;
     const uint64 intervalMs = 50;
     const uint64 expiryMs = 4000;
+    // The feed's checkpoint time can arrive after the native speed sample.
     const int toleranceMs = 150;
     const float kphPerMps = 3.6f;
     const float maxKph = 3000.0f;

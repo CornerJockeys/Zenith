@@ -1,15 +1,9 @@
-# Zenith Recorder — clean rebuild
+# Zenith Recorder — v0.0.14 review candidate
 
-Separate implementation for source review and sandbox testing. The original Zenith Recorder is unchanged.
+A separate, targeted revision of the clean rebuild. The original `zenith-recorder` is unchanged. Prior rebuild: commit `ec35acca246c8cc776f928c6fbe977d15366a384`.
 
-Build a testing package:
+Build the sandbox package with `python3 package.py`. The .op contains only info.toml and the AngelScript sources. Install only one recorder version at a time, with MLHook and MLFeedRaceData. The testing profile retains the clean rebuild's isolated storage directory, so valid sandbox credentials and recordings from that rebuild remain available. Earlier recorder storage is not imported. The HTTP log is available in the plugin menu and on disk.
 
-```sh
-python3 package.py
-```
+The production profile is a packaging option, not a release certification. No live backend requests, Openplanet compilation, in-game tests, or publishing were performed for this revision. Version 0.0.14 is listed in the backend source's compatible version set. Whether the deployed worker contains that source must be confirmed in testing.
 
-The generated .op contains only the manifest and AngelScript sources. Install only one recorder version at a time. Install MLHook and MLFeedRaceData. The testing profile uses its own storage directory and requires fresh sandbox device pairing. HTTP log pages are written there and accessible through the HTTP log window. No old recording or credential data is imported.
-
-The production profile is available as a source packaging option; it is not a release certification. Do not publish before the personal audit, Openplanet compilation and in-game testing are complete. The expected backend protocol version remains 0.0.13. The manifest has only name, author, category, version and dependencies.
-
-The system map is in DESIGN.md. Consult AUDIT.md for static checks and unresolved runtime checks.
+See DESIGN.md for the system map, AUDIT.md for changes and remaining acceptance, and COPY_REVIEW.md for wording to review personally before packaging for publication.

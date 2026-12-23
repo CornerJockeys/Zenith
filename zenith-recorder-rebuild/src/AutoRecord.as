@@ -37,16 +37,16 @@ namespace AutoRecord {
 
     bool ValidAssignment(Json::Value@ context, const string &in login) {
         if (!IsObject(context)) return false;
-        string kind = Text(context["sessionType"]);
-        string id = Text(context["sessionId"]);
-        if (!IsKind(kind) || !IsKey(id) || !IsSeason(Text(context["seasonId"])) ||
-            !Sessions::ValidScope(context, kind) || Text(context["scopeToken"]).Length == 0) return false;
+        string kind = JsonText(context["sessionType"]);
+        string id = JsonText(context["sessionId"]);
+        if (!IsKind(kind) || !ValidId(id) || !IsSeason(JsonText(context["seasonId"])) ||
+            !Sessions::ValidScope(context, kind) || JsonText(context["scopeToken"]).Length == 0) return false;
         auto room = context["expectedRoom"];
-        if (!IsObject(room) || Text(room["serverLogin"]) != login || Text(room["status"]) != "ready" ||
-            !IsFalse(room["stale"]) || uint(room["assignmentRevision"]) == 0) return false;
-        if (kind == "matches") return Text(context["status"]) == "scheduled";
-        return Text(context["status"]) == "collecting" &&
-            Text(context["activationState"]) == "activation_confirmed";
+        if (!IsObject(room) || JsonText(room["serverLogin"]) != login || JsonText(room["status"]) != "ready" ||
+            !IsFalse(room["stale"]) || !IsNumber(room["assignmentRevision"]) || uint(room["assignmentRevision"]) == 0) return false;
+        if (kind == "matches") return JsonText(context["status"]) == "scheduled";
+        return JsonText(context["status"]) == "collecting" &&
+            JsonText(context["activationState"]) == "activation_confirmed";
     }
 
     void Validate() {
@@ -72,14 +72,20 @@ namespace AutoRecord {
             return;
         }
         auto response = reply.json;
-        string state = Text(response["accountMatch"]);
-        if (Text(response["schema"]) != "zenith.recorder-instance.v1" ||
-            Text(response["instanceId"]) != instanceId || Text(response["version"]) != Config::version ||
-            Text(response["observedRoom"]) != login || !IsTrue(response["deviceAuthorized"]) ||
-            !IsFalse(response["joinAuthorized"]) || !IsFalse(response["competitiveCreditConfirmed"]) ||
-            uint(response["validForSeconds"]) != 30 ||
+        string state = JsonText(response["accountMatch"]);
+        if (JsonText(response["schema"]) != "zenith.recorder-instance.v1" ||
+            JsonText(response["instanceId"]) != instanceId || JsonText(response["version"]) != Config::version) {
+            status = "Instance response does not match this recorder";
+            return;
+        }
+        if (JsonText(response["observedRoom"]) != login || !IsTrue(response["deviceAuthorized"]) ||
+            !IsFalse(response["joinAuthorized"]) || !IsFalse(response["competitiveCreditConfirmed"])) {
+            status = "Instance room or authorization not confirmed";
+            return;
+        }
+        if (!IsNumber(response["validForSeconds"]) || uint(response["validForSeconds"]) != 30 ||
             (state != "matches" && state != "mismatch" && state != "unknown")) {
-            status = "Instance response not confirmed";
+            status = "Invalid instance expiry or account status";
             return;
         }
         compatible = IsTrue(response["compatible"]);
@@ -124,7 +130,7 @@ namespace AutoRecord {
             validatedAt = 0;
         }
         string login = Game::RoomLogin();
-        if (!IsKey(login, false)) login = "";
+        if (!ValidId(login, false)) login = "";
         TrackVisit(login);
         if (!Account::Linked()) {
             validatedAt = 0;

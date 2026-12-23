@@ -14,6 +14,7 @@ namespace Recordings {
         bool complete = false;
         bool hasMap = false;
         bool blocked = false;
+        string issue;
         bool declined = false;
         bool protectedLocal = false;
         bool paused = false;
@@ -34,7 +35,7 @@ namespace Recordings {
         bool Archived() { return !IsNull(receipt); }
         bool Owned() {
             return Consented() && Account::Linked() &&
-                Text(consent["owner"]) == Account::owner && Text(consent["origin"]) == Config::apiOrigin;
+                JsonText(consent["owner"]) == Account::owner && JsonText(consent["origin"]) == Config::apiOrigin;
         }
     }
 
@@ -51,15 +52,16 @@ namespace Recordings {
     bool ExactBytes(Entry@ entry, const string &in contents) {
         if (!entry.Consented()) return false;
         return contents.Length == uint(entry.consent["byteLength"]) &&
-            Files::Hash(contents) == Text(entry.consent["sha256"]);
+            Files::Hash(contents) == JsonText(entry.consent["sha256"]);
     }
 
     bool ValidConsent(Json::Value@ consent) {
-        string kind = Text(consent["mode"]);
-        return Text(consent["origin"]) == Config::apiOrigin && IsKey(Text(consent["owner"]), false) &&
-            IsKind(kind) && IsKey(Text(consent["target"])) &&
-            (kind == "scrims" || IsClaim(Text(consent["team"]))) &&
-            IsHex(Text(consent["sha256"]), 64) && uint(consent["byteLength"]) > 0 &&
+        if (!IsObject(consent) || !IsNumber(consent["byteLength"])) return false;
+        string kind = JsonText(consent["mode"]);
+        return JsonText(consent["origin"]) == Config::apiOrigin && ValidId(JsonText(consent["owner"]), false) &&
+            IsKind(kind) && ValidId(JsonText(consent["target"])) &&
+            (kind == "scrims" || IsClaim(JsonText(consent["team"]))) &&
+            IsHex(JsonText(consent["sha256"]), 64) && uint(consent["byteLength"]) > 0 &&
             uint(consent["byteLength"]) <= Config::uploadLimit;
     }
 
@@ -68,6 +70,7 @@ namespace Recordings {
         if (!IO::FileExists(path)) return;
         auto consent = Json::FromFile(path);
         if (!ValidConsent(consent)) {
+            entry.issue = "Invalid saved upload confirmation";
             entry.blocked = true;
             return;
         }
@@ -81,7 +84,7 @@ namespace Recordings {
         entry.id = id;
         entries.InsertLast(entry);
         try { ReadConsent(entry); }
-        catch { entry.blocked = true; }
+        catch { entry.blocked = true; entry.issue = "Could not read saved upload confirmation"; }
         return entry;
     }
 
@@ -89,9 +92,10 @@ namespace Recordings {
         string bytes = Files::Read(path);
         auto journal = Json::Parse(bytes);
         if (!Files::ValidJournal(journal)) return false;
-        auto entry = GetEntry(Text(journal["recordingId"]));
+        auto entry = GetEntry(JsonText(journal["recordingId"]));
         if (entry.path.Length > 0 && !Files::Compatible(Json::FromFile(entry.path), journal)) {
             entry.blocked = true;
+            entry.issue = "Recording snapshots conflict";
             return true;
         }
         if (entry.Consented() && ExactBytes(entry, bytes)) entry.pinnedPath = path;
@@ -109,22 +113,22 @@ namespace Recordings {
         string bytes = Files::Read(entry.path);
         entry.scannedHash = Files::Hash(bytes);
         auto journal = Json::Parse(bytes);
-        entry.session = Text(journal["sessionId"]);
+        entry.session = JsonText(journal["sessionId"]);
         entry.count = uint(journal["eventCount"]);
         entry.complete = IsTrue(journal["complete"]);
-        if (IsKey(entry.session)) entry.target = entry.session;
+        if (ValidId(entry.session)) entry.target = entry.session;
         auto events = journal["events"];
         for (uint i = 0; i < events.Length; i++) {
-            string kind = Text(events[i]["kind"]);
+            string kind = JsonText(events[i]["kind"]);
             auto payload = events[i]["data"];
-            if ((kind == "round_begin" || kind == "map_observed") && Text(payload["mapUid"]).Length > 0)
+            if ((kind == "round_begin" || kind == "map_observed") && JsonText(payload["mapUid"]).Length > 0)
                 entry.hasMap = true;
-            if (kind != "room_context" || Text(payload["requestedSessionId"]) != entry.session) continue;
-            string captureKind = Text(payload["sessionType"]);
+            if (kind != "room_context" || JsonText(payload["requestedSessionId"]) != entry.session) continue;
+            string captureKind = JsonText(payload["sessionType"]);
             if (!IsKind(captureKind)) continue;
             entry.capturedKind = captureKind;
             entry.kind = captureKind;
-            if (IsTrue(payload["backendContextAvailable"])) entry.capturedScope = Text(payload["backendContext"]["scopeToken"]);
+            if (IsTrue(payload["backendContextAvailable"])) entry.capturedScope = JsonText(payload["backendContext"]["scopeToken"]);
         }
     }
 
@@ -132,24 +136,26 @@ namespace Recordings {
         if (entry.kind != "matches") return true;
         auto credit = response["creditedFranchiseKey"];
         if (IsNull(credit)) return true;
-        string credited = Text(credit);
-        return IsKey(credited) && credited == entry.claim && entry.claim != Config::uncredited;
+        string credited = JsonText(credit);
+        return ValidId(credited) && credited == entry.claim && entry.claim != Config::uncredited;
     }
 
     bool ValidReceipt(Entry@ entry, Json::Value@ receipt) {
-        return entry.Consented() && IsTrue(receipt["archived"]) && IsKey(Text(receipt["receiptId"])) &&
+        return entry.Consented() && IsObject(receipt) && IsNumber(receipt["byteLength"]) && IsTrue(receipt["archived"]) && ValidId(JsonText(receipt["receiptId"])) &&
             uint(receipt["byteLength"]) == uint(entry.consent["byteLength"]) &&
-            Text(receipt["sha256"]) == Text(entry.consent["sha256"]) && ValidCredit(entry, receipt);
+            JsonText(receipt["sha256"]) == JsonText(entry.consent["sha256"]) && ValidCredit(entry, receipt);
     }
 
     void Restore(Entry@ entry, const array<string> &in rootPaths) {
         if (entry.path.Length == 0) {
             entry.session = "Missing recording bytes";
+            entry.issue = "Recording file missing";
             entry.blocked = true;
             return;
         }
         if (entry.Consented()) {
             if (entry.pinnedPath.Length == 0) {
+                entry.issue = "No recording matches the saved upload confirmation";
                 entry.blocked = true;
                 return;
             }
@@ -157,16 +163,18 @@ namespace Recordings {
         }
         ReadCapture(entry);
         if (entry.Consented()) {
-            entry.kind = Text(entry.consent["mode"]);
-            entry.target = Text(entry.consent["target"]);
-            entry.claim = Text(entry.consent["team"]);
+            entry.kind = JsonText(entry.consent["mode"]);
+            entry.target = JsonText(entry.consent["target"]);
+            entry.claim = JsonText(entry.consent["team"]);
         }
         entry.declined = !entry.Consented() && IO::FileExists(entry.Sidecar("declined"));
         string receiptPath = entry.Sidecar("receipt");
         if (IO::FileExists(receiptPath)) {
             auto receipt = Json::FromFile(receiptPath);
-            if (!ValidReceipt(entry, receipt)) entry.blocked = true;
-            else @entry.receipt = receipt;
+            if (!ValidReceipt(entry, receipt)) {
+                entry.blocked = true;
+                entry.issue = "Saved receipt does not match recording";
+            } else @entry.receipt = receipt;
         }
         LocalState::Load(entry, rootPaths);
     }
@@ -191,6 +199,7 @@ namespace Recordings {
         if (id.Length == 0) return false;
         auto entry = GetEntry(id);
         entry.blocked = true;
+        entry.issue = "Upload or preference file is in the wrong folder";
         return true;
     }
 
@@ -200,6 +209,7 @@ namespace Recordings {
         if (id.Length > 0 && Find(id) is null) {
             auto entry = GetEntry(id);
             entry.blocked = true;
+            entry.issue = "Recording file missing";
         }
     }
 
@@ -233,11 +243,14 @@ namespace Recordings {
             for (uint i = 0; i < rootPaths.Length; i++) FindOrphan(rootPaths[i]);
             for (uint i = 0; i < entries.Length; i++) {
                 try { Restore(entries[i], rootPaths); }
-                catch { entries[i].blocked = true; }
+                catch { entries[i].blocked = true; entries[i].issue = "Could not restore recording or saved receipt"; }
             }
             status = "Recordings: " + tostring(entries.Length) + " | invalid files retained: " + tostring(invalid);
         } catch {
-            for (uint i = 0; i < entries.Length; i++) entries[i].blocked = true;
+            for (uint i = 0; i < entries.Length; i++) {
+                entries[i].blocked = true;
+                entries[i].issue = "Recording folder scan incomplete";
+            }
             status = "Recording scan failed; delivery blocked";
         }
     }
@@ -291,7 +304,9 @@ namespace Recordings {
                 LocalState::Save(entry, !entry.protectedLocal, entry.paused);
             if (UI::Button("Export exact JSON copy")) Export(entry);
         }
-        if (entry.blocked || entry.stateInvalid) UI::TextWrapped("Conflicting, missing or invalid local state. No automatic delivery.");
+        if (entry.blocked || entry.stateInvalid) {
+            UI::TextWrapped(entry.issue.Length > 0 ? "No automatic delivery: " + entry.issue : "No automatic delivery: recording needs review");
+        }
         Delivery::Draw(entry);
         Receipts::Draw(entry);
         UI::PopID();

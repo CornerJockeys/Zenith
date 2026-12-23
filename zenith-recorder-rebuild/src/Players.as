@@ -52,7 +52,7 @@ namespace Players {
         Speed::unavailable = false;
     }
 
-    string Attempt(const MLFeed::PlayerCpInfo_V4@ player) {
+    string AttemptKey(const MLFeed::PlayerCpInfo_V4@ player) {
         return tostring(player.StartTime) + ":" + tostring(player.SpawnIndex);
     }
 
@@ -64,13 +64,13 @@ namespace Players {
         return event;
     }
 
-    string Score(const MLFeed::PlayerCpInfo_V4@ player) {
+    string ScoreKey(const MLFeed::PlayerCpInfo_V4@ player) {
         return tostring(player.RoundPoints) + ":" + tostring(player.Points) + ":" + tostring(player.TeamNum);
     }
 
     void FinishUpdate(PlayerState@ state, const string &in identity, const MLFeed::PlayerCpInfo_V4@ player) {
-        if (state.finishId.Length == 0 || state.finishedAttempt != Attempt(player)) return;
-        string score = Score(player);
+        if (state.finishId.Length == 0 || state.finishedAttempt != AttemptKey(player)) return;
+        string score = ScoreKey(player);
         if (state.lastScore == score) return;
         auto event = Race::Context();
         event["identityKey"] = identity;
@@ -93,7 +93,7 @@ namespace Players {
 
     void ObserveFinish(PlayerState@ state, const string &in identity, const MLFeed::PlayerCpInfo_V4@ player,
         uint required, int phase, Json::Value@ times) {
-        string attempt = Attempt(player);
+        string attempt = AttemptKey(player);
         int time = FinishTime(player, required, times);
         if (time <= 0) return;
         bool explicitFinish = player.IsFinished && player.FinishTime > 0;
@@ -144,12 +144,12 @@ namespace Players {
         finishes.Set(key, @finish);
         state.finishId = finish.evidenceId;
         state.finishedAttempt = attempt;
-        state.lastScore = Score(player);
+        state.lastScore = ScoreKey(player);
         finishCount++;
     }
 
     void ObserveElimination(PlayerState@ state, const string &in identity, const MLFeed::PlayerCpInfo_V4@ player) {
-        string attempt = Attempt(player);
+        string attempt = AttemptKey(player);
         if (!player.Eliminated || Race::round < 0 || state.racingAttempt != attempt || state.eliminatedAttempt == attempt) return;
         auto event = AttemptEvent(identity, player);
         event["reportedEliminated"] = true;
@@ -176,7 +176,7 @@ namespace Players {
     }
 
     bool SpectatorRequest(PlayerState@ state, const MLFeed::PlayerCpInfo_V4@ player) {
-        return IsKey(player.WebServicesUserId, false) && state.spectate == "yes" && !state.participated &&
+        return ValidId(player.WebServicesUserId, false) && state.spectate == "yes" && !state.participated &&
             !player.PlayerIsRacing && !player.IsSpawned && !player.IsFinished && !player.Eliminated &&
             player.CpCount == 0 && player.NbRespawnsRequested == 0 && player.RoundPoints == 0 && player.Points == 0 &&
             state.racingAttempt.Length == 0 && state.finishId.Length == 0;
@@ -216,7 +216,7 @@ namespace Players {
     }
 
     void Waypoints(PlayerState@ state, const string &in identity, const MLFeed::PlayerCpInfo_V4@ player) {
-        string attempt = Attempt(player);
+        string attempt = AttemptKey(player);
         Speed::Observe(identity, attempt, player);
         string checkpoint = attempt + ":" + tostring(player.CpCount) + ":" + tostring(player.LastCpTime);
         if (Race::active && player.CpCount > 0 && player.LastCpTime >= 0 && checkpoint != state.checkpoint) {
@@ -291,7 +291,7 @@ namespace Players {
             players.Set(identity, @state);
         }
         if (Race::active && player.PlayerIsRacing && !player.IsFinished && !player.Eliminated) {
-            state.racingAttempt = Attempt(player);
+            state.racingAttempt = AttemptKey(player);
             state.participated = true;
         }
         auto times = IntList(player.CpTimes);

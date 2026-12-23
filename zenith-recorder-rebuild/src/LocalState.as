@@ -1,11 +1,8 @@
 namespace LocalState {
     const uint maxRevisions = 1024;
 
-    string Path(Recordings::Entry@ entry, uint revision) {
-        return entry.Sidecar("local-" + tostring(revision));
-    }
-
-    void Block(Recordings::Entry@ entry) {
+    void Block(Recordings::Entry@ entry, const string &in reason) {
+        entry.issue = reason;
         entry.stateInvalid = true;
         entry.protectedLocal = true;
         entry.paused = true;
@@ -17,35 +14,40 @@ namespace LocalState {
             if (paths[i].Contains(entry.id + "-local-") && paths[i].EndsWith(".json")) count++;
         }
         if (count > maxRevisions) {
-            Block(entry);
+            Block(entry, "Too many local state revisions");
             return;
         }
-        try {
-            for (uint revision = 1; revision <= count; revision++) {
-                string path = Path(entry, revision);
-                if (!IO::FileExists(path)) {
-                    Block(entry);
-                    return;
-                }
-                auto state = Json::FromFile(path);
-                if (Text(state["schema"]) != "zenith.recorder-local-state.v1" ||
-                    Text(state["recordingId"]) != entry.id || uint(state["revision"]) != revision ||
-                    (!IsTrue(state["protected"]) && !IsFalse(state["protected"])) ||
-                    (!IsTrue(state["paused"]) && !IsFalse(state["paused"]))) {
-                    Block(entry);
-                    return;
-                }
-                entry.stateRevision = revision;
-                entry.protectedLocal = IsTrue(state["protected"]);
-                entry.paused = IsTrue(state["paused"]);
+        for (uint revision = 1; revision <= count; revision++) {
+            string path = entry.Sidecar("local-" + tostring(revision));
+            if (!IO::FileExists(path)) {
+                Block(entry, "Missing local state revision " + tostring(revision));
+                return;
             }
-        } catch {
-            Block(entry);
+            Json::Value@ state;
+            try { @state = Json::FromFile(path); }
+            catch {
+                Block(entry, "Could not read local state revision " + tostring(revision));
+                return;
+            }
+            if (!IsObject(state) || JsonText(state["schema"]) != "zenith.recorder-local-state.v1" ||
+                JsonText(state["recordingId"]) != entry.id || !IsNumber(state["revision"]) ||
+                uint(state["revision"]) != revision || (!IsTrue(state["protected"]) && !IsFalse(state["protected"])) ||
+                (!IsTrue(state["paused"]) && !IsFalse(state["paused"]))) {
+                Block(entry, "Invalid local state revision " + tostring(revision));
+                return;
+            }
+            entry.stateRevision = revision;
+            entry.protectedLocal = bool(state["protected"]);
+            entry.paused = bool(state["paused"]);
         }
     }
 
     bool Save(Recordings::Entry@ entry, bool protect, bool pause) {
-        if (entry.stateInvalid || entry.stateRevision >= maxRevisions) return false;
+        if (entry.stateInvalid) return false;
+        if (entry.stateRevision >= maxRevisions) {
+            Block(entry, "Local preference revision limit reached");
+            return false;
+        }
         uint revision = entry.stateRevision + 1;
         auto state = Json::Object();
         state["schema"] = "zenith.recorder-local-state.v1";
@@ -53,8 +55,8 @@ namespace LocalState {
         state["revision"] = revision;
         state["protected"] = protect;
         state["paused"] = pause;
-        if (!Files::SaveNew(Path(entry, revision), state)) {
-            Block(entry);
+        if (!Files::SaveNew(entry.Sidecar("local-" + tostring(revision)), state)) {
+            Block(entry, "Could not save local preferences");
             Recordings::status = "Local state write failed; delivery blocked";
             return false;
         }
