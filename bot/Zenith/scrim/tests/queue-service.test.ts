@@ -45,11 +45,13 @@ class MemoryScrimRepository implements ScrimRepository {
     queueSize: number,
     scrimId: string,
     formedAt: Date,
+    observeSelection?: (entryIds: readonly string[]) => void,
   ): Promise<ScrimSession | null> {
     const active = await this.queueRepository.listActive(leagueId, queueKey);
     const selected = [...active]
       .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime())
       .slice(0, queueSize);
+    observeSelection?.(selected.map(e=>e.id));
     if (selected.length < queueSize) return null;
 
     const session: ScrimSession = {
@@ -152,6 +154,22 @@ function harness(admissionCheck?:ScrimAdmissionCheck,developmentQueue?:Developme
 }
 
 describe('QueueService', () => {
+  it('reports bounded progress for the joining entry, including formation', async()=>{
+    const {service}=harness(undefined,parseDevelopmentQueueConfig([{key:'m',uid:'m',name:'Map'}]));
+    for(let players=1;players<=4;players++){
+      const r=await service.join({leagueId:'Zenith',queueKey:'development',playerId:'p'+players,discordUserId:'d'+players});
+      expect(r.queueProgress).toEqual({players,capacity:4});
+      expect(Boolean(r.formedScrim)).toBe(players===4);
+    }
+  });
+  it('does not attach an earlier FIFO group count to a joining player', async()=>{
+    const {service,queueRepository}=harness(undefined,parseDevelopmentQueueConfig([{key:'m',uid:'m',name:'Map'}]));
+    for(let i=1;i<=4;i++)await queueRepository.enqueue({id:'old'+i,leagueId:'Zenith',queueKey:'development',playerId:'old'+i,discordUserId:'d'+i,joinedAt:new Date(0)});
+    const r=await service.join({leagueId:'Zenith',queueKey:'development',playerId:'new',discordUserId:'new'});
+    expect(r.formedScrim?.participants.map(p=>p.playerId)).not.toContain('new');
+    expect(r.queueProgress).toBeNull();
+    expect((await queueRepository.listActive('Zenith','development')).map(e=>e.playerId)).toEqual(['new']);
+  });
   it('rejects duplicate active queue entries', async () => {
     const { service } = harness();
     await service.join({ leagueId: 'MLE', queueKey: 'AL', playerId: 'p1', discordUserId: 'd1' });

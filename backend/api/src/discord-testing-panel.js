@@ -64,7 +64,12 @@ export async function handleDiscordTestingPanel(interaction,env,leagueId,fetcher
       const result=await (queueAction==="status"?readDevelopmentQueueCommand:executeDevelopmentQueueCommand)(env,scope,fetcher);
       if(await authorized()){
        if(queueAction==="status")content=`Queue enabled: ${result.queuesEnabled?"yes":"no"}. Your queued entries: ${result.queues.length}. Your current sessions: ${result.sessions.length}.`;
-       else if(queueAction==="join")content=result.formed?"Joined; scrim formed.":"Joined queue.";
+       else if(queueAction==="join"){
+        const p=result.queueProgress;
+        if(result.formed)content=p?`Joined queue — ${p.players}/${p.capacity}. Scrim formed! Use /testing queue-checkin.`:"Join accepted; a scrim formed during this request. Check queue status.";
+        else if(p)content=`Joined queue — ${p.players}/${p.capacity} players.`+(p.players===p.capacity?" Waiting for formation.":"");
+        else content="Joined queue. Check queue status for your current entry or session.";
+       }
        else if(queueAction==="leave")content=result.left?"Left queue.":"No queue entry removed.";
        else if(queueAction==="retry")content=result.formed?"Scrim formed.":"No scrim formed.";
        else content="Check-in session status: "+result.sessionStatus+".";

@@ -88,6 +88,21 @@ describeDb('registered scrim activation',()=>{
    expect((await readPlayerSessionStatus(pool,'test','TM1','1234501')).sessions).toEqual([]);
   } finally {await pool.query('DELETE FROM queue_entries WHERE id=$1',['status-test-queue']);}
  });
+ it('observes only the bounded FIFO field inside the PostgreSQL formation transaction',async()=>{
+  const queues=new PostgresQueueRepository(pool),league='queue-count-test';
+  await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);
+  try{
+   const now=new Date();const selected:string[][]=[];
+   for(let i=1;i<=5;i++){
+    await queues.enqueue({id:'count-entry-'+i,leagueId:league,queueKey:'development',playerId:'TM'+i,discordUserId:'d'+i,joinedAt:new Date(now.getTime()+i)});
+    if(i<4){expect(await sessions.formFromQueue(league,'development',4,'count-scrim',now,ids=>selected.push([...ids]))).toBeNull();expect(selected.at(-1)).toHaveLength(i);}
+   }
+   const formed=await sessions.formFromQueue(league,'development',4,'count-scrim',now,ids=>selected.push([...ids]));
+   expect(selected.at(-1)).toEqual(['count-entry-1','count-entry-2','count-entry-3','count-entry-4']);
+   expect(formed?.participants.map(p=>p.playerId)).toEqual(['TM1','TM2','TM3','TM4']);
+   expect((await queues.listActive(league,'development')).map(e=>e.playerId)).toEqual(['TM5']);
+  }finally{await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);}
+ });
  it('serializes queue formation across queues and keeps the first check-in immutable',async()=>{
   const queues=new PostgresQueueRepository(pool),league='id1-race';
   await pool.query('DELETE FROM queue_entries WHERE league_id=$1',[league]);

@@ -57,6 +57,17 @@ for(const [action,outcome] of [['join',{joined:true,formed:false}],['leave',{lef
  await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,command,async()=>{failures++;throw Error('timeout');}));
  assert.equal(failures,1);
 }
+const joinScope={...scope,action:'join'};
+const joinResult={schema:'zenith.development-command-result.v1',requestId,action:'join',competitiveCreditConfirmed:false,joined:true,formed:false};
+for(const progress of [null,{players:1,capacity:4},{players:3,capacity:4},{players:4,capacity:4}]){
+ const result={...joinResult,queueProgress:progress};
+ assert.deepEqual(await executeDevelopmentQueueCommand(writeEnv,joinScope,async()=>Response.json(result)),result);
+}
+for(const progress of [{players:0,capacity:4},{players:5,capacity:4},{players:3,capacity:6},{players:3,capacity:4,private:'no'},[],true]){
+ await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,joinScope,async()=>Response.json({...joinResult,queueProgress:progress})));
+}
+for(const progress of [null,{players:2,capacity:4}])await assert.rejects(()=>executeDevelopmentQueueCommand(writeEnv,joinScope,async()=>Response.json({...joinResult,formed:true,queueProgress:progress})));
+assert.equal((await executeDevelopmentQueueCommand(writeEnv,joinScope,async()=>Response.json({...joinResult,formed:true,queueProgress:{players:4,capacity:4}}))).formed,true);
 let redirectCalls=0;
 const redirect=async(_url,init)=>{redirectCalls++;assert.equal(init.redirect,'manual');return Response.redirect('https://untrusted.example.org/',302);};
 await assert.rejects(()=>readDevelopmentQueueCommand(env,scope,redirect));
@@ -77,8 +88,8 @@ let tasks=[],bridgeCalls=0,patches=0,memberCalls=0;
 const panelFetch=async(url,init)=>{
  const target=String(url);
  if(target.includes('/members/')){memberCalls++;return Response.json({user:{id:discordUserId},roles:[role]});}
- if(target.includes('/internal/v1/development-command')){bridgeCalls++;const body=JSON.parse(init.body);assert.equal(body.discordUserId,discordUserId);assert.equal(body.action,'join');return Response.json({schema:'zenith.development-command-result.v1',requestId:body.requestId,action:'join',competitiveCreditConfirmed:false,joined:true,formed:false});}
- if(target.includes('/webhooks/')){patches++;assert.match(JSON.parse(init.body).content,/Joined queue/);return Response.json({});}
+ if(target.includes('/internal/v1/development-command')){bridgeCalls++;const body=JSON.parse(init.body);assert.equal(body.discordUserId,discordUserId);assert.equal(body.action,'join');return Response.json({schema:'zenith.development-command-result.v1',requestId:body.requestId,action:'join',competitiveCreditConfirmed:false,joined:true,formed:false,queueProgress:{players:3,capacity:4}});}
+ if(target.includes('/webhooks/')){patches++;assert.match(JSON.parse(init.body).content,/Joined queue.*3\/4/);return Response.json({});}
  assert.fail('unexpected network');
 };
 const deferred=await handleDiscordTestingPanel(interaction,panelEnv,'Zenith',panelFetch,{waitUntil:p=>tasks.push(p)});

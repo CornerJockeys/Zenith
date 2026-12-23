@@ -607,7 +607,7 @@ export function mountLeagueAdminPanel(
         <p>The closed beta controls the isolated testing queue only. Production scrim operations are separate. Save the intended environment's setting and verify the returned state. Disabling admission does not cancel active sessions.</p></div></div><div class="config-list"></div>`;
       panel.append(scrimSettings);
       const ffaConfig=document.createElement('section');ffaConfig.className='admin-section';ffaConfig.dataset.adminArea='scrims';panel.append(ffaConfig);mountFfaScrimAdmin(ffaConfig,api);
-      const scrimEconomy=document.createElement('section');scrimEconomy.className='admin-section';scrimEconomy.dataset.adminArea='scrims';panel.append(scrimEconomy);mountScrimEconomyAdmin(scrimEconomy,api,'scrims');
+      const scrimEconomy=document.createElement('section');scrimEconomy.className='admin-section';scrimEconomy.dataset.adminArea='scrims';panel.append(scrimEconomy);mountScrimEconomyAdmin(scrimEconomy,api,'scrims',config.seasons);
       const calendarSection=document.createElement("section");
       calendarSection.className="admin-section";
       calendarSection.dataset.adminArea="competition";

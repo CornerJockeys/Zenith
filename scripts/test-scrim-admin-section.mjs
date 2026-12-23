@@ -12,13 +12,13 @@ test('Scrims tab moves existing setting rows before wiring their save handlers',
  const move=admin.indexOf("if (key.startsWith('scrim.')) scrimTarget?.append(row)");
  assert(move>=0);
  assert(move<admin.indexOf("row.querySelector<HTMLButtonElement>('[data-save-setting]')?.addEventListener"));
- assert.match(admin,/mountScrimEconomyAdmin\(scrimEconomy,api,'scrims'\)/);
+ assert.match(admin,/mountScrimEconomyAdmin\(scrimEconomy,api,'scrims',config\.seasons\)/);
  assert.match(admin,/mountFfaScrimAdmin\(ffaConfig,api\)/);
  assert.match(admin,/mountScrimEconomyAdmin\(sharedEconomy,api,'competition'\)/);
  assert.match(admin,/key === 'scrim\.beta_operational_state' && value === 'unavailable'/);
 });
 
-test('all existing operations render exactly once and mounting dispatches no API calls',async()=>{
+test('all existing shared competition operations render exactly once and mounting dispatches no API calls',async()=>{
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.style={};this.value='';}
   append(...nodes){this.children.push(...nodes);}
@@ -36,7 +36,7 @@ test('all existing operations render exactly once and mounting dispatches no API
    mountScrimEconomyAdmin(section,()=>{throw Error('unexpected API call on mount')},scope);
    return section.children.find(n=>n.tag==='label'&&n.textContent==='Operation ').children[0].children.map(o=>o.value);
   };
-  assert.deepEqual(render('scrims'),['validity policy','Elo policy','Elo player initialization','eligibility preview','scrim reconciliation','development review','scoring review','FFA observation review','frozen scrim access preview','scrim interrupted-worker authorization']);
+  // The scrim scope now has task navigation and is covered by test-scrim-task-admin.mjs.
   assert.deepEqual(render('competition'),['player salary','initial salary placement','season rating opening policy','season rating seed','season rating state','EOS settlement readiness','weekly salary snapshot','salary cap assessment','eligibility cache','economic reconciliation plan','historical match accounting','historical salary accounting','match room assignment report','room access policy draft','match pick-ban dry run','match pick-ban team session']);
  }finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });

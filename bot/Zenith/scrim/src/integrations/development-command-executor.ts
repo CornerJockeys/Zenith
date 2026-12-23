@@ -33,7 +33,13 @@ export function createDevelopmentCommandExecutor(o:Options){
   try{
    let outcome:Record<string,unknown>;
    switch(command.action){
-    case 'join': {const r=await o.queue.join(input);outcome={joined:true,formed:Boolean(r.formedScrim)};break;}
+    case 'join': {
+     const r=await o.queue.join(input);
+     // A concurrent join can form an older FIFO group which excludes this actor.
+     const formed=Boolean(r.formedScrim?.participants.some(p=>p.playerId===actor.playerId&&p.discordUserId===command.discordUserId));
+     outcome={joined:true,formed,queueProgress:formed?{players:r.formedScrim!.participants.length,capacity:4}:r.queueProgress??null};
+     break;
+    }
     case 'retry': outcome={formed:Boolean(await o.queue.retryFormation(input))};break;
     case 'leave': outcome={left:await o.queue.leave(input.leagueId,input.queueKey,input.playerId)};break;
     case 'checkin': {const r=await o.queue.checkInCurrent(input.leagueId,input.playerId,input.discordUserId);outcome={sessionStatus:r.status};break;}

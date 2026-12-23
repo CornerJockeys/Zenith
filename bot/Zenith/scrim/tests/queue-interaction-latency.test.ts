@@ -18,7 +18,7 @@ function setup(command:'queue'|'checkin',action:'join'|'leave'|'retry'='join',qu
   options:{getSubcommand,getString},deferReply,editReply,followUp,reply,deferred:false,replied:false
  } as unknown as ChatInputCommandInteraction;
  const queueService={
-  join:vi.fn(async()=>{events.push('join');return {formedScrim:null};}),
+  join:vi.fn(async()=>{events.push('join');return {formedScrim:null,queueProgress:{players:3,capacity:4}};}),
   retryFormation:vi.fn(async()=>{events.push('retry');return null;}),
   leave:vi.fn(async()=>{events.push('leave');return true;}),
   checkInCurrent:vi.fn(async()=>{events.push('checkin');return {id:'scrim-1',status:'checkin',participants:[{playerId:'TM1',checkedInAt:new Date()}]};}),
@@ -37,7 +37,7 @@ it('acknowledges join before identity or coordinator I/O without leaking player 
  expect(x.deferReply).toHaveBeenCalledWith({ephemeral:true});
  expect(x.reply).not.toHaveBeenCalled();
  expect(x.followUp).not.toHaveBeenCalled();
- expect(x.editReply).toHaveBeenCalledWith(expect.objectContaining({content:expect.stringContaining('joined the development queue')}));
+ expect(x.editReply).toHaveBeenCalledWith(expect.objectContaining({content:expect.stringContaining('joined the development queue — 3/4')}));
 });
 
 it('notifies a formed scrim publicly only after a private acknowledged result',async()=>{
@@ -61,7 +61,7 @@ it('acknowledges check-in privately before backend I/O',async()=>{
 
 it('does not publicize an unavailable or invalid identity',async()=>{
  const x=setup('queue','join');
- x.resolveByDiscordId.mockResolvedValueOnce(null as never);
+ x.resolveByDiscordId.mockImplementationOnce(async()=>{x.events.push('resolve');return null as never;});
  await x.handler.handle(x.interaction);
  expect(x.events).toEqual(['defer','resolve','edit']);
  expect(x.editReply).toHaveBeenCalledWith(expect.objectContaining({content:expect.stringContaining('could not find')}));

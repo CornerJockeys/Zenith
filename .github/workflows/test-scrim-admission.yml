@@ -40,7 +40,7 @@ jobs:
         run: npm run db:migrate
       - name: Test canonical identity and queue admission
         working-directory: bot/Zenith/scrim
-        run: npx vitest run --no-file-parallelism tests/player-resolver.test.ts tests/match-plan.test.ts tests/queue-service.test.ts tests/postgres-registered-activation.integration.test.ts tests/room-provisioning-orchestrator.test.ts tests/postgres-room-plan.integration.test.ts tests/room-event-payload.test.ts
+        run: npx vitest run --no-file-parallelism tests/player-resolver.test.ts tests/match-plan.test.ts tests/queue-service.test.ts tests/queue-interaction-latency.test.ts tests/postgres-registered-activation.integration.test.ts tests/room-provisioning-orchestrator.test.ts tests/postgres-room-plan.integration.test.ts tests/room-event-payload.test.ts
       - name: Test isolated Discord command protocol and durable receipt fence
         working-directory: bot/Zenith/scrim
         run: npx vitest run --no-file-parallelism tests/development-runtime-config.test.ts tests/development-command-protocol.test.ts tests/development-command-bridge.test.ts tests/development-command-receipts.test.ts tests/development-command-executor.test.ts tests/status-bridge.test.ts
