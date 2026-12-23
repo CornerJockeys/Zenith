@@ -2,11 +2,12 @@
 const obj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 export function normalizeRosterManagement(v,divisions){
  if(v==null)return null;
- if(!obj(v)||Object.keys(v).some(k=>!["substituteCapacity","suspensionCapacityRelief","transactions","matchCoverage","reinstatement"].includes(k))||![true,false,null].includes(v.suspensionCapacityRelief??null))throw Error("invalid_roster_management_policy");
+ if(!obj(v)||Object.keys(v).some(k=>!["substituteCapacity","suspensionCapacityRelief","transactions","matchCoverage","reinstatement","inactiveRoster"].includes(k))||![true,false,null].includes(v.suspensionCapacityRelief??null))throw Error("invalid_roster_management_policy");
  const caps=v.substituteCapacity??{};
  if(!obj(caps)||Object.entries(caps).some(([d,n])=>!divisions.includes(d)||!(n===null||Number.isSafeInteger(n)&&n>=0&&n<=20)))throw Error("invalid_substitute_capacity");
  const reinstatement=normalizeReinstatementPolicy(v.reinstatement);
- return {...(reinstatement?{reinstatement}:{}),substituteCapacity:Object.fromEntries([...divisions].sort().map(d=>[d,Object.hasOwn(caps,d)?caps[d]:null])),suspensionCapacityRelief:v.suspensionCapacityRelief??null,transactions:normalizeSubstituteTransactions(v.transactions),matchCoverage:normalizeMatchCoverage(v.matchCoverage)};
+ const inactiveRoster=normalizeInactiveRosterPolicy(v.inactiveRoster);
+ return {...(reinstatement?{reinstatement}:{}),...(inactiveRoster?{inactiveRoster}:{}),substituteCapacity:Object.fromEntries([...divisions].sort().map(d=>[d,Object.hasOwn(caps,d)?caps[d]:null])),suspensionCapacityRelief:v.suspensionCapacityRelief??null,transactions:normalizeSubstituteTransactions(v.transactions),matchCoverage:normalizeMatchCoverage(v.matchCoverage)};
 }
 
 export function normalizeSubstituteTransactions(v){
@@ -39,4 +40,11 @@ export function normalizeReinstatementPolicy(v){
  if(v==null)return null;
  if(!obj(v)||Object.keys(v).some(k=>!["allowPermanentReplacement","returnMode","graceSeconds"].includes(k))||typeof v.allowPermanentReplacement!=="boolean"||!["automatic_vacancy","staff_reviewed"].includes(v.returnMode)||!(v.graceSeconds===null||Number.isSafeInteger(v.graceSeconds)&&v.graceSeconds>=0&&v.graceSeconds<=366*86400))throw Error("invalid_reinstatement_policy");
  return {allowPermanentReplacement:v.allowPermanentReplacement,returnMode:v.returnMode,graceSeconds:v.graceSeconds};
+}
+
+// Explicit season deadline; no implicit middle salary, dates or division caps.
+export function normalizeInactiveRosterPolicy(v){
+ if(v==null)return null;
+ if(!obj(v)||Object.keys(v).length!==1||!Number.isSafeInteger(v.activationEndsAt)||v.activationEndsAt<=0||v.activationEndsAt>253402300799)throw Error("invalid_inactive_roster_policy");
+ return {activationEndsAt:v.activationEndsAt};
 }

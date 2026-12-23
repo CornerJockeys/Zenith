@@ -4,7 +4,7 @@ import {handleScrimCoordinator} from "../scrim-coordinator-http.js";
 
 const reply=(error,status)=>Response.json({error},{status,headers:{"Cache-Control":"no-store"}});
 const PREFIX="/v1/internal/scrim-intake/";
-const ALLOWED=/^\/v1\/internal\/scrim-intake\/(?:identity\/resolve|admission\/(?:check|operational-state)|participant\/(?:history|economy)|[A-Za-z0-9._:-]{1,120}\/(?:register|cancel|activate|close|manual-room|participant-context|manual-recording|receipt-status|card))$/;
+const ALLOWED=/^\/v1\/internal\/scrim-intake\/(?:identity\/resolve|admission\/(?:check|operational-state|ffa-config)|participant\/(?:history|economy)|[A-Za-z0-9._:-]{1,120}\/(?:register|cancel|activate|close|manual-room|participant-context|manual-recording|receipt-status|card))$/;
 const hexToken=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 
 export async function handleTestingScrimCoordinator(request,url,raw,isolated,leagueId){
@@ -23,5 +23,5 @@ export async function handleTestingScrimCoordinator(request,url,raw,isolated,lea
   return reply("test_scrim_coordinator_unavailable",503);
  // The original coordinator authenticates the distinct testing token using
  // its existing SHA-256 constant-time comparison and validates every payload.
- return handleScrimCoordinator(request,url,{...isolated,SCRIM_COORDINATOR_TOKEN:raw.TEST_SCRIM_COORDINATOR_TOKEN},leagueId);
+ return handleScrimCoordinator(request,url,{...isolated,SCRIM_COORDINATOR_TOKEN:raw.TEST_SCRIM_COORDINATOR_TOKEN,TEST_SCRIM_FFA_ENABLED:raw.TEST_SCRIM_FFA_ENABLED==="true"?"true":"false"},leagueId);
 }

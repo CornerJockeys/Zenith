@@ -1,52 +1,81 @@
 // Directory placement is not identity or authorization. Only fixed categories.
 namespace RecordingFolders {
-    const array<string> Categories={"Matches","Scrims","Unassigned"};
-    string Category(const string &in kind){return kind=="matches"?"Matches":kind=="scrims"?"Scrims":"Unassigned";}
-    void Ensure(const string &in root,const string &in category){
-        try{IO::CreateFolder(IO::FromStorageFolder(root));}catch{}
-        try{IO::CreateFolder(IO::FromStorageFolder(root+"/"+category));}catch{}
+    const array<string> Categories = {"Matches", "Scrims", "Unassigned"};
+    const string LogicalRoot = "ZenithRecorder/";
+
+    string Category(const string &in kind) {
+        if (kind == "matches") return "Matches";
+        if (kind == "scrims") return "Scrims";
+        return "Unassigned";
     }
+
+    // Creation is best-effort when a folder may already exist. The caller's
+    // file write/readback or directory enumeration is the success check.
+    void Ensure(const string &in root, const string &in category) {
+        try { IO::CreateFolder(IO::FromStorageFolder(root)); } catch {}
+        try { IO::CreateFolder(IO::FromStorageFolder(root + "/" + category)); } catch {}
+    }
+
     // Logical capture keys retain their historic format independent of location.
-    string CapturePath(const string &in logical,const string &in category){
-        return "ZenithRecorder/"+category+"/"+logical.SubStr(15);
+    string CapturePath(const string &in logical, const string &in category) {
+        return RecorderBuild::RecordingsRoot + "/" + category + "/" +
+            logical.SubStr(LogicalRoot.Length);
     }
-    bool CheckpointExists(const string &in logical){
-        if(IO::FileExists(IO::FromStorageFolder(logical)))return true;
-        for(uint i=0;i<Categories.Length;i++)if(IO::FileExists(IO::FromStorageFolder(CapturePath(logical,Categories[i]))))return true;
+
+    bool CheckpointExists(const string &in logical) {
+        string legacy = RecorderBuild::RecordingsRoot + "/" + logical.SubStr(LogicalRoot.Length);
+        if (IO::FileExists(IO::FromStorageFolder(legacy))) return true;
+        for (uint i = 0; i < Categories.Length; i++) {
+            string path = CapturePath(logical, Categories[i]);
+            if (IO::FileExists(IO::FromStorageFolder(path))) return true;
+        }
         return false;
     }
-    // Sidecars intentionally remain in the stable root. Detect misplaced sidecars
-    // in known categories and fail closed for their UUID instead of losing a pause/pin.
-    string MisplacedId(const string &in path){
-        string suffix=path.EndsWith("-consent.json")?"-consent.json":path.EndsWith("-receipt.json")?"-receipt.json":path.EndsWith("-declined.json")?"-declined.json":"";
-        if(suffix.Length>0&&path.Length>=36+suffix.Length){
-            string id=path.SubStr(path.Length-suffix.Length-36,36);
-            if(RecordingDelivery::ValidId(id))return id;
-        }
-        if(path.EndsWith(".json")){
-            // Local-state revisions are bounded by the existing 1..1024 journal.
-            for(uint i=1;i<=1024;i++){
-                string stateSuffix="-local-"+tostring(i)+".json";
-                if(path.EndsWith(stateSuffix)&&path.Length>=36+stateSuffix.Length){
-                    string id=path.SubStr(path.Length-stateSuffix.Length-36,36);
-                    if(RecordingDelivery::ValidId(id))return id;
-                }
-            }
+
+    // Sidecars belong to the stable root. A misplaced journal entry must not
+    // silently erase a user's pause, protection or upload consent.
+    string SidecarId(const string &in path, const string &in suffix) {
+        if (!path.EndsWith(suffix) || path.Length < 36 + suffix.Length) return "";
+        string id = path.SubStr(path.Length - suffix.Length - 36, 36);
+        return RecordingDelivery::ValidId(id) ? id : "";
+    }
+
+    string MisplacedId(const string &in path) {
+        string id = SidecarId(path, "-consent.json");
+        if (id.Length > 0) return id;
+        id = SidecarId(path, "-receipt.json");
+        if (id.Length > 0) return id;
+        id = SidecarId(path, "-declined.json");
+        if (id.Length > 0) return id;
+
+        if (!path.EndsWith(".json") || !path.Contains("-local-")) return "";
+        // Local-state revisions use the bounded journal, not arbitrary names.
+        for (uint revision = 1; revision <= LocalRecordingManager::MaxStateRevisions; revision++) {
+            id = SidecarId(path, "-local-" + tostring(revision) + ".json");
+            if (id.Length > 0) return id;
         }
         return "";
     }
-    void Scan(array<string> &out paths,array<string> &out misplacedIds){
-        paths.Resize(0);misplacedIds.Resize(0);
-        try{IO::CreateFolder(IO::FromStorageFolder("ZenithRecorder"));}catch{}
-        const array<string>@ legacy=IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder"),false);
-        for(uint i=0;i<legacy.Length;i++)paths.InsertLast(legacy[i]);
-        for(uint c=0;c<Categories.Length;c++){
-            Ensure("ZenithRecorder",Categories[c]);
-            const array<string>@ categoryPaths=IO::IndexFolder(IO::FromStorageFolder("ZenithRecorder/"+Categories[c]),false);
-            for(uint i=0;i<categoryPaths.Length;i++){
-                string path=categoryPaths[i];
-                string misplaced=MisplacedId(path);
-                if(misplaced.Length>0)misplacedIds.InsertLast(misplaced);
+
+    void Scan(array<string> &out paths, array<string> &out misplacedIds) {
+        paths.Resize(0);
+        misplacedIds.Resize(0);
+        string root = RecorderBuild::RecordingsRoot;
+        // A failed enumeration propagates to Refresh, which blocks delivery.
+        try { IO::CreateFolder(IO::FromStorageFolder(root)); } catch {}
+        const array<string>@ legacy = IO::IndexFolder(IO::FromStorageFolder(root), false);
+        for (uint i = 0; i < legacy.Length; i++) {
+            paths.InsertLast(legacy[i]);
+        }
+        for (uint c = 0; c < Categories.Length; c++) {
+            string category = Categories[c];
+            Ensure(root, category);
+            const array<string>@ categoryPaths = IO::IndexFolder(
+                IO::FromStorageFolder(root + "/" + category), false);
+            for (uint i = 0; i < categoryPaths.Length; i++) {
+                string path = categoryPaths[i];
+                string misplaced = MisplacedId(path);
+                if (misplaced.Length > 0) misplacedIds.InsertLast(misplaced);
                 paths.InsertLast(path);
             }
         }

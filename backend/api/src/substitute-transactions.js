@@ -29,10 +29,10 @@ export function resolveSubstituteTerm({rule,now,seasonEnd,calendar,roundKey,cust
 export function isSubstituteTermExpired(player,asOf){
  return pos(player?.signing?.expiresAt)&&player.signing.expiresAt<=asOf;
 }
-async function authority(db,{leagueId,franchiseKey,actorTmidNumber,rule,now}){
+async function authority(db,{leagueId,seasonId,division,franchiseKey,actorTmidNumber,rule,now}){
  if(await db.prepare("SELECT 1 AS ok FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(leagueId,actorTmidNumber).first())return;
  if(rule.staffApprovalRequired||!rule.leadershipRoles.length)fail("substitute_authority_required");
- if(!await db.prepare("SELECT 1 AS ok FROM franchise_staff_assignments WHERE league_id=? AND franchise_key=? AND tmid_number=? AND status='active' AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) AND position IN (SELECT value FROM json_each(?))").bind(leagueId,franchiseKey,actorTmidNumber,now,now,JSON.stringify(rule.leadershipRoles)).first())fail("substitute_authority_required");
+ if(!await db.prepare("SELECT 1 AS ok FROM franchise_staff_assignments WHERE league_id=? AND franchise_key=? AND tmid_number=? AND status='active' AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) AND position IN (SELECT value FROM json_each(?)) AND (position<>'captain' OR (captain_season_id=? AND captain_division=?))").bind(leagueId,franchiseKey,actorTmidNumber,now,now,JSON.stringify(rule.leadershipRoles),seasonId,division).first())fail("substitute_authority_required");
 }
 async function context(db,args,now){
  const {leagueId,seasonId,division,franchiseKey,actorTmidNumber,input}=args;

@@ -11,6 +11,22 @@ on:
       - "scripts/test-match-day.mjs"
       - "scripts/inspect-discord-ownership.mjs"
       - "scripts/test-discord-ownership.mjs"
+      - "scripts/audit-s1-discord-inventory.mjs"
+      - "scripts/test-s1-discord-inventory.mjs"
+      - "scripts/audit-s1-placement-calibration.mjs"
+      - "scripts/test-s1-placement-calibration.mjs"
+      - "scripts/test-initial-placement.mjs"
+      - "scripts/test-season-rating-opening.mjs"
+      - "scripts/test-season-match-rating-preview.mjs"
+      - "scripts/test-season-match-rating-ledger.mjs"
+      - "scripts/test-season-settlement.mjs"
+      - "scripts/test-season-settlement-coverage.mjs"
+      - "scripts/test-competitive-archive-preview.mjs"
+      - "scripts/test-ffa-observation-review.mjs"
+      - "scripts/test-season-archive-operations.mjs"
+      - "scripts/test-season-weekly-archive.mjs"
+      - "scripts/test-season-closing-archive.mjs"
+      - "scripts/test-season-rating-carry-forward.mjs"
       - "scripts/test-discord-player-identity.mjs"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
@@ -28,6 +44,11 @@ on:
       - "scripts/test-competition-usage.mjs"
       - "scripts/test-competition-eligibility.mjs"
       - "scripts/test-competition-permissions.mjs"
+      - "scripts/test-league-statistics.mjs"
+      - "scripts/test-scrim-statistics.mjs"
+      - "scripts/test-statistics-eligibility.mjs"
+      - "scripts/test-statistics-scouting.mjs"
+      - "scripts/test-statistics-refresh.mjs"
       - "scripts/test-replay-manual-interactions.mjs"
       - "scripts/test-match-scheduling.mjs"
       - "scripts/test-season-calendar.mjs"
@@ -52,7 +73,17 @@ jobs:
           node scripts/register-beta-commands.mjs --dry-run > /tmp/zenith-command-inventory.json
           if node scripts/register-beta-commands.mjs; then echo "Registration must remain blocked"; exit 1; fi
       - name: Test Discord read-only ownership inventory
-        run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs
+        run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs scripts/test-s1-discord-inventory.mjs
+      - name: Test initial placement, offline calibration and season opening
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-initial-placement.mjs scripts/test-s1-placement-calibration.mjs scripts/test-season-rating-opening.mjs
+      - name: Test independent seasonal match rating preview and locked ledger
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-match-rating-preview.mjs scripts/test-season-match-rating-ledger.mjs
+      - name: Test EOS coverage, settlement, archive and carry-forward safeguards
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-settlement.mjs scripts/test-season-settlement-coverage.mjs scripts/test-season-closing-archive.mjs scripts/test-season-rating-carry-forward.mjs
+      - name: Test reviewed FFA observation and competitive archive boundaries
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-ffa-observation-review.mjs scripts/test-competitive-archive-preview.mjs
+      - name: Test bounded EOS archive requests and weekly snapshot publication
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-season-archive-operations.mjs scripts/test-season-weekly-archive.mjs
       - name: Test competition environment isolation
         run: node --test scripts/test-competition-environment.mjs
       - name: Validate D1 schema
@@ -69,7 +100,7 @@ jobs:
           node --check backend/api/src/replay-manual-interactions.js
           node --disable-warning=ExperimentalWarning --test scripts/test-replay-r2-archive.mjs scripts/test-replay-manual-interactions.mjs scripts/test-replay-derived-storage.mjs scripts/test-match-submission-processing.mjs scripts/test-recorder-journal-parser.mjs scripts/test-round-context-classifier.mjs scripts/test-recorder-performance-reconstruction.mjs scripts/test-cross-format-comparison.mjs scripts/test-match-evidence-identity.mjs scripts/test-match-verifier.mjs
       - name: Test independent verification and case revisions
-        run: node --disable-warning=ExperimentalWarning --test scripts/test-match-submission-reconciliation.mjs scripts/test-match-verification-pipeline.mjs scripts/test-verification-revisions.mjs scripts/test-competition-standings.mjs scripts/test-competition-statistics.mjs scripts/test-competition-usage.mjs scripts/test-competition-eligibility.mjs scripts/test-competition-permissions.mjs
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-match-submission-reconciliation.mjs scripts/test-match-verification-pipeline.mjs scripts/test-verification-revisions.mjs scripts/test-competition-standings.mjs scripts/test-competition-statistics.mjs scripts/test-league-statistics.mjs scripts/test-scrim-statistics.mjs scripts/test-statistics-eligibility.mjs scripts/test-statistics-scouting.mjs scripts/test-statistics-refresh.mjs scripts/test-competition-usage.mjs scripts/test-competition-eligibility.mjs scripts/test-competition-permissions.mjs
       - name: Test submission timing and completion corrections
         run: node --disable-warning=ExperimentalWarning --test scripts/test-submission-timing.mjs
       - name: Test recorder authentication

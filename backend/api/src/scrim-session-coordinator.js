@@ -1,10 +1,11 @@
+import {isFfaPlan} from "./scrim-format.js";
 // Internal service boundary. Only trusted coordinators may call these functions.
 // No player upload can register a session, change its policy or add participants.
 import {normalizeScrimPlanRequest,prepareFrozenScrimPlan,readFrozenScrimPlan,frozenPlanMatchesRequest} from "./scrim-frozen-plan.js";
 import {readModerationRestrictions} from "./competition-suspensions.js";
 const keyPattern=/^[A-Za-z0-9._:-]{1,120}$/;
 function validateKey(value){if(typeof value!=="string"||!keyPattern.test(value))throw new Error("invalid_scrim_identity");}
-export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKey,policy,participantTmids,plan=null},{now=Math.floor(Date.now()/1000)}={}){
+export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKey,policy,participantTmids,plan=null},{now=Math.floor(Date.now()/1000),allowFfa=false,requireFfaConfig=false}={}){
  for(const key of [leagueId,scrimId,seasonId,queueKey])validateKey(key);
  if(!["competitive","casual","development"].includes(policy))throw new Error("invalid_scrim_policy");
  if(!Array.isArray(participantTmids)||participantTmids.length<2||participantTmids.length>64||
@@ -12,6 +13,8 @@ export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKe
  throw new Error("invalid_scrim_participants");
  const ids=[...participantTmids].sort((a,b)=>a-b);
  const request=plan===null?null:normalizeScrimPlanRequest(plan,ids);
+ if(isFfaPlan(request)&&(!allowFfa||policy!=="development"))throw Error("scrim_ffa_not_enabled");
+ if(isFfaPlan(request)&&requireFfaConfig&&(!Number.isSafeInteger(request.configRevision)||seasonId!=='sandbox-weekend'||queueKey!=='development'))throw Error('scrim_ffa_config_changed');
  const lookup=()=>db.prepare("SELECT season_id,queue_key,policy,status FROM scrim_intake_sessions WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
  const compare=async row=>{
  const members=await db.prepare("SELECT tmid_number FROM scrim_intake_participants WHERE league_id=? AND scrim_id=? ORDER BY tmid_number").bind(leagueId,scrimId).all();
@@ -35,7 +38,7 @@ export async function registerScrimSession(db,{leagueId,scrimId,seasonId,queueKe
  ...ids.map(id=>db.prepare("INSERT INTO scrim_intake_participants(league_id,scrim_id,tmid_number) VALUES(?,?,?)").bind(leagueId,scrimId,id)),
  ...(frozen?[frozen.statement]:[])
  ]);
- }catch(error){const concurrent=await lookup();if(!concurrent){const code=["scrim_validity_policy_required","scrim_validity_binding_conflict"].find(x=>String(error?.message??"").includes(x));if(code)throw Error(code);throw error;}return compare(concurrent);}
+ }catch(error){const concurrent=await lookup();if(!concurrent){const code=["scrim_validity_policy_required","scrim_validity_binding_conflict","scrim_ffa_config_changed"].find(x=>String(error?.message??"").includes(x));if(code)throw Error(code);throw error;}return compare(concurrent);}
  return {scrimId,status:"collecting",...(frozen?{planSha256:frozen.sha256}:{})};
 }
 

@@ -15,6 +15,7 @@ export type AdminSeasonOption = {
 };
 
 export type FranchiseAdminData = {
+  captainScopes?: Array<{seasonId:string;seasonName:string;divisions:string[]}>;
   franchises: Array<{
     franchiseKey: string;
     displayName: string;
@@ -30,6 +31,8 @@ export type FranchiseAdminData = {
     discordName: string;
     franchiseKey: string;
     position: 'gm' | 'agm' | 'captain';
+    captainSeasonId?:string|null;
+    captainDivision?:string|null;
     temporary: boolean;
     startsAt: number;
     endsAt: number | null;
@@ -208,7 +211,7 @@ function franchiseCard(
             <div class="map-row" data-assignment-id="${escapeHtml(assignment.assignmentId)}">
               <div>
                 <strong>${escapeHtml(labelForPosition(labels, assignment.position))} · ${escapeHtml(assignment.tmid)}</strong>
-                <span>${escapeHtml(assignment.tmName || assignment.discordName || 'Unknown player')}${assignment.temporary ? ' · Temp' : ''}</span>
+                <span>${escapeHtml(assignment.tmName || assignment.discordName || 'Unknown player')}${assignment.position==='captain' ? ' · '+escapeHtml(assignment.captainDivision && assignment.captainSeasonId ? assignment.captainDivision+' ('+assignment.captainSeasonId+')' : 'Unscoped — reassign before scheduling') : ''}${assignment.temporary ? ' · Temp' : ''}</span>
               </div>
               <button type="button" class="mini-action" data-end-franchise-assignment>End</button>
             </div>
@@ -227,6 +230,13 @@ function franchiseCard(
             <option value="gm">${escapeHtml(labelForPosition(labels, 'gm'))}</option>
             <option value="agm">${escapeHtml(labelForPosition(labels, 'agm'))}</option>
             <option value="captain">${escapeHtml(labelForPosition(labels, 'captain'))}</option>
+          </select>
+        </label>
+        <label data-captain-scope-field hidden>
+          Captain season and tier
+          <select name="captainScope" disabled>
+            <option value="">Choose season / tier</option>
+            ${(data.captainScopes??[]).flatMap(s=>s.divisions.map(d=>`<option value="${escapeHtml(JSON.stringify([s.seasonId,d]))}">${escapeHtml(s.seasonName)} · ${escapeHtml(d)}</option>`)).join('')}
           </select>
         </label>
         <label class="check-row">
@@ -559,7 +569,15 @@ export function wireFranchiseAdmin(
       },
     );
 
-    card.querySelector<HTMLFormElement>('[data-assign-franchise-staff]')?.addEventListener(
+    const staffForm=card.querySelector<HTMLFormElement>('[data-assign-franchise-staff]');
+    if(staffForm){
+      const position=staffForm.querySelector<HTMLSelectElement>('select[name="position"]');
+      const field=staffForm.querySelector<HTMLElement>('[data-captain-scope-field]');
+      const scope=staffForm.querySelector<HTMLSelectElement>('select[name="captainScope"]');
+      const toggle=()=>{const captain=position?.value==='captain';if(field)field.hidden=!captain;if(scope){scope.disabled=!captain;scope.required=captain;}};
+      position?.addEventListener('change',toggle);toggle();
+    }
+    staffForm?.addEventListener(
       'submit',
       async (event) => {
         event.preventDefault();
@@ -571,6 +589,12 @@ export function wireFranchiseAdmin(
           return;
         }
 
+        const position=String(values.get('position')??'');
+        let captainScope: string[]|null=null;
+        if(position==='captain'){
+          try{const parsed=JSON.parse(String(values.get('captainScope')??''));if(Array.isArray(parsed)&&parsed.length===2&&parsed.every(v=>typeof v==='string'&&v))captainScope=parsed;}catch{}
+          if(!captainScope){window.alert('Select a configured season and competition tier.');return;}
+        }
         const temporary = values.get('temporary') === 'on';
         const endsAt = temporary
           ? unixFromLocal(String(values.get('endsAt') ?? ''))
@@ -593,7 +617,8 @@ export function wireFranchiseAdmin(
                 method: 'POST',
                 body: JSON.stringify({
                   tmidNumber,
-                  position: String(values.get('position') ?? ''),
+                  position,
+                  ...(captainScope?{captainSeasonId:captainScope[0],captainDivision:captainScope[1]}:{}),
                   temporary,
                   endsAt,
                 }),

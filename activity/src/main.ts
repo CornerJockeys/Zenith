@@ -1,8 +1,12 @@
+import {mountPersonalStatisticsExport} from './personal-statistics-export';
+import {mountPlayerSeasonProfile} from './player-season-profile';
+import {mountMyAvailability} from './availability';
 import {mountLiveScrimStatus} from './live-scrim-status';
 import {mountScrimHistory} from './scrim-history';
 import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { mountLeagueAdminPanel } from './admin';
 import { mountMatchesPanel } from './matches';
+import { mountStatisticsPanel } from './statistics';
 import { mountApplicationPanel } from './application';
 import { mountApplicationReview } from './application-review';
 import { mountQuarantineReview } from './quarantine-review';
@@ -30,6 +34,9 @@ type StaffAssignment = {
 };
 
 type ActivityContext = {
+  availabilityEnabled?:boolean;
+  playerProfileEnabled?:boolean;
+  personalStatisticsExportEnabled?:boolean;
   guildId: string;
   serverScope: 'league' | 'staff' | 'unknown';
   userId: string;
@@ -62,6 +69,7 @@ type ActivityContext = {
     franchiseShortName: string;
     roleKey: string;
   } | null;
+  statisticsEnabled?: boolean;
   franchiseStaff?: {franchiseKey:string;position:string;temporary:boolean;endsAt:number|null}[];
   registrationWindow: 'open' | 'not_open' | 'closed' | 'no_active_season';
   staff: {
@@ -73,6 +81,7 @@ type ActivityContext = {
 };
 
 type StaffInboxItem = {
+  ticket?: {number:number;url:string;revision:number;pending:string|null;departments:{id:string;label:string}[]};
   itemId: string;
   category: string;
   ownerDepartment: string;
@@ -102,6 +111,7 @@ const allViews: BetaView[] = [
   { id: 'registration', label: 'Season Registration', serverScope: 'league' },
   { id: 'teams', label: 'Teams', serverScope: 'league' },
   { id: 'matches', label: 'Matches', serverScope: 'league' },
+  { id: 'statistics', label: 'Stats', serverScope: 'league' },
   { id: 'gm-dashboard', label: 'GM Dashboard', serverScope: 'league', franchiseStaffOnly: true },
   {
     id: 'staff-inbox',
@@ -186,6 +196,7 @@ function availableViews(): BetaView[] {
     ) {
       return false;
     }
+    if (view.id==='statistics' && context?.statisticsEnabled!==true) return false;
     if (view.adminOnly && !context?.staff.isAdmin) return false;
     if (view.franchiseStaffOnly && (context?.player?.membershipStatus!=='active' || !context?.franchiseStaff?.length)) return false;
     if (view.staffOnly && !context?.staff.isStaff && !context?.staff.isAdmin) return false;
@@ -234,11 +245,17 @@ function inboxItemMarkup(item: StaffInboxItem): string {
           <button type="button" class="mini-action" data-inbox-action="claim">Claim</button>
           <button type="button" class="mini-action" data-inbox-action="waiting">Waiting</button>
           <button type="button" class="mini-action" data-inbox-action="escalate">Escalate</button>
-          ${!['application', 'quarantine_case'].includes(item.entityType ?? '')
+          ${!item.ticket && !['application', 'quarantine_case'].includes(item.entityType ?? '')
             ? '<button type="button" class="mini-action resolve" data-inbox-action="resolve">Resolve</button>'
             : ''}
         </div>
       </div>
+      ${item.ticket ? `<div class="queue-actions">
+        <button type="button" class="mini-action" data-ticket-open="${escapeHtml(item.ticket.url)}">Open private thread</button>
+        <label>Transfer to <select data-ticket-target>${item.ticket.departments.map(d=>`<option value="${escapeHtml(d.id)}">${escapeHtml(d.label)}</option>`).join('')}</select></label>
+        <button class="mini-action" type="button" data-ticket-transfer="${item.ticket.number}" data-revision="${item.ticket.revision}">${item.ticket.pending?'Retry transfer':'Transfer'}</button>
+        ${item.ticket.pending?'<span>Transfer pending — finish before closing.</span>':''}
+      </div>` : ''}
       <div class="queue-action-editor" data-inbox-editor hidden>
         <label class="form-field">
           <span data-inbox-editor-label>Note</span>
@@ -349,6 +366,32 @@ async function loadStaffInbox(): Promise<void> {
       },
     );
 
+    panel.querySelectorAll<HTMLButtonElement>('[data-ticket-open]').forEach(button=>button.addEventListener('click',()=>{
+      const url=button.dataset.ticketOpen;
+      if(url&&/^https:\/\/discord\.com\/channels\/\d+\/\d+$/.test(url))void discord?.commands.openExternalLink({url});
+    }));
+    panel.querySelectorAll<HTMLButtonElement>('[data-ticket-transfer]').forEach(button=>button.addEventListener('click',async()=>{
+      const card=button.closest<HTMLElement>('.queue-item');
+      const department=card?.querySelector<HTMLSelectElement>('[data-ticket-target]')?.value;
+      if(!card||!department)return;
+      if(button.dataset.confirmDepartment!==department){
+        delete button.dataset.confirmArmed;
+        button.textContent=button.dataset.confirmOriginal??button.textContent;
+        delete button.dataset.confirmOriginal;
+        button.dataset.confirmDepartment=department;
+      }
+      if(!requireSecondClick(button,'Confirm transfer to '+department))return;
+      await runButtonAction(button,'Transferring…',async()=>{
+        try{
+          await api('/api/activity/staff/tickets/'+button.dataset.ticketTransfer+'/transfer',{method:'POST',body:JSON.stringify({department,expectedRevision:Number(button.dataset.revision)})});
+          await loadStaffInbox();
+          showActionMessage(panel,'Ticket transferred.','success');
+        }catch(error){
+          await loadStaffInbox();
+          showActionMessage(panel,error instanceof Error?error.message:'Ticket transfer could not be confirmed. Refresh and retry the same department.','error');
+        }
+      },{scope:card});
+    }));
     panel.querySelectorAll<HTMLButtonElement>('[data-review-quarantine]').forEach((button) => {
       button.addEventListener('click', () => {
         const caseId = button.dataset.reviewQuarantine;
@@ -577,6 +620,8 @@ function renderView(viewId: string): void {
     body = '<p>Loading league-server configuration…</p>';
   } else if (view.id === 'staff-admin') {
     body = '<p>Loading staff-server configuration…</p>';
+  } else if (view.id === 'statistics') {
+    body = '';
   } else if (view.id === 'matches') {
     body = '<p>Loading matches…</p>';
   }
@@ -587,10 +632,22 @@ function renderView(viewId: string): void {
     wireBootstrapAdmin();
     wireRecorderPairing();
     wireRecorderDevices();
+    if(context?.personalStatisticsExportEnabled && context.player?.membershipStatus==='active' && context.serverScope==='league'){
+      const exports=document.createElement('section');exports.className='subsection';panel.append(exports);
+      mountPersonalStatisticsExport(exports,api);
+    }
+    if(context?.playerProfileEnabled && context.player?.membershipStatus==='active' && context.activeSeason && context.serverScope==='league'){
+      const profile=document.createElement('section');profile.className='subsection';panel.append(profile);
+      mountPlayerSeasonProfile(profile,api,context.activeSeason.seasonId);
+    }
     if(context?.player?.tmid&&context.serverScope==='league'){
       const live=document.createElement('section');live.className='subsection';panel.append(live);mountLiveScrimStatus(live,api);
       const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
       mountScrimHistory(scrims,api,context.player.tmid);
+    }
+    if (context?.availabilityEnabled && context.player?.membershipStatus==='active' && context.activeSeason) {
+      const availability=document.createElement('section');availability.className='subsection';panel.append(availability);
+      mountMyAvailability(availability,api,context.activeSeason.seasonId);
     }
     if (context?.player?.tmid && context.activeSeason) {
       const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);
@@ -615,12 +672,17 @@ function renderView(viewId: string): void {
   if (view.id === 'staff-admin') {
     mountStaffAdminPanel(panel, api, refreshContext);
   }
+  if (view.id === 'statistics') {
+    mountStatisticsPanel(panel,api,context?.playerProfileEnabled===true);
+  }
   if (view.id === 'matches') {
     mountMatchesPanel(
       panel,
       api,
       context?.activeSeason?.seasonId ?? null,
       refreshContext,
+      undefined,
+      !!context?.availabilityEnabled,
     );
   }
 

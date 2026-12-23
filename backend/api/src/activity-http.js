@@ -1,8 +1,25 @@
-import {BETA_SCRIM_SETTING,sandboxScrimAdmin} from "./testing/scrim-admin.js";
+import {handlePersonalStatisticsExport} from './personal-statistics-export.js';
+import {handlePlayerSeasonProfile} from './player-season-profile.js';
+import {handleRosterActivityRequest} from './activity-roster-activity.js';
+import {readSeasonSettlementReadiness} from './season-settlement.js';
+import {previewFfaObservationReview,recordFfaObservationReview,readFfaObservationReview} from './scrim-ffa-observation-review.js';
+import {readSeasonFfaRating} from './season-ffa-rating.js';
+import {readSeasonRatingOpeningPolicy,recordSeasonRatingOpeningPolicy,readSeasonRatingSeed,previewSeasonRatingSeed,recordSeasonRatingSeed} from './season-rating-opening.js';
+import {previewPlayerInitialPlacement} from './season-placement.js';
+import {transferDepartmentTicket} from "./ticket-department-transfer.js";
+import {handleFixtureAvailability} from "./scheduling/team-availability.js";
+import {handleAvailability} from "./scheduling/availability-http.js";
+import {readPanelJson} from "./testing/panel-http.js";
+import {BETA_SCRIM_SETTING,sandboxScrimAdmin,sandboxFfaConfigAdmin} from "./testing/scrim-admin.js";
 import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
 import {handleDiscordDestinationDrafts} from "./discord-destination-drafts.js";
 import {handleActivityScrimRead} from "./activity-scrim-read.js";
+import {materializeScrimStatistics} from "./scrim-statistics-refresh.js";
+import {canScoutDivision,readStatisticsScouting} from "./statistics-scouting.js";
+import {readStatisticsEligibility} from "./statistics-eligibility.js";
+import {readScrimStatistics} from "./scrim-statistics.js";
+import {readStatisticsCatalog,readLeagueStatistics,readStatisticsPlayer,searchStatisticsPlayers} from "./league-statistics.js";
 import {authorizeRoomInterruption,readRoomInterruptionAuthorizationContext} from "./room-interruption-authorization.js";
 import {readPlayerRoomAccess} from "./player-room-access.js";
 import {authorizeMatchPickBanTeamSession,readMatchPickBanForTeam,actMatchPickBanForTeam,lockMatchPickBanMaps,readMatchPickBanTeamAdmin} from "./match-pick-ban-team.js";
@@ -512,6 +529,8 @@ async function getActivityContext(request, env, leagueId) {
   return jsonNoStore({
     guildId: auth.principal.guildId,
     serverScope,
+    rosterActivityEnabled: leagueContext && franchiseStaff.some(a=>['gm','agm'].includes(a.position)) && String(env.ZENITH_ROSTER_ACTIVITY_ENABLED)==='true',
+    availabilityEnabled: leagueContext && String(env.ZENITH_AVAILABILITY_ENABLED)==="true",
     userId: auth.principal.userId,
     displayName: auth.principal.displayName,
     player: player
@@ -526,6 +545,9 @@ async function getActivityContext(request, env, leagueId) {
     registration,
     roster,
     franchiseStaff,
+    personalStatisticsExportEnabled: leagueContext && player?.membershipStatus==='active' && env.ZENITH_COMPETITION_ENVIRONMENT==='production' && !env.TEST_CONTROL_DB && !env.TEST_RECORDINGS_BUCKET && String(env.ZENITH_PERSONAL_STAT_EXPORT_ENABLED)==='true',
+    playerProfileEnabled: leagueContext && player?.membershipStatus==='active' && String(env.ZENITH_PLAYER_PROFILE_ENABLED)==='true',
+    statisticsEnabled: leagueContext && player?.membershipStatus==='active' && String(env.ZENITH_STATISTICS_ENABLED)==='true',
     registrationWindow: registrationWindowState(
       activeSeason,
       Math.floor(Date.now() / 1000),
@@ -722,6 +744,97 @@ async function withdrawFromActiveSeason(request, env, leagueId) {
 }
 
 export async function handleActivityApi(request, url, env, leagueId) {
+  if(url.pathname==='/api/activity/my-statistics-export'){
+    if(String(env.ZENITH_PERSONAL_STAT_EXPORT_ENABLED)!=='true'||env.ZENITH_COMPETITION_ENVIRONMENT!=='production'||env.TEST_CONTROL_DB||env.TEST_RECORDINGS_BUCKET)return jsonError('personal_export_disabled',404);
+    if(request.method!=='GET')return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError('league_server_required',403);
+    return handlePersonalStatisticsExport(requireDb(env),url,leagueId,auth.principal.userId);
+  }
+  if(url.pathname==='/api/activity/player-season-profile'){
+    if(String(env.ZENITH_PLAYER_PROFILE_ENABLED)!=='true')return jsonError('player_profile_disabled',404);
+    if(request.method!=='GET')return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError('league_server_required',403);
+    return handlePlayerSeasonProfile(requireDb(env),url,leagueId,auth.principal.userId);
+  }
+  if(url.pathname==='/api/activity/roster-activity'){
+    if(String(env.ZENITH_ROSTER_ACTIVITY_ENABLED)!=='true')return jsonError('roster_activity_disabled',404);
+    if(!['GET','POST'].includes(request.method))return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method==='POST'});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError('league_server_required',403);
+    return handleRosterActivityRequest(request,url,requireDb(env),leagueId,auth.principal.userId);
+  }
+  if(["/api/activity/statistics","/api/activity/statistics/player","/api/activity/statistics/players","/api/activity/statistics/scrims","/api/activity/statistics/eligibility","/api/activity/statistics/scouting"].includes(url.pathname)){
+    if(String(env.ZENITH_STATISTICS_ENABLED)!=="true")return jsonError("statistics_disabled",404);
+    if(request.method!=="GET")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    const db=requireDb(env);
+    const player=publicPlayer(await getPlayerForDiscord(db,leagueId,auth.principal.userId));
+    if(player?.membershipStatus!=="active")return jsonError("active_player_required",403);
+    const profileRoute=url.pathname.endsWith("/player"),searchRoute=url.pathname.endsWith("/players");
+    const scrimsRoute=url.pathname.endsWith("/scrims");
+    const eligibilityRoute=url.pathname.endsWith("/eligibility");
+    const scoutingRoute=url.pathname.endsWith("/scouting");
+    const allowed=scoutingRoute?["seasonId","division","stage","window"]:eligibilityRoute?["seasonId","division","stage","scope"]:scrimsRoute?["seasonId","queueKey","policy","window","tmid"]:searchRoute?["search"]:profileRoute?["seasonId","division","stage","tmid","cursor"]:["seasonId","division","stage"];
+    if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1))return jsonError("invalid_statistics_scope",400);
+    const seasonId=url.searchParams.get("seasonId"),division=url.searchParams.get("division"),stage=url.searchParams.get("stage");
+    try{
+      if(scoutingRoute){
+        const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+        if(access.actorTmidNumber!==player.tmidNumber)return jsonError("active_player_required",403);
+        return jsonNoStore(await readStatisticsScouting(db,{leagueId,seasonId,division,stage,window:url.searchParams.get("window")??"30d"},access));
+      }
+      if(eligibilityRoute){
+        const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+        if(access.actorTmidNumber!==player.tmidNumber)return jsonError("active_player_required",403);
+        return jsonNoStore(await readStatisticsEligibility(db,{leagueId,seasonId,division,stage,scope:url.searchParams.get("scope")??"self"},access));
+      }
+      if(scrimsRoute){
+        const tmid=url.searchParams.get("tmid");
+        if(tmid!==null&&!/^[1-9]\d{0,15}$/.test(tmid))return jsonError("invalid_statistics_scope",400);
+        return jsonNoStore(await readScrimStatistics(db,{leagueId,seasonId,queueKey:url.searchParams.get("queueKey"),policy:url.searchParams.get("policy")??"competitive",window:url.searchParams.get("window")??"season",tmidNumber:tmid===null?null:Number(tmid)}));
+      }
+      if(searchRoute)return jsonNoStore(await searchStatisticsPlayers(db,leagueId,url.searchParams.get("search")));
+      if(profileRoute){
+        const tmid=url.searchParams.get("tmid");
+        if(!/^[1-9]\d{0,15}$/.test(tmid??""))return jsonError("invalid_statistics_scope",400);
+        return jsonNoStore(await readStatisticsPlayer(db,{leagueId,seasonId,division,stage},{tmidNumber:Number(tmid),cursor:url.searchParams.get("cursor")}));
+      }
+      if(division===null&&stage===null){
+        const catalog=await readStatisticsCatalog(db,leagueId,seasonId);
+        const access=await getCompetitionControlAccess(db,leagueId,auth.principal.userId);
+        const season=catalog.seasons.find(s=>s.seasonId===catalog.seasonId);
+        const scoutingDivisions=access.actorTmidNumber===player.tmidNumber&&["registration","active"].includes(season?.status)?catalog.divisions.filter(d=>canScoutDivision(access,catalog.seasonId,d)):[];
+        return jsonNoStore({...catalog,scoutingDivisions});
+      }
+      return jsonNoStore(await readLeagueStatistics(db,{leagueId,seasonId,division,stage}));
+    }catch(e){
+      if(e.message==="invalid_statistics_scope")return jsonError(e.message,400);
+      if(e.message==="statistics_scouting_access_required")return jsonError(e.message,403);
+      if(e.message==="statistics_team_access_required")return jsonError(e.message,403);
+      if(e.message==="statistics_scope_unavailable")return jsonError(e.message,404);
+      return jsonError("statistics_unavailable",503);
+    }
+  }
+
+  const fixtureAvailability=url.pathname.match(/^\/api\/activity\/availability\/fixtures\/([^/]+)$/);
+  if (fixtureAvailability||["/api/activity/availability/mine","/api/activity/availability/team"].includes(url.pathname)) {
+    if (String(env.ZENITH_AVAILABILITY_ENABLED)!=="true") return jsonError("availability_disabled",404);
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method!=="GET"});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    if(fixtureAvailability){
+      let matchId;try{matchId=decodeURIComponent(fixtureAvailability[1]);}catch{return jsonError("invalid_match_id",400);}
+      return handleFixtureAvailability(request,url,requireDb(env),leagueId,auth.principal.userId,matchId);
+    }
+    return handleAvailability(request,url,requireDb(env),leagueId,auth.principal.userId);
+  }
   const destinationDrafts=await handleDiscordDestinationDrafts(request,url,env,leagueId);
   if(destinationDrafts)return destinationDrafts;
   const scrimRead=await handleActivityScrimRead(request,url,env,leagueId);
@@ -844,6 +957,16 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.tmidNumber,
       caseId,
     );
+  }
+
+  if(url.pathname==="/api/activity/admin/scrims/ffa-configuration"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(url.search)return jsonError("invalid_scrim_ffa_config",400);
+    if(!["GET","POST"].includes(request.method))return methodNotAllowed();
+    const input=request.method==="POST"?await readPanelJson(request,16384).catch(()=>null):undefined;
+    if(request.method==="POST"&&!input)return jsonError("invalid_scrim_ffa_config",400);
+    try{return jsonNoStore(await sandboxFfaConfigAdmin(env,leagueId,auth.principal.userId,auth.tmidNumber,input));}
+    catch(e){const code=e?.message;return code==="scrim_ffa_config_changed"?jsonError(code,409):code==="invalid_scrim_ffa_config"?jsonError(code,400):jsonError("scrim_ffa_config_unavailable",503);}
   }
 
   if (url.pathname === "/api/activity/admin/community-membership/reconcile") {
@@ -1066,7 +1189,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(request.method==="GET"&&!successorRoute[2])return jsonNoStore(await readScrimReviewSuccessors(db,env.RECORDINGS_BUCKET,args));
       if(request.method!=="POST")return methodNotAllowed();
       const input=await request.json().catch(()=>null);
-      return jsonNoStore(successorRoute[2]?await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input}));
+      if(successorRoute[2])return jsonNoStore(await previewScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}));
+      const result=await publishScrimReviewSuccessor(db,env.RECORDINGS_BUCKET,{...args,input});
+      // Review publication remains authoritative; an optional cache failure must not report a failed review.
+      if(String(env.ZENITH_STATISTICS_ENABLED)==="true")try{await materializeScrimStatistics(db,env.RECORDINGS_BUCKET,args);}catch{console.warn("scrim_statistics_refresh_pending");}
+      return jsonNoStore(result);
     }catch(e){const code=e?.message;if(code==="league_admin_required")return jsonError(code,403);if(code==="correction_target_not_found")return jsonError(code,404);if(["invalid_scrim_round_selection","invalid_scrim_successor_confirmation"].includes(code))return jsonError(code,400);if(typeof code==="string"&&/^(scrim_successor_|correction_context_changed)[a-z_]*$/.test(code))return jsonError(code,409);return jsonError("scrim_successor_unavailable",503);}
   }
   const historicalRoute=url.pathname.match(/^\/api\/activity\/admin\/historical-accounting\/(match|salary)\/([A-Za-z0-9._:-]{1,120})(?:\/([1-9][0-9]{0,15})\/([A-Za-z0-9._:-]{1,120}))?(?:\/(preview))?$/);
@@ -1190,6 +1317,70 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const settlementRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9][A-Za-z0-9._:-]{0,119})\/settlement-readiness$/);
+  if(settlementRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    if(url.search)return jsonError("invalid_season_settlement_input",400);
+    try{return jsonNoStore(await readSeasonSettlementReadiness(requireDb(env),{leagueId,seasonId:settlementRoute[1],actorTmidNumber:auth.tmidNumber}));}
+    catch(e){
+      if(e?.message==="league_admin_required")return jsonError(e.message,403);
+      if(e?.message==="season_settlement_scope_unavailable")return jsonError(e.message,404);
+      if(e?.message==="invalid_season_settlement_input")return jsonError(e.message,400);
+      return jsonError("season_settlement_readiness_unavailable",503);
+    }
+  }
+
+  const seasonalRatingRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})\/state$/);
+  if(seasonalRatingRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="GET")return methodNotAllowed();
+    if(url.search)return jsonError("invalid_season_ffa_scope",400);
+    try{return jsonNoStore(await readSeasonFfaRating(requireDb(env),{leagueId,seasonId:seasonalRatingRoute[1],tmidNumber:Number(seasonalRatingRoute[2])}));}
+    catch(e){return e?.message==="invalid_season_ffa_scope"?jsonError(e.message,400):jsonError("season_rating_state_unavailable",503);}
+  }
+
+  const openingPolicyRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/policy$/);
+  const openingSeedRoute=url.pathname.match(/^\/api\/activity\/admin\/season-rating\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(preview))?$/);
+  if(openingPolicyRoute||openingSeedRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    const preview=openingSeedRoute?.[3]==="preview";
+    if(url.search)return jsonError("invalid_season_rating_input",400);
+    if(preview?request.method!=="POST":!["GET","POST"].includes(request.method))return methodNotAllowed();
+    if(request.method==="POST"&&!preview&&env.SEASON_RATING_OPENING_ENABLED!=="true")return jsonError("season_rating_opening_disabled",403);
+    const db=requireDb(env),args={leagueId,seasonId:(openingPolicyRoute??openingSeedRoute)[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      const input=request.method==="POST"?await readPanelJson(request,65536).catch(()=>null):undefined;
+      if(openingPolicyRoute)return jsonNoStore(request.method==="GET"?await readSeasonRatingOpeningPolicy(db,args):await recordSeasonRatingOpeningPolicy(db,{...args,input}));
+      const player={...args,tmidNumber:Number(openingSeedRoute[2])};
+      return jsonNoStore(preview?await previewSeasonRatingSeed(db,{...player,input}):request.method==="GET"?await readSeasonRatingSeed(db,player):await recordSeasonRatingSeed(db,{...player,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(["invalid_season_rating_input","invalid_placement_input","invalid_ffa_elo_policy"].includes(code))return jsonError(code,400);
+      if(code==="placement_scope_unavailable")return jsonError(code,404);
+      if(["season_rating_opening_conflict","season_rating_seed_conflict","season_rating_policy_required"].includes(code))return jsonError(code,409);
+      return jsonError("season_rating_opening_unavailable",503);
+    }
+  }
+
+  const placementRoute=url.pathname.match(/^\/api\/activity\/admin\/placement\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})\/preview$/);
+  if(placementRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(request.method!=="POST")return methodNotAllowed();
+    if(url.search)return jsonError("invalid_placement_input",400);
+    try{
+      const input=await readPanelJson(request,65536).catch(()=>null);
+      return jsonNoStore(await previewPlayerInitialPlacement(requireDb(env),{leagueId,seasonId:placementRoute[1],tmidNumber:Number(placementRoute[2]),actorTmidNumber:auth.tmidNumber,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="invalid_placement_input")return jsonError(code,400);
+      if(code==="placement_scope_unavailable")return jsonError(code,404);
+      return jsonError("placement_preview_unavailable",503);
+    }
+  }
+
   const salaryRoute=url.pathname.match(/^\/api\/activity\/admin\/salary\/([A-Za-z0-9._:-]{1,120})\/players\/([1-9][0-9]{0,15})(?:\/(history))?$/);
   if(salaryRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
@@ -1278,6 +1469,27 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  const ffaObservationReviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/ffa-observation-review(?:\/(preview))?$/);
+  if(ffaObservationReviewRoute){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    if(url.search)return jsonError("invalid_scrim_identity",400);
+    const db=requireDb(env),args={leagueId,scrimId:ffaObservationReviewRoute[1],actorTmidNumber:auth.tmidNumber};
+    try{
+      if(request.method==="GET"&&!ffaObservationReviewRoute[2])return jsonNoStore(await readFfaObservationReview(db,env.RECORDINGS_BUCKET,args));
+      if(request.method!=="POST")return methodNotAllowed();
+      if(ffaObservationReviewRoute[2])return jsonNoStore(await previewFfaObservationReview(db,env.RECORDINGS_BUCKET,args));
+      const input=await readPanelJson(request,16384).catch(()=>null);
+      return jsonNoStore(await recordFfaObservationReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+    }catch(error){
+      const code=error?.message;
+      if(code==="league_admin_required")return jsonError(code,403);
+      if(code==="scrim_not_found")return jsonError(code,404);
+      if(["invalid_scrim_identity","invalid_scrim_ffa_review_confirmation"].includes(code))return jsonError(code,400);
+      if(["scrim_ffa_review_context_changed","scrim_ffa_review_already_recorded","scrim_ffa_review_receipts_changed"].includes(code))return jsonError(code,409);
+      return jsonError("scrim_ffa_review_unavailable",503);
+    }
+  }
+
   const scoringReviewRoute=url.pathname.match(/^\/api\/activity\/admin\/scrims\/([A-Za-z0-9._:-]{1,120})\/scoring-review(?:\/(preview))?$/);
   if(scoringReviewRoute){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
@@ -1286,7 +1498,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
       if(request.method==="GET"&&!scoringReviewRoute[2])return jsonNoStore(await readScrimScoringReview(db,env.RECORDINGS_BUCKET,args));
       if(request.method!=="POST")return methodNotAllowed();
       const input=await request.json().catch(()=>null);
-      return jsonNoStore(scoringReviewRoute[2]?await previewScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}):await recordScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,input}));
+      if(scoringReviewRoute[2])return jsonNoStore(await previewScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,selection:input?.selection}));
+      const result=await recordScrimScoringReview(db,env.RECORDINGS_BUCKET,{...args,input});
+      // Review publication remains authoritative; an optional cache failure must not report a failed review.
+      if(String(env.ZENITH_STATISTICS_ENABLED)==="true")try{await materializeScrimStatistics(db,env.RECORDINGS_BUCKET,args);}catch{console.warn("scrim_statistics_refresh_pending");}
+      return jsonNoStore(result);
     }catch(error){
       const code=error?.message;
       if(code==="league_admin_required")return jsonError(code,403);
@@ -1771,7 +1987,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/matches\/([^/]+)\/schedule-proposals$/,
   );
   if (matchProposal) {
-    const auth = await activityPrincipal(request, env);
+    const auth = await authenticateActivityRequest(request,env,{requireFresh:String(env.ZENITH_AVAILABILITY_ENABLED)==="true"});
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
 
@@ -1796,7 +2012,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
     /^\/api\/activity\/schedule-proposals\/([^/]+)\/respond$/,
   );
   if (proposalResponse) {
-    const auth = await activityPrincipal(request, env);
+    const auth = await authenticateActivityRequest(request,env,{requireFresh:String(env.ZENITH_AVAILABILITY_ENABLED)==="true"});
     if (!auth.ok) return auth.response;
     if (request.method !== "POST") return methodNotAllowed();
 
@@ -2217,6 +2433,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     return methodNotAllowed();
   }
 
+  const ticketTransfer=url.pathname.match(/^\/api\/activity\/staff\/tickets\/([1-9]\d*)\/transfer$/);
+  if(ticketTransfer){
+    if(request.method!=="POST")return methodNotAllowed();
+    const auth=await activityPrincipal(request,env);
+    if(!auth.ok)return auth.response;
+    return transferDepartmentTicket(request,env,requireDb(env),leagueId,auth.principal.userId,Number(ticketTransfer[1]));
+  }
   if (url.pathname === "/api/activity/staff/inbox") {
     const auth = await activityPrincipal(request, env);
     if (!auth.ok) return auth.response;
@@ -2227,6 +2450,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       leagueId,
       auth.principal.userId,
       url,
+      env,
     );
   }
 
@@ -2252,6 +2476,7 @@ export async function handleActivityApi(request, url, env, leagueId) {
       auth.principal.userId,
       itemId,
       staffInboxAction[2],
+      env,
     );
   }
 

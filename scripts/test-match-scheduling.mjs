@@ -13,7 +13,7 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = path.join(repoRoot, 'backend', 'api', 'migrations');
 const migrations = await Promise.all(
-  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql']
+  ['0001_ops_control.sql', '0002_player_registry.sql', '0003_ticketing.sql', '0004_beta_operations.sql', '0005_franchise_discord_sync.sql', '0006_match_intake.sql','0021_season_calendar.sql','0022_schedule_action_tokens.sql','0023_schedule_vote_authority.sql','0024_schedule_postponements.sql','0025_schedule_notification_outbox.sql','0116_division_captain_assignments.sql','0118_match_team_availability.sql','0119_availability_notice_outbox.sql']
     .map((name) => readFile(path.join(migrationsDir, name), 'utf8')),
 );
 
@@ -135,6 +135,36 @@ const db = createD1Adapter(sqlite);
 const env = { OPS_CONTROL_DB: db };
 const proposedStartAt = now + 7200;
 
+// Captain authority is deliberately scoped to the fixture's season and tier.
+for (const n of [12,13,14,15]) {
+  const discord = '1000000000000000' + n;
+  const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa' + n;
+  insertPlayer.run('Zenith',n,discord,'Player'+n,'Player'+n,'https://trackmania.io/#/player/'+account,account,discord,now,now);
+}
+const captainInsert=sqlite.prepare(`INSERT INTO franchise_staff_assignments
+(assignment_id,league_id,tmid_number,franchise_key,position,is_temporary,starts_at,status,granted_by_tmid_number,created_at,updated_at,captain_season_id,captain_division)
+VALUES (?,'Zenith',?,'home',?,0,?,'active',10,?,?,?,?)`);
+const addCaptain=(id,n,position,season,tier)=>captainInsert.run(id,n,position,now-60,now,now,season,tier);
+addCaptain('captain-2v2',12,'captain','beta','2v2');
+addCaptain('captain-other',13,'captain','beta','3v3');
+addCaptain('captain-legacy',14,'captain',null,null);
+addCaptain('home-agm',15,'agm',null,null);
+let duplicateRejected=false;
+try { addCaptain('duplicate-tier',13,'captain','beta','2v2'); } catch { duplicateRejected=true; }
+assert(duplicateRejected,'duplicate active captain per tier accepted');
+const {getSchedulingAccess,canActForFranchise}=await import('../backend/api/src/franchise-access.js');
+const captainAccess=await getSchedulingAccess(db,'Zenith','100000000000000012');
+assert(canActForFranchise(captainAccess,'home',{season_id:'beta',division:'2v2'}),'matching captain denied');
+assert(!canActForFranchise(captainAccess,'home',{season_id:'other',division:'2v2'}),'wrong season accepted');
+assert(!canActForFranchise(captainAccess,'away',{season_id:'beta',division:'2v2'}),'wrong franchise accepted');
+const captainRequest=()=>new Request('https://zenith.test/proposal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proposedStartAt})});
+for (const n of [13,14,15]) {
+  const denied=await createScheduleProposal(captainRequest(),env,db,'Zenith','1000000000000000'+n,'match-1');
+  assert(denied.status===403,'wrong-tier, legacy captain or AGM may propose: '+n+' status '+denied.status);
+}
+console.log('- per-season/tier captain authority and uniqueness: verified');
+
+
 const proposalResponse = await createScheduleProposal(
   new Request('https://zenith.test/proposal', {
     method: 'POST',
@@ -156,6 +186,11 @@ assert(
   'proposal actor was not attributed to TM10',
 );
 
+for (const n of [13,14,15]) {
+  const denied=await respondToScheduleProposal(new Request('https://zenith.test/respond',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({response:'accepted'})}),env,db,'Zenith','1000000000000000'+n,proposalId);
+  assert(denied.status===403,'wrong-tier, legacy captain or AGM may vote: '+n+' status '+denied.status);
+}
+
 const homeAccept = await respondToScheduleProposal(
   new Request('https://zenith.test/respond', {
     method: 'POST',
@@ -165,7 +200,7 @@ const homeAccept = await respondToScheduleProposal(
   env,
   db,
   'Zenith',
-  '100000000000000010',
+  '100000000000000012',
   proposalId,
 );
 assert(homeAccept.ok, 'home acceptance failed');
@@ -212,7 +247,7 @@ assert(acknowledgements.length === 2, 'both franchise acknowledgements were not 
 assert(
   acknowledgements.some((row) =>
     row.team_key === 'home' &&
-    row.tmid_number === 10 &&
+    row.tmid_number === 12 &&
     row.response === 'accepted'
   ),
   'home acknowledgement lost canonical TMID',
@@ -351,3 +386,147 @@ assert(sqlite.prepare("SELECT COUNT(DISTINCT event_id) n FROM schedule_notificat
 const sandboxDelivery=await deliverScheduleNotices({...env,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,"Zenith",{now:now+1000000,send:async()=>{throw Error("sandbox delivery must not run");}});
 assert(sandboxDelivery.sent===0&&sandboxDelivery.retried===0,"sandbox attempted notification delivery");
 console.log("- stale notice suppression, persistent retry and bounded overdue notices: verified");
+
+
+// The gated overlap flow reuses the existing proposal and acknowledgement engine.
+const {handleFixtureAvailability}=await import("../backend/api/src/scheduling/team-availability.js");
+const betaEnv={...env,ZENITH_AVAILABILITY_ENABLED:"true"};
+const cap="100000000000000012",wrongCap="100000000000000013";
+addCaptain("new-home-captain",12,"captain","beta","2v2");
+addCaptain("new-wrong-tier",13,"captain","beta","3v3");
+sqlite.prepare(`INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,is_temporary,starts_at,status,granted_by_tmid_number,created_at,updated_at)
+ VALUES('new-away-gm','Zenith',11,'away','gm',0,?,'active',10,?,?)`).run(now-60,now,now);
+addMatch.run("availability-consensus",now,now);
+const start=originalStart,slot=t=>({startAt:t,state:1});
+const teamCall=async(actor,team,body)=>{
+ const url=new URL("https://zenith.test/api/activity/availability/fixtures/availability-consensus?teamKey="+team);
+ const request=new Request(url,{method:body?"PUT":"GET",...(body?{body:JSON.stringify(body)}:{})});
+ const result=await handleFixtureAvailability(request,url,db,"Zenith",actor,"availability-consensus");
+ return {status:result.status,body:await result.json()};
+};
+const submission=(slots,expectedRevision)=>({slots,expectedRevision,scheduleVersion:0,calendarRevision:1,confirm:true});
+assert((await teamCall(wrongCap,"home")).status===403,"wrong captain read fixture");
+assert((await teamCall(cap,"away",submission([],0))).status===403,"captain wrote opposing availability");
+assert((await teamCall(cap,"home",submission([slot(start),slot(start+1800)],0))).status===200,"home submission failed");
+assert((await teamCall(cap,"home")).body.overlap.state==="awaiting_submissions","missing opponent not distinguished");
+assert((await teamCall(away,"away",submission([],0))).body.overlap.state==="no_overlap","empty submission not distinguished");
+const overlap=await teamCall(away,"away",submission([slot(start),slot(start+1800)],1));
+assert(overlap.status===200&&overlap.body.overlap.starts.length===1&&overlap.body.overlap.starts[0]===start,"60 minute overlap incorrect");
+assert(!Object.hasOwn(overlap.body,"home")&&!Object.hasOwn(overlap.body,"away"),"other team slots leaked");
+assert((await teamCall(away,"away",submission([],1))).status===409,"stale submission overwrote current");
+const refs={calendarRevision:1,scheduleVersion:0,homeRevision:1,awayRevision:2};
+const offer=async(availability,proposedStartAt=start)=>createScheduleProposal(post({proposedStartAt,availability,proposerTeamKey:"home"}),betaEnv,db,"Zenith",cap,"availability-consensus");
+assert((await offer(undefined)).status===409,"unlinked proposal allowed");
+assert((await offer(refs,start+1800)).status===409,"incomplete hour proposed");
+const created=await offer(refs);assert(created.status===201,"linked proposal failed "+created.status);
+const linkedId=(await created.json()).proposal.proposalId;
+assert((await offer(refs)).status===409,"duplicate active proposal created");
+const vote=(id,actor,team)=>respondToScheduleProposal(post({response:"accepted",teamKey:team}),betaEnv,db,"Zenith",actor,id);
+assert((await vote(linkedId,wrongCap,"home")).status===403,"wrong tier voted");
+const firstVote=await vote(linkedId,cap,"home");assert(firstVote.ok&&!(await firstVote.json()).committed,"one team scheduled match");
+assert((await teamCall(away,"away",submission([slot(start),slot(start+1800),slot(start+3600)],2))).status===200,"opponent update failed");
+assert((await vote(linkedId,away,"away")).status===409,"stale overlap proposal accepted");
+const fresh=await offer({...refs,awayRevision:3});assert(fresh.status===201,"fresh proposal failed");
+const freshId=(await fresh.json()).proposal.proposalId;
+assert((await vote(freshId,cap,"home")).ok,"captain acceptance failed");
+sqlite.prepare("UPDATE franchise_staff_assignments SET status='ended',ends_at=? WHERE assignment_id='new-home-captain'").run(now);
+const secondVote=await vote(freshId,away,"away");assert(secondVote.ok&&!(await secondVote.json()).committed,"revoked captain vote counted");
+sqlite.prepare(`INSERT INTO franchise_staff_assignments(assignment_id,league_id,tmid_number,franchise_key,position,is_temporary,starts_at,status,granted_by_tmid_number,created_at,updated_at)
+ VALUES('new-home-gm','Zenith',10,'home','gm',0,?,'active',10,?,?)`).run(now-60,now,now);
+const locked=await vote(freshId,home,"home");assert(locked.ok&&(await locked.json()).committed,"current two team representatives did not commit");
+assert(state("availability-consensus").scheduled_start_at===start&&state("availability-consensus").schedule_version===1,"wrong schedule committed");
+console.log("- team availability overlap, stale revisions, deduplication, two current authorized representatives: verified");
+
+
+// Discord shares the same exact fixture and current authority constraints.
+const {queueAvailabilityNotices,notifyAvailability,ensureNegotiationThread,overlapComponents}=await import("../backend/api/src/scheduling/availability-notices.js");
+const {executeSchedulingComponent}=await import("../backend/api/src/discord-scheduling-controls.js");
+const {DISCORD_APPLICATION_ID,LEAGUE_GUILD_ID}=await import("../backend/api/src/discord-platform.js");
+const discordEnv={...betaEnv,ZENITH_AVAILABILITY_DISCORD_ENABLED:"true"};
+addMatch.run("discord-availability",now,now);
+const discordTeam=async(actor,team,body)=>{
+ const url=new URL("https://zenith.test/api/activity/availability/fixtures/discord-availability?teamKey="+team);
+ return handleFixtureAvailability(new Request(url,{method:"PUT",body:JSON.stringify(body)}),url,db,"Zenith",actor,"discord-availability");
+};
+assert((await discordTeam(home,"home",submission([slot(start),slot(start+1800)],0))).ok,"discord home availability failed");
+assert((await discordTeam(away,"away",submission([slot(start),slot(start+1800)],0))).ok,"discord away availability failed");
+assert((await queueAvailabilityNotices(betaEnv,db,"Zenith",now)).queued===0,"disabled Discord emitted availability");
+assert((await queueAvailabilityNotices({...discordEnv,ZENITH_COMPETITION_ENVIRONMENT:"testing"},db,"Zenith",now)).queued===0,"testing availability emitted notices");
+await queueAvailabilityNotices(discordEnv,db,"Zenith",now);
+const notice=sqlite.prepare("SELECT * FROM schedule_notification_outbox WHERE match_id='discord-availability' AND kind='availability'").get();
+assert(notice,"overlap notice not queued");
+await queueAvailabilityNotices(discordEnv,db,"Zenith",now);
+assert(sqlite.prepare("SELECT COUNT(*) n FROM schedule_notification_outbox WHERE match_id='discord-availability' AND kind='availability'").get().n===1,"overlap notice duplicated");
+const noticePayload=JSON.parse(notice.payload_json),messages=[];
+const sent=await notifyAvailability({...discordEnv,OPERATIONAL_DELIVERY_KEY:notice.event_id},db,"Zenith",noticePayload,{now,deliver:async(...args)=>{messages.push(args);return {posted:true};}});
+assert(sent.posted&&messages[0][6].components[0].components[0].options[0].value===String(start),"overlap menu missing");
+assert(messages[0][6].mentionUsers.includes(home)&&messages[0][6].mentionUsers.includes(away),"team reps not mentioned");
+assert(overlapComponents(noticePayload.actionId,Array.from({length:30},(_,i)=>start+1800*i))[0].components[0].options.length===25,"Discord select limit exceeded");
+sqlite.prepare("UPDATE schedule_notification_outbox SET state='sent' WHERE event_id=?").run(notice.event_id);
+const interaction=(user,custom_id,values)=>({type:3,application_id:DISCORD_APPLICATION_ID,guild_id:LEAGUE_GUILD_ID,member:{user:{id:user}},data:{custom_id,component_type:values?3:2,...(values?{values}:{})}});
+const selectId="zenith-av-slot:"+noticePayload.actionId;
+const noAuth=await executeSchedulingComponent(interaction(wrongCap,selectId,[String(start)]),discordEnv,db,"Zenith",now);
+assert(!noAuth.components.length,"wrong tier got controls");
+const wrongGuild=await executeSchedulingComponent({...interaction(home,selectId,[String(start)]),guild_id:"100000000000000099"},discordEnv,db,"Zenith",now);
+assert(!wrongGuild.components.length,"wrong guild got controls");
+const selection=await executeSchedulingComponent(interaction(home,selectId,[String(start)]),discordEnv,db,"Zenith",now);
+assert(selection.components.length===1,"authorized selection missing proposal controls");
+const acceptId=selection.components[0].components[0].custom_id;
+const reused=await executeSchedulingComponent(interaction(away,selectId,[String(start)]),discordEnv,db,"Zenith",now);
+assert(reused.components[0].components[0].custom_id===acceptId,"opponent selection created a duplicate proposal");
+assert(state("discord-availability").scheduled_start_at===null,"selection scheduled match");
+await executeSchedulingComponent(interaction(home,acceptId),discordEnv,db,"Zenith",now);
+assert(state("discord-availability").scheduled_start_at===null,"one Discord vote scheduled match");
+await executeSchedulingComponent(interaction(away,acceptId),discordEnv,db,"Zenith",now);
+assert(state("discord-availability").scheduled_start_at===start,"two Discord approvals did not schedule match");
+const old=await notifyAvailability({...discordEnv,OPERATIONAL_DELIVERY_KEY:notice.event_id},db,"Zenith",noticePayload,{now,deliver:async()=>{throw Error("stale notice delivered");}});
+assert(old.skipped,"stale notice not suppressed");
+const messageId="100000000000000099",channelId="100000000000000098",routeScope="verified",delivery={messageId,channelId,routeScope};
+const threadBody={id:messageId,parent_id:channelId,guild_id:LEAGUE_GUILD_ID,type:11};
+let createdThread=false,posts=0;
+const threadOptions={resolve:async()=>({state:"ready",channelId,scope:routeScope}),read:async()=>({state:"candidate",channelId,scope:routeScope}),fetcher:async(url,opts)=>{
+ if(opts.method==="POST"){posts++;createdThread=true;return Response.json(threadBody);}
+ return createdThread?Response.json(threadBody):new Response(null,{status:404});
+}};
+assert((await ensureNegotiationThread(discordEnv,db,"Zenith",delivery,{home_name:"Home",away_name:"Away"},threadOptions)).posted,"thread creation failed");
+assert((await ensureNegotiationThread(discordEnv,db,"Zenith",delivery,{home_name:"Home",away_name:"Away"},threadOptions)).posted&&posts===1,"thread retry duplicated create");
+console.log("- gated Discord overlap notifications, component selection, two explicit confirmations and thread recovery: verified");
+
+
+// A no-overlap notice opens one negotiation thread; near the deadline only
+// eligible Operations recipients are pinged, and no match is forced.
+addMatch.run("discord-conflict",now,now);
+const conflictTeam=async(actor,team)=>{
+ const url=new URL("https://zenith.test/api/activity/availability/fixtures/discord-conflict?teamKey="+team);
+ return handleFixtureAvailability(new Request(url,{method:"PUT",body:JSON.stringify(submission([],0))}),url,db,"Zenith",actor,"discord-conflict");
+};
+assert((await conflictTeam(home,"home")).ok&&(await conflictTeam(away,"away")).ok,"conflict submissions failed");
+sqlite.prepare("INSERT INTO staff_departments(league_id,department_key,display_name,created_by_tmid_number,created_at,updated_at) VALUES('Zenith','ops','Ops',10,?,?)").run(now,now);
+sqlite.prepare("INSERT INTO staff_assignments(assignment_id,league_id,tmid_number,department,position,scope_type,starts_at,status,granted_by_tmid_number,created_at,updated_at) VALUES('ops-notice','Zenith',14,'ops','member','league',?,'active',10,?,?)").run(now,now,now);
+const near=easternMidnight(day(4))-3600;
+for(let i=0;i<10;i++)await queueAvailabilityNotices(discordEnv,db,"Zenith",near);
+const conflictRows=sqlite.prepare("SELECT * FROM schedule_notification_outbox WHERE match_id='discord-conflict' AND kind='availability'").all();
+assert(conflictRows.length===2,"conflict thread or escalation notice missing");
+const conflictMessages=[],threads=[];
+for(const row of conflictRows){
+ const result=await notifyAvailability({...discordEnv,OPERATIONAL_DELIVERY_KEY:row.event_id},db,"Zenith",JSON.parse(row.payload_json),{now:near,deliver:async(...args)=>{conflictMessages.push(args);return {posted:true};},thread:async(...args)=>{threads.push(args);return {posted:true};}});
+ assert(result.posted,"conflict notice not delivered");
+}
+assert(threads.length===1,"Ops escalation attempted to open another thread");
+const opsNotice=conflictMessages.find(args=>args[5].includes("Operations assistance requested"));
+assert(opsNotice&&opsNotice[6].mentionUsers.length===1&&opsNotice[6].mentionUsers[0]==="100000000000000014","Operations mention not scoped");
+assert(state("discord-conflict").scheduled_start_at===null,"conflict escalation scheduled match");
+console.log("- conflict thread only once and pre-deadline Operations escalation: verified");
+
+
+// Rehearse the outbox migration against a pre-existing leased delivery.
+const rehearsal=new DatabaseSync(":memory:");
+rehearsal.exec("CREATE TABLE matches(league_id TEXT,match_id TEXT,PRIMARY KEY(league_id,match_id)); INSERT INTO matches VALUES('Zenith','existing');");
+rehearsal.exec(await readFile(path.join(migrationsDir,"0025_schedule_notification_outbox.sql"),"utf8"));
+rehearsal.prepare("INSERT INTO schedule_notification_outbox(event_id,league_id,match_id,schedule_version,kind,payload_json,state,attempts,next_attempt_at,lease_token,lease_until,created_at) VALUES('existing','Zenith','existing',1,'committed','{}','pending',2,?,'lease',?,?)").run(now,now+100,now-100);
+const oldDelivery=rehearsal.prepare("SELECT * FROM schedule_notification_outbox").get();
+rehearsal.exec(await readFile(path.join(migrationsDir,"0119_availability_notice_outbox.sql"),"utf8"));
+assert(JSON.stringify(rehearsal.prepare("SELECT * FROM schedule_notification_outbox").get())===JSON.stringify(oldDelivery),"migration altered existing delivery");
+assert(rehearsal.prepare("PRAGMA foreign_key_check").all().length===0,"outbox migration created FK violations");
+rehearsal.close();
+console.log("- outbox migration preserves pre-existing leases and retry history: verified");

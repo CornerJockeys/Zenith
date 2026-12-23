@@ -4,6 +4,7 @@ import {
   hasLeagueAdminAuthority,
   visibleDepartments,
 } from "./staff-access.js";
+import { departmentTag, canAccessTicketDepartment, departmentTicketsEnabled, DEPARTMENT_TICKET_TAGS } from "./ticket-departments.js";
 import { requireTmidForDiscord } from "./player-identity.js";
 
 function jsonNoStore(body, status = 200) {
@@ -30,6 +31,7 @@ function parseActions(value) {
 function canAccessInboxItem(assignments,row,isAdmin){
   if(row.category==="applications"&&row.entity_type==="application"&&row.applicant_season_id!=null)
     return isAdmin||assignments.some(a=>["member","lead","head"].includes(a.position));
+  if(row.category==="tickets"&&row.entity_type==="ticket"&&departmentTag(row.owner_department))return canAccessTicketDepartment(assignments,row.owner_department,isAdmin);
   return canAccessDepartmentItem(assignments,row.owner_department,row.minimum_position,isAdmin);
 }
 function publicItem(row) {
@@ -158,6 +160,7 @@ export async function listStaffInbox(
   leagueId,
   actorDiscordId,
   url,
+  env={},
 ) {
   const [assignments, isAdmin] = await Promise.all([
     getActiveStaffAssignments(db, leagueId, actorDiscordId),
@@ -180,10 +183,12 @@ export async function listStaffInbox(
   ]);
 
   const departments = visibleDepartments(assignments, isAdmin);
-  let query = `SELECT si.*, a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name, a.season_id AS applicant_season_id
+  const routing=departmentTicketsEnabled(env);
+  let query = `SELECT si.*, ${routing?"t.ticket_number AS ticket_number,t.discord_guild_id AS ticket_guild,t.thread_id AS ticket_thread,t.tag AS ticket_tag,t.pending_tag AS ticket_pending,t.routing_revision AS ticket_revision,t.status AS ticket_status,":""} a.discord_name AS applicant_discord_name, a.tm_name AS applicant_tm_name, a.season_id AS applicant_season_id
     FROM staff_inbox_items si
     LEFT JOIN applications a ON si.entity_type = 'application'
       AND a.application_id = si.entity_id AND a.league_id = si.league_id
+    ${routing?"LEFT JOIN tickets t ON si.entity_type='ticket' AND t.league_id=si.league_id AND CAST(t.ticket_number AS TEXT)=si.entity_id":""}
     WHERE si.league_id = ?`;
   const bindings = [leagueId];
 
@@ -201,8 +206,9 @@ export async function listStaffInbox(
     if (departments.length === 0) {
       return jsonNoStore({ items: [], admin: false });
     }
-    query += ` AND (LOWER(si.owner_department) IN (${departments.map(() => "?").join(", ")}) OR (si.category=\'applications\' AND si.entity_type=\'application\' AND a.season_id IS NOT NULL))`;
-    bindings.push(...departments);
+    const ticketDepartments=DEPARTMENT_TICKET_TAGS.filter(t=>canAccessTicketDepartment(assignments,t.id,false)).map(t=>t.id);
+    query += ` AND (LOWER(si.owner_department) IN (${departments.map(() => "?").join(", ")}) OR (si.category=\'applications\' AND si.entity_type=\'application\' AND a.season_id IS NOT NULL) ${ticketDepartments.length?"OR (si.category='tickets' AND si.entity_type='ticket' AND LOWER(si.owner_department) IN ("+ticketDepartments.map(()=>"?").join(",")+"))":""})`;
+    bindings.push(...departments,...ticketDepartments);
   }
 
   query += `
@@ -218,11 +224,16 @@ export async function listStaffInbox(
 
   const result = await db.prepare(query).bind(...bindings).all();
 
-  const items = (result?.results ?? [])
+  const visible = (result?.results ?? [])
     .filter((row) =>
       canAccessInboxItem(assignments,row,isAdmin),
     )
-    .map(publicItem);
+    ;
+  const items=visible.map(row=>{
+    const item=publicItem(row);
+    if(item.entityType!=="ticket"||!routing||row.ticket_status!=="open"||!/^\d{5,32}$/.test(row.ticket_guild)||!/^\d{5,32}$/.test(row.ticket_thread))return item;
+    return {...item,ticket:{number:row.ticket_number,url:"https://discord.com/channels/"+row.ticket_guild+"/"+row.ticket_thread,revision:row.ticket_revision,pending:row.ticket_pending,departments:DEPARTMENT_TICKET_TAGS.filter(t=>row.ticket_pending?t.id===row.ticket_pending:t.id!==row.ticket_tag).map(({id,label})=>({id,label}))}};
+  });
 
   return jsonNoStore({
     items,
@@ -237,6 +248,7 @@ export async function updateStaffInboxItem(
   actorDiscordId,
   itemId,
   action,
+  env={},
 ) {
   const [authorization, identity] = await Promise.all([
     authorizeItem(
@@ -250,6 +262,12 @@ export async function updateStaffInboxItem(
   if (!authorization.ok) return authorization.response;
   if (!identity.ok) return jsonError("zenith_identity_required", 403);
   const actorTmidNumber = identity.tmidNumber;
+  const ticketItem=authorization.row.category==="tickets"&&authorization.row.entity_type==="ticket";
+  if(ticketItem&&(departmentTicketsEnabled(env)||departmentTag(authorization.row.owner_department))&&action==="resolve")return jsonError("close_ticket_in_discord",409);
+  if(ticketItem&&(departmentTicketsEnabled(env)||departmentTag(authorization.row.owner_department))){
+   const row=await db.prepare("SELECT pending_tag,status FROM tickets WHERE league_id=? AND ticket_number=?").bind(leagueId,Number(authorization.row.entity_id)).first();
+   if(!row||row.pending_tag||row.status!=="open")return jsonError("ticket_busy_or_closed",409);
+  }
   // Match verification decisions require the revision-bound competition workflow.
   if(authorization.row.entity_type==="match_verification")return jsonError("use_match_verification_case_actions",409);
 
@@ -274,9 +292,9 @@ export async function updateStaffInboxItem(
              claimed_at = ?,
              waiting_reason = NULL,
              updated_at = ?
-         WHERE league_id = ? AND item_id = ?`,
+         WHERE league_id = ? AND item_id = ? AND owner_department = ?`,
       )
-      .bind(actorTmidNumber, now, now, leagueId, itemId)
+      .bind(actorTmidNumber, now, now, leagueId, itemId,authorization.row.owner_department)
       .run();
   } else if (action === "waiting") {
     const reason = textField(body.reason, { required: true, max: 500 });
@@ -288,9 +306,9 @@ export async function updateStaffInboxItem(
          SET status = 'waiting',
              waiting_reason = ?,
              updated_at = ?
-         WHERE league_id = ? AND item_id = ?`,
+         WHERE league_id = ? AND item_id = ? AND owner_department = ?`,
       )
-      .bind(reason, now, leagueId, itemId)
+      .bind(reason, now, leagueId, itemId,authorization.row.owner_department)
       .run();
   } else if (action === "escalate") {
     const note = textField(body.note, { required: false, max: 500 });
@@ -302,9 +320,9 @@ export async function updateStaffInboxItem(
          SET status = 'escalated',
              waiting_reason = ?,
              updated_at = ?
-         WHERE league_id = ? AND item_id = ?`,
+         WHERE league_id = ? AND item_id = ? AND owner_department = ?`,
       )
-      .bind(note || null, now, leagueId, itemId)
+      .bind(note || null, now, leagueId, itemId,authorization.row.owner_department)
       .run();
   } else if (action === "resolve") {
     const resolutionNote = textField(body.note, { required: true, max: 500 });
@@ -318,7 +336,7 @@ export async function updateStaffInboxItem(
              resolved_by_tmid_number = ?,
              resolved_at = ?,
              updated_at = ?
-         WHERE league_id = ? AND item_id = ?`,
+         WHERE league_id = ? AND item_id = ? AND owner_department = ?`,
       )
       .bind(
         resolutionNote,
@@ -327,6 +345,7 @@ export async function updateStaffInboxItem(
         now,
         leagueId,
         itemId,
+        authorization.row.owner_department,
       )
       .run();
   } else {
@@ -334,6 +353,7 @@ export async function updateStaffInboxItem(
   }
 
   const updated = await getItem(db, leagueId, itemId);
+  if(ticketItem&&updated?.owner_department!==authorization.row.owner_department)return jsonError("ticket_department_changed",409);
 
   await appendAudit(db, {
     leagueId,

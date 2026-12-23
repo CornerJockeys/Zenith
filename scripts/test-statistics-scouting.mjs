@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {canScoutDivision,projectScoutingBoard,readStatisticsScouting} from "../backend/api/src/statistics-scouting.js";
+const scope={leagueId:"Zenith",seasonId:"s1",division:"ML",stage:"regular",window:"30d"};
+const gm={actorTmidNumber:1,franchiseAssignments:[{position:"gm",franchiseKey:"A"}]};
+const policy={revision:1,policy:{divisions:["ML","AL"]}};
+const roster={policyRevision:1,roster:{groups:[{division:"ML",franchiseKey:"A",players:[{tmidNumber:2,membershipId:"m2",accountId:"private"}]},{division:"AL",franchiseKey:"B",players:[{tmidNumber:3,membershipId:"m3"}]}]}};
+const match={status:"ready",asOf:10,jobId:"job",generation:1,throughEventId:2,data:{statistics:{schema:"zenith.competition-statistics.v1",...scope,sourceCoverageComplete:true,players:[{key:2,matchesObserved:2,reportedPoints:0,private:"no"}]}}};
+const scrim={schema:"zenith.scrim-statistics.v1",seasonId:"s1",window:"30d",policy:"competitive",divisionClassification:"not_recorded",competitiveCreditAllowed:false,status:"ready",asOf:20,players:[{tmidNumber:1,scrims:4,points:10,secret:"no"},{tmidNumber:3,scrims:1}]};
+const rows=[{tmid_number:1,tm_name:"Free",membership_id:null,franchise_key:null,discord:"private"},{tmid_number:2,tm_name:"Signed",membership_id:"m2",franchise_key:"A"},{tmid_number:3,tm_name:"Other division",membership_id:"m3",franchise_key:"B"},{tmid_number:4,tm_name:"New",membership_id:null,franchise_key:null}];
+test("scouting scope denies members, legacy captains and unrelated staff",()=>{
+ assert.equal(canScoutDivision({actorTmidNumber:1}, "s1","ML"),false);
+ assert.equal(canScoutDivision(gm,"s1","AL"),true);
+ const cap={actorTmidNumber:1,franchiseAssignments:[{position:"captain",franchiseKey:"A",captainSeasonId:"s1",captainDivision:"ML"}]};
+ assert.equal(canScoutDivision(cap,"s1","ML"),true);assert.equal(canScoutDivision(cap,"s1","AL"),false);assert.equal(canScoutDivision(cap,"s2","ML"),false);
+ assert.equal(canScoutDivision({actorTmidNumber:1,franchiseAssignments:[{position:"captain",franchiseKey:"A"}]},"s1","ML"),false);
+ const staff={actorTmidNumber:1,staffAssignments:[{department:"ops",position:"lead",scopeType:"division",scopeKey:"AL"}]};
+ assert.equal(canScoutDivision(staff,"s1","ML"),false);assert.equal(canScoutDivision(staff,"s1","AL"),true);
+ assert.equal(canScoutDivision({actorTmidNumber:1,staffAssignments:[{department:"dev",position:"head",scopeType:"league"}]},"s1","ML"),false);
+});
+test("board keeps unsigned players unclassified, excludes other confirmed divisions, preserves unknown vs zero",()=>{
+ const b=projectScoutingBoard(scope,rows,policy,roster,match,scrim);
+ assert.deepEqual(b.players.map(x=>x.tmidNumber),[1,2,4]);
+ assert.equal(b.players[0].rosterStatus,"unsigned");assert.equal(b.players[0].division,null);
+ assert.equal(b.players[0].scrim.scrims,4);assert.equal(b.players[0].match,null);
+ assert.equal(b.players[1].match.reportedPoints,0);assert.equal(b.players[1].division,"ML");assert.equal(b.players[1].franchiseKey,"A");
+ assert.equal(b.players[2].scrim,null);assert.equal(b.players[0].discord,undefined);assert.equal(b.players[1].match.private,undefined);assert.equal(b.players[0].scrim.secret,undefined);
+ assert.equal(b.competitiveCreditAllowed,false);
+});
+test("conflicting membership is unconfirmed; stale projections never report old stats",()=>{
+ const changed=rows.map(p=>p.tmid_number===2?{...p,membership_id:null,franchise_key:null}:p);
+ const x=projectScoutingBoard(scope,changed,policy,roster,{status:"stale",data:match.data},{...scrim,status:"awaiting_refresh"});
+ assert.equal(x.players[1].rosterStatus,"unconfirmed");assert.equal(x.players[1].division,null);assert.equal(x.players[1].match,null);assert.equal(x.players[0].scrim,null);
+ const y=projectScoutingBoard(scope,rows,policy,{...roster,policyRevision:0},match,scrim);assert.equal(y.rosterClassificationConfirmed,false);assert.equal(y.players[1].division,null);
+ assert.equal(projectScoutingBoard(scope,Array(501).fill(rows[0]),policy,roster,match,scrim).status,"scope_too_large");
+});
+test("adapter enforces current season, active registration, league and membership before returning prospects",async()=>{
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(`CREATE TABLE seasons(league_id,season_id,status);
+ CREATE TABLE verification_config_generations(league_id,generation);
+ CREATE TABLE player_records(league_id,tmid_number,tm_name,membership_status);
+ CREATE TABLE season_registrations(league_id,season_id,tmid_number,status);
+ CREATE TABLE season_roster_memberships(league_id,season_id,tmid_number,membership_id,franchise_key,status,joined_at,left_at);
+ INSERT INTO seasons VALUES('Zenith','s1','active'),('Zenith','s0','closed');
+ INSERT INTO player_records VALUES('Zenith',1,'Free','active'),('Zenith',2,'Signed','active'),('Zenith',3,'Other division','active'),('Zenith',4,'Inactive','inactive'),('Zenith',5,'Withdrawn','active'),('Zenith',6,'Not registered','active'),('Other',1,'Other league','active');
+ INSERT INTO season_registrations VALUES('Zenith','s1',1,'active'),('Zenith','s1',2,'active'),('Zenith','s1',3,'active'),('Zenith','s1',4,'active'),('Zenith','s1',5,'withdrawn'),('Other','s1',1,'active');
+ INSERT INTO season_roster_memberships VALUES('Zenith','s1',2,'m2','A','active',1,NULL),('Zenith','s1',3,'m3','B','active',1,NULL),('Zenith','s1',1,'expired','B','active',1,3);`);
+ let calls=0;const db={prepare(q){calls++;return {bind(...args){return {first:async()=>sql.prepare(q).get(...args)??null,all:async()=>({results:sql.prepare(q).all(...args)})}}}}};
+ const deps={policy:async()=>policy,roster:async()=>roster,projection:async()=>match,scrims:async()=>scrim,now:20};
+ await assert.rejects(readStatisticsScouting(db,scope,{actorTmidNumber:1},deps),/statistics_scouting_access_required/);assert.equal(calls,0);
+ const b=await readStatisticsScouting(db,scope,gm,deps);assert.deepEqual(b.players.map(x=>x.displayName),["Free","Signed"]);assert.equal(b.players[0].rosterStatus,"unsigned");
+ await assert.rejects(readStatisticsScouting(db,{...scope,seasonId:"s0"},gm,deps),/statistics_scope_unavailable/);
+ let n=0;const stale=await readStatisticsScouting(db,scope,gm,{...deps,projection:async()=>++n===1?match:{...match,jobId:"next"}});assert.equal(stale.status,"stale");assert.deepEqual(stale.players,[]);
+ sql.close();
+});

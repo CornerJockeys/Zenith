@@ -1,3 +1,4 @@
+import {assignmentCoversScope} from './franchise-access.js';
 import {readRosterScrimEligibilityPreview} from "./roster-scrim-eligibility-preview.js";
 import {readClassifiedDivisionRoster} from "./classified-division-roster.js";
 import {readEligibility,recordReviewedEligibility} from "./competition-eligibility.js";
@@ -32,9 +33,9 @@ export async function readCompetitionControlRoster(db,{leagueId,seasonId,divisio
  if(before!==await gen(db,leagueId)||view.policyRevision!==eligibility.policyRevision||view.rosterRevision!==eligibility.rosterRevision||view.policyRevision!==(p?.revision??null)||view.rosterRevision!==(r?.revision??null))fail("competition_control_context_changed");
  const candidate=p?.policy?.scrimEligibilityPreview?.divisions?.[division]?await readRosterScrimEligibilityPreview(db,{leagueId,seasonId,division,asOf,view}):null;
  if(before!==await gen(db,leagueId))fail("competition_control_context_changed");
- const teams=new Set((access.franchiseAssignments??[]).map(a=>a.franchiseKey)),privileged=access.isAdmin===true;
+ const privileged=access.isAdmin===true;
  const groups=view.groups.flatMap(g=>{
-  const whole=privileged||teams.has(g.franchiseKey);
+  const whole=privileged||(access.franchiseAssignments??[]).some(a=>assignmentCoversScope(a,g.franchiseKey,seasonId,division));
   const select=rows=>rows.filter(x=>whole||x.tmidNumber===access.actorTmidNumber).map(x=>{
    const e=x.designation==="active"?eligibility.rows.find(y=>y.tmidNumber===x.tmidNumber&&y.franchiseKey===g.franchiseKey&&y.slotKey===x.slotKey):null;
    const pointReview=candidate?.groups.find(y=>y.franchiseKey===g.franchiseKey)?.players.find(y=>y.tmidNumber===x.tmidNumber);

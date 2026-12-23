@@ -62,3 +62,34 @@ test("standings preserve stage and division, historical points and shared ties; 
  const duplicate=calculateStandings({...input,outcomes:[played,played,ncp]});assert.equal(duplicate.eventsCounted,1);assert.equal(duplicate.complete,false);
  const unknown=calculateStandings({...input,outcomes:[played,{...ncp,status:"unresolved"}]});assert.equal(unknown.complete,false);assert.ok(unknown.rows.every(r=>r.rank===null));
 });
+
+test("conference standings reuse canonical division records and preserve ties",async()=>{
+ const {projectConferenceStandings}=await import("../backend/api/src/conference-standings.js");
+ const table=calculateStandings({leagueId:"Zenith",seasonId:"s",division:"ML",stage:"regular",teams:["h","a","b","c"],outcomes:[deriveCompetitionOutcome(context())],rankingPolicy:rules,coverageComplete:true});
+ const calendar={revision:1,source:"published_fixture_calendar",config:{divisions:[{key:"ML",teams:[{key:"h",conference:"Caldera"},{key:"a",conference:"other"},{key:"b",conference:"Caldera"},{key:"c",conference:"Caldera"}]}]}};
+ const out=projectConferenceStandings(table,calendar);
+ assert.equal(out.ranked,true);
+ assert.deepEqual(out.conferences[0].rows.map(r=>[r.teamKey,r.divisionRank,r.conferenceRank]),[["h",1,1],["b",2,2],["c",2,2]]);
+ assert.equal(out.conferences[0].rows[0].matchWins,1);
+ assert.equal(out.conferences[1].rows[0].matches,1);
+ assert.equal(table.rows[0].conferenceRank,undefined);
+ const missing=projectConferenceStandings(table,null);assert.equal(missing.ranked,false);assert.equal(missing.unassigned.length,4);
+ const partial=projectConferenceStandings({...table,complete:false,ranked:false},calendar);
+ assert.equal(partial.ranked,false);assert.ok(partial.conferences.flatMap(g=>g.rows).every(r=>r.conferenceRank===null));
+ const mismatch=projectConferenceStandings({...table,rows:table.rows.slice(0,3)},calendar);
+ assert.equal(mismatch.ranked,false);assert.ok(mismatch.issues.includes("conference_standings_team_missing"));
+});
+test("conference calendar reads the actual published revision and never crosses season or division",async()=>{
+ const {DatabaseSync}=await import("node:sqlite");
+ const {readConferenceCalendar}=await import("../backend/api/src/conference-standings.js");
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(`CREATE TABLE season_calendar_revisions(league_id,season_id,revision,config_json);
+ CREATE TABLE season_fixture_publications(league_id,season_id,division,calendar_revision);
+ INSERT INTO season_calendar_revisions VALUES('Zenith','s',1,'{"divisions":[]}'),('Zenith','s',2,'{"divisions":[]}'),('Zenith','other',9,'{}'),('Other','s',10,'{}');
+ INSERT INTO season_fixture_publications VALUES('Zenith','s','ML',1);`);
+ const db={prepare:q=>({bind:(...args)=>({first:async()=>sql.prepare(q).get(...args)??null})})};
+ assert.equal((await readConferenceCalendar(db,{leagueId:"Zenith",seasonId:"s",division:"ML"})).revision,1);
+ assert.equal((await readConferenceCalendar(db,{leagueId:"Zenith",seasonId:"s",division:"AL"})).revision,2);
+ assert.equal(await readConferenceCalendar(db,{leagueId:"Zenith",seasonId:"missing",division:"ML"}),null);
+ sql.close();
+});

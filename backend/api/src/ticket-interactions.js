@@ -1,6 +1,7 @@
 import { getPlayerIdentityByDiscord } from "./player-identity.js";
 import { TICKETING_CONFIG } from "./discord-platform.js";
 import {resolveWorkerServiceDestination} from "./discord-service-destination-routing.js";
+import { departmentTag, DEPARTMENT_TICKET_TAGS, departmentTicketsEnabled, departmentStaffIds, canAccessDepartmentTicket } from "./ticket-departments.js";
 import { handleTicketRecordRequest } from "./ticket-records.js";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
@@ -52,7 +53,7 @@ function messageUrl(guildId, channelId, messageId) {
   return `https://discord.com/channels/${guildId}/${channelId}/${messageId}`;
 }
 
-async function discordFetch(env, path, init = {}) {
+export async function discordFetch(env, path, init = {}) {
   const token = String(env?.DISCORD_BOT_TOKEN ?? "").trim();
   if (!token) throw new Error("DISCORD_BOT_TOKEN is not configured.");
 
@@ -138,6 +139,8 @@ async function callTicketRecord(
 }
 
 function tagForId(config, tagId) {
+  const department = departmentTag(tagId);
+  if (department) return department;
   return config.tags.find(
     (tag) => String(tag?.id ?? "").trim().toLowerCase() ===
       String(tagId ?? "").trim().toLowerCase(),
@@ -155,6 +158,7 @@ async function staffMemberIds(
   leagueId,
   tag,
 ) {
+  if (departmentTag(tag.id)) return departmentStaffIds(db, leagueId, tag.id);
   const departmentKey = ticketDepartmentKey(tag);
   const now = Math.floor(Date.now() / 1000);
 
@@ -215,6 +219,7 @@ async function isAssignedStaff(
   tag,
   discordUserId,
 ) {
+  if (departmentTag(tag.id)) return canAccessDepartmentTicket(db, leagueId, discordUserId, tag.id);
   const departmentKey = ticketDepartmentKey(tag);
   const now = Math.floor(Date.now() / 1000);
 
@@ -257,7 +262,7 @@ async function isAssignedStaff(
   return Boolean(row?.allowed);
 }
 
-function openTagSelectResponse(interaction) {
+function openTagSelectResponse(interaction, env) {
   const config = requireConfig();
   const actor = actorUser(interaction);
   if (!actor?.id) {
@@ -292,9 +297,10 @@ function openTagSelectResponse(interaction) {
               placeholder: "What do you need help with?",
               min_values: 1,
               max_values: 1,
-              options: config.tags.map((tag) => ({
+              options: (departmentTicketsEnabled(env) ? DEPARTMENT_TICKET_TAGS : config.tags).map((tag) => ({
                 label: String(tag.label).slice(0, 100),
                 value: String(tag.id),
+                ...(departmentTicketsEnabled(env)&&tag.id==="general"?{default:true}:{}),
                 description: `Open a private ${String(tag.label)} ticket`.slice(0, 100),
               })),
             },
@@ -324,7 +330,7 @@ async function createInboxItem(db, leagueId, ticket, tag) {
       ticketDepartmentKey(tag),
       String(ticket.ticketNumber),
       `Ticket #${ticket.ticketNumber} — ${String(tag.label)}`,
-      `Private ticket opened by Discord user ${ticket.openerDiscordId}.`,
+      "Private Discord ticket.",
       now,
       now,
     )
@@ -379,7 +385,9 @@ export async function createTicketFromSelection(
   const tagId = Array.isArray(interaction?.data?.values)
     ? interaction.data.values[0]
     : "";
-  const tag = tagForId(config, tagId);
+  const enabled=departmentTicketsEnabled(env);
+  const selected=tagId??"";
+  const tag=enabled ? departmentTag(selected||"general") : config.tags.find(t=>t.id===selected);
   if (!tag) {
     await editOriginalInteraction(
       interaction,
@@ -394,12 +402,13 @@ export async function createTicketFromSelection(
 
   try {
     const parentId=await ticketDestination(env,leagueId,"ticket_parent",config.openChannelId);
-    if(configuredRouting(env)&&(String(interaction.guild_id??"")!==String(config.guildId)||String(interaction.channel_id??"")!==parentId))throw Error("ticket_parent_changed");
+    if(String(interaction.guild_id??"")!==String(config.guildId)||String(interaction.channel_id??"")!==String(parentId))throw Error("ticket_parent_changed");
     const staffIds = await staffMemberIds(
       env.OPS_CONTROL_DB,
       leagueId,
       tag,
     );
+    if (staffIds.length > 90) throw Error("ticket_department_membership_limit");
     if (staffIds.length === 0) {
       throw new Error("No configured Zenith staff were found for this ticket type.");
     }
@@ -452,11 +461,8 @@ export async function createTicketFromSelection(
     );
     threadId = String(thread.id);
 
-    await discordFetch(
-      env,
-      `/channels/${threadId}/thread-members/${actor.id}`,
-      { method: "PUT" },
-    );
+    const openerAdded=await discordFetch(env, `/channels/${threadId}/thread-members/${actor.id}`, {method:"PUT"});
+    if (!openerAdded.ok) throw Error("ticket_opener_add_failed");
 
     const staffAdds = await Promise.allSettled(
       staffIds.map(async (staffId) => {
@@ -469,7 +475,7 @@ export async function createTicketFromSelection(
       }),
     );
     const addedStaff = staffAdds.filter((result) => result.status === "fulfilled").length;
-    if (addedStaff === 0) {
+    if (addedStaff === 0 || (enabled && addedStaff!==staffIds.length)) {
       await discordFetch(env, `/channels/${threadId}`, { method: "DELETE" }).catch(() => null);
       await callTicketRecord(
         env,
@@ -494,6 +500,7 @@ export async function createTicketFromSelection(
       throw new Error(String(attached.body?.error ?? "ticket_thread_attach_failed"));
     }
     ticket = attached.body.ticket;
+    await createInboxItem(env.OPS_CONTROL_DB, leagueId, ticket, tag);
 
     await discordJson(env, `/channels/${threadId}/messages`, {
       method: "POST",
@@ -528,7 +535,7 @@ export async function createTicketFromSelection(
     });
 
     let staffDestination=null;
-    try{staffDestination=await ticketDestination(env,leagueId,"ticket_staff."+tag.id,tag.staffChannelId);}catch{console.error("Ticket staff destination unavailable");}
+    try{if(!departmentTag(tag.id))staffDestination=await ticketDestination(env,leagueId,"ticket_staff."+tag.id,tag.staffChannelId);}catch{console.error("Ticket staff destination unavailable");}
     if (staffDestination) {
       await discordJson(env, `/channels/${staffDestination}/messages`, {
         method: "POST",
@@ -547,8 +554,6 @@ export async function createTicketFromSelection(
       });
     }
 
-    await createInboxItem(env.OPS_CONTROL_DB, leagueId, ticket, tag);
-
     await editOriginalInteraction(
       interaction,
       `Ticket #${ticket.ticketNumber} is open: ${threadUrl(config.guildId, threadId)}`,
@@ -556,6 +561,7 @@ export async function createTicketFromSelection(
     );
   } catch (error) {
     if (ticket?.status === "creating") {
+      if(threadId)await discordFetch(env, `/channels/${threadId}`, {method:"DELETE"}).catch(()=>null);
       await callTicketRecord(
         env,
         leagueId,
@@ -698,6 +704,7 @@ export async function closeTicketFromButton(
   const config = requireConfig();
   const actor = actorUser(interaction);
   if (!actor?.id) return;
+  let routingToken=null;
 
   try {
     const ticketResult = await callTicketRecord(
@@ -755,6 +762,13 @@ export async function closeTicketFromButton(
       return;
     }
 
+    if(ticket.pendingTag){await editOriginalInteraction(interaction,"Ticket transfer pending. Staff must finish it before closing.",[]);return;}
+    if(departmentTicketsEnabled(env)||departmentTag(ticket.tag)){
+      routingToken=crypto.randomUUID();
+      const now=Math.floor(Date.now()/1000);
+      const locked=await env.OPS_CONTROL_DB.prepare("UPDATE tickets SET routing_token=?,routing_lease_until=?,routing_actor_discord_id=? WHERE league_id=? AND ticket_number=? AND status='open' AND pending_tag IS NULL AND routing_revision=? AND routing_lease_until<=?").bind(routingToken,now+900,String(actor.id),leagueId,ticketNumber,ticket.routingRevision,now).run();
+      if(locked.meta?.changes!==1){await editOriginalInteraction(interaction,"Ticket is busy. Try again shortly.",[]);return;}
+    }
     const transcript = await collectTranscript(env, ticket, String(tag.label));
     const transcriptChannelId=await ticketDestination(env,leagueId,"ticket_transcripts",config.transcriptChannelId);
     const saved = await postTranscript(
@@ -776,6 +790,7 @@ export async function closeTicketFromButton(
         transcriptChannelId: String(transcriptChannelId),
         transcriptMessageId: saved.messageId,
         transcriptUrl: saved.url,
+        ...(routingToken?{routingToken}:{}),
       },
     );
     if (!closed.ok) {
@@ -814,6 +829,8 @@ export async function closeTicketFromButton(
       "Zenith could not close this ticket cleanly. It has been left open so staff can try again.",
       [],
     ).catch(() => null);
+  } finally {
+    if(routingToken)await env.OPS_CONTROL_DB.prepare("UPDATE tickets SET routing_token=NULL,routing_lease_until=0,routing_actor_discord_id=NULL WHERE league_id=? AND ticket_number=? AND routing_token=?").bind(leagueId,ticketNumber,routingToken).run().catch(()=>null);
   }
 }
 
@@ -830,6 +847,6 @@ export function ticketComponentKind(customId) {
   return null;
 }
 
-export function ticketOpenResponse(interaction) {
-  return openTagSelectResponse(interaction);
+export function ticketOpenResponse(interaction, env) {
+  return openTagSelectResponse(interaction, env);
 }

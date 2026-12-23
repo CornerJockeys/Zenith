@@ -1,5 +1,30 @@
 # IG — Living gap, testing and remediation register
 
+**S1 release integration checkpoint — 2026-12-21 Central:** [commissioning runbook](s1-release-commissioning.md) consolidates the complete draft stack through #63 (six CI workflows green) into one main-targeted draft release candidate. All four previously omitted focused S1 test suites and the scrim slot-plan suite are wired into cumulative PR CI. The production deployment workflow retains its explicit approved-SHA gate and now forces the owner-held personal export/weekly and EOS archive switches OFF on an eventual S1 deployment. No live deployment, registration, migration, PostgreSQL/D1 writes, queue reactivation or remote flag changes are authorized or claimed. Actual Recorder evidence, placement/salary calibration and approved rating/EOS policies, authoritative applications and correction/replay remain blockers; distinguish source complete from commissioned. See the runbook for dependency order, isolated rehearsal, rollback, read-only inventory, explicit activation gates, and remaining acceptance.
+
+**EOS update (2026-12-21):** #62 CI 6/6 green. IG-S1-02: [EOS source reconciliation and downstream fences](s1-eos-coverage.md) staged 0138, 19 local tests. OPEN authoritative accepted result/chronological coverage, policy approval and corrected closing/replay workflow; no finalization. IG-S1-01/03 representative samples and cap/cutoff policy still deferred. IG-S1-05 next release integration/preflight; live acceptance not claimed.
+
+**Match stream update (2026-12-21):** IG-S1-01/03 remain OPEN, calibration explicitly deferred pending samples; #61 CI 3/3 green. IG-S1-02: [migration 0137 and candidate/state foundation](s1-match-rating-ledger.md) staged, 10 local tests green. OPEN actual current-run/accepted artifacts, method and params, chronology/coverage, correction replay, rating application and EOS approval. Both new SQL locks plus FFA/EOS locks remain installed; no credit, production change or closure. IG-S1-05 requires isolated full migration and live acceptance.
+
+**Placement increment (2026-12-21):** IG-S1-01 and IG-S1-03 remain OPEN. [Offline calibration aid](s1-placement-calibration.md) is staged; 12 focused tests pass locally. Await representative Zenith private sample, tested curves, reviewed cap/division/activation policy; third-party wrappers indicate fields but no live access or complete pagination verified. No automatic collection or roster changes. IG-S1-05: #60 CI 3/3 green, no commissioning.
+
+## Current S1 gate update — 2026-12-21 Central
+
+Reference: [S1 release readiness and handover](s1-release-readiness.md). Older records remain historical; do not infer closure from staged implementation.
+
+| Gap | Current disposition |
+|---|---|
+| IG-CLIENT-01a | Offline command comparison added; WAIT fresh authorized live Worker inventory, reconcile extra staff roots and approve a minimal diff. |
+| IG-SCRIM-01/02/03 and IG-REC-01/04/06 | WAIT Openplanet official review, native evidence, actual room acceptance; operator reports Scrims tab absent and sign-in failed. Defer redevelopment/redeployment and queue reenable. |
+| IG-DATA-01/02 | WAIT projection acceptance, load/refresh evidence and cost-budget decision. |
+| IG-S1-01 | OPEN: representative Zenith placement/calibration data, approved salary rules, separately frozen salary and public Elo semantics. |
+| IG-S1-02 | OPEN: authoritative match/FFA rating application from accepted evidence; EOS settlement and successor carry-forward acceptance. |
+| IG-S1-03 | OPEN: agreed roster activation cutoff, divisional salary caps and substitute capacity; test active/inactive restoration and frozen lineups. |
+| IG-S1-04 | HELD: keep personal Activity and Discord export flags OFF until owner-approved measured costs; sanitized static datasets tracked post-S1 in #59. |
+| IG-S1-05 | OPEN: integrated migration/rollback rehearsal, authorization, privacy, command diff and live commissioning by feature. |
+
+No production mutation was performed in this checkpoint.
+
 Created 2026-11-29 at A4 code checkpoint a0b2880 (8/8 CI observed). User requested a persistent log of missing features and items deliberately left for testing, so future testing has a direction. IG is maintained NOW, alongside IB–IF, not postponed until the end. IF/P0-10 owns the isolated environment and integrated acceptance execution; IG owns individual uncertainties, dependencies, defects, tests, evidence and closure. Existing P0/P1 obligations and approved rules are not replaced or renumbered. This is a documentation register, not runtime diagnostic logging or automatic test execution.
 
 ## How to use this register
@@ -1345,3 +1370,12 @@ Added migration `bot/Zenith/scrim/src/persistence/migrations/0099_development_co
 ### 2026-12-17 — durable receipt regression and full TypeScript build acceptance
 
 The scrim admission workflow had not been compiling the complete scrim coordinator or executing newer development-command tests. Commit `53431c7` adds `tests/development-command-protocol.test.ts`, `tests/development-command-bridge.test.ts`, `tests/development-command-receipts.test.ts`, `tests/status-bridge.test.ts`, and `npm run build` after migrations in `.github/workflows/test-scrim-admission.yml`. First execution validated migration 0099 and 38/38 baseline admission tests, but caught a bad test assertion that treated `SELECT ... FOR UPDATE` as a mutation. Corrected in `4d3c8bb`. The newly enforced full TypeScript build also caught generated division field access (`.displayName`, not `.name`), nullable actor guard, typed command fixture, and obsolete boolean return types in `queue-room-plan` mocks; fixed in `c709f9d`, `8f1f1b2`, `277da3e`, `dc41d7f`. **At PR head `dc41d7f` all eight GitHub Actions workflows completed successfully**, including Scrim Admission with its 38 baseline tests plus all 9 additional command/receipt/status tests and the full scrim TypeScript build. This is source/CI acceptance only; the new PG receipts are not yet wired to queue mutations and no release commissioning is authorized. Next narrowly scoped task: bind approved development-only mutations to existing QueueService, preserving the per-request durable replay fence and fail-closed handling for uncertain claimed requests; test real PG concurrency and crash recovery before permitting the Worker to send writes. No Discord registration, public network bridge, live migrations, deployment or merge.
+
+
+## 2026-12-22 — Recorder verified API and reviewability release gate
+
+See [Recorder reviewability and verified API design](recorder-reviewability.md) for the operator-approved design pillar, source/package baseline, actual reviewer feedback, scope and remaining feature-complete development batch. No invented native methods, manifest fields, provider IDs, dependencies or backend response fields; verify against authoritative/version-specific interfaces, retain unknown evidence and document unresolved feasibility. First source refactor separates InstanceValidation guards without adopting new native API calls; unverified unnecessary description metadata removed, conservative Zenith manifest parser and six focused tests added. Existing testing 0.0.13 endpoint/version remains pinned, not a feature-complete release. Package/checksum and local manifest tests pass; no native compilation, runtime, external approval, deployment, migrations, merge, registration or credit. S1 PR #64 remains draft. Keep native testing consolidated after source freeze, preserve all existing acceptance/authorization gates. Source feature gap includes hard-coded sandbox season/endpoint, FFA/current-run compatibility, native finish/observer/room evidence, recovery, finalization and retention; no assumptions or bypasses.
+
+## 2026-12-22 — Recorder S1 integration source checkpoint
+
+See [Recorder reviewability](recorder-reviewability.md) for the fixed testing/production package profiles, isolated local storage, actual season/FFA context contracts, pairing response checks, local account observation and readability changes. Ten local package/manifest tests pass; native compilation, room/observer/FFA evidence, parser agreement, recovery and full acceptance remain open. Testing only in CI, no release version bump or production authorization; PR #64 remains draft. Retention deletion remains disabled pending acceptance.

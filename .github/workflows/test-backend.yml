@@ -19,6 +19,7 @@ on:
       - "scripts/test-discord-role-sync.mjs"
       - "scripts/test-player-registry-privacy.mjs"
       - "scripts/test-applications.mjs"
+      - "scripts/test-registration-sheet-export.mjs"
       - "scripts/test-match-scheduling.mjs"
       - "scripts/test-recorder-scrim-storage.mjs"
       - "scripts/test-testing-scrim-coordinator.mjs"
@@ -26,6 +27,9 @@ on:
       - "scripts/test-development-queue-command-client.mjs"
       - "scripts/test-scrim-task-admin.mjs"
       - "scripts/validate-ticketing-migration.mjs"
+      - "scripts/test-department-tickets.mjs"
+      - "scripts/test-ffa-scrim-scoring.mjs"
+      - "scripts/test-ffa-scrim-plan.mjs"
       - "scripts/register-beta-commands.mjs"
       - "scripts/setup-ticket-panel.mjs"
       - ".github/workflows/deploy-backend.yml"
@@ -148,6 +152,12 @@ jobs:
       - name: Validate beta operations migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-beta-operations-migration.mjs
 
+      - name: Test isolated four-player free-for-all scoring and frozen plans
+        run: node --test scripts/test-ffa-scrim-scoring.mjs scripts/test-ffa-scrim-plan.mjs
+
+      - name: Test department ticket routing and private thread access
+        run: node --test scripts/test-department-tickets.mjs
+
       - name: Validate ticketing migration
         run: node --disable-warning=ExperimentalWarning scripts/validate-ticketing-migration.mjs
 
@@ -159,6 +169,12 @@ jobs:
 
       - name: Test OPS control store contract
         run: node --disable-warning=ExperimentalWarning scripts/test-ops-control-store.mjs
+
+      - name: Test scheduling availability primitives
+        run: node --test scripts/test-scheduling-availability.mjs scripts/test-availability-http.mjs
+
+      - name: Test registration export and age privacy
+        run: node --test scripts/test-registration-sheet-export.mjs
 
       - name: Test application workflow contract
         run: node --disable-warning=ExperimentalWarning scripts/test-applications.mjs

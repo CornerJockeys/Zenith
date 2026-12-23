@@ -25,7 +25,7 @@ type ReviewApplication = {
   discordName: string;
   tmioLink: string;
   tmName: string;
-  age: number | null;
+  ageEligibility: 'under_16' | '16_plus' | 'unknown';
   answers: Record<string, unknown>;
   questionSchema: Question[];
   submittedAt: number | null;
@@ -86,8 +86,8 @@ export function mountApplicationReview(
             <dd>${escapeHtml(application.tmName || 'Unverified')}</dd>
           </div>
           <div>
-            <dt>Age</dt>
-            <dd>${application.age == null ? '—' : escapeHtml(String(application.age))}</dd>
+            <dt>Age requirement (16+)</dt>
+            <dd>${application.ageEligibility === '16_plus' ? '<span aria-label="Meets age requirement">✓ 16+</span>' : application.ageEligibility === 'under_16' ? '<span aria-label="Under 16">✕ Under 16</span>' : '— Unknown'}</dd>
           </div>
           <div>
             <dt>TMIO</dt>

@@ -1,5 +1,9 @@
 # IC1 Discord command ownership audit
 
+## S1 release audit — 2026-12-21 Central
+
+Current scope matrix, operator holds and read-only commands: [S1 release readiness](s1-release-readiness.md). Use the existing Worker-only inspector then the new offline `scripts/audit-s1-discord-inventory.mjs` before proposing a targeted registration diff. It identifies absent/changed, unavailable and live-only roots, preserves staff `/replay` pending reconciliation, and flags staged `/scrim`, `/archive`, `/stats` registrations. Ten focused tests passed locally; this is not a live inventory. No automatic repair, bulk replacement, ownership changes or registration authority; preserve `/player show user` and TMID selector, existing `/testing` isolation, and existing permission boundaries. Legacy dedicated-bot registrars remain dry-run only. Do not register exports or queue aliases during the owner hold.
+
 Observed source at IB4 checkpoint 2282666. No remote Discord reads or writes performed.
 
 | Surface | Registration owner/source | Current command surface |

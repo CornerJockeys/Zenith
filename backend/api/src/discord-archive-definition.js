@@ -1,0 +1,6 @@
+export const seasonArchiveCommandDefinition={type:1,name:'archive',description:'Manage Zenith season and weekly archives.',options:[
+ {type:1,name:'status',description:'Check an EOS archive request.',options:[{type:3,name:'season',description:'Season ID',required:true,max_length:120}]},
+ {type:1,name:'publish',description:'Request delivery of an already-finalized archive.',options:[{type:3,name:'season',description:'Season ID',required:true,max_length:120},{type:5,name:'confirm',description:'Confirm archive delivery only',required:true}]},
+ {type:1,name:'weekly-status',description:'Check the weekly archive schedule or a captured week.',options:[{type:3,name:'season',description:'Season ID (with date)',required:false,max_length:120},{type:3,name:'date',description:'Eastern due date YYYY-MM-DD (with season)',required:false,min_length:10,max_length:10}]},
+ {type:1,name:'weekly-publish',description:'Queue or retry publication of a fully captured week.',options:[{type:3,name:'season',description:'Season ID',required:true,max_length:120},{type:3,name:'date',description:'Eastern due date YYYY-MM-DD',required:true,min_length:10,max_length:10},{type:5,name:'confirm',description:'Confirm repository publication only',required:true}]}
+]};

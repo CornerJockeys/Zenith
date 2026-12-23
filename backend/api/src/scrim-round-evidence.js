@@ -1,3 +1,4 @@
+import {isFfaPlan} from "./scrim-format.js";
 import {buildParticipantResolver} from "./match-evidence-identity.js";
 // Scoring observations, not a scoring policy. Never coerce absent fields to
 // zero, infer a warmup from finish count, or interpret bestTime as this run.
@@ -31,6 +32,7 @@ export function buildRawScrimRoundEvidence(raw,plan){
  }
  const resolve=buildParticipantResolver(plan.participants,{strict:true});
  const expected=plan.participants.map(p=>p.tmidNumber).sort((a,b)=>a-b);
+ const ffa=isFfaPlan(plan);
  const sides=partition(["A","B"].map(s=>plan.participants.filter(p=>p.side===s).map(p=>p.tmidNumber)));
  const findings=[];
  const add=(code,severity,location)=>findings.push({code,severity,...location});
@@ -62,12 +64,12 @@ export function buildRawScrimRoundEvidence(raw,plan){
     // Missing and invalid numeric values are intentionally distinct from zero.
     // Signed bestTime includes possible exporter sentinels; never use it as a
     // current-run finish time without a supported evidence contract.
-    return {tmidNumber:id,identity:id===null?"unconfirmed":"resolved",team,finished,dnf,roundPoints:field(p,"roundPoints",integer),cumulativePoints:field(p,"points",integer),reportedBestTime:field(p,"bestTime",integer),reportedFinishTimeMs:field(p,"finishTimeMs",x=>integer(x)&&x>0),reportedPlacement:field(p,"placement",x=>integer(x)&&x>=1&&x<=64),checkpointTimes:field(p,"cpTimes",ints),respawnCount:field(p,"nbRespawns",integer)};
+    return {tmidNumber:id,identity:id===null?"unconfirmed":"resolved",team,finished,dnf,roundPoints:field(p,"roundPoints",integer),cumulativePoints:field(p,"points",integer),reportedBestTime:field(p,"bestTime",integer),reportedFinishTimeMs:field(p,"finishTimeMs",x=>integer(x)&&x>0),...(ffa?{reportedUnfinishedTimeMs:field(p,"unfinishedTimeMs",x=>integer(x)&&x>0)}:{}),reportedPlacement:field(p,"placement",x=>integer(x)&&x>=1&&x<=64),checkpointTimes:field(p,"cpTimes",ints),respawnCount:field(p,"nbRespawns",integer)};
    });
    const fieldComplete=JSON.stringify([...seen].sort((a,b)=>a-b))===JSON.stringify(expected)&&players.length===expected.length&&players.every(p=>p.identity==="resolved")&&!issues.some(x=>x.code==="scrim_raw_player_duplicate");
-   const sidePartitionConfirmed=fieldComplete&&teams.size===2&&partition([...teams.values()])===sides;
+   const sidePartitionConfirmed=ffa?null:fieldComplete&&teams.size===2&&partition([...teams.values()])===sides;
    if(!fieldComplete)issue("scrim_raw_field_unconfirmed");
-   if(!sidePartitionConfirmed)issue("scrim_raw_side_partition_unconfirmed");
+   if(!ffa&&!sidePartitionConfirmed)issue("scrim_raw_side_partition_unconfirmed");
    if(kind==="unknown")issue("scrim_raw_round_marker_unconfirmed");
    return {roundIndex,kind,roundNumber:field(r,"roundNumber",integer),reportedWinningTeam:field(r,"roundWinningTeam",token),reportedTeamScores:field(r,"teamScores",ints),reportedPointsLimit:field(r,"pointsLimit",integer),reportedPointsRepartition:field(r,"pointsRepartition",ints),rulesStart:field(r,"rulesStart",integer),rulesNow:field(r,"rulesNow",integer),rulesEnd:field(r,"rulesEnd",integer),endTime:field(r,"endTime",integer),players,fieldComplete,sidePartitionConfirmed,issues};
   });

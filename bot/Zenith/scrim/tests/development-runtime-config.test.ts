@@ -10,6 +10,7 @@ const fields={
  SCRIM_COORDINATOR_TOKEN:'a'.repeat(64),
  SCRIM_RECORDING_SEASON_ID:'sandbox-weekend',
  ZENITH_COMPETITION_ENVIRONMENT:'testing',
+ SCRIM_DEVELOPMENT_FFA_ENABLED:undefined,
  SCRIM_DEVELOPMENT_MAPS_JSON:JSON.stringify([{key:'test-map',uid:'real-provided-uid',name:'Operator Map'}])
 };
 function env(values:Record<string,string|undefined>={}){
@@ -21,6 +22,13 @@ afterEach(()=>vi.unstubAllEnvs());
 it('enables only a 4-player no-credit development queue with operator-supplied ordered maps',()=>{
  const config=env().developmentQueue;
  expect(config).toEqual({queueKey:'development',queueSize:4,maps:[{order:1,key:'test-map',uid:'real-provided-uid',name:'Operator Map'}]});
+});
+
+it('enables FFA only with explicit isolated configuration and manual rooms',()=>{
+ expect(env({SCRIM_DEVELOPMENT_FFA_ENABLED:'true',SCRIM_DEVELOPMENT_MAPS_JSON:undefined}).developmentQueue).toEqual({queueKey:'development',queueSize:4,maps:[],ffa:true});
+ for(const bad of [{SCRIM_DEVELOPMENT_MAPS_JSON:fields.SCRIM_DEVELOPMENT_MAPS_JSON},{ZENITH_COMPETITION_ENVIRONMENT:'production'},{SCRIM_ROOM_ASSIGNMENT_SYNC_ENABLED:'true'},{SCRIM_DEVELOPMENT_FFA_ENABLED:'invalid'}]){
+  expect(()=>env({SCRIM_DEVELOPMENT_FFA_ENABLED:'true',SCRIM_DEVELOPMENT_MAPS_JSON:undefined,...bad})).toThrow();vi.unstubAllEnvs();
+ }
 });
 
 it('keeps development queues disabled without explicit map configuration',()=>{

@@ -1,9 +1,12 @@
+import {isFfaPlan,validFfaField,FFA_SLOTS,FFA_SCORING_METHOD} from './scrim-format.js';
 // Compare complete shadow candidates, not source hashes or winners alone.
 // Agreement is corroboration, not proof of independent capture or official scoring.
 const sha=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 export function compareRecorderScrimCandidates(receipts,plan,{coverageComplete=false,contextConfirmed=false}={}){
  const findings=[],groups=new Map(),eligible=[];
  const add=(code,details={})=>findings.push({code,...details});
+ const ffa=isFfaPlan(plan),slots=ffa?FFA_SLOTS:["A","B"];
+ if(ffa&&!validFfaField(plan.participants))add("recorder_comparison_field_unconfirmed");
  const side=new Map((plan?.participants??[]).map(p=>[p.tmidNumber,p.side]));
  const result=()=>({schema:"zenith.recorder-scrim-comparison.v1",
   status:findings.length?"review":"observational_agreement",findings,
@@ -18,8 +21,8 @@ export function compareRecorderScrimCandidates(receipts,plan,{coverageComplete=f
  for(const r of receipts){
   const c=r.recorderCandidate;
   if(r.integrity!=="verified"||r.comparison!=="observation_only"||!sha(r.rawSha256)||
-   !["A","B"].includes(side.get(r.tmidNumber))||c?.status!=="calculated_observation"||
-   c.candidate?.status!=="calculated"||c.scoringVerified!==false||c.competitiveCreditAllowed!==false||
+   !slots.includes(side.get(r.tmidNumber))||c?.status!=="calculated_observation"||
+   c.candidate?.status!=="calculated"||ffa&&(c.candidate.schema!=="zenith.scrim-ffa-scoring-candidate.v1"||c.candidate.rules?.method!==FFA_SCORING_METHOD)||c.scoringVerified!==false||c.competitiveCreditAllowed!==false||
    c.candidate.scoringVerified!==false||c.candidate.competitiveCreditAllowed!==false||
    !Array.isArray(c.selection)||c.findings?.length||c.candidate.findings?.length){
    add("recorder_comparison_receipt_unconfirmed",{receiptId:r.receiptId});continue;

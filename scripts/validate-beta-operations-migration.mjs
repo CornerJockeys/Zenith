@@ -22,6 +22,9 @@ for (const [index, migration] of migrations.entries()) {
 const violations = db.prepare('PRAGMA foreign_key_check').all();
 if (violations.length) throw new Error(`Migration foreign key violations: ${JSON.stringify(violations)}`);
 console.log(`Validated ${migrationNames.length} migrations on a fresh database.`);
+// SQLite permits deferred name resolution in CREATE VIEW; compile the EOS
+// views against the complete schema, not only the disposable unit fixtures.
+for (const view of ['season_settlement_match_coverage','season_settlement_scrim_coverage','season_settlement_source_gaps','season_closing_source_gaps']) db.prepare(`SELECT * FROM ${view} LIMIT 0`).all();
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);

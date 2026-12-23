@@ -1,3 +1,4 @@
+import {FFA_PLAN_VERSION,TEAM_PLAN_VERSION,FFA_SLOTS,isFfaPlan,validFfaField} from "./scrim-format.js";
 import {checkScrimAdmission} from "./scrim-admission.js";
 import {buildParticipantResolver} from "./match-evidence-identity.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
@@ -6,22 +7,23 @@ const positive=x=>Number.isSafeInteger(x)&&x>0;
 const fail=x=>{throw Error(x)};
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,"0")).join("");
 export function normalizeScrimPlanRequest(plan,ids){
- if(!plan||typeof plan!=="object"||Array.isArray(plan)||plan.sidePolicyVersion!=="slot-order-v1"||
+ if(!plan||typeof plan!=="object"||Array.isArray(plan)||![TEAM_PLAN_VERSION,FFA_PLAN_VERSION].includes(plan.sidePolicyVersion)||
  !Array.isArray(plan.participants)||plan.participants.length!==ids.length||ids.length%2!==0||
  !Array.isArray(plan.maps)||plan.maps.length<1||plan.maps.length>32)fail("invalid_scrim_plan");
+ if(Object.hasOwn(plan,'configRevision')&&(!isFfaPlan(plan)||!positive(plan.configRevision)))fail('invalid_scrim_plan');
  const participants=plan.participants.map(p=>{
-  if(!p||!positive(p.tmidNumber)||typeof p.discordUserId!=="string"||!/^\d{5,32}$/.test(p.discordUserId)||!["A","B"].includes(p.side))fail("invalid_scrim_plan");
+  if(!p||!positive(p.tmidNumber)||typeof p.discordUserId!=="string"||!/^\d{5,32}$/.test(p.discordUserId)||!(isFfaPlan(plan)?FFA_SLOTS:["A","B"]).includes(p.side))fail("invalid_scrim_plan");
   return {tmidNumber:p.tmidNumber,discordUserId:p.discordUserId,side:p.side};
  }).sort((a,b)=>a.tmidNumber-b.tmidNumber);
  if(JSON.stringify(participants.map(p=>p.tmidNumber))!==JSON.stringify(ids)||
  new Set(participants.map(p=>p.discordUserId)).size!==ids.length||
- participants.filter(p=>p.side==="A").length!==ids.length/2)fail("invalid_scrim_plan");
+ (isFfaPlan(plan)?!validFfaField(participants):participants.filter(p=>p.side==="A").length!==ids.length/2))fail("invalid_scrim_plan");
  const maps=plan.maps.map((m,i)=>{
   if(!m||m.order!==i+1||!uid(m.uid)||!key(m.key))fail("invalid_scrim_plan");
   return {order:m.order,key:m.key,uid:m.uid};
  });
  // Repeated map UIDs are legal in a plan; order is authoritative.
- return {sidePolicyVersion:plan.sidePolicyVersion,participants,maps};
+ return {sidePolicyVersion:plan.sidePolicyVersion,participants,maps,...(plan.configRevision!==undefined?{configRevision:plan.configRevision}:{})};
 }
 export async function prepareFrozenScrimPlan(db,{leagueId,scrimId,seasonId,queueKey,policy,request,now}){
  const admission=await checkScrimAdmission(db,{leagueId,seasonId,queueKey,participants:request.participants},{now});
@@ -35,7 +37,7 @@ export async function prepareFrozenScrimPlan(db,{leagueId,scrimId,seasonId,queue
   return {...p,accountId:r.tm_account_id,name:r.tm_name};
  });
  if(new Set(participants.map(p=>p.accountId)).size!==participants.length)fail("scrim_plan_identity_changed");
- const plan={schema:"zenith.scrim-plan.v1",leagueId,scrimId,seasonId,queueKey,policy,frozenAt:now,sidePolicyVersion:request.sidePolicyVersion,participants,maps:request.maps,scoringPolicy:null};
+ const plan={schema:"zenith.scrim-plan.v1",leagueId,scrimId,seasonId,queueKey,policy,frozenAt:now,sidePolicyVersion:request.sidePolicyVersion,participants,maps:request.maps,scoringPolicy:null,...(request.configRevision!==undefined?{configRevision:request.configRevision}:{})};
  const json=JSON.stringify(plan),sha256=await digest(json);
  return {plan,sha256,statement:db.prepare("INSERT INTO scrim_frozen_plans(league_id,scrim_id,plan_json,plan_sha256,frozen_at) VALUES(?,?,?,?,?)").bind(leagueId,scrimId,json,sha256,now)};
 }
@@ -48,7 +50,7 @@ export async function readFrozenScrimPlan(db,{leagueId,scrimId}){
  return {plan,sha256:row.plan_sha256};
 }
 export function frozenPlanMatchesRequest(plan,request){
- return JSON.stringify({sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,discordUserId,side})=>({tmidNumber,discordUserId,side})),maps:plan.maps})===JSON.stringify(request);
+ return JSON.stringify({sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,discordUserId,side})=>({tmidNumber,discordUserId,side})),maps:plan.maps,...(plan.configRevision!==undefined?{configRevision:plan.configRevision}:{})})===JSON.stringify(request);
 }
 // Diagnostic static-side validation. Native Red/Blue mapping is deliberately
 // not inferred; compare the two groups as an unordered partition.
@@ -58,6 +60,7 @@ export function inspectScrimPlanEvidence(parsed,plan){
  const resolve=buildParticipantResolver(plan.participants,{strict:true});
  const expected=plan.participants.map(p=>p.tmidNumber).sort((a,b)=>a-b);
  const partition=groups=>JSON.stringify(groups.map(g=>[...g].sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0]));
+ const ffa=isFfaPlan(plan);
  const expectedPartition=partition(["A","B"].map(side=>plan.participants.filter(p=>p.side===side).map(p=>p.tmidNumber)));
  const check=(players,podium,location)=>{
   const seen=new Set(),teams=new Map();
@@ -67,10 +70,12 @@ export function inspectScrimPlanEvidence(parsed,plan){
    if(!entry){incomplete=true;add("scrim_plan_participant_identity_unconfirmed","block",location);continue;}
    if(seen.has(entry.tmidNumber)){incomplete=true;add("scrim_plan_duplicate_participant","block",location);continue;}
    seen.add(entry.tmidNumber);
+   if(ffa)continue;
    if(p.team==null||!(typeof p.team==="string"&&p.team.trim()||Number.isSafeInteger(p.team))){incomplete=true;continue;}
    const team=String(p.team),group=teams.get(team)??[];group.push(entry.tmidNumber);teams.set(team,group);
   }
   if(JSON.stringify([...seen].sort((a,b)=>a-b))!==JSON.stringify(expected)){incomplete=true;add("scrim_plan_field_unconfirmed","review",location);}
+  if(ffa)return;
   if(incomplete){add("scrim_plan_side_partition_unconfirmed","review",location);return;}
   if(teams.size!==2||partition([...teams.values()])!==expectedPartition)add("scrim_plan_side_partition_mismatch","block",location);
  };

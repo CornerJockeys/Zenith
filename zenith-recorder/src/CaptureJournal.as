@@ -17,6 +17,8 @@ namespace CaptureJournal {
     bool diskError = false;
     bool finalized = false;
     string status = "Idle";
+    const uint64 CheckpointIntervalMs = 15000;
+    const uint64 DiskRetryIntervalMs = 5000;
 
     bool Start(const string &in newSessionId, const string &in boundKind = "") {
         if (sessionId.Length > 0) {
@@ -24,6 +26,20 @@ namespace CaptureJournal {
             return false;
         }
         if (newSessionId.Length == 0) return false;
+        string prefix = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now);
+        string nextCaptureKey = prefix;
+        string nextRecordingId;
+        try {
+            uint suffix = 0;
+            while (RecordingFolders::CheckpointExists(nextCaptureKey + "-0.json")) {
+                nextCaptureKey = prefix + "-" + tostring(++suffix);
+            }
+            nextRecordingId = RecordingDelivery::NewId(nextCaptureKey);
+        } catch {
+            status = "Could not prepare recording identity; no new capture started";
+            return false;
+        }
+
         closingRequested = false;
         sessionId = newSessionId;
         nextSequence = 0;
@@ -31,25 +47,16 @@ namespace CaptureJournal {
         persistedCount = 0;
         lastSavedBytes = 0;
         totalWrittenBytes = 0;
-        nextCheckpointAt = Time::Now + 15000;
+        nextCheckpointAt = Time::Now + CheckpointIntervalMs;
         diskError = false;
         finalized = false;
         @records = Json::Array();
         captureFolder = RecordingFolders::Category(boundKind);
-        string prefix = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now);
-        captureKey = prefix;
-        uint suffix = 0;
-        while (RecordingFolders::CheckpointExists(captureKey + "-0.json")) {
-            captureKey = prefix + "-" + tostring(++suffix);
-        }
+        captureKey = nextCaptureKey;
         fileName = "";
         savedHash = "";
         cleanupWarning = false;
-        recordingId = "";
-        try {
-            RecordingFolders::Ensure("ZenithRecorder",captureFolder);
-        } catch {}
-        recordingId = RecordingDelivery::NewId(captureKey);
+        recordingId = nextRecordingId;
         Flush();
         return true;
     }
@@ -60,7 +67,7 @@ namespace CaptureJournal {
         if (prior.Length == 0) return true;
         if (prior == fileName || priorHash.Length != 64) return false;
         try {
-            string sidecar = IO::FromStorageFolder("ZenithRecorder/" + recordingId);
+            string sidecar = IO::FromStorageFolder(RecorderBuild::RecordingsRoot + "/" + recordingId);
             if (IO::FileExists(sidecar + "-consent.json") || IO::FileExists(sidecar + "-receipt.json")) return false;
             string path = IO::FromStorageFolder(prior);
             if (!IO::FileExists(path)) return true;
@@ -84,25 +91,31 @@ namespace CaptureJournal {
     bool Flush(bool closing = false) {
         if (sessionId.Length == 0 || finalized) return false;
         if (!closing && fileName.Length > 0 && persistedCount == records.Length) return true;
-        auto root = Json::Object();
-        root["schemaVersion"] = 1;
-        root["source"] = "zenith-recorder";
-        root["sessionId"] = sessionId;
-        root["captureKey"] = captureKey;
-        root["recordingId"] = recordingId;
-        root["complete"] = closing;
-        root["eventCount"] = records.Length;
-        root["events"] = records;
-        string candidate;
-        do {
-            candidate = RecordingFolders::CapturePath(captureKey + "-" + tostring(checkpointNumber++) + ".json",captureFolder);
-        } while (IO::FileExists(IO::FromStorageFolder(candidate)));
         try {
-            RecordingFolders::Ensure("ZenithRecorder",captureFolder);
+            auto root = Json::Object();
+            root["schemaVersion"] = 1;
+            root["source"] = "zenith-recorder";
+            root["captureEnvironment"] = RecorderBuild::Environment;
+            root["sessionId"] = sessionId;
+            root["captureKey"] = captureKey;
+            root["recordingId"] = recordingId;
+            root["complete"] = closing;
+            root["eventCount"] = records.Length;
+            root["events"] = records;
+            string candidate;
+            do {
+                candidate = RecordingFolders::CapturePath(captureKey + "-" +
+                    tostring(checkpointNumber++) + ".json", captureFolder);
+            } while (IO::FileExists(IO::FromStorageFolder(candidate)));
+            RecordingFolders::Ensure(RecorderBuild::RecordingsRoot, captureFolder);
             string path = IO::FromStorageFolder(candidate);
             Json::ToFile(path, root);
             auto check = Json::FromFile(path);
-            if (string(check["captureKey"]) != captureKey ||
+            if (SessionDiscovery::Text(check["source"]) != "zenith-recorder" ||
+                uint(check["schemaVersion"]) != 1 ||
+                SessionDiscovery::Text(check["sessionId"]) != sessionId ||
+                SessionDiscovery::Text(check["captureEnvironment"]) != RecorderBuild::Environment ||
+                string(check["captureKey"]) != captureKey ||
                 uint(check["eventCount"]) != records.Length ||
                 check["events"].Length != records.Length ||
                 bool(check["complete"]) != closing ||
@@ -136,6 +149,25 @@ namespace CaptureJournal {
         }
     }
 
+    // Losing these events before the periodic checkpoint would erase evidence
+    // of a finish, score change, player disappearance or round boundary.
+    bool NeedsImmediateCheckpoint(const string &in kind) {
+        return kind == "session_open" ||
+            kind == "round_end" ||
+            kind == "round_interrupted" ||
+            kind == "podium" ||
+            kind == "finish_observation" ||
+            kind == "finish_score_observation" ||
+            kind == "finish_confirmation" ||
+            kind == "elimination_observation" ||
+            kind == "room_identity_observation" ||
+            kind == "optional_adapter_unavailable" ||
+            kind == "respawn_observation" ||
+            kind == "finish_order_observation" ||
+            kind == "race_context_observation" ||
+            kind == "player_not_observed";
+    }
+
     void Append(const string &in kind, Json::Value@ payload) {
         if (sessionId.Length == 0 || finalized || closingRequested) return;
         auto record = Json::Object();
@@ -144,14 +176,13 @@ namespace CaptureJournal {
         record["capturedAtMs"] = tostring(Time::Now);
         record["data"] = payload;
         records.Add(record);
-        // Player finishes and later scoring observations are durability boundaries, independently of map/round rollover.
-        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium" || kind == "finish_observation" || kind == "finish_score_observation" || kind == "finish_confirmation" || kind == "respawn_observation" || kind == "finish_order_observation" || kind == "race_context_observation" || kind == "player_not_observed") Flush();
+        if (NeedsImmediateCheckpoint(kind)) Flush();
     }
 
     uint64 nextCheckpointAt = 0;
     void Tick() {
         if (sessionId.Length == 0 || Time::Now < nextCheckpointAt) return;
-        nextCheckpointAt = Time::Now + (diskError ? 5000 : 15000);
+        nextCheckpointAt = Time::Now + (diskError ? DiskRetryIntervalMs : CheckpointIntervalMs);
         if (closingRequested) Close();
         else if (diskError || persistedCount != records.Length) Flush();
     }

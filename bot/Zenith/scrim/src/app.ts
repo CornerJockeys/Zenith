@@ -42,6 +42,7 @@ export interface ScrimBotAppOptions {
 export function createScrimBotApp(options: ScrimBotAppOptions) {
   const gatewayEnabled=options.gatewayEnabled??!options.developmentQueue;
   if(options.developmentQueue&&gatewayEnabled)throw Error('Isolated development queue must use the canonical Worker, not a Discord Gateway');
+  if(options.developmentQueue?.ffa&&(options.recordingCoordinator?.seasonId!=='sandbox-weekend'||!options.recordingCoordinator.token||options.apiBaseUrl.replace(/\/$/,'')!=='https://zenith-api-test.zenithtrackmania.workers.dev'||options.roomAssignmentSyncEnabled))throw Error('FFA requires isolated sandbox coordinator and manual rooms');
   if(options.roomAssignmentSyncEnabled&&!options.recordingCoordinator)throw Error('Room assignment synchronization requires recording coordinator configuration');
   const pool = createPool(options.databaseUrl);
   const queueRepository = new PostgresQueueRepository(pool);
@@ -52,7 +53,7 @@ export function createScrimBotApp(options: ScrimBotAppOptions) {
   const roomPlanRepository = new PostgresRoomPlanRepository(pool);
   const outbox = new PostgresEventOutbox(pool);
   const coordinator=new ScrimCoordinatorClient(options.apiBaseUrl,options.recordingCoordinator?.token);
-  const activation=new PostgresScrimActivation(pool,coordinator,TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??'');
+  const activation=new PostgresScrimActivation(pool,coordinator,TM_LEAGUE_CONFIG.league.id,options.recordingCoordinator?.seasonId??'',options.developmentQueue?.ffa===true,options.developmentQueue?.ffa?()=>coordinator.ffaConfig(TM_LEAGUE_CONFIG.league.id):undefined);
   const queueService = new QueueService({
     developmentQueue:options.developmentQueue,
     operationalState:leagueId=>coordinator.operationalState(leagueId),

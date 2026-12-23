@@ -1,22 +1,25 @@
 // Observational lifecycle; neither local UI state nor a finish candidate is an official result.
 namespace RaceEvents {
     string mapUid = "";
-    string roomId = "";
     int roundIndex = -1;
     bool active = false;
 
-    bool OpenSession(const string &in sessionId, const string &in observedRoomId, const string &in expectedRoomId, const string &in expectedRoomSource, const string &in boundKind = "") {
+    bool OpenSession(const string &in sessionId, const string &in observedServerLogin,
+        const string &in expectedServerLogin, const string &in expectedRoomSource, const string &in boundKind = "") {
         if (!CaptureJournal::Start(sessionId, boundKind)) return false;
-        roomId = observedRoomId;
         roundIndex = -1;
         mapUid = "";
         active = false;
         auto data = Json::Object();
-        if (roomId.Length > 0) data["observedRoomId"] = roomId;
+        if (observedServerLogin.Length > 0) data["observedRoomId"] = observedServerLogin;
         else data["observedRoomId"] = Json::Value();
-        if (expectedRoomId.Length > 0) data["expectedRoomId"] = expectedRoomId;
+        if (expectedServerLogin.Length > 0) data["expectedRoomId"] = expectedServerLogin;
         else data["expectedRoomId"] = Json::Value();
-        data["roomComparison"] = expectedRoomId.Length == 0 || roomId.Length == 0 ? "unknown" : expectedRoomId == roomId ? "matches" : "mismatch";
+        // Historical journal fields contain server logins, not numeric club-room IDs.
+        string comparison = "unknown";
+        if (expectedServerLogin.Length > 0 && observedServerLogin.Length > 0)
+            comparison = expectedServerLogin == observedServerLogin ? "matches" : "mismatch";
+        data["roomComparison"] = comparison;
         data["roomIdentifierType"] = "server_login";
         data["expectedRoomSource"] = expectedRoomSource;
         data["captureAdapter"] = "mlfeed_v4_poll";

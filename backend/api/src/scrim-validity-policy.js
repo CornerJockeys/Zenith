@@ -1,3 +1,4 @@
+import {FFA_SCORING_METHOD} from "./scrim-format.js";
 import {normalizeScrimScoringPolicy} from "./scrim-scoring-candidate.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
 const int=(x,min,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
@@ -30,6 +31,7 @@ export async function recordScrimValidityPolicy(db,args,{now=Math.floor(Date.now
  if(!int(now,1)||!int(actorTmidNumber,1)||input?.confirm!==true||!int(input.expectedRevision,0)||!int(input.effectiveAt,now)||typeof input.reason!=="string"||!input.reason.trim()||input.reason.trim().length>500)fail("invalid_scrim_validity_confirmation");
  if(!await db.prepare("SELECT 1 AS ok FROM league_admins WHERE league_id=? AND tmid_number=? AND status='active'").bind(leagueId,actorTmidNumber).first())fail("league_admin_required");
  const rules=normalizeScrimValidityPolicy(kind,input.rules),scoring=normalizeScrimScoringPolicy(input.scoring),latest=await readScrimValidityPolicy(db,args);
+ if(scoring?.method===FFA_SCORING_METHOD&&(kind!=="development"||rules.teamSize!==1||rules.ratingAllowed||rules.eligibilityPoints!==0))fail("invalid_scrim_scoring_policy");
  if(input.expectedRevision!==(latest?.revision??0)||input.effectiveAt<=(latest?.effectiveAt??0))fail("scrim_validity_revision_conflict");
  try{
  await db.prepare("INSERT INTO scrim_validity_policies(league_id,season_id,queue_key,policy,revision,effective_at,enabled,team_size,map_count,min_scoring_rounds,rating_allowed,eligibility_points,actor_tmid_number,reason,recorded_at,scoring_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(leagueId,seasonId,queueKey,kind,input.expectedRevision+1,input.effectiveAt,Number(rules.enabled),rules.teamSize,rules.mapCount,rules.minScoringRoundsPerMap,Number(rules.ratingAllowed),rules.eligibilityPoints,actorTmidNumber,input.reason.trim(),now,scoring===null?null:JSON.stringify(scoring)).run();

@@ -1,5 +1,9 @@
 # P1-1 — Advanced analytics backlog
 
+## Post-S1 public dataset publication (operator-approved deferral, 2026-12-21)
+
+Track [issue #59](https://github.com/CornerJockeys/Zenith/issues/59): a separate public data-only repository containing sanitized CSVs, stable paths, versioned archives/coverage metadata, bounded changed-only automated publication and scheduled player-side pulls. No direct database access, private profile data or per-download Worker/D1 load. Scope, privacy, costs and publication schedule need approval after S1; not a launch blocker. Staged self-export features remain OFF until separately approved. Reference [S1 release readiness](s1-release-readiness.md).
+
 ## Player map report cards (accepted concept)
 
 Two independent grades per player/map, to be designed after verified competitive data is available:

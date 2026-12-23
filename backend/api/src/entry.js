@@ -1,3 +1,7 @@
+import {processSeasonArchiveRequests} from './season-archive-operations.js';
+import {processWeeklyArchiveCapture} from './season-weekly-archive.js';
+import {processWeeklyArchivePublication} from './season-weekly-publication.js';
+import {processRegistrationSheetExport} from "./registration-sheet-transport.js";
 import { processRegistrationReconciliation } from "./registration-reconciliation.js";
 import { processSeasonRegistrationNotices } from "./season-registration-notices.js";
 import {processMatchResultNotices} from "./match-result-notices.js";
@@ -8,9 +12,11 @@ import {queueCompetitionLifecycleNotices} from "./competition-lifecycle-notices.
 import {processAutomaticSuspensionService} from "./suspension-match-service.js";
 import {processMatchBoundSubstituteCompletions} from "./substitute-completion.js";
 import {expireSubstituteAffiliations} from "./substitute-transactions.js";
+import {runStatisticsRefresh} from "./statistics-refresh.js";
 import {refreshHourlyEligibility} from "./competition-projections.js";
 import {processAutomaticMatchPublications} from "./match-publication.js";
 import {processSubmissionNotices} from "./match-submission-notices.js";
+import {queueAvailabilityNotices} from "./scheduling/availability-notices.js";
 import {queueOverdueSchedules,deliverScheduleNotices} from "./scheduling/notification-outbox.js";
 import {expireScheduleProposals} from "./scheduling/maintenance.js";
 import { handleSandboxRecorder } from "./testing/recorder-auth.js";
@@ -97,10 +103,7 @@ export default {
     if (competitionEnvironment(env).mode === "testing") return; // Sandbox cron remains disabled until commissioned.
     ctx.waitUntil(
       Promise.all([
-        processAutomaticApplicationDecisions(
-          env,
-          ACTIVE_LEAGUE_ID,
-        ),
+        (async()=>{await processAutomaticApplicationDecisions(env,ACTIVE_LEAGUE_ID);return processRegistrationSheetExport(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         processExpiredAssignments(
           env,
           env?.OPS_CONTROL_DB,
@@ -111,7 +114,7 @@ export default {
         processMatchResultNotices(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         processAutomaticMatchPublications(env,env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
         expireScheduleProposals(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
-        (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
+        (async()=>{await queueOverdueSchedules(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);await queueAvailabilityNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);return deliverScheduleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);})(),
         pruneRecorderAuthLimits(env?.OPS_CONTROL_DB),
         processRegistrationReconciliation(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
         processSeasonRegistrationNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),
@@ -123,6 +126,10 @@ export default {
           return queueCompetitionLifecycleNotices(env,env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID);
         })(),
         recoverPendingMatchReceipts(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),
+        processSeasonArchiveRequests(env,ACTIVE_LEAGUE_ID,{now:Math.floor(_controller.scheduledTime/1000)}).catch(()=>{console.warn('season_archive_request_processor_unavailable');}),
+        processWeeklyArchiveCapture(env,ACTIVE_LEAGUE_ID).catch(()=>{console.warn('weekly_archive_capture_unavailable');}),
+        processWeeklyArchivePublication(env,ACTIVE_LEAGUE_ID).catch(()=>{console.warn('weekly_archive_publication_unavailable');}),
+        runStatisticsRefresh(env,ACTIVE_LEAGUE_ID,{now:Math.floor(_controller.scheduledTime/1000)}),
         ...(new Date(_controller.scheduledTime).getUTCMinutes() === 0
           ? [parsePendingScrimRecordings(env?.OPS_CONTROL_DB,env?.RECORDINGS_BUCKET,ACTIVE_LEAGUE_ID),refreshHourlyEligibility(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID),pruneRecorderRoomPresence(env?.OPS_CONTROL_DB,ACTIVE_LEAGUE_ID)]
           : []),

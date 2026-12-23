@@ -4,12 +4,13 @@ const outcome=(state,error=null)=>({state,error,posted:state==="sent",skipped:["
 const digest=async x=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x))),n=>n.toString(16).padStart(2,"0")).join("");
 // A stable domain event key survives lease expiry, process crashes and route edits.
 // No POST is attempted unless its durable transport boundary is recorded first.
-export async function deliverOperationalMessage(env,db,leagueId,key,eventKey,content,{resolve=resolveOperationalDestination,post=fetch}={}){
+export async function deliverOperationalMessage(env,db,leagueId,key,eventKey,content,{resolve=resolveOperationalDestination,post=fetch,components=[],mentionUsers=[]}={}){
  if((env?.ZENITH_COMPETITION_ENVIRONMENT??"production")!=="production")return outcome("skipped","environment_locked");
  if(typeof eventKey!=="string"||!eventKey||eventKey.length>1024||typeof content!=="string"||!content||content.length>2000)return outcome("failed","invalid_delivery");
+ if(!Array.isArray(components)||components.length>5||!Array.isArray(mentionUsers)||mentionUsers.length>100||mentionUsers.some(x=>!snow(x)))return outcome("failed","invalid_delivery");
  const deliveryKey=await digest(JSON.stringify([leagueId,key,eventKey])),where="league_id=? AND destination_key=? AND delivery_key=?",args=[leagueId,key,deliveryKey];
  const read=()=>db.prepare("SELECT * FROM discord_operational_deliveries WHERE "+where).bind(...args).first();
- const priorOutcome=row=>row.state==="sending"?outcome("uncertain","delivery_unconfirmed"):outcome(row.state,"previous_delivery");
+ const priorOutcome=row=>row.state==="sending"?outcome("uncertain","delivery_unconfirmed"):{...outcome(row.state,"previous_delivery"),...(row.state==="sent"?{messageId:row.message_id,channelId:row.channel_id,routeScope:row.route_scope}:{})};
  let prior,route;
  try{
   prior=await read();
@@ -32,7 +33,7 @@ export async function deliverOperationalMessage(env,db,leagueId,key,eventKey,con
   const current=await readOperationalDestination(db,leagueId,key);
   if(current.state!=="candidate"||current.scope!==route.scope||current.channelId!==route.channelId||env.DISCORD_APPLICATION_ID!==route.applicationId){state="skipped";error="route_changed";}
   else{
-   const response=await post("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+token,"Content-Type":"application/json"},redirect:"error",signal:AbortSignal.timeout(10000),body:JSON.stringify({content,allowed_mentions:{parse:[]},nonce:deliveryKey.slice(0,24),enforce_nonce:true})});
+   const response=await post("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+token,"Content-Type":"application/json"},redirect:"error",signal:AbortSignal.timeout(10000),body:JSON.stringify({content,allowed_mentions:{parse:[],...(mentionUsers.length?{users:[...new Set(mentionUsers)]}:{})},...(components.length?{components}:{}),nonce:deliveryKey.slice(0,24),enforce_nonce:true})});
    if(response.ok){const body=await response.json();if(snow(body?.id)&&body.channel_id===route.channelId){state="sent";error=null;messageId=body.id;}}
    else if(response.status===429){state="retry";error="rate_limited";}
    else if(response.status>=400&&response.status<500){state="failed";error="discord_rejected";}
@@ -42,5 +43,5 @@ export async function deliverOperationalMessage(env,db,leagueId,key,eventKey,con
   const finish=await db.prepare("UPDATE discord_operational_deliveries SET state=?,completed_at=?,message_id=? WHERE "+where+" AND state='sending' AND attempt_token=?").bind(state,Math.floor(Date.now()/1000),messageId,...args,attempt).run();
   if(!finish.meta?.changes)return outcome("uncertain","delivery_unconfirmed");
  }catch{return outcome("uncertain","delivery_unconfirmed");}
- return outcome(state,error);
+ return {...outcome(state,error),...(state==="sent"?{messageId,channelId:route.channelId,routeScope:route.scope}:{})};
 }

@@ -34,7 +34,7 @@ assert.ok(label('Queue key'));assert.equal(label('Scrim ID'),undefined);assert.e
 assert.equal(calls.length,0,'No read or mutation until requested');
 set('Queue key','development');set('Scrim kind','development');button('Load queue validity rules').onclick();await wait();
 assert.equal(calls[0].path,'/api/activity/admin/scrim-validity/s1/development/development');assert.match(host.textContent,/No policy recorded/);
-button('Review a scrim').onclick();assert.deepEqual(choices(),['scrim reconciliation','development review','scoring review']);assert.equal(label('Queue key'),undefined);assert.ok(label('Scrim ID'));
+button('Review a scrim').onclick();assert.deepEqual(choices(),['scrim reconciliation','development review','scoring review','FFA observation review']);assert.equal(label('Queue key'),undefined);assert.ok(label('Scrim ID'));
 set('Task','development review');set('Scrim ID','scrim-one');button('Load evidence for review').onclick();await wait();
 assert.equal(calls[1].path,'/api/activity/admin/scrims/scrim-one/development-review');
 const accept=button('Record development-only review');assert.equal(accept.disabled,false);assert.equal(visible(accept),true);
@@ -47,4 +47,15 @@ assert.deepEqual(JSON.parse(calls[2].init.body),{confirm:true,attestIndependentE
 assert.equal(visible(accept),false);
 button('Ratings & eligibility').onclick();assert.deepEqual(choices(),['Elo policy','Elo player initialization','eligibility preview']);assert.ok(label('Season'));assert.equal(label('Scrim ID'),undefined);assert.equal(calls.length,3);
 button('Advanced recovery').onclick();assert.deepEqual(choices(),['frozen scrim access preview','scrim interrupted-worker authorization']);assert.ok(label('Access policy ID'));assert.ok(label('Policy revision'));assert.equal(calls.length,3);
+button('Review a scrim').onclick();set('Task','FFA observation review');set('Scrim ID','ffa-one');
+button('Load ffa observation review').onclick();await wait();
+assert.equal(calls[3].path,'/api/activity/admin/scrims/ffa-one/ffa-observation-review/preview');
+assert.deepEqual(calls[3].init,{method:'POST',body:'{}'});
+const submit=button('Submit confirmed operation');
+submit.onclick();await wait();assert.equal(calls.length,4,'FFA observation must be explicitly confirmed');
+label('Operation JSON').children[0].value=JSON.stringify({previewHash:'a'.repeat(64),expectedRevision:3,reason:'Reviewed independent FFA evidence',attestIndependentReview:true,attestNoCredit:true});
+label('Confirm reviewed operation').children[0].checked=true;
+submit.onclick();await wait();
+assert.equal(calls[4].path,'/api/activity/admin/scrims/ffa-one/ffa-observation-review');
+assert.deepEqual(JSON.parse(calls[4].init.body),{previewHash:'a'.repeat(64),expectedRevision:3,reason:'Reviewed independent FFA evidence',attestIndependentReview:true,attestNoCredit:true,confirm:true});
 console.log('Scrim task navigation, scoped reads, and explicitly confirmed no-credit review passed.');
