@@ -1,5 +1,13 @@
 # Closed beta commissioning handoff — 2026-12-18 (Central)
 
+## Source-only S1 consolidation — 2026-12-22 Central
+
+The owner authorized consolidating the open pull requests into main, **not** deployment or commissioning. All 30 older open PR heads were individually verified as ancestors of [PR #64](https://github.com/CornerJockeys/Zenith/pull/64). Current beta main was reconciled with the cumulative S1 source (including queue progress, task-based Scrim Admin, gated FFA evidence review and the Recorder reviewability cleanup). Seven cumulative PR workflows passed at exact candidate `bc76a98a65602654353eb8c8d1bed17cb6785ba8`; the merge commit `e22ea56ab6375cf984c1f38be19566dc050e5a5e` has the identical tested tree (121 candidate commits, 235 changed files). Two Recorder static source assertions were updated to retain the stable storage-root and account-ID guarantees after the plugin naming/format cleanup; no Recorder behavior or release claim was changed by that test correction.
+
+PR #64 merged; GitHub marked #32, #33 and #34 merged automatically. The 27 other ancestor drafts (#36–58 and #60–63) were closed as superseded with an exact-head/merge link in each PR body. All original branches/history were retained; read-back found **zero open pull requests**. Issue #59 (post-S1 static public dataset publication) remains outside this cleanup. Future feature work should have one active integration/review target rather than accumulating redundant stacked PRs after consolidation.
+
+**Runtime boundary:** no Workers, Northflank services, runtime flags, migrations, Discord commands, credentials, public exports, or Recorder publication were changed in this source-only operation. The last verified closed-beta deployment remains the one in [closed-beta handoff](closed-beta-test-handoff.md). The merge is not native Openplanet compilation/approval, signed live acceptance, real Recorder evidence, salary calibration, authoritative rating application, EOS finalization or S1 readiness. Preserve all existing release, privacy, budget and credit gates; use the commissioning runbook and exact-source deployment approval only when the owner authorizes that separate stage. Older draft/unmerged status in historical checkpoints is superseded by this record.
+
 ## Closed-beta usability deployment — 2026-12-21 Central (20:34 CT)
 
 - [PR #65](https://github.com/CornerJockeys/Zenith/pull/65) merged to `main` at deployed source `a0b43c471771f201a60e11c63bb642ec3d5b15e5`; source tree matches the six-successful-workflow PR head `d6cfeaf1be54f0d7bf19bac77883b64f49c6c3de`. Scope: bounded queue join counts and task-oriented Scrim Admin only. S1 PR #64 remains open/draft; no S1 runtime commissioning. Integrate main beta changes into S1 before release and revalidate.
