@@ -9,6 +9,8 @@ namespace RecordingFolders {
         return "Unassigned";
     }
 
+    // Creation is best-effort when a folder may already exist. The caller's
+    // file write/readback or directory enumeration is the success check.
     void Ensure(const string &in root, const string &in category) {
         try { IO::CreateFolder(IO::FromStorageFolder(root)); } catch {}
         try { IO::CreateFolder(IO::FromStorageFolder(root + "/" + category)); } catch {}
@@ -59,6 +61,7 @@ namespace RecordingFolders {
         paths.Resize(0);
         misplacedIds.Resize(0);
         string root = RecorderBuild::RecordingsRoot;
+        // A failed enumeration propagates to Refresh, which blocks delivery.
         try { IO::CreateFolder(IO::FromStorageFolder(root)); } catch {}
         const array<string>@ legacy = IO::IndexFolder(IO::FromStorageFolder(root), false);
         for (uint i = 0; i < legacy.Length; i++) {

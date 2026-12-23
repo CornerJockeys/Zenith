@@ -156,7 +156,14 @@ namespace RecordingDelivery {
                 }
                 break;
             }
-        }catch{}
+        } catch {
+            // A historical hint is optional; do not leave a half-read context available.
+            item.capturedKind = "";
+            item.mode = "matches";
+            item.capturedContextConfirmed = false;
+            item.capturedScope = "";
+            item.capturedSeason = "";
+        }
     }
     void ValidateAttribution(Json::Value@ response, Json::Value@ options, const string &in target) {
         if (SessionDiscovery::Text(response["schema"]) != "zenith.match-attribution-options.v1" ||

@@ -41,6 +41,7 @@ namespace GameplayCapture {
     dictionary lastRespawnSignatures;
     dictionary speedRespawnCounts;
     bool speedAdapterFailed = false;
+    dictionary optionalAdapterFailures;
     int previousRaceSignal = -123;
     int previousRulesStart = -123;
     string previousTeamMap = "";
@@ -116,6 +117,12 @@ namespace GameplayCapture {
         CaptureJournal::Append(kind, d);
     }
 
+    void ReportOptionalAdapterFailure(const string &in adapter) {
+        if (optionalAdapterFailures.Exists(adapter)) return;
+        optionalAdapterFailures.Set(adapter, true);
+        LogState("optional_adapter_unavailable", adapter);
+    }
+
     void Stop(const string &in reason) {
         armed = false;
         if (reason == "operator_stop") InstanceValidation::SuppressVisit();
@@ -127,83 +134,96 @@ namespace GameplayCapture {
 
     bool Arm(const string &in trigger = "manual") {
         if (!ZR_Enabled || armed || CaptureJournal::sessionId.Length > 0) return false;
-        string login = ObservedServerLogin();
-        auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
-        if (login.Length == 0 || pg is null || pg.Map is null || pg.GameTerminals.Length == 0) {
-            status = "Join an online room before arming";
+        try {
+            string login = ObservedServerLogin();
+            auto pg = cast<CSmArenaClient>(GetApp().CurrentPlayground);
+            if (login.Length == 0 || pg is null || pg.Map is null || pg.GameTerminals.Length == 0) {
+                status = "Join an online room before arming";
+                return false;
+            }
+            if (sessionLabel.Length == 0 || sessionLabel.Length > 120 || expectedServerLogin.Length > 120 || operatorObservedRoomName.Length > 256) {
+                status = "Enter a session label (1-120 characters)";
+                return false;
+            }
+            if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) {
+                status = "Refresh selected session context or explicitly switch to manual capture"; return false;
+            }
+            bool bound = RoomContext::Fresh(sessionMode, sessionLabel);
+            string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
+            if (!RaceEvents::OpenSession(sessionLabel, login, expected,
+                bound ? "backend_assignment" : "operator_entered", bound ? sessionMode : "")) {
+                status = CaptureJournal::status;
+                return false;
+            }
+            auto context = Json::Object();
+            context["captureTrigger"] = trigger;
+            context["recorderVersion"] = InstanceValidation::Version;
+            context["instanceValidation"] = InstanceValidation::EvidenceState(login);
+            context["sessionType"] = sessionMode;
+            context["requestedSessionId"] = sessionLabel;
+            context["backendContextAvailable"] = bound;
+            // Preserve the reported frozen context as evidence. In FFA, A/B/C/D
+            // are queue slots; do not use those labels to reinterpret team numbers.
+            if (bound) context["backendContext"] = RoomContext::snapshot;
+            else context["backendContext"] = Json::Value();
+            context["manualExpectedLogin"] = expectedServerLogin;
+            context["observedServerLogin"] = login;
+            string expectedName = bound ? RoomContext::RoomName() : "";
+            if (expectedName.Length > 0) context["expectedRoomName"] = expectedName;
+            else context["expectedRoomName"] = Json::Value();
+            if (bound && RoomContext::ManualRoomNumber().Length > 0) context["manualRoomNumber"] = RoomContext::ManualRoomNumber();
+            else context["manualRoomNumber"] = Json::Value();
+            // An operator transcription is not a native observation or an authoritative room identity.
+            if (operatorObservedRoomName.Length > 0) context["operatorObservedRoomName"] = operatorObservedRoomName;
+            else context["operatorObservedRoomName"] = Json::Value();
+            string nativeName = ObservedServerName();
+            if (nativeName.Length > 0) context["observedRoomName"] = nativeName;
+            else context["observedRoomName"] = Json::Value();
+            string comparisonName = nativeName.Length > 0 ? nativeName : operatorObservedRoomName;
+            context["roomNameComparison"] = expectedName.Length == 0 || comparisonName.Length == 0 ? "unknown" : expectedName == comparisonName ? "matches" : "mismatch";
+            context["roomNameComparisonSource"] = nativeName.Length > 0 ? "native_server_info" : "operator_transcription";
+            CaptureJournal::Append("room_context", context);
+            CaptureJournal::Flush();
+            currentServer = login;
+            currentMap = "";
+            lastSequence = -1;
+            missingSince = 0;
+            missingLoginSince = 0;
+            missingMapSince = 0;
+            lastRaceClockSnapshot = "";
+            lastRaceClockAt = 0;
+            lastRaceClockRound = -1;
+            lastRoomIdentitySnapshot = "";
+            raceContextRoundIndex = -1;
+            previousRoundNumber = -1;
+            feedMissing = false;
+            truncatedFeed = false;
+            ResetPlayers();
+            observedSpectatorAccounts.DeleteAll();
+            finishSignatures.DeleteAll();
+            explicitFinishSignals.DeleteAll();
+            previousRaceSignal = -123;
+            previousRulesStart = -123;
+            previousTeamMap = "";
+            haveTeamSignal = false;
+            lastReportedOrder = "";
+            finishObservations = 0;
+            speedAdapterFailed = false;
+            optionalAdapterFailures.DeleteAll();
+            mapOccurrence = 0;
+            nextPoll = 0;
+            pollCount = 0;
+            mapIdentityMissing = false;
+            armed = true;
+            status = "Armed; awaiting gameplay observations";
+            return true;
+        } catch {
+            armed = false;
+            status = CaptureJournal::sessionId.Length > 0
+                ? "Recording setup interrupted; retry stop and save"
+                : "Recording setup failed; no capture started";
             return false;
         }
-        if (sessionLabel.Length == 0 || sessionLabel.Length > 120 || expectedServerLogin.Length > 120 || operatorObservedRoomName.Length > 256) {
-            status = "Enter a session label (1-120 characters)";
-            return false;
-        }
-        if (RoomContext::discovered && !RoomContext::Fresh(sessionMode, sessionLabel)) {
-            status = "Refresh selected session context or explicitly switch to manual capture"; return false;
-        }
-        bool bound = RoomContext::Fresh(sessionMode, sessionLabel);
-        string expected = bound ? RoomContext::ServerLogin() : expectedServerLogin;
-        if (!RaceEvents::OpenSession(sessionLabel, login, expected, bound ? "backend_assignment" : "operator_entered", bound ? sessionMode : "")) return false;
-        auto context = Json::Object();
-        context["captureTrigger"] = trigger;
-        context["recorderVersion"] = InstanceValidation::Version;
-        context["instanceValidation"] = InstanceValidation::EvidenceState(login);
-        context["sessionType"] = sessionMode;
-        context["requestedSessionId"] = sessionLabel;
-        context["backendContextAvailable"] = bound;
-        // Preserve the reported frozen context as evidence. In FFA, A/B/C/D
-        // are queue slots; do not use those labels to reinterpret team numbers.
-        if (bound) context["backendContext"] = RoomContext::snapshot;
-        else context["backendContext"] = Json::Value();
-        context["manualExpectedLogin"] = expectedServerLogin;
-        context["observedServerLogin"] = login;
-        string expectedName = bound ? RoomContext::RoomName() : "";
-        if (expectedName.Length > 0) context["expectedRoomName"] = expectedName;
-        else context["expectedRoomName"] = Json::Value();
-        if (bound && RoomContext::ManualRoomNumber().Length > 0) context["manualRoomNumber"] = RoomContext::ManualRoomNumber();
-        else context["manualRoomNumber"] = Json::Value();
-        // An operator transcription is not a native observation or an authoritative room identity.
-        if (operatorObservedRoomName.Length > 0) context["operatorObservedRoomName"] = operatorObservedRoomName;
-        else context["operatorObservedRoomName"] = Json::Value();
-        string nativeName = ObservedServerName();
-        if (nativeName.Length > 0) context["observedRoomName"] = nativeName;
-        else context["observedRoomName"] = Json::Value();
-        string comparisonName = nativeName.Length > 0 ? nativeName : operatorObservedRoomName;
-        context["roomNameComparison"] = expectedName.Length == 0 || comparisonName.Length == 0 ? "unknown" : expectedName == comparisonName ? "matches" : "mismatch";
-        context["roomNameComparisonSource"] = nativeName.Length > 0 ? "native_server_info" : "operator_transcription";
-        CaptureJournal::Append("room_context", context);
-        CaptureJournal::Flush();
-        currentServer = login;
-        currentMap = "";
-        lastSequence = -1;
-        missingSince = 0;
-        missingLoginSince = 0;
-        missingMapSince = 0;
-        lastRaceClockSnapshot = "";
-        lastRaceClockAt = 0;
-        lastRaceClockRound = -1;
-        lastRoomIdentitySnapshot = "";
-        raceContextRoundIndex = -1;
-        previousRoundNumber = -1;
-        feedMissing = false;
-        truncatedFeed = false;
-        ResetPlayers();
-        observedSpectatorAccounts.DeleteAll();
-        finishSignatures.DeleteAll();
-        explicitFinishSignals.DeleteAll();
-        previousRaceSignal = -123;
-        previousRulesStart = -123;
-        previousTeamMap = "";
-        haveTeamSignal = false;
-        lastReportedOrder = "";
-        finishObservations = 0;
-        speedAdapterFailed = false;
-        mapOccurrence = 0;
-        nextPoll = 0;
-        pollCount = 0;
-        mapIdentityMissing = false;
-        armed = true;
-        status = "Armed; awaiting gameplay observations";
-        return true;
     }
 
     // Native network metadata is advisory. The prior debug declaration probe
@@ -696,7 +716,9 @@ namespace GameplayCapture {
             haveTeamSignal = true;
             raceContextRoundIndex = RaceEvents::roundIndex;
             previousRoundNumber = roundNumber;
-        } catch {}
+        } catch {
+            ReportOptionalAdapterFailure("race_boundary_context");
+        }
     }
 
     // Matchmaking feed is supplemental: its semantics in Competition Tool rooms are unverified.
@@ -751,6 +773,7 @@ namespace GameplayCapture {
             }
         } catch {
             // Optional context must never stop or replace current-run finish capture.
+            ReportOptionalAdapterFailure("team_context");
         }
     }
 
@@ -863,7 +886,9 @@ namespace GameplayCapture {
                     d["warmupSignal"] = teams.WarmUpIsActive;
                     d["competitionModeValidated"] = false;
                 }
-            } catch {}
+            } catch {
+                ReportOptionalAdapterFailure("podium_context");
+            }
             CaptureJournal::Append("podium", d);
         }
         lastSequence = phase;
@@ -927,6 +952,8 @@ namespace GameplayCapture {
             }
             if (armed && UI::Button("Stop and save")) Stop("operator_stop");
             if (CaptureJournal::closingRequested && UI::Button("Retry final save")) CaptureJournal::Close();
+            if (!armed && !CaptureJournal::closingRequested && CaptureJournal::sessionId.Length > 0 &&
+                UI::Button("Retry stop and save")) Stop("operator_stop");
             UI::Text("Capture polls: " + tostring(pollCount));
             UI::Text("Events: " + tostring(CaptureJournal::records.Length));
             UI::Text("Saved: " + tostring(CaptureJournal::persistedCount));

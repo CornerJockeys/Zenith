@@ -138,5 +138,37 @@ class HttpAuditContractTests(unittest.TestCase):
         self.assertNotIn("RecorderPairing::", source)
 
 
+
+class CrossFileSourceChecks(unittest.TestCase):
+    def setUp(self):
+        self.sources = {
+            p.name: re.sub(r'//[^\n]*|"(?:[^"\\]|\\.)*"', " ", p.read_text(encoding="utf-8"))
+            for p in (ROOT / "zenith-recorder/src").glob("*.as")
+        }
+
+    def test_internal_namespace_references_resolve_lexically(self):
+        # Detect stale cross-file identifiers after renaming. This is not an
+        # AngelScript type, visibility, overload or native signature check.
+        namespaces = {}
+        for source in self.sources.values():
+            match = re.search(r"^namespace (\w+)\s*\{", source, re.M)
+            if match:
+                namespaces[match[1]] = set(re.findall(
+                    r"^    (?:const )?[\w:<>@]+\s+(\w+)\s*(?=[=(;,{])",
+                    source, re.M,
+                ))
+        for name, source in self.sources.items():
+            for namespace, symbol in re.findall(r"\b(\w+)::(\w+)", source):
+                if namespace in namespaces:
+                    self.assertIn(symbol, namespaces[namespace], f"{name}: {namespace}::{symbol}")
+
+    def test_no_unreviewed_retention_or_room_debug_probe(self):
+        deletion_sites = [
+            name for name, source in self.sources.items() if re.search(r"\bIO::Delete\s*\(", source)
+        ]
+        self.assertEqual(deletion_sites, ["CaptureJournal.as"])
+        self.assertIn("bool RetirePrevious(", self.sources["CaptureJournal.as"])
+        self.assertFalse(any("Dbg_DumpDeclareForVariables" in source for source in self.sources.values()))
+
 if __name__ == "__main__":
     unittest.main()

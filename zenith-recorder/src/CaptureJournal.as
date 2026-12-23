@@ -26,6 +26,20 @@ namespace CaptureJournal {
             return false;
         }
         if (newSessionId.Length == 0) return false;
+        string prefix = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now);
+        string nextCaptureKey = prefix;
+        string nextRecordingId;
+        try {
+            uint suffix = 0;
+            while (RecordingFolders::CheckpointExists(nextCaptureKey + "-0.json")) {
+                nextCaptureKey = prefix + "-" + tostring(++suffix);
+            }
+            nextRecordingId = RecordingDelivery::NewId(nextCaptureKey);
+        } catch {
+            status = "Could not prepare recording identity; no new capture started";
+            return false;
+        }
+
         closingRequested = false;
         sessionId = newSessionId;
         nextSequence = 0;
@@ -38,17 +52,11 @@ namespace CaptureJournal {
         finalized = false;
         @records = Json::Array();
         captureFolder = RecordingFolders::Category(boundKind);
-        string prefix = "ZenithRecorder/session-" + tostring(Time::Stamp) + "-" + tostring(Time::Now);
-        captureKey = prefix;
-        uint suffix = 0;
-        while (RecordingFolders::CheckpointExists(captureKey + "-0.json")) {
-            captureKey = prefix + "-" + tostring(++suffix);
-        }
+        captureKey = nextCaptureKey;
         fileName = "";
         savedHash = "";
         cleanupWarning = false;
-        recordingId = "";
-        recordingId = RecordingDelivery::NewId(captureKey);
+        recordingId = nextRecordingId;
         Flush();
         return true;
     }
@@ -83,21 +91,22 @@ namespace CaptureJournal {
     bool Flush(bool closing = false) {
         if (sessionId.Length == 0 || finalized) return false;
         if (!closing && fileName.Length > 0 && persistedCount == records.Length) return true;
-        auto root = Json::Object();
-        root["schemaVersion"] = 1;
-        root["source"] = "zenith-recorder";
-        root["captureEnvironment"] = RecorderBuild::Environment;
-        root["sessionId"] = sessionId;
-        root["captureKey"] = captureKey;
-        root["recordingId"] = recordingId;
-        root["complete"] = closing;
-        root["eventCount"] = records.Length;
-        root["events"] = records;
-        string candidate;
-        do {
-            candidate = RecordingFolders::CapturePath(captureKey + "-" + tostring(checkpointNumber++) + ".json",captureFolder);
-        } while (IO::FileExists(IO::FromStorageFolder(candidate)));
         try {
+            auto root = Json::Object();
+            root["schemaVersion"] = 1;
+            root["source"] = "zenith-recorder";
+            root["captureEnvironment"] = RecorderBuild::Environment;
+            root["sessionId"] = sessionId;
+            root["captureKey"] = captureKey;
+            root["recordingId"] = recordingId;
+            root["complete"] = closing;
+            root["eventCount"] = records.Length;
+            root["events"] = records;
+            string candidate;
+            do {
+                candidate = RecordingFolders::CapturePath(captureKey + "-" +
+                    tostring(checkpointNumber++) + ".json", captureFolder);
+            } while (IO::FileExists(IO::FromStorageFolder(candidate)));
             RecordingFolders::Ensure(RecorderBuild::RecordingsRoot, captureFolder);
             string path = IO::FromStorageFolder(candidate);
             Json::ToFile(path, root);
@@ -152,6 +161,7 @@ namespace CaptureJournal {
             kind == "finish_confirmation" ||
             kind == "elimination_observation" ||
             kind == "room_identity_observation" ||
+            kind == "optional_adapter_unavailable" ||
             kind == "respawn_observation" ||
             kind == "finish_order_observation" ||
             kind == "race_context_observation" ||

@@ -116,11 +116,6 @@ namespace InstanceValidation {
         return racingAccount;
     }
 
-    // Only the current central whitelist can authorize an automatic capture.
-    bool LocalApproved(const string &in login) {
-        return RoomPresence::Approved(login);
-    }
-
     void ClearValidation() {
         validatedAt = 0;
         compatible = false;
@@ -211,25 +206,25 @@ namespace InstanceValidation {
         if (busy || !RecorderPairing::IsLinked()) return;
         busy = true;
 
-        bool optIn = ZR_Enabled && ZR_AutoArm;
-        // Discord self-check does not require local automatic capture opt-in.
-        string login = optIn ? GameplayCapture::ObservedServerLogin() : "";
-        string account = LocalAccount();
-        if (!ValidIdentifier(login) || !RoomPresence::Approved(login)) login = "";
-
-        uint generation = RecorderPairing::generation;
-        string device = RecorderPairing::deviceId;
-        string owner = RecorderPairing::playerTmid;
-
-        if (instanceId.Length == 0) {
-            instanceId = Crypto::Sha256("launch:" + tostring(Time::Stamp) + ":" +
-                tostring(Time::Now) + ":" + device).ToLower();
-        }
-
         status = "Checking recorder instance...";
         string failureStage = "request setup";
 
         try {
+            bool optIn = ZR_Enabled && ZR_AutoArm;
+            // Discord self-check does not require local automatic capture opt-in.
+            string login = optIn ? GameplayCapture::ObservedServerLogin() : "";
+            string account = LocalAccount();
+            if (!ValidIdentifier(login) || !RoomPresence::Approved(login)) login = "";
+
+            uint generation = RecorderPairing::generation;
+            string device = RecorderPairing::deviceId;
+            string owner = RecorderPairing::playerTmid;
+
+            if (instanceId.Length == 0) {
+                instanceId = Crypto::Sha256("launch:" + tostring(Time::Stamp) + ":" +
+                    tostring(Time::Now) + ":" + device).ToLower();
+            }
+
             auto request = Net::HttpRequest();
             request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/instance";
             request.Method = Net::HttpMethod::Get;
@@ -348,7 +343,7 @@ namespace InstanceValidation {
         bool bound = Fresh(login, LocalAccount()) && compatible &&
             accountState == "matches" && Json::Write(context) != "null";
         // Approval alone is never enough: an eligible backend session is required.
-        if (!LocalApproved(login) || !bound) return;
+        if (!RoomPresence::Approved(login) || !bound) return;
 
         RoomContext::Clear();
         GameplayCapture::expectedServerLogin = "";
@@ -370,7 +365,7 @@ namespace InstanceValidation {
         string login = GameplayCapture::ObservedServerLogin();
         if (GameplayCapture::armed || CaptureJournal::sessionId.Length > 0 || !ValidIdentifier(login)) return;
 
-        if (LocalApproved(login)) UI::TextWrapped("Current room centrally approved; eligible backend session required.");
+        if (RoomPresence::Approved(login)) UI::TextWrapped("Current room centrally approved; eligible backend session required.");
         else UI::TextWrapped("Current room is not centrally approved for automatic capture.");
 
         if (suppressed && UI::Button("Allow auto-recording again this visit")) suppressed = false;

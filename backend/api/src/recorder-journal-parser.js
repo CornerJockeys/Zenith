@@ -163,6 +163,11 @@ export function parseRecorderJournal(input){
    current.podiumObservations.push({sequence:i,reportedClanScores:numbers(d.reportedClanScores),
     reportedWinningClan:integer(d.reportedWinningClan),reportedRoundNumber:integer(d.reportedRoundNumber),officialPodium:null});
   }else if(e.kind==="capture_stopped"){stopped=true;}
+  else if(e.kind==="optional_adapter_unavailable"){
+   // Supplemental feed context can fail without erasing valid raw observations.
+   // Report the missing evidence, without inferring a result or round classification.
+   warnings.add("optional_adapter_unavailable");
+  }
   else if(["observation_gap","feed_unavailable","feed_truncated","identity_unavailable","identity_ambiguous","adapter_error"].includes(e.kind)){
    warnings.add(e.kind);if(active)active.observationIssues.add(e.kind);
   }

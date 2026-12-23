@@ -22,7 +22,14 @@ void Main() {
     while (true) {
         yield();
         // Keep observational capture independent of optional account/delivery work.
-        GameplayCapture::Tick();
+        try {
+            GameplayCapture::Tick();
+            tickFailures.Delete("capture");
+        } catch {
+            GameplayCapture::armed = false;
+            GameplayCapture::status = "Capture interrupted; retry stop and save";
+            ReportTickFailure("capture");
+        }
         try { CaptureJournal::Tick(); tickFailures.Delete("journal"); }
         catch { ReportTickFailure("journal"); }
         try { RecorderPairing::Tick(); tickFailures.Delete("pairing"); }
