@@ -57,6 +57,10 @@ First attempt a bounded native verification of the established BRM declaration t
 - Source/package/route and cross-file lexical checks: 14 passed. Synthetic observation parser: 4 cases passed including bounded optional adapter failure warning. No new external API or dependency, native compile, live backend requests or production deployment.
 - Retrying retrieval of the official Openplanet manifest and network reference was unsuccessful. The installed binding and dependency signatures remain **pending**, not presumed correct from lexical or source checks. MLHook's upstream [autodoc](https://github.com/openplanet-nl/mlhook/blob/master/MLHook.autodoc.md) documents Manialink hooks, not direct club/room getters.
 
+## Final naming and formatting pass
+
+Standardized remaining abbreviated local variables in gameplay observations, recording snapshots, attribution, pairing, receipt tracking, discovery and presence. Expanded compact multi-statement branches and normalized spacing/line breaks in the remaining source files. Preserved the existing public symbols, persisted settings, JSON keys, HTTP route templates, literal values and control-flow tokens; a lexical comparison verified that each formatting pass changed only whitespace and the scoped identifier substitutions. This is a source-readability pass, not native semantic proof. Fourteen source/package/route checks and four parser fixture cases pass. External API signatures, native compilation/runtime, the room-ID pair redesign, retention deletion and independent owner review remain pending. No version, backend contract, dependency or deployment change.
+
 ## Consolidated native acceptance checklist
 
 Perform on an isolated testing build only. Log a version and exact source commit for each test run; keep raw evidence locally and redact identity/credentials before sharing logs. Use the exact installed Openplanet API dump and MLFeed/MLHook source at the installed versions as the reference for native signatures. Record actual results separately from static checks.

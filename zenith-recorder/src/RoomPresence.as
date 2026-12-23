@@ -45,22 +45,22 @@ namespace RoomPresence {
     }
     bool Approved(const string &in login) {
         if (!ConfigCurrent() || !InstanceValidation::ValidIdentifier(login)) return false;
-        for (uint i=0; i<centralRooms.Length; i++)
+        for (uint i = 0; i < centralRooms.Length; i++)
             if (SessionDiscovery::Text(centralRooms[i]["serverLogin"]) == login) return true;
         return false;
     }
     bool ApprovedMap(const string &in uid) {
         if (!ConfigCurrent() || uid.Length == 0) return false;
-        for (uint i=0; i<centralMaps.Length; i++)
+        for (uint i = 0; i < centralMaps.Length; i++)
             if (SessionDiscovery::Text(centralMaps[i]["mapUid"]) == uid) return true;
         return false;
     }
     bool ValidMap(const string &in uid) {
         if (uid.Length == 0 || uid.Length > 128) return false;
-        for (uint i=0; i<uid.Length; i++) {
-            uint c=uid[i];
-            if (!((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||
-                c==45||c==95||c==46||c==58)) return false;
+        for (uint i = 0; i < uid.Length; i++) {
+            uint c = uid[i];
+            if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                c == 45 || c == 95 || c == 46 || c == 58)) return false;
         }
         return true;
     }
@@ -120,14 +120,14 @@ namespace RoomPresence {
         uint generation = RecorderPairing::generation;
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
-            auto req = Net::HttpRequest();
-            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/whitelist";
-            req.Method = Net::HttpMethod::Get;
-            req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(req, generation, "GET /v1/recorder/whitelist") || req.ResponseCode() != 200 ||
-                req.String().Length > MaxResponse || !RecorderPairing::IsLinked() ||
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/whitelist";
+            request.Method = Net::HttpMethod::Get;
+            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            if (!RecorderPairing::SendAndWait(request, generation, "GET /v1/recorder/whitelist") || request.ResponseCode() != 200 ||
+                request.String().Length > MaxResponse || !RecorderPairing::IsLinked() ||
                 device != RecorderPairing::deviceId || account != RecorderPairing::accountId) throw("configuration unavailable");
-            auto data = Json::Parse(req.String());
+            auto data = Json::Parse(request.String());
             auto rooms = data["rooms"], maps = data["maps"];
             ValidateWhitelist(data, rooms, maps);
             @centralRooms = rooms;
@@ -157,7 +157,7 @@ namespace RoomPresence {
             if (players.Length > MaxObservedPlayers) return Json::Value();
             dictionary seen;
             array<string> accounts;
-            for (uint i=0; i<players.Length; i++) {
+            for (uint i = 0; i < players.Length; i++) {
                 auto player = cast<const MLFeed::PlayerCpInfo_V4>(players[i]);
                 if (player is null || !(player.PlayerIsRacing || player.IsFinished || player.CpCount > 0)) continue;
                 string account = player.WebServicesUserId;
@@ -166,9 +166,9 @@ namespace RoomPresence {
                 accounts.InsertLast(account);
             }
             accounts.SortAsc();
-            auto result = Json::Array();
-            for (uint i=0; i<accounts.Length; i++) result.Add(accounts[i]);
-            return result;
+            auto observedAccounts = Json::Array();
+            for (uint i = 0; i < accounts.Length; i++) observedAccounts.Add(accounts[i]);
+            return observedAccounts;
         } catch { return Json::Value(); }
     }
     void ResetCandidate() {
@@ -213,18 +213,18 @@ namespace RoomPresence {
                 payload["observedAccounts"] = stableObservedAccounts;
                 payload["recording"] = recording;
             }
-            auto req = Net::HttpRequest();
-            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/presence";
-            req.Method = Net::HttpMethod::Post;
-            req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            req.Headers["Content-Type"] = "application/json";
-            req.Body = Json::Write(payload);
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/presence";
+            request.Method = Net::HttpMethod::Post;
+            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            request.Headers["Content-Type"] = "application/json";
+            request.Body = Json::Write(payload);
             // A timeout does not prove that the server rejected this report.
             if (room.Length > 0) presencePossiblyStored = true;
-            if (!RecorderPairing::SendAndWait(req, generation, "POST /v1/recorder/presence") || req.ResponseCode() != 200 ||
-                req.String().Length > MaxAckBytes || !RecorderPairing::IsLinked() ||
+            if (!RecorderPairing::SendAndWait(request, generation, "POST /v1/recorder/presence") || request.ResponseCode() != 200 ||
+                request.String().Length > MaxAckBytes || !RecorderPairing::IsLinked() ||
                 device != RecorderPairing::deviceId || account != RecorderPairing::accountId) throw("presence unavailable");
-            auto ack = Json::Parse(req.String());
+            auto ack = Json::Parse(request.String());
             if (SessionDiscovery::Text(ack["schema"]) != "zenith.recorder-presence.v1" ||
                 SessionDiscovery::Text(ack["status"]) != (room.Length > 0 ? "reported" : "cleared")) throw("invalid acknowledgement");
             presencePossiblyStored = room.Length > 0;
@@ -238,7 +238,7 @@ namespace RoomPresence {
         } catch {
             // Coalesce on retry. No persistent queue and no historical replay.
             uint64 delay = InitialRetryMs;
-            for (uint i=0; i<failures && i<4; i++) delay *= 2;
+            for (uint i = 0; i < failures && i < 4; i++) delay *= 2;
             if (failures < 5) failures++;
             nextReport = Time::Now + delay;
             status = "Presence not confirmed; queued state will retry";

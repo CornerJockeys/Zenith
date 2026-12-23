@@ -78,7 +78,7 @@ namespace ReceiptTracking {
            Json::Write(receipt["bodyReverified"]) != "false" || Text(receipt["processingState"]).Length == 0)
             throw("invalid receipt");
         string archive = Text(receipt["archiveState"]);
-        if (!OneOf(archive,"archive_recorded|archive_unconfirmed|awaiting_archive")) throw("unknown archive state");
+        if (!OneOf(archive, "archive_recorded|archive_unconfirmed|awaiting_archive")) throw("unknown archive state");
         if (archive == "archive_recorded" && (Text(receipt["sha256"]) != item.hash || uint(receipt["byteLength"]) != item.bytes))
             throw("receipt archive identity differs from acknowledgment");
     }
@@ -86,31 +86,32 @@ namespace ReceiptTracking {
     void ValidateMatchProgress(RecordingDelivery::Item@ item, Json::Value@ receipt, Json::Value@ progress) {
         if (Text(receipt["claimedFranchiseKey"]) != item.team) throw("receipt claim differs");
         string credit = Text(receipt["creditedFranchiseKey"]);
-        if (Json::Write(receipt["creditedFranchiseKey"]) != "null" && (!RecordingDelivery::Key(credit) || credit != item.team || item.team == RecordingDelivery::UncreditedClaim))
+        if (Json::Write(receipt["creditedFranchiseKey"]) != "null" && (!RecordingDelivery::Key(credit) || credit != item.team ||
+            item.team == RecordingDelivery::UncreditedClaim))
             throw("invalid receipt credit");
         if (item.creditKnown && credit != item.creditedTeam) throw("receipt credit differs from acknowledgment");
         if (Text(progress["scopeToken"]) != tostring(uint64(progress["scheduleVersion"])) ||
-            !OneOf(Text(progress["receiptScope"]),"current|prior_revision|unknown") ||
-            !OneOf(Text(progress["verificationState"]),"under_review|stale|not_evaluated|passed|awaiting_opposing_evidence|review_required|blocked")) throw("invalid verification progress");
+            !OneOf(Text(progress["receiptScope"]), "current|prior_revision|unknown") ||
+            !OneOf(Text(progress["verificationState"]), "under_review|stale|not_evaluated|passed|awaiting_opposing_evidence|review_required|blocked")) throw("invalid verification progress");
         auto teams = progress["submissionProgress"]["teams"];
         if (!Json::Write(teams).StartsWith("[") || teams.Length != 2) throw("invalid team progress");
         for (uint i = 0; i < teams.Length; i++) {
             if (!RecordingDelivery::Key(Text(teams[i]["teamKey"])) ||
-                !OneOf(Text(teams[i]["state"]),"parsed_pending_verification|needs_review|archived_pending_processing|received_archive_unconfirmed|missing")) throw("invalid team state");
+                !OneOf(Text(teams[i]["state"]), "parsed_pending_verification|needs_review|archived_pending_processing|received_archive_unconfirmed|missing")) throw("invalid team state");
         }
         if (Text(teams[0]["teamKey"]) == Text(teams[1]["teamKey"])) throw("duplicate teams");
         auto official = progress["officialResult"];
         if (Json::Write(official) != "null") {
             string state = Text(official["status"]), kind = Text(official["sourceKind"]);
-            if (!OneOf(state,"resolved|unconfirmed|under_review|withdrawn_unresolved") ||
-                !OneOf(kind,"publication|ncp")) throw("invalid official result");
-            if (state == "resolved" && !OneOf(Text(official["matchOutcome"]),"home|away|draw")) throw("invalid official outcome");
+            if (!OneOf(state, "resolved|unconfirmed|under_review|withdrawn_unresolved") ||
+                !OneOf(kind, "publication|ncp")) throw("invalid official result");
+            if (state == "resolved" && !OneOf(Text(official["matchOutcome"]), "home|away|draw")) throw("invalid official outcome");
         }
     }
 
     void ValidateScrimProgress(Json::Value@ progress) {
         if (Json::Write(progress["competitiveCreditConfirmed"]) != "false" ||
-            !OneOf(Text(progress["reviewState"]),"under_review|not_reviewed|stale_evidence|review_recorded")) throw("invalid scrim progress");
+            !OneOf(Text(progress["reviewState"]), "under_review|not_reviewed|stale_evidence|review_recorded")) throw("invalid scrim progress");
         auto official = progress["officialResult"];
         if (Json::Write(official) != "null" && (Text(official["status"]) != "unconfirmed" || Text(official["sourceKind"]) != "legacy_accepted_record"))
             throw("unexpected scrim credit");
@@ -144,12 +145,12 @@ namespace ReceiptTracking {
         status = "Checking receipt...";
         string token = RecorderPairing::capability;
         try {
-            auto req = Net::HttpRequest();
-            req.Url = RecorderBuild::ApiBaseUrl+"/v1/recorder/"+item.mode+"/"+item.target+"/receipts/"+item.receipt;
-            req.Method = Net::HttpMethod::Get;
-            req.Headers["Authorization"] = "Bearer "+token;
-            if (!RecorderPairing::SendAndWait(req, generation, item.mode == "matches" ? "GET /v1/recorder/matches/{sessionId}/receipts/{receiptId}" : "GET /v1/recorder/scrims/{sessionId}/receipts/{receiptId}") || !Current(item, attempt)) throw("status context changed");
-            int code = req.ResponseCode();
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + item.mode + "/" + item.target + "/receipts/" + item.receipt;
+            request.Method = Net::HttpMethod::Get;
+            request.Headers["Authorization"] = "Bearer " + token;
+            if (!RecorderPairing::SendAndWait(request, generation, item.mode == "matches" ? "GET /v1/recorder/matches/{sessionId}/receipts/{receiptId}" : "GET /v1/recorder/scrims/{sessionId}/receipts/{receiptId}") || !Current(item, attempt)) throw("status context changed");
+            int code = request.ResponseCode();
             if (code == 401) {
                 if (token == RecorderPairing::capability) {
                     RecorderPairing::capability = "";
@@ -163,10 +164,10 @@ namespace ReceiptTracking {
                 else status = "Receipt status contract rejected; check version";
                 paused = true;
             } else if (code != 200) {
-                status = code == 409?"Receipt context changed; retrying status only":"Receipt status unavailable; retrying status only";
+                status = code == 409 ? "Receipt context changed; retrying status only" : "Receipt status unavailable; retrying status only";
                 ScheduleStatusRetry();
             } else {
-                string body = req.String();
+                string body = request.String();
                 if (body.Length > SessionDiscovery::MaxResponse) throw("status response too large");
                 auto data = Json::Parse(body);
                 Validate(item, data);
@@ -225,7 +226,7 @@ namespace ReceiptTracking {
         if (!item.archived || !item.consent) return;
         if (!Eligible(item)) return;
         if (item.id != selectedId) {
-            if (!RecordingDelivery::busy && CaptureJournal::sessionId.Length == 0 && UI::Button("Track receipt status"))Select(item);
+            if (!RecordingDelivery::busy && CaptureJournal::sessionId.Length == 0 && UI::Button("Track receipt status")) Select(item);
             return;
         }
         if (!SameOwner() || item.receipt != receiptId) {

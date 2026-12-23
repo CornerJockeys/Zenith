@@ -73,7 +73,13 @@ namespace RoomContext {
         return "";
     }
 
-    string Scope() { try { return SessionDiscovery::Text(snapshot["scopeToken"]); } catch { return ""; } }
+    string Scope() {
+        try {
+            return SessionDiscovery::Text(snapshot["scopeToken"]);
+        } catch {
+            return "";
+        }
+    }
     string RoomState() {
         try {
             auto room = snapshot["expectedRoom"];
@@ -116,9 +122,12 @@ namespace RoomContext {
     void AdoptAutomatic(Json::Value@ value, const string &in kind, const string &in id) {
         Clear();
         @snapshot = value;
-        mode = kind; target = id;
-        owner = RecorderPairing::playerTmid; ownerGeneration = RecorderPairing::generation;
-        ownerDevice = RecorderPairing::deviceId; ownerAccount = RecorderPairing::accountId;
+        mode = kind;
+        target = id;
+        owner = RecorderPairing::playerTmid;
+        ownerGeneration = RecorderPairing::generation;
+        ownerDevice = RecorderPairing::deviceId;
+        ownerAccount = RecorderPairing::accountId;
         fetchedAt = Time::Now;
         status = FormatLabel() + " selected from reported room context (evidence only)";
     }
@@ -153,13 +162,13 @@ namespace RoomContext {
         uint attempt = RecorderPairing::generation;
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
         try {
-            auto req = Net::HttpRequest();
-            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
-            req.Method = Net::HttpMethod::Get;
-            req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(req, attempt, kind == "matches" ? "GET /v1/recorder/matches/{sessionId}/context" : "GET /v1/recorder/scrims/{sessionId}/context") || req.ResponseCode() != 200)
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + kind + "/" + id + "/context";
+            request.Method = Net::HttpMethod::Get;
+            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            if (!RecorderPairing::SendAndWait(request, attempt, kind == "matches" ? "GET /v1/recorder/matches/{sessionId}/context" : "GET /v1/recorder/scrims/{sessionId}/context") || request.ResponseCode() != 200)
                 throw("context request not confirmed");
-            string body = req.String();
+            string body = request.String();
             if (body.Length > SessionDiscovery::MaxResponse) throw("context too large");
             auto value = Json::Parse(body);
             if (GameplayCapture::sessionLabel != id || GameplayCapture::sessionMode != kind ||

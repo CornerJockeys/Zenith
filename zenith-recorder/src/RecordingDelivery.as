@@ -67,63 +67,63 @@ namespace RecordingDelivery {
     string NewId(const string &in seed) {
         // UUIDv8, derived from local capture identity plus installation identity.
         // Not a credential. Collision checks remain local and backend retries are immutable.
-        string h=Crypto::Sha256(seed+"|"+RecorderPairing::deviceId+"|"+tostring(Time::Now)+"|"+tostring(Time::Stamp)).ToLower();
-        return h.SubStr(0,8)+"-"+h.SubStr(8,4)+"-8"+h.SubStr(13,3)+"-8"+h.SubStr(17,3)+"-"+h.SubStr(20,12);
+        string digest = Crypto::Sha256(seed + "|" + RecorderPairing::deviceId + "|" + tostring(Time::Now) + "|" + tostring(Time::Stamp)).ToLower();
+        return digest.SubStr(0, 8) + "-" + digest.SubStr(8, 4) + "-8" + digest.SubStr(13, 3) + "-8" + digest.SubStr(17, 3) + "-" + digest.SubStr(20, 12);
     }
     string Read(const string &in path) {
-        IO::File file(path,IO::FileMode::Read);
+        IO::File file(path, IO::FileMode::Read);
         return file.ReadToEnd();
     }
-    string Sidecar(Item@ item,const string &in suffix) {
-        return IO::FromStorageFolder(RecorderBuild::RecordingsRoot + "/" + item.id+"-"+suffix+".json");
+    string Sidecar(Item@ item, const string &in suffix) {
+        return IO::FromStorageFolder(RecorderBuild::RecordingsRoot + "/" + item.id + "-" + suffix + ".json");
     }
-    bool SaveNew(const string &in path,Json::Value@ value) {
-        if(IO::FileExists(path))return false;
+    bool SaveNew(const string &in path, Json::Value@ value) {
+        if (IO::FileExists(path)) return false;
         try {
-            Json::ToFile(path,value);
-            auto check=Json::FromFile(path);
-            return Json::Write(check)==Json::Write(value);
-        } catch {return false;}
+            Json::ToFile(path, value);
+            auto check = Json::FromFile(path);
+            return Json::Write(check) == Json::Write(value);
+        } catch { return false; }
     }
-    bool ValidId(const string &in s) {
-        if(s.Length!=36)return false;
-        for(uint i=0;i<s.Length;i++){
-            if(i==8||i==13||i==18||i==23){if(s[i]!=45)return false;}
-            else if(!RecorderPairing::Hex(s.SubStr(i,1),1))return false;
+    bool ValidId(const string &in recordingId) {
+        if (recordingId.Length != 36) return false;
+        for (uint i = 0; i < recordingId.Length; i++) {
+            if (i == 8 || i == 13 || i == 18 || i == 23) { if (recordingId[i] != 45) return false; }
+            else if (!RecorderPairing::Hex(recordingId.SubStr(i, 1), 1)) return false;
         }
         return true;
     }
-    bool Key(const string &in s) {
-        if(s.Length==0||s.Length>120||s=="."||s=="..")return false;
-        for(uint i=0;i<s.Length;i++){
-            uint c=s[i];
-            if(!((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==45||c==46||c==95||c==58))return false;
+    bool Key(const string &in key) {
+        if (key.Length == 0 || key.Length > 120 || key == "." || key == "..") return false;
+        for (uint i = 0; i < key.Length; i++) {
+            uint c = key[i];
+            if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 58)) return false;
         }
         return true;
     }
-    bool Claim(const string &in s) { return s==UncreditedClaim || Key(s); }
+    bool Claim(const string &in claim) { return claim == UncreditedClaim || Key(claim); }
     void ClearAttribution(Item@ item) {
-        @item.attributionOptions=Json::Array();
+        @item.attributionOptions = Json::Array();
         item.attributionFetchedAt = 0;
         item.attributionTarget = "";
         item.attributionScope = "";
         item.attributionOwner = "";
         item.attributionDevice = "";
         item.attributionAccount = "";
-        if(!item.consent)item.team="";
-        item.attributionStatus="Load available franchise choices";
+        if (!item.consent) item.team = "";
+        item.attributionStatus = "Load available franchise choices";
     }
     bool AttributionFresh(Item@ item) {
-        return item.mode=="matches" && !item.consent && RecorderPairing::IsLinked() &&
-            item.attributionFetchedAt>0 && Time::Now-item.attributionFetchedAt<=AttributionLifetimeMs &&
-            item.attributionTarget==item.target && item.attributionOwner==RecorderPairing::playerTmid &&
-            item.attributionDevice==RecorderPairing::deviceId && item.attributionAccount==RecorderPairing::accountId &&
-            item.attributionGeneration==RecorderPairing::generation;
+        return item.mode == "matches" && !item.consent && RecorderPairing::IsLinked() &&
+            item.attributionFetchedAt> 0 && Time::Now-item.attributionFetchedAt <= AttributionLifetimeMs &&
+            item.attributionTarget == item.target && item.attributionOwner == RecorderPairing::playerTmid &&
+            item.attributionDevice == RecorderPairing::deviceId && item.attributionAccount == RecorderPairing::accountId &&
+            item.attributionGeneration == RecorderPairing::generation;
     }
     bool Offered(Item@ item) {
-        if(!AttributionFresh(item)||!Claim(item.team))return false;
-        for(uint i=0;i<item.attributionOptions.Length;i++)
-            if(SessionDiscovery::Text(item.attributionOptions[i]["claim"])==item.team)return true;
+        if (!AttributionFresh(item) || !Claim(item.team)) return false;
+        for (uint i = 0; i < item.attributionOptions.Length; i++)
+            if (SessionDiscovery::Text(item.attributionOptions[i]["claim"]) == item.team) return true;
         return false;
     }
     bool HasMapObservation(Json::Value@ journal) {
@@ -140,19 +140,22 @@ namespace RecordingDelivery {
     // captured target as a trusted receipt binding.
     void ReadCaptureHint(Item@ item) {
         try {
-            auto root=Json::FromFile(item.path);
-            auto events=root["events"];
-            for(uint i=0;i<events.Length;i++){
-                if(SessionDiscovery::Text(events[i]["kind"])!="room_context")continue;
-                auto data=events[i]["data"];
-                string kind=SessionDiscovery::Text(data["sessionType"]);
-                if((kind!="matches"&&kind!="scrims")||SessionDiscovery::Text(data["requestedSessionId"])!=item.sessionLabel)continue;
-                item.capturedKind=kind;item.mode=kind;
-                auto ctx=data["backendContext"];
-                if(Json::Write(ctx)!="null"&&SessionDiscovery::Text(ctx["sessionType"])==kind&&SessionDiscovery::Text(ctx["sessionId"])==item.sessionLabel){
-                    item.capturedContextConfirmed=Json::Write(data["backendContextAvailable"])=="true";
-                    item.capturedScope=SessionDiscovery::Text(ctx["scopeToken"]);
-                    item.capturedSeason=SessionDiscovery::Text(ctx["seasonId"]);
+            auto journal = Json::FromFile(item.path);
+            auto events = journal["events"];
+            for (uint i = 0; i < events.Length; i++) {
+                if (SessionDiscovery::Text(events[i]["kind"]) != "room_context") continue;
+                auto roomContext = events[i]["data"];
+                string sessionKind = SessionDiscovery::Text(roomContext["sessionType"]);
+                if ((sessionKind != "matches" && sessionKind != "scrims") ||
+                    SessionDiscovery::Text(roomContext["requestedSessionId"]) != item.sessionLabel) continue;
+                item.capturedKind = sessionKind;
+                item.mode = sessionKind;
+                auto backendContext = roomContext["backendContext"];
+                if (Json::Write(backendContext) != "null" && SessionDiscovery::Text(backendContext["sessionType"]) == sessionKind &&
+                    SessionDiscovery::Text(backendContext["sessionId"]) == item.sessionLabel) {
+                    item.capturedContextConfirmed = Json::Write(roomContext["backendContextAvailable"]) == "true";
+                    item.capturedScope = SessionDiscovery::Text(backendContext["scopeToken"]);
+                    item.capturedSeason = SessionDiscovery::Text(backendContext["seasonId"]);
                 }
                 break;
             }
@@ -204,55 +207,64 @@ namespace RecordingDelivery {
     // The single delivery lock serializes preview, refresh, consent and upload.
     // No attribution response is stored to disk; only the explicitly chosen claim is pinned.
     void FetchAttribution() {
-        auto item=Find(attributionRequestId);
-        attributionRequestId="";
-        if(item is null){busy=false;return;}
-        ClearAttribution(item);
-        item.attributionStatus="Loading franchise choices...";
-        if(item.consent||item.blocked||item.mode!="matches"||!Key(item.target)||!RecorderPairing::IsLinked()||CaptureJournal::sessionId.Length>0){
-            item.attributionStatus="Cannot load choices for this recording now";busy=false;return;
+        auto item = Find(attributionRequestId);
+        attributionRequestId = "";
+        if (item is null) {
+            busy = false;
+            return;
         }
-        string target=item.target, actor=RecorderPairing::playerTmid, device=RecorderPairing::deviceId, account=RecorderPairing::accountId;
-        uint attempt=RecorderPairing::generation;
+        ClearAttribution(item);
+        item.attributionStatus = "Loading franchise choices...";
+        if (item.consent || item.blocked || item.mode != "matches" || !Key(item.target) || !RecorderPairing::IsLinked() ||
+            CaptureJournal::sessionId.Length > 0) {
+            item.attributionStatus = "Cannot load choices for this recording now";
+            busy = false;
+            return;
+        }
+        string target = item.target, owner = RecorderPairing::playerTmid, device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
+        uint attempt = RecorderPairing::generation;
         try {
-            auto req=Net::HttpRequest();
-            req.Url=RecorderBuild::ApiBaseUrl+"/v1/recorder/matches/"+target+"/attribution";
-            req.Method=Net::HttpMethod::Get;
-            req.Headers["Authorization"]="Bearer "+RecorderPairing::capability;
-            if(!RecorderPairing::SendAndWait(req, attempt, "GET /v1/recorder/matches/{matchId}/attribution"))throw("attribution timeout");
-            int code=req.ResponseCode();
-            if(code!=200){
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/matches/" + target + "/attribution";
+            request.Method = Net::HttpMethod::Get;
+            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            if (!RecorderPairing::SendAndWait(request, attempt, "GET /v1/recorder/matches/{matchId}/attribution")) throw("attribution timeout");
+            int code = request.ResponseCode();
+            if (code != 200) {
                 if (code == 404) item.attributionStatus = "Match not found; check the destination";
                 else if (code == 409) item.attributionStatus = "Match or affiliation changed; reload choices";
                 else item.attributionStatus = SessionDiscovery::ErrorStatus(code);
                 busy = false;
                 return;
             }
-            string body=req.String();
-            if(body.Length>SessionDiscovery::MaxResponse||!RecorderPairing::IsLinked()||attempt!=RecorderPairing::generation||
-                actor!=RecorderPairing::playerTmid||device!=RecorderPairing::deviceId||account!=RecorderPairing::accountId||
-                item.target!=target||item.mode!="matches"||item.consent||item.blocked||CaptureJournal::sessionId.Length>0)throw("attribution changed");
-            auto value=Json::Parse(body);
-            auto options=value["options"];
-            ValidateAttribution(value, options, target);
-            @item.attributionOptions=options;
-            item.attributionScope=tostring(uint64(value["scheduleVersion"]));
-            item.attributionOwner = actor;
+            string responseBody = request.String();
+            if (responseBody.Length > SessionDiscovery::MaxResponse || !RecorderPairing::IsLinked() || attempt != RecorderPairing::generation ||
+                owner != RecorderPairing::playerTmid || device != RecorderPairing::deviceId || account != RecorderPairing::accountId ||
+                item.target != target || item.mode != "matches" || item.consent || item.blocked || CaptureJournal::sessionId.Length> 0) throw("attribution changed");
+            auto response = Json::Parse(responseBody);
+            auto options = response["options"];
+            ValidateAttribution(response, options, target);
+            @item.attributionOptions = options;
+            item.attributionScope = tostring(uint64(response["scheduleVersion"]));
+            item.attributionOwner = owner;
             item.attributionDevice = device;
             item.attributionAccount = account;
             item.attributionGeneration = attempt;
             item.attributionTarget = target;
             item.attributionFetchedAt = Time::Now;
-            item.attributionStatus=options.Length>2?"Multiple franchise options; select one explicitly":"Select a submission attribution";
-        }catch{
+            item.attributionStatus = options.Length> 2 ? "Multiple franchise options; select one explicitly" : "Select a submission attribution";
+        } catch {
             ClearAttribution(item);
-            item.attributionStatus="Choices unavailable; recording retained locally. Reload when connected.";
+            item.attributionStatus = "Choices unavailable; recording retained locally. Reload when connected.";
         }
-        busy=false;
+        busy = false;
     }
     void RequestAttribution(Item@ item) {
-        if(busy||item.consent||item.blocked||item.mode!="matches"||!Key(item.target)||!RecorderPairing::IsLinked()||CaptureJournal::sessionId.Length>0)return;
-        busy=true;attributionRequestId=item.id;startnew(FetchAttribution);
+        if (busy || item.consent || item.blocked || item.mode != "matches" || !Key(item.target) || !RecorderPairing::IsLinked() ||
+            CaptureJournal::sessionId.Length > 0) return;
+        busy = true;
+        attributionRequestId = item.id;
+        startnew(FetchAttribution);
     }
     // Read optional credit from an archive ack or a newer receipt sidecar.
     // Older receipts have no such field; unknown must not be rendered as uncredited.
@@ -262,7 +274,11 @@ namespace RecordingDelivery {
         if (item.mode != "matches") return;
         Json::Value@ credit;
         // Historical receipt files may not include the field.
-        try { @credit = response["creditedFranchiseKey"]; } catch { return; }
+        try {
+            @credit = response["creditedFranchiseKey"];
+        } catch {
+            return;
+        }
         if (credit is null) return;
         if (Json::Write(credit) == "null") {
             known = true;
@@ -283,7 +299,7 @@ namespace RecordingDelivery {
         item.creditedTeam = creditedTeam;
     }
     Item@ Find(const string &in id) {
-        for(uint i=0;i<items.Length;i++)if(items[i].id==id)return items[i];
+        for (uint i = 0; i < items.Length; i++) if (items[i].id == id) return items[i];
         return null;
     }
     void LoadConsent(Item@ item, Json::Value@ consent) {
@@ -341,31 +357,34 @@ namespace RecordingDelivery {
 
     // Compatible snapshots must share every event in their common prefix.
     // A completed snapshot cannot have a longer successor under the same recording ID.
-    bool Compatible(Json::Value@ a, Json::Value@ b) {
-        if(string(a["sessionId"])!=string(b["sessionId"])||
-           string(a["captureKey"])!=string(b["captureKey"]))return false;
-        auto ae=a["events"];
-        auto be=b["events"];
-        if((bool(a["complete"])&&ae.Length<be.Length)||(bool(b["complete"])&&be.Length<ae.Length))return false;
-        uint n=ae.Length<be.Length?ae.Length:be.Length;
-        for(uint i=0;i<n;i++)if(Json::Write(ae[i])!=Json::Write(be[i]))return false;
+    bool Compatible(Json::Value@ firstSnapshot, Json::Value@ secondSnapshot) {
+        if (string(firstSnapshot["sessionId"]) != string(secondSnapshot["sessionId"]) ||
+           string(firstSnapshot["captureKey"]) != string(secondSnapshot["captureKey"])) return false;
+        auto firstEvents = firstSnapshot["events"];
+        auto secondEvents = secondSnapshot["events"];
+        if ((bool(firstSnapshot["complete"]) && firstEvents.Length < secondEvents.Length) || (bool(secondSnapshot["complete"]) &&
+            secondEvents.Length < firstEvents.Length)) return false;
+        uint commonEventCount = firstEvents.Length<secondEvents.Length ? firstEvents.Length : secondEvents.Length;
+        for (uint i = 0; i < commonEventCount; i++) if (Json::Write(firstEvents[i]) != Json::Write(secondEvents[i])) return false;
         return true;
     }
     void ReadPin(Item@ item) {
-        string path=Sidecar(item,"consent");
-        if(!IO::FileExists(path))return;
-        try{
-            auto consent=Json::FromFile(path);
-            item.pinnedHash=string(consent["sha256"]);
-            item.pinnedBytes=uint(consent["byteLength"]);
-            if(!RecorderPairing::Hex(item.pinnedHash,64)||item.pinnedBytes==0)item.blocked=true;
-        }catch{item.blocked=true;}
+        string path = Sidecar(item, "consent");
+        if (!IO::FileExists(path)) return;
+        try {
+            auto consent = Json::FromFile(path);
+            item.pinnedHash = string(consent["sha256"]);
+            item.pinnedBytes = uint(consent["byteLength"]);
+            if (!RecorderPairing::Hex(item.pinnedHash, 64) || item.pinnedBytes == 0) item.blocked = true;
+        } catch { item.blocked = true; }
     }
-    void ConsiderPin(Item@ item,const string &in path,uint count,bool complete){
-        if(item.pinnedHash.Length==0)return;
-        string bytes=Read(path);
-        if(bytes.Length==item.pinnedBytes&&Crypto::Sha256(bytes).ToLower()==item.pinnedHash){
-            item.pinnedPath=path;item.pinnedCount=count;item.pinnedComplete=complete;
+    void ConsiderPin(Item@ item, const string &in path, uint count, bool complete) {
+        if (item.pinnedHash.Length == 0) return;
+        string bytes = Read(path);
+        if (bytes.Length == item.pinnedBytes && Crypto::Sha256(bytes).ToLower() == item.pinnedHash) {
+            item.pinnedPath = path;
+            item.pinnedCount = count;
+            item.pinnedComplete = complete;
         }
     }
     bool IsRecordingFile(const string &in path) {
@@ -632,32 +651,32 @@ namespace RecordingDelivery {
         item.manualReupload = false;
         status = reupload ? "Re-uploading original recording with same UUID..." : "Uploading recording...";
         try {
-            string body = Read(item.path);
-            if (body.Length != item.bytes || Crypto::Sha256(body).ToLower() != item.hash) {
+            string recordingBytes = Read(item.path);
+            if (recordingBytes.Length != item.bytes || Crypto::Sha256(recordingBytes).ToLower() != item.hash) {
                 item.blocked = true;
                 throw("local evidence changed");
             }
 
-            auto req = Net::HttpRequest();
-            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + item.mode + "/" + item.target + "/recordings";
-            req.Method = Net::HttpMethod::Post;
-            req.Headers["Content-Type"] = "application/json";
-            req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            req.Headers["X-Recording-Id"] = item.id;
-            req.Headers["X-Recording-Filename"] = item.id + ".json";
-            if (item.mode == "matches") req.Headers["X-Franchise-Key"] = item.team;
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/" + item.mode + "/" + item.target + "/recordings";
+            request.Method = Net::HttpMethod::Post;
+            request.Headers["Content-Type"] = "application/json";
+            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            request.Headers["X-Recording-Id"] = item.id;
+            request.Headers["X-Recording-Filename"] = item.id + ".json";
+            if (item.mode == "matches") request.Headers["X-Franchise-Key"] = item.team;
             uint attempt = RecorderPairing::generation;
             string token = RecorderPairing::capability;
             string device = RecorderPairing::deviceId;
             string account = RecorderPairing::accountId;
-            req.Body = body;
-            if (!RecorderPairing::SendAndWait(req, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings"))
+            request.Body = recordingBytes;
+            if (!RecorderPairing::SendAndWait(request, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings"))
                 throw("upload transport not confirmed");
             if (attempt != RecorderPairing::generation || device != RecorderPairing::deviceId ||
                 account != RecorderPairing::accountId || item.owner != RecorderPairing::playerTmid)
                 throw("upload not confirmed for current identity");
 
-            int code = req.ResponseCode();
+            int code = request.ResponseCode();
             if (code == 401) {
                 if (token == RecorderPairing::capability) {
                     RecorderPairing::capability = "";
@@ -671,7 +690,7 @@ namespace RecordingDelivery {
                 throw("upload not confirmed");
             }
 
-            string responseBody = req.String();
+            string responseBody = request.String();
             if (responseBody.Length > SessionDiscovery::MaxResponse) throw("acknowledgment too large");
             auto acknowledgment = Json::Parse(responseBody);
             ValidateArchiveAck(item, acknowledgment);

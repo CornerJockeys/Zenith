@@ -132,24 +132,24 @@ namespace SessionDiscovery {
         busy = true;
         status = "Loading relevant sessions...";
         try {
-            auto req = Net::HttpRequest();
-            req.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/sessions" + (cursor.Length > 0 ? "?cursor=" + cursor : "");
-            req.Method = Net::HttpMethod::Get;
-            req.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
-            if (!RecorderPairing::SendAndWait(req, attempt, "GET /v1/recorder/sessions")) throw("discovery timeout");
-            if (req.ResponseCode() != 200) {
-                status = ErrorStatus(req.ResponseCode());
+            auto request = Net::HttpRequest();
+            request.Url = RecorderBuild::ApiBaseUrl + "/v1/recorder/sessions" + (cursor.Length > 0 ? "?cursor=" + cursor : "");
+            request.Method = Net::HttpMethod::Get;
+            request.Headers["Authorization"] = "Bearer " + RecorderPairing::capability;
+            if (!RecorderPairing::SendAndWait(request, attempt, "GET /v1/recorder/sessions")) throw("discovery timeout");
+            if (request.ResponseCode() != 200) {
+                status = ErrorStatus(request.ResponseCode());
                 busy = false;
                 return;
             }
-            string body = req.String();
+            string body = request.String();
             if (body.Length > MaxResponse || !RecorderPairing::IsLinked() || actor != RecorderPairing::playerTmid ||
                 linkedDevice != RecorderPairing::deviceId || linkedAccount != RecorderPairing::accountId ||
                 attempt != RecorderPairing::generation || !CanSelect()) throw("discovery changed");
-            auto result = Json::Parse(body);
-            auto rows = result["sessions"];
-            ValidatePage(result, rows);
-            string continuation = Text(result["nextCursor"]);
+            auto response = Json::Parse(body);
+            auto rows = response["sessions"];
+            ValidatePage(response, rows);
+            string continuation = Text(response["nextCursor"]);
             @sessions = rows;
             nextCursor = continuation;
             owner = actor;
@@ -194,7 +194,10 @@ namespace SessionDiscovery {
         Tick();
         UI::TextWrapped(status);
         if (!RecorderPairing::IsLinked()) return;
-        if (!busy && CanSelect() && UI::Button("Refresh relevant sessions")) { nextRequested = false; startnew(Fetch); }
+        if (!busy && CanSelect() && UI::Button("Refresh relevant sessions")) {
+            nextRequested = false;
+            startnew(Fetch);
+        }
         if (busy) return;
         if (!Fresh()) {
             if (fetchedAt > 0) UI::TextWrapped("Session list expired; refresh before selecting");
@@ -210,7 +213,10 @@ namespace SessionDiscovery {
             if (CanSelect() && UI::Button("Select session")) Select(i);
             UI::PopID();
         }
-        if (nextCursor.Length > 0 && CanSelect() && UI::Button("Next page")) { nextRequested = true; startnew(Fetch); }
+        if (nextCursor.Length > 0 && CanSelect() && UI::Button("Next page")) {
+            nextRequested = true;
+            startnew(Fetch);
+        }
         UI::TextWrapped("Discovery is a live list, not permission to join or race. Refresh to return to the first page.");
     }
 }
