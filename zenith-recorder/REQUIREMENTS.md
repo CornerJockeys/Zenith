@@ -427,3 +427,7 @@ See [Recorder reviewability](../docs/recorder-reviewability.md#2026-12-22--captu
 ## 2026-12-22 — HTTP audit source
 
 See [reviewability and verified API design](../docs/recorder-reviewability.md#2026-12-22--first-rewrite-aid-http-audit). Added opt-in launch-local bounded sanitized HTTP audit covering 15 explicit route templates via shared send/completion path. Twelve local source/package contract tests and two parser fixture cases pass. Runtime and comprehensive source review outstanding; no release, deployment or merge.
+
+## 2026-12-22 — Capture/recovery rewrite checkpoint
+
+See [reviewability](../docs/recorder-reviewability.md#2026-12-22--rewrite-pass-capture-persistence-recovery-and-api-inventory) and [API inventory](../docs/recorder-api-inventory.md). Decomposed capture and recovery; removed unnecessary unverified club debug declaration probe; modern room identity is advisory login/name with unknown club/stable ID. Preserved security, immutable journal and older parser compatibility. Twelve static checks and three parser fixture cases pass; exact installed API validation, native compile, functionality and complete owner sign-off still pending. No release or deployment.

@@ -50,9 +50,9 @@ export function parseRecorderJournal(input){
   }else if(e.kind==="room_identity_observation"){
    // Client-observed metadata is diagnostic only. The raw journal remains the
    // complete archive, and neither club ID nor room name proves room membership.
-   if(d.source==="native_server_info_and_club_probe"&&string(d.serverLogin)&&roomIdentityObservations.length<64){
+   if(["native_server_info","native_server_info_and_club_probe"].includes(d.source)&&string(d.serverLogin)&&roomIdentityObservations.length<64){
     roomIdentityObservations.push({sequence:i,serverLogin:d.serverLogin,serverName:string(d.serverName),
-     clubId:positive(d.clubId),stableRoomId:null,source:d.source,official:false});
+     clubId:d.source==="native_server_info_and_club_probe"?positive(d.clubId):null,stableRoomId:null,source:d.source,official:false});
    }
   }else if(e.kind==="map_observed"){
    if(!string(d.mapUid)||active)invalid();newMap(d.mapUid);

@@ -59,4 +59,12 @@ assert.equal(old.roomIdentityObservations,undefined);
 assert.equal(old.maps[0].rounds[0].raceClockObservations,undefined);
 assert.equal(old.maps[0].rounds[0].players[0].eliminationObservation,undefined);
 assert.equal(old.maps[0].rounds[0].classification.kind,"unresolved");
-console.log("Recorder diagnostic evidence: 2 fixture cases passed (no scoring authority)");
+// Modern source no longer runs the debug declaration probe; preserve older
+// reports but never accept a club identifier in the plain native metadata path.
+const modernFixture = fixture.map(([kind, data]) => [kind,
+  kind === "room_identity_observation" ? {...data, source:"native_server_info"} : data]);
+const modern = parseRecorderJournal(journal(modernFixture));
+assert.equal(modern.roomIdentityObservations[0].clubId,null);
+assert.equal(modern.roomIdentityObservations[0].stableRoomId,null);
+assert.equal(modern.publicationReady,false);
+console.log("Recorder diagnostic evidence: 3 fixture cases passed (no scoring authority)");

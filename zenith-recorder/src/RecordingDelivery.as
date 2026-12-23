@@ -1,35 +1,67 @@
 // Storage/delivery only. No gameplay hooks or scoring decisions.
 namespace RecordingDelivery {
-    bool windowOpen=false, initialized=false, busy=false, refreshPending=false;
-    const uint UploadLimit=5*1024*1024;
-    const uint UploadWarning=4*1024*1024;
-    string status="Local recordings";
-    const string UncreditedClaim="@uncredited";
-    string attributionRequestId="";
+    bool windowOpen = false;
+    bool initialized = false;
+    bool busy = false;
+    bool refreshPending = false;
+    const uint UploadLimit = 5 * 1024 * 1024;
+    const uint UploadWarning = 4 * 1024 * 1024;
+    const uint64 AttributionLifetimeMs = 60000;
+    const uint InitialRetrySeconds = 5;
+    const uint MaxRetrySeconds = 300;
+    string status = "Local recordings";
+    const string UncreditedClaim = "@uncredited";
+    string attributionRequestId = "";
+
     class Item {
-        string id, path, key, target, team, owner, origin, hash, receipt;
-        string sessionLabel, pinnedPath, pinnedHash;
-        string capturedKind="", capturedScope="", capturedSeason="";
-        bool capturedContextConfirmed=false;
-        string attributionOwner="", attributionDevice="", attributionAccount="", attributionTarget="", attributionScope="";
-        string attributionStatus="Load available franchise choices";
-        uint attributionGeneration=0;
-        uint64 attributionFetchedAt=0;
-        Json::Value@ attributionOptions=Json::Array();
-        uint localRevision=0;
-        bool protectedLocal=false, deliveryPaused=false, localStateInvalid=false, manualReupload=false;
-        uint64 acknowledgedAt=0;
-        string exportPath="";
-        bool creditKnown=false;
-        string creditedTeam="";
-        uint pinnedCount=0, pinnedBytes=0;
-        bool pinnedComplete=false;
-        uint count=0, bytes=0;
-        uint64 retryAt=0;
-        uint delay=5;
-        bool complete=false, consent=false, declined=false, archived=false, blocked=false;
+        string id;
+        string path;
+        string key;
+        string target;
+        string team;
+        string owner;
+        string origin;
+        string hash;
+        string receipt;
+        string sessionLabel;
+        string pinnedPath;
+        string pinnedHash;
+        string capturedKind = "";
+        string capturedScope = "";
+        string capturedSeason = "";
+        bool capturedContextConfirmed = false;
+        string attributionOwner = "";
+        string attributionDevice = "";
+        string attributionAccount = "";
+        string attributionTarget = "";
+        string attributionScope = "";
+        string attributionStatus = "Load available franchise choices";
+        uint attributionGeneration = 0;
+        uint64 attributionFetchedAt = 0;
+        Json::Value@ attributionOptions = Json::Array();
+        uint localRevision = 0;
+        bool protectedLocal = false;
+        bool deliveryPaused = false;
+        bool localStateInvalid = false;
+        bool manualReupload = false;
+        uint64 acknowledgedAt = 0;
+        string exportPath = "";
+        bool creditKnown = false;
+        string creditedTeam = "";
+        uint pinnedCount = 0;
+        uint pinnedBytes = 0;
+        bool pinnedComplete = false;
+        uint count = 0;
+        uint bytes = 0;
+        uint64 retryAt = 0;
+        uint delay = InitialRetrySeconds;
+        bool complete = false;
+        bool consent = false;
+        bool declined = false;
+        bool archived = false;
+        bool blocked = false;
         bool hasMapObservation = false;
-        string mode="matches";
+        string mode = "matches";
     }
     array<Item@> items;
     string NewId(const string &in seed) {
@@ -79,7 +111,7 @@ namespace RecordingDelivery {
     }
     bool AttributionFresh(Item@ item) {
         return item.mode=="matches" && !item.consent && RecorderPairing::IsLinked() &&
-            item.attributionFetchedAt>0 && Time::Now-item.attributionFetchedAt<=60000 &&
+            item.attributionFetchedAt>0 && Time::Now-item.attributionFetchedAt<=AttributionLifetimeMs &&
             item.attributionTarget==item.target && item.attributionOwner==RecorderPairing::playerTmid &&
             item.attributionDevice==RecorderPairing::deviceId && item.attributionAccount==RecorderPairing::accountId &&
             item.attributionGeneration==RecorderPairing::generation;
@@ -263,81 +295,151 @@ namespace RecordingDelivery {
             item.pinnedPath=path;item.pinnedCount=count;item.pinnedComplete=complete;
         }
     }
-    void Refresh() {
-        if(busy||CaptureJournal::sessionId.Length>0){refreshPending=true;return;}
-        refreshPending=false;
-        items.Resize(0);
-        uint invalidSnapshots=0;
-        try {
-            array<string> paths, misplacedIds;
-            RecordingFolders::Scan(paths,misplacedIds);
-            for(uint i=0;i<paths.Length;i++){
-                string path=paths[i];
-                if(!path.EndsWith(".json")||path.EndsWith("-consent.json")||path.EndsWith("-declined.json")||path.EndsWith("-receipt.json")||path.Contains("-local-"))continue;
-                try {
-                    auto v=Json::FromFile(path);
-                    if(string(v["source"])!="zenith-recorder"||uint(v["schemaVersion"])!=1)continue;
-                    string id=string(v["recordingId"]),key=string(v["captureKey"]);
-                    if (!CaptureEnvironmentAllowed(v) || key.Length == 0) {
-                        invalidSnapshots++;
-                        continue;
-                    }
-                    if(!ValidId(id)){
-                        string h=Crypto::Sha256("legacy:"+key).ToLower();
-                        id=h.SubStr(0,8)+"-"+h.SubStr(8,4)+"-8"+h.SubStr(13,3)+"-8"+h.SubStr(17,3)+"-"+h.SubStr(20,12);
-                    }
-                    auto events=v["events"];
-                    uint count=uint(v["eventCount"]);
-                    if(events.Length!=count){invalidSnapshots++;continue;}
-                    bool valid=true;
-                    for(uint j=0;j<count;j++)if(uint(events[j]["sequence"])!=j){valid=false;break;}
-                    if(!valid){invalidSnapshots++;continue;}
-                    bool complete=bool(v["complete"]);
-                    if(complete&&(count==0||string(events[count-1]["kind"])!="capture_stopped")){invalidSnapshots++;continue;}
-                    Item@ item=Find(id);
-                    if(item is null){
-                        @item=Item();item.id=id;item.key=key;item.sessionLabel=string(v["sessionId"]);
-                        if(Key(item.sessionLabel))item.target=item.sessionLabel;
-                        items.InsertLast(item);ReadPin(item);
-                    }
-                    if(item.key!=key||item.sessionLabel!=string(v["sessionId"])){item.blocked=true;continue;}
-                    if(item.path.Length>0&&!Compatible(Json::FromFile(item.path),v)){item.blocked=true;continue;}
-                    ConsiderPin(item,path,count,complete);
-                    if(item.path.Length==0||count>item.count||(count==item.count&&complete&&!item.complete)){
-                        item.path=path;item.count=count;item.complete=complete;
-                    }
-                }catch{invalidSnapshots++;}
-            }
-            // Surface orphan consent/acknowledgment even when all snapshots are missing.
-            for(uint i=0;i<paths.Length;i++){
-                string path=paths[i];
-                string suffix=path.EndsWith("-consent.json")?"-consent.json":path.EndsWith("-receipt.json")?"-receipt.json":"";
-                if(suffix.Length==0||path.Length<36+suffix.Length)continue;
-                string id=path.SubStr(path.Length-suffix.Length-36,36);
-                if(!ValidId(id)||Find(id) !is null)continue;
-                Item@ orphan=Item();orphan.id=id;orphan.sessionLabel="Missing recording bytes";orphan.blocked=true;
-                items.InsertLast(orphan);
-            }
-            for(uint i=0;i<items.Length;i++){
-                auto item=items[i];
-                for(uint j=0;j<misplacedIds.Length;j++)if(misplacedIds[j]==item.id)item.blocked=true;
-                LocalRecordingManager::Load(item, paths);
-                if(item.pinnedHash.Length>0){
-                    if(item.pinnedPath.Length==0)item.blocked=true;
-                    else{item.path=item.pinnedPath;item.count=item.pinnedCount;item.complete=item.pinnedComplete;}
-                }
-                if(item.path.Length>0){
-                    item.hasMapObservation = HasMapObservation(Json::FromFile(item.path));
-                    ReadCaptureHint(item);
-                    LoadState(item);
-                }
-            }
-            status="Local recordings: "+tostring(items.Length)+"; unreadable or invalid files retained: "+tostring(invalidSnapshots);
-        }catch{for(uint i=0;i<items.Length;i++)items[i].blocked=true;status="Could not scan local recordings; delivery paused";}
+    bool IsRecordingFile(const string &in path) {
+        if (!path.EndsWith(".json")) return false;
+        if (path.EndsWith("-consent.json") || path.EndsWith("-declined.json") ||
+            path.EndsWith("-receipt.json") || path.Contains("-local-")) return false;
+        return true;
     }
+
+    string LegacyRecordingId(const string &in captureKey) {
+        string digest = Crypto::Sha256("legacy:" + captureKey).ToLower();
+        return digest.SubStr(0, 8) + "-" + digest.SubStr(8, 4) + "-8" +
+            digest.SubStr(13, 3) + "-8" + digest.SubStr(17, 3) + "-" + digest.SubStr(20, 12);
+    }
+
+    bool ValidEventSequence(Json::Value@ events, uint expectedCount, bool complete) {
+        if (events.Length != expectedCount) return false;
+        for (uint i = 0; i < expectedCount; i++) {
+            if (uint(events[i]["sequence"]) != i) return false;
+        }
+        if (!complete) return true;
+        return expectedCount > 0 && string(events[expectedCount - 1]["kind"]) == "capture_stopped";
+    }
+
+    // Conflicting snapshots block delivery, even if one is longer or final.
+    // No evidence is removed by this scan.
+    bool ReadSnapshot(const string &in path) {
+        auto journal = Json::FromFile(path);
+        if (string(journal["source"]) != "zenith-recorder" || uint(journal["schemaVersion"]) != 1) return true;
+
+        string recordingId = string(journal["recordingId"]);
+        string captureKey = string(journal["captureKey"]);
+        if (!CaptureEnvironmentAllowed(journal) || captureKey.Length == 0) return false;
+        if (!ValidId(recordingId)) recordingId = LegacyRecordingId(captureKey);
+
+        uint eventCount = uint(journal["eventCount"]);
+        bool complete = bool(journal["complete"]);
+        if (!ValidEventSequence(journal["events"], eventCount, complete)) return false;
+
+        string sessionLabel = string(journal["sessionId"]);
+        Item@ item = Find(recordingId);
+        if (item is null) {
+            @item = Item();
+            item.id = recordingId;
+            item.key = captureKey;
+            item.sessionLabel = sessionLabel;
+            if (Key(sessionLabel)) item.target = sessionLabel;
+            items.InsertLast(item);
+            ReadPin(item);
+        }
+        if (item.key != captureKey || item.sessionLabel != sessionLabel) {
+            item.blocked = true;
+            return true;
+        }
+        if (item.path.Length > 0 && !Compatible(Json::FromFile(item.path), journal)) {
+            item.blocked = true;
+            return true;
+        }
+        ConsiderPin(item, path, eventCount, complete);
+        bool newer = eventCount > item.count;
+        bool finalizedVersion = eventCount == item.count && complete && !item.complete;
+        if (item.path.Length == 0 || newer || finalizedVersion) {
+            item.path = path;
+            item.count = eventCount;
+            item.complete = complete;
+        }
+        return true;
+    }
+
+    // Surface orphan consent/acknowledgment even when all snapshots are missing.
+    void ReadOrphanSidecar(const string &in path) {
+        string suffix = "";
+        if (path.EndsWith("-consent.json")) suffix = "-consent.json";
+        else if (path.EndsWith("-receipt.json")) suffix = "-receipt.json";
+        if (suffix.Length == 0 || path.Length < 36 + suffix.Length) return;
+
+        string recordingId = path.SubStr(path.Length - suffix.Length - 36, 36);
+        if (!ValidId(recordingId) || Find(recordingId) !is null) return;
+        Item@ orphan = Item();
+        orphan.id = recordingId;
+        orphan.sessionLabel = "Missing recording bytes";
+        orphan.blocked = true;
+        items.InsertLast(orphan);
+    }
+
+    void RestoreLocalState(Item@ item, const array<string> &in paths, const array<string> &in misplacedIds) {
+        for (uint i = 0; i < misplacedIds.Length; i++) {
+            if (misplacedIds[i] == item.id) item.blocked = true;
+        }
+        LocalRecordingManager::Load(item, paths);
+        // Consent pins exact bytes; a more recent snapshot is not a replacement.
+        if (item.pinnedHash.Length > 0) {
+            if (item.pinnedPath.Length == 0) {
+                item.blocked = true;
+            } else {
+                item.path = item.pinnedPath;
+                item.count = item.pinnedCount;
+                item.complete = item.pinnedComplete;
+            }
+        }
+        if (item.path.Length == 0) return;
+        item.hasMapObservation = HasMapObservation(Json::FromFile(item.path));
+        ReadCaptureHint(item);
+        LoadState(item);
+    }
+
+    void Refresh() {
+        if (busy || CaptureJournal::sessionId.Length > 0) {
+            refreshPending = true;
+            return;
+        }
+        refreshPending = false;
+        items.Resize(0);
+        uint invalidSnapshots = 0;
+        try {
+            array<string> paths;
+            array<string> misplacedIds;
+            RecordingFolders::Scan(paths, misplacedIds);
+            for (uint i = 0; i < paths.Length; i++) {
+                if (!IsRecordingFile(paths[i])) continue;
+                try {
+                    if (!ReadSnapshot(paths[i])) invalidSnapshots++;
+                } catch {
+                    // A malformed file stays on disk; continue inspecting other files.
+                    invalidSnapshots++;
+                }
+            }
+            for (uint i = 0; i < paths.Length; i++) ReadOrphanSidecar(paths[i]);
+            for (uint i = 0; i < items.Length; i++) RestoreLocalState(items[i], paths, misplacedIds);
+            status = "Local recordings: " + tostring(items.Length) +
+                "; unreadable or invalid files retained: " + tostring(invalidSnapshots);
+        } catch {
+            for (uint i = 0; i < items.Length; i++) items[i].blocked = true;
+            status = "Could not scan local recordings; delivery paused";
+        }
+    }
+
+    bool CanConsent(Item@ item) {
+        if (busy || item.blocked || !item.hasMapObservation || item.localStateInvalid || item.consent) return false;
+        if (!RecorderPairing::IsLinked() || !Key(item.target)) return false;
+        if (CaptureJournal::sessionId.Length > 0) return false;
+        if (item.mode == "matches") return Offered(item);
+        return item.mode == "scrims";
+    }
+
     void Confirm(Item@ item) {
-        if(busy||item.blocked||!item.hasMapObservation||item.localStateInvalid||item.consent||!RecorderPairing::IsLinked()||!Key(item.target)||(item.mode!="matches"&&item.mode!="scrims")||(item.mode=="matches"&&!Offered(item)))return;
-        if(CaptureJournal::sessionId.Length>0)return;
+        if (!CanConsent(item)) return;
         try{
             string body=Read(item.path);
             if(body.Length==0||body.Length>UploadLimit){status="Recording exceeds upload limit or is empty; retained locally";return;}
@@ -348,7 +450,7 @@ namespace RecordingDelivery {
             v["owner"]=RecorderPairing::playerTmid;v["origin"]=RecorderBuild::ApiBaseUrl;
             v["sha256"]=Crypto::Sha256(body).ToLower();v["byteLength"]=body.Length;
             if(!SaveNew(Sidecar(item,"consent"),v)){status="Could not persist consent; no upload started";return;}
-            LoadState(item);item.retryAt=0;item.delay=5;
+            LoadState(item);item.retryAt=0;item.delay=InitialRetrySeconds;
         }catch{status="Consent could not be saved; recording retained";}
     }
     void Decline(Item@ item){
@@ -356,13 +458,21 @@ namespace RecordingDelivery {
         auto v=Json::Object();v["declined"]=true;
         if(SaveNew(Sidecar(item,"declined"),v))item.declined=true;
     }
-    Item@ Next(){
-        for(uint i=0;i<items.Length;i++){
-            auto item=items[i];
-            if(item.consent&&item.hasMapObservation&&!item.blocked&&!item.localStateInvalid&&((!item.archived&&!item.deliveryPaused)||(item.archived&&item.manualReupload))&&Time::Stamp>=item.retryAt&&item.owner==RecorderPairing::playerTmid&&item.origin==RecorderBuild::ApiBaseUrl)return item;
+    bool DeliveryReady(Item@ item) {
+        if (!item.consent || !item.hasMapObservation || item.blocked || item.localStateInvalid) return false;
+        if (Time::Stamp < item.retryAt) return false;
+        if (item.owner != RecorderPairing::playerTmid || item.origin != RecorderBuild::ApiBaseUrl) return false;
+        if (item.archived) return item.manualReupload;
+        return !item.deliveryPaused;
+    }
+
+    Item@ Next() {
+        for (uint i = 0; i < items.Length; i++) {
+            if (DeliveryReady(items[i])) return items[i];
         }
         return null;
     }
+
     void Upload(){
         if(!RecorderPairing::IsLinked()||CaptureJournal::sessionId.Length>0){busy=false;return;}
         auto item=Next();if(item is null){busy=false;return;}
@@ -382,7 +492,13 @@ namespace RecordingDelivery {
             uint attempt=RecorderPairing::generation;
             string token=RecorderPairing::capability, device=RecorderPairing::deviceId, account=RecorderPairing::accountId;
             req.Body=body;
-            if(!RecorderPairing::SendAndWait(req, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings")||attempt!=RecorderPairing::generation||device!=RecorderPairing::deviceId||account!=RecorderPairing::accountId||item.owner!=RecorderPairing::playerTmid)throw("upload not confirmed for current identity");
+            if (!RecorderPairing::SendAndWait(req, attempt, item.mode == "matches" ? "POST /v1/recorder/matches/{sessionId}/recordings" : "POST /v1/recorder/scrims/{sessionId}/recordings")) {
+                throw("upload transport not confirmed");
+            }
+            if (attempt != RecorderPairing::generation || device != RecorderPairing::deviceId ||
+                account != RecorderPairing::accountId || item.owner != RecorderPairing::playerTmid) {
+                throw("upload not confirmed for current identity");
+            }
             int code=req.ResponseCode();
             if(code==401){if(token==RecorderPairing::capability){RecorderPairing::capability="";RecorderPairing::expiresAt=0;}throw("renewal required");}
             if(code!=200){
@@ -412,10 +528,10 @@ namespace RecordingDelivery {
             }
             if(!SaveNew(Sidecar(item,"receipt"),receipt))throw("could not persist receipt");
             LoadState(item);
-            item.delay=5;item.retryAt=0;status="Archive confirmed; original recording retained";
+            item.delay=InitialRetrySeconds;item.retryAt=0;status="Archive confirmed; original recording retained";
         }catch{
             item.retryAt=Time::Stamp+item.delay;
-            item.delay=Math::Min(item.delay*2,uint(300));
+            item.delay=Math::Min(item.delay*2,MaxRetrySeconds);
             status=reupload?"Re-upload not confirmed; saved acknowledgment unchanged":item.blocked?"Recording needs review; local evidence retained":item.deliveryPaused?"Delivery paused; inspect destination or retry explicitly":"Delivery not confirmed; retry scheduled";
         }
         busy=false;
@@ -425,6 +541,15 @@ namespace RecordingDelivery {
         if(refreshPending&&!busy&&CaptureJournal::sessionId.Length==0)Refresh();
         if(!busy&&CaptureJournal::sessionId.Length==0&&RecorderPairing::IsLinked()&&Next() !is null){busy=true;startnew(Upload);}
     }
+    string RecordingStatus(Item@ item) {
+        if (item.blocked) return "Needs review";
+        if (!item.hasMapObservation) return "Local only - no map observed";
+        if (item.archived) return "Archive confirmed";
+        if (item.consent) return "Queued";
+        if (item.declined) return "Kept locally";
+        return "Awaiting consent";
+    }
+
     void Draw(){
         if(!windowOpen)return;
         if(UI::Begin("Zenith Recorder - Recordings",windowOpen)){
@@ -438,7 +563,7 @@ namespace RecordingDelivery {
                 UI::Separator();
                 UI::Text(item.id+" - "+(item.complete?"Finalized":"Recovered checkpoint"));
                 UI::TextWrapped("Session: "+item.sessionLabel+" | events: "+tostring(item.count));
-                UI::Text(item.blocked?"Needs review":item.archived?"Archive confirmed":item.consent?"Queued":item.declined?"Kept locally":"Awaiting consent");
+                UI::Text(RecordingStatus(item));
                 if(item.path.Length>0&&UI::Button("Copy local file path"))IO::SetClipboard(item.path);
                 LocalRecordingManager::Draw(item);
                 if(item.blocked) UI::TextWrapped("Conflicting or missing evidence/consent. Originals retained; no automatic upload.");

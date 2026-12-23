@@ -3,6 +3,10 @@
 namespace CheckpointSpeed {
     const uint MaxSamples = 64;
     const int MaxDifferenceMs = 150;
+    const uint64 SampleIntervalMs = 50;
+    const uint64 SampleExpiryMs = 4000;
+    const float MetersPerSecondToKph = 3.6f;
+    const float MaxPlausibleSpeedKph = 3000.0f;
     class Sample {
         int raceTimeMs;
         float speedKph;
@@ -24,28 +28,28 @@ namespace CheckpointSpeed {
     void Reset() { buffers.DeleteAll(); }
     void Forget(const string &in identity) { buffers.Delete(identity); }
 
-    void Observe(const string &in identity, const string &in attempt, const MLFeed::PlayerCpInfo_V4@ p) {
-        if (p is null || !p.PlayerIsRacing || !p.IsSpawned || p.IsFinished || p.Eliminated) return;
+    void Observe(const string &in identity, const string &in attempt, const MLFeed::PlayerCpInfo_V4@ playerInfo) {
+        if (playerInfo is null || !playerInfo.PlayerIsRacing || !playerInfo.IsSpawned || playerInfo.IsFinished || playerInfo.Eliminated) return;
         Buffer@ buffer;
         if (!buffers.Get(identity, @buffer) || buffer is null || buffer.attempt != attempt) {
             @buffer = Buffer();
             buffer.attempt = attempt;
             buffers.Set(identity, @buffer);
         }
-        int raceTime = p.CurrentRaceTime;
+        int raceTime = playerInfo.CurrentRaceTime;
         if (raceTime < 0) return;
         if (buffer.lastRaceTime > raceTime) {
             buffer.samples.Resize(0);
             buffer.lastSampleAt = 0;
         }
         if (buffer.lastRaceTime == raceTime && buffer.samples.Length > 0) return;
-        if (buffer.lastSampleAt > 0 && Time::Now - buffer.lastSampleAt < 50) return;
-        auto player = p.FindCSmPlayer();
+        if (buffer.lastSampleAt > 0 && Time::Now - buffer.lastSampleAt < SampleIntervalMs) return;
+        auto player = playerInfo.FindCSmPlayer();
         if (player is null || player.ScriptAPI is null) return;
         auto script = cast<CSmScriptPlayer>(player.ScriptAPI);
         if (script is null) return;
-        float speed = script.Speed * 3.6f;
-        if (!(speed >= 0.0f && speed <= 3000.0f)) return;
+        float speed = script.Speed * MetersPerSecondToKph;
+        if (!(speed >= 0.0f && speed <= MaxPlausibleSpeedKph)) return;
         buffer.samples.InsertLast(Sample(raceTime, speed));
         if (buffer.samples.Length > MaxSamples) buffer.samples.RemoveAt(0);
         buffer.lastRaceTime = raceTime;
@@ -62,7 +66,7 @@ namespace CheckpointSpeed {
         int distance = MaxDifferenceMs + 1;
         for (uint i = 0; i < buffer.samples.Length; i++) {
             auto sample = buffer.samples[i];
-            if (Time::Now - sample.observedAt > 4000) continue;
+            if (Time::Now - sample.observedAt > SampleExpiryMs) continue;
             int delta = sample.raceTimeMs - checkpointTime;
             int absDelta = delta < 0 ? -delta : delta;
             if (absDelta < distance || (absDelta == distance && delta <= 0)) {

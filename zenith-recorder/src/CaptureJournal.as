@@ -17,6 +17,8 @@ namespace CaptureJournal {
     bool diskError = false;
     bool finalized = false;
     string status = "Idle";
+    const uint64 CheckpointIntervalMs = 15000;
+    const uint64 DiskRetryIntervalMs = 5000;
 
     bool Start(const string &in newSessionId, const string &in boundKind = "") {
         if (sessionId.Length > 0) {
@@ -31,7 +33,7 @@ namespace CaptureJournal {
         persistedCount = 0;
         lastSavedBytes = 0;
         totalWrittenBytes = 0;
-        nextCheckpointAt = Time::Now + 15000;
+        nextCheckpointAt = Time::Now + CheckpointIntervalMs;
         diskError = false;
         finalized = false;
         @records = Json::Array();
@@ -46,9 +48,6 @@ namespace CaptureJournal {
         savedHash = "";
         cleanupWarning = false;
         recordingId = "";
-        try {
-            RecordingFolders::Ensure(RecorderBuild::RecordingsRoot, captureFolder);
-        } catch {}
         recordingId = RecordingDelivery::NewId(captureKey);
         Flush();
         return true;
@@ -103,7 +102,10 @@ namespace CaptureJournal {
             string path = IO::FromStorageFolder(candidate);
             Json::ToFile(path, root);
             auto check = Json::FromFile(path);
-            if (SessionDiscovery::Text(check["captureEnvironment"]) != RecorderBuild::Environment ||
+            if (SessionDiscovery::Text(check["source"]) != "zenith-recorder" ||
+                uint(check["schemaVersion"]) != 1 ||
+                SessionDiscovery::Text(check["sessionId"]) != sessionId ||
+                SessionDiscovery::Text(check["captureEnvironment"]) != RecorderBuild::Environment ||
                 string(check["captureKey"]) != captureKey ||
                 uint(check["eventCount"]) != records.Length ||
                 check["events"].Length != records.Length ||
@@ -138,6 +140,24 @@ namespace CaptureJournal {
         }
     }
 
+    // Losing these events before the periodic checkpoint would erase evidence
+    // of a finish, score change, player disappearance or round boundary.
+    bool NeedsImmediateCheckpoint(const string &in kind) {
+        return kind == "session_open" ||
+            kind == "round_end" ||
+            kind == "round_interrupted" ||
+            kind == "podium" ||
+            kind == "finish_observation" ||
+            kind == "finish_score_observation" ||
+            kind == "finish_confirmation" ||
+            kind == "elimination_observation" ||
+            kind == "room_identity_observation" ||
+            kind == "respawn_observation" ||
+            kind == "finish_order_observation" ||
+            kind == "race_context_observation" ||
+            kind == "player_not_observed";
+    }
+
     void Append(const string &in kind, Json::Value@ payload) {
         if (sessionId.Length == 0 || finalized || closingRequested) return;
         auto record = Json::Object();
@@ -146,14 +166,13 @@ namespace CaptureJournal {
         record["capturedAtMs"] = tostring(Time::Now);
         record["data"] = payload;
         records.Add(record);
-        // Player finishes and later scoring observations are durability boundaries, independently of map/round rollover.
-        if (kind == "session_open" || kind == "round_end" || kind == "round_interrupted" || kind == "podium" || kind == "finish_observation" || kind == "finish_score_observation" || kind == "finish_confirmation" || kind == "elimination_observation" || kind == "room_identity_observation" || kind == "respawn_observation" || kind == "finish_order_observation" || kind == "race_context_observation" || kind == "player_not_observed") Flush();
+        if (NeedsImmediateCheckpoint(kind)) Flush();
     }
 
     uint64 nextCheckpointAt = 0;
     void Tick() {
         if (sessionId.Length == 0 || Time::Now < nextCheckpointAt) return;
-        nextCheckpointAt = Time::Now + (diskError ? 5000 : 15000);
+        nextCheckpointAt = Time::Now + (diskError ? DiskRetryIntervalMs : CheckpointIntervalMs);
         if (closingRequested) Close();
         else if (diskError || persistedCount != records.Length) Flush();
     }

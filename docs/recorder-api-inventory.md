@@ -1,0 +1,147 @@
+# Recorder API inventory — source rewrite pass
+
+2026-12-22. This is an audit worksheet, **not a native compile result**. Installed Openplanet, Trackmania, MLHook and MLFeedRaceData versions are not available in this environment. Official Openplanet reference retrieval failed; the developer's MLFeed README was accessible. A source match establishes an example, not runtime compatibility. Do not accept a file merely because it has been reformatted.
+
+## Evidence and remaining gates
+
+- **D (documented):** [MLFeed developer README](https://github.com/XertroV/tm-mlfeed-race-data#mlfeed-docs), accessed 2026-12-22; V4 race feed and V1 Teams matchmaking interface. The README is not a pinned installed release. Its examples and signatures must be checked against the actual installed release.
+- **R (repository example):** [PROD recorder](https://github.com/CornerJockeys/Zenith/blob/2d542a8110591c5b5d3fc89665d513ce0f70f79a/prod-plugin/src/Recorder/ProdRecorder.as) and [PROD whitelist](https://github.com/CornerJockeys/Zenith/blob/2d542a8110591c5b5d3fc89665d513ce0f70f79a/prod-plugin/src/Access/ProdWhitelist.as), exact prior draft SHA. These are examples, not separate proof of native compilation.
+- **P (pending):** obtain the installed API/type dump or official reference, confirm exact signature and behavior, then compile and run the real case. [Openplanet manifest reference](https://openplanet.dev/docs/reference/info-toml) and Openplanet runtime reference were inaccessible in this environment. No undocumented signature is promoted to verified solely on a previous generated implementation.
+- **B (backend):** the actual pinned handlers and schemas. Review against the route coverage test and HTTP audit; HTTP status does not prove response schema or authority.
+
+| Interface / distinct members | Current evidence | Acceptance requirement |
+|---|---|---|
+| MLFeed::GetRaceData_V4(), GetTeamsMMData_V1(), PlayerCpInfo_V4, GameTime | D | Confirm exact installed V4/V1 API, handles and clock units. |
+| Race feed Map, CPsToFinish, SortedPlayers_Race_Respawns | D | Map match, checkpoint counts, truncated/missing feed and multiplayer coverage. |
+| Race feed Rules_StartTime, Rules_EndTime | R | Type and clock semantics, especially FFA and transitions; not official boundary evidence alone. |
+| PlayerCpInfo_V4 FindCSmPlayer(), BestTime, CpCount, CpTimes, CurrentLap, CurrentRaceTime, IsLocalPlayer, IsSpawned, LastCpTime, LastRespawnCheckpoint, LastRespawnRaceTime, Login, Name, NbRespawnsRequested, Points, RaceRank, RaceRespawnRank, RoundPoints, SpawnIndex, SpawnStatus, StartTime, TeamNum, TheoreticalRaceTime, TimeLostToRespawnByCp, TimeLostToRespawns, WebServicesUserId, latencyEstimate | D | Confirm declared type, actual current-run identity and timing, no substitution of best time, no placement inference from rank. |
+| PlayerCpInfo_V4 IsFinished, FinishTime, PlayerIsRacing, Eliminated, RespawnTimes, NbRespawnsByCp | R | Confirm signatures and trace actual current-run finish and elimination; never infer DNF from elimination, absence or unspawned state. |
+| TeamsMM ClanScores, PlayerFinishedRaceUpdate, PlayersFinishedLogins, PointsLimit, PointsRepartition, RankingMode, RoundNumber, RoundWinningClan, StartNewRace, TeamsUnbalanced, WarmUpIsActive | D | README explicitly documents matchmaking Teams; validate actual Competition Tool/FFA feed separately. |
+| CTrackMania.LocalPlayerInfo.WebServicesUserId, Network/ServerInfo, RootMap.MapInfo.MapUid, CTrackManiaNetworkServerInfo.ServerLogin/ServerName, CSmPlayer.ScriptAPI and CSmScriptPlayer.Speed | R | Confirm types and handle availability on player and spectator clients. No stable club room ID implied by login/name. |
+| GetApp(), CSmArenaClient, CurrentPlayground, Map.IdName, GameTerminals, UISequence_Current, CGamePlaygroundUIConfig::EUISequence::{Playing,EndRound,Podium}, CSmScriptPlayer.RequestsSpectate | P (existing source calls; exact installed signatures pending) | Native compile, spectator and room trace; request is not proved spectator status. |
+| Net::HttpRequest, Net::HttpMethod::{Get,Post}, request Url/Method/Headers/Body/Start()/Finished()/ResponseCode()/String() | P native; B routes | Verify actual API, response status/error semantics, timeout, generation change; route templates in HTTP audit. |
+| Json::Value/Array/Object/Parse/Write/FromFile/ToFile, indexing, Length, Add, null handling, numeric/string conversions | P native; B journal fixture tests | Validate missing keys, malformed JSON, write/readback, exact bytes, invalid storage handling. |
+| IO::File/CreateFolder/Delete/FileExists/FromStorageFolder/IndexFolder/SetClipboard, FileMode::{Read,Write}, ReadToEnd()/Write() | P | Verify directory enumeration/path semantics, write and close, recovery, only verified superseded snapshot deletion (retention cleanup disabled). |
+| UI::Begin/Button/End/InputText/InputTextFlags::ReadOnly/MenuItem/PopID/PushID/SameLine/Separator/Text/TextWrapped | P | Native compile and manual panel interaction/clipboard; no speculative UI API. |
+| Time::Now/Stamp, Crypto::Sha256, Math::Min, startnew/yield/sleep/tostring/warn/throw | P | Verify exact runtime type/units, timers, hash known vector, coroutine and exception behavior. |
+| string Length/Contains/EndsWith/StartsWith/Split/SubStr/ToLower/indexing; array Length/InsertLast/RemoveAt/Resize/SortAsc/indexing; dictionary Get/Set/Delete/DeleteAll/Exists/GetKeys/GetSize | P | Verify AngelScript/Openplanet bundled addon signatures including handles, out refs, and conversions. |
+| info.toml [meta] name/author/category/version and [script] dependencies MLHook, MLFeedRaceData | D dependency declaration; P complete manifest schema | Current conservative manifest tests; official field schema and installed dependency versions still to verify. |
+
+The previously used `Dbg_DumpDeclareForVariables` club declaration probe was removed: it did not resolve stable room identity, involved an unnecessary debug API, and had no effect on authorization. New records contain native server login/name only with null club and stable room ID; historical records remain readable. No alternative unverified accessor added.
+
+## File-by-file ledger
+
+Every file below is inventoried, not signed off. Mark source review, exact installed API evidence, native compile and scenario acceptance separately. The first refactor pass covered CaptureJournal, CheckpointSpeed, GameplayCapture, RecordingDelivery, and the prior InstanceValidation / folder / HTTP audit changes. The remaining compact delivery, session, presence, receipt, local management, and pairing routines need continued manual readability/contract review before overall sign-off. Verify persisted settings, evidence keys and authorization fences across all changes.
+
+### CaptureJournal.as
+
+- Namespaced: `Crypto::Sha256`, `IO::Delete`, `IO::FileExists`, `IO::FromStorageFolder`, `Json::Array`, `Json::FromFile`, `Json::Object`, `Json::ToFile`, `Json::Value`, `Json::Write`, `Time::Now`, `Time::Stamp`.
+- Member calls (includes standard addons): `Add`, `ToLower`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### CheckpointSpeed.as
+
+- Namespaced: `Json::Value`, `MLFeed::PlayerCpInfo_V4`, `Time::Now`.
+- Member calls (includes standard addons): `Delete`, `DeleteAll`, `FindCSmPlayer`, `Get`, `InsertLast`, `RemoveAt`, `Resize`, `Set`.
+- Native types: `CSmScriptPlayer`.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### GameplayCapture.as
+
+- Namespaced: `CGamePlaygroundUIConfig::EUISequence::EndRound`, `CGamePlaygroundUIConfig::EUISequence::Playing`, `CGamePlaygroundUIConfig::EUISequence::Podium`, `IO::FromStorageFolder`, `IO::SetClipboard`, `Json::Array`, `Json::Object`, `Json::Parse`, `Json::Value`, `Json::Write`, `MLFeed::GameTime`, `MLFeed::GetRaceData_V4`, `MLFeed::GetTeamsMMData_V1`, `MLFeed::PlayerCpInfo_V4`, `Time::Now`, `UI::Begin`, `UI::Button`, `UI::End`, `UI::InputText`, `UI::Text`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `Add`, `Delete`, `DeleteAll`, `Exists`, `FindCSmPlayer`, `Get`, `GetKeys`, `GetSize`, `Set`, `SortAsc`.
+- Native types: `CGamePlaygroundUIConfig`, `CSmArenaClient`, `CSmScriptPlayer`, `CTrackMania`, `CTrackManiaNetwork`, `CTrackManiaNetworkServerInfo`.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### HttpAudit.as
+
+- Namespaced: `IO::SetClipboard`, `Time::Now`, `Time::Stamp`, `UI::Begin`, `UI::Button`, `UI::End`, `UI::SameLine`, `UI::Text`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `InsertLast`, `RemoveAt`, `Resize`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### InstanceValidation.as
+
+- Namespaced: `Crypto::Sha256`, `Json::Parse`, `Json::Value`, `Json::Write`, `MLFeed::GetRaceData_V4`, `MLFeed::PlayerCpInfo_V4`, `Net::HttpMethod::Get`, `Net::HttpRequest`, `Time::Now`, `Time::Stamp`, `UI::Button`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `ResponseCode`, `String`, `ToLower`.
+- Native types: `CSmArenaClient`, `CTrackMania`.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### LocalRecordingManager.as
+
+- Namespaced: `Crypto::Sha256`, `IO::File`, `IO::FileExists`, `IO::FileMode::Write`, `IO::FromStorageFolder`, `IO::SetClipboard`, `Json::FromFile`, `Json::Object`, `Json::Value`, `Json::Write`, `Time::Stamp`, `UI::Button`, `UI::SameLine`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `Contains`, `EndsWith`, `ToLower`, `Write`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### Main.as
+
+- Namespaced: `UI::MenuItem`.
+- Member calls (includes standard addons): `Delete`, `Exists`, `Set`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### Pairing.as
+
+- Namespaced: `IO::File`, `IO::FileExists`, `IO::FileMode::Read`, `IO::FileMode::Write`, `IO::FromStorageFolder`, `IO::SetClipboard`, `Json::Parse`, `Json::Value`, `Json::Write`, `Math::Min`, `Net::HttpMethod::Post`, `Net::HttpRequest`, `Time::Now`, `Time::Stamp`, `UI::Begin`, `UI::Button`, `UI::End`, `UI::InputText`, `UI::InputTextFlags::ReadOnly`, `UI::SameLine`, `UI::Text`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `Finished`, `ReadToEnd`, `ResponseCode`, `Split`, `Start`, `StartsWith`, `String`, `SubStr`, `ToLower`, `Write`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### RaceEvents.as
+
+- Namespaced: `Json::Object`, `Json::Value`.
+- Member calls (includes standard addons): none.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### ReceiptTracking.as
+
+- Namespaced: `Json::Parse`, `Json::Value`, `Json::Write`, `Math::Min`, `Net::HttpMethod::Get`, `Net::HttpRequest`, `Time::Now`, `Time::Stamp`, `UI::Button`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `ResponseCode`, `Split`, `StartsWith`, `String`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### RecorderBuild.as
+
+- Namespaced: none.
+- Member calls (includes standard addons): none.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### RecordingDelivery.as
+
+- Namespaced: `Crypto::Sha256`, `IO::File`, `IO::FileExists`, `IO::FileMode::Read`, `IO::FromStorageFolder`, `IO::SetClipboard`, `Json::Array`, `Json::FromFile`, `Json::Object`, `Json::Parse`, `Json::ToFile`, `Json::Value`, `Json::Write`, `Math::Min`, `Net::HttpMethod::Get`, `Net::HttpMethod::Post`, `Net::HttpRequest`, `Time::Now`, `Time::Stamp`, `UI::Begin`, `UI::Button`, `UI::End`, `UI::InputText`, `UI::PopID`, `UI::PushID`, `UI::Separator`, `UI::Text`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `Contains`, `EndsWith`, `InsertLast`, `ReadToEnd`, `Resize`, `ResponseCode`, `StartsWith`, `String`, `SubStr`, `ToLower`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### RecordingFolders.as
+
+- Namespaced: `IO::CreateFolder`, `IO::FileExists`, `IO::FromStorageFolder`, `IO::IndexFolder`.
+- Member calls (includes standard addons): `Contains`, `EndsWith`, `InsertLast`, `Resize`, `SubStr`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### RoomContext.as
+
+- Namespaced: `Json::Parse`, `Json::Value`, `Json::Write`, `Net::HttpMethod::Get`, `Net::HttpRequest`, `Time::Now`.
+- Member calls (includes standard addons): `ResponseCode`, `String`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### RoomPresence.as
+
+- Namespaced: `Json::Array`, `Json::Object`, `Json::Parse`, `Json::Value`, `Json::Write`, `MLFeed::GetRaceData_V4`, `MLFeed::PlayerCpInfo_V4`, `Net::HttpMethod::Get`, `Net::HttpMethod::Post`, `Net::HttpRequest`, `Time::Now`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `Add`, `Exists`, `InsertLast`, `ResponseCode`, `Set`, `SortAsc`, `StartsWith`, `String`.
+- Native types: `CSmArenaClient`, `CTrackMania`.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
+### SessionDiscovery.as
+
+- Namespaced: `Json::Array`, `Json::Parse`, `Json::Value`, `Json::Write`, `Net::HttpMethod::Get`, `Net::HttpRequest`, `Time::Now`, `UI::Button`, `UI::PopID`, `UI::PushID`, `UI::Text`, `UI::TextWrapped`.
+- Member calls (includes standard addons): `ResponseCode`, `StartsWith`, `String`.
+- Native types: none.
+- [ ] Source review and naming/architecture cleanup. [ ] Installed signatures and version. [ ] Native compile. [ ] Scenario checks.
+
