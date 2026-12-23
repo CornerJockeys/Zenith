@@ -415,3 +415,7 @@ See [Recorder reviewability and verified API design](../docs/recorder-reviewabil
 ## 2026-12-22 — Recorder S1 integration source checkpoint
 
 See [Recorder reviewability](../docs/recorder-reviewability.md) for the fixed testing/production package profiles, isolated local storage, actual season/FFA context contracts, pairing response checks, local account observation and readability changes. Ten local package/manifest tests pass; native compilation, room/observer/FFA evidence, parser agreement, recovery and full acceptance remain open. Testing only in CI, no release version bump or production authorization; PR #64 remains draft. Retention deletion remains disabled pending acceptance.
+
+## 2026-12-22 — Mandatory Recorder full-rewrite acceptance standard
+
+The operator requires the complete four-part [full-rewrite standard](../docs/recorder-reviewability.md#mandatory-full-rewrite-standard-operator-directive-2026-12-22): every existing/new external API and dependency interface verified with a version/evidence inventory; remove unsupported/dead logic; flatten control flow, replace magic expressions, and split monoliths as needed; use domain-specific naming, consistent formatting, and rationale-only comments; simplify architecture and handle actual failures without silently swallowing unexpected errors or weakening evidence/consent checks. Each file must pass all four criteria before the consolidated native test phase. Owner source review and accurate AI-use disclosure required. No release or deployment authorized.

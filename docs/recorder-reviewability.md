@@ -33,3 +33,38 @@ After source feature freeze: package a distinct version, compile and run the con
 - Ten manifest/profile/package tests pass locally; both temporary source archives have reproducible contents, distinct profiles and valid checksums. The manifest and instance version must agree. CI attaches only testing. Neither archive is released; the development version remains 0.0.13 until feature freeze.
 
 **Still open before source freeze/resubmission:** native stable room identifier and map/room evidence; current-run finish/rank/time, explicit DNF/scoring and FFA round-boundary semantics; finalization/transition and recovery acceptance; exact native parser/evidence agreement and filesystem retention acceptance. FFA context recognition is not FFA scoring acceptance. Do not infer actual round results or native accessors from backend schemas. Keep fixes bounded and native compile/in-game checks consolidated, then correct AI disclosure to describe actual assistance and use the reviewer feedback as an acceptance gate. No merge, deployment, migrations, registration, production queue activation or competitive credit authorized.
+
+## Mandatory full-rewrite standard (operator directive, 2026-12-22)
+
+This applies to every Recorder source file, including existing code and newly completed features. Functional design and implementation come first; the full source rewrite/audit is a separate release-blocking pass before the consolidated native test phase. Merely reformatting code, renaming identifiers, or making AI-assisted code appear human-written does not meet the standard. The owner must be able to understand, maintain, and explain the resulting code, and the AI-use disclosure must remain accurate.
+
+### 1. Remove hallucinations and unsupported code
+
+- Inventory every external engine, AngelScript/Openplanet and dependency API call, property, type, signature, argument/return type, manifest field and HTTP contract, including pre-existing and fallback paths. Check official references, installed/version-specific API dumps, exact dependency source or authoritative Zenith handlers/fixtures. Working open-source plugins can help locate a real usage pattern; an example alone is not proof of runtime behavior.
+- For each distinct external interface, record its source location, version where known, supported signature/type, evidence reference, and verification state. Distinguish documented/source-backed, native-compilation confirmed, and runtime-observed; do not label a source-only claim as tested. If an interface cannot be established, remove the unsupported path, implement a proven alternative, or explicitly block/defer that feature. Do not add guessed accessors.
+- Remove unreachable code, unused variables/settings/functions/dependencies, redundant wrappers, speculative fallback chains and exception-based probes of invented properties. Retain a fallback only if its API and actual purpose are evidenced. Preserve legitimate compatibility and data recovery paths with a documented reason.
+
+### 2. Untangle logic
+
+- Use named guards and early returns instead of deep conditional pyramids; keep a clear happy path. Split monoliths into small, cohesive helpers with explicit inputs and outputs when that actually improves readability.
+- Replace unexplained numeric thresholds, string sentinels, dense ternaries and compact compound expressions with named domain constants, small checks and straightforward control flow. Obvious loop bounds and elementary arithmetic do not need artificial constants.
+- Keep one operation/declaration per line where practical. A reviewer should be able to trace authorization, capture, finalization, local persistence, consent and upload without jumping through avoidable indirection. Do not split a simple operation merely to satisfy an arbitrary function length.
+
+### 3. Naming, formatting and comments
+
+- Name symbols for their actual domain meaning: e.g. replayBuffer, clubRoomId only if it truly represents that ID, authToken, expectedAccountId, recordingReceipt. Avoid generic placeholders and ambiguous abbreviations except conventional short loop counters or genuinely generic helpers.
+- Consistent existing project convention: PascalCase functions/types/namespaces, camelCase local variables and parameters, clearly named constants, four-space indentation and consistent brace/spacing style. Keep externally required Openplanet callbacks and persisted setting names stable unless a reviewed migration is necessary.
+- Remove narrator comments, boilerplate and repeated explanations. Keep concise explanations of rationale, verified API quirks, data invariants, non-obvious security boundaries and intentional workarounds.
+
+### 4. Flatten architecture and handle real failures
+
+- Prefer direct calls and cohesive modules over speculative layers, factories, forwarding helpers and duplicated abstractions. Keep real boundaries between capture, authorization, storage and delivery; do not centralize unrelated responsibilities in one giant module.
+- Check concrete, supported failure signals: absent game state, invalid/missing file, timeout, non-success HTTP response, malformed response or invalid state. Use exceptions only where the library may throw or explicit failure cannot be checked; catch at a useful recovery boundary and surface a meaningful non-secret status. Where AngelScript does not expose typed exceptions, do not invent exception types or APIs. Remove silent catch blocks that hide unexpected faults; retain a truly benign catch only with an explanation and a bounded safe outcome.
+- Fail closed for uncertainty in identity, permissions, scoring and consent; preserve original evidence, recovery, retry and privacy. Readability is not permission to weaken guards, invent scores, auto-upload without consent or activate destructive retention.
+
+### Acceptance gate and workflow
+
+- Keep a per-file checklist and API evidence inventory through the cohesive rewrite. A file is not complete until all four criteria have been checked; a feature relying on an unresolved interface remains blocked, not silently marked complete.
+- Review actual diffs for dead code, semantics, readability and security; the owner participates in the final source review and can identify/modify code and explain any necessary complexity. Provide a concise change summary and unresolved API list, not a claim that a detector will pass.
+- Run non-native static/packaging/backend regressions as appropriate during development. Batch native compilation, in-game functional testing, negative cases and regression evidence after the source pass, as requested. Resolve real feasibility blockers earlier rather than building on guesses.
+- Before resubmission, reconcile the reviewer’s specific InstanceValidation.as and info.toml concerns and review the accurate AI-use disclosure with the owner. No release, merge, deploy or submission is authorized by this checklist alone.
