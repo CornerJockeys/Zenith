@@ -29,9 +29,17 @@
 
 The previously used `Dbg_DumpDeclareForVariables` club declaration probe was removed: it did not resolve stable room identity, involved an unnecessary debug API, and had no effect on authorization. New records contain native server login/name only with null club and stable room ID; historical records remain readable. No alternative unverified accessor added.
 
+## Second pass — contract and readability review
+
+- SessionDiscovery / RoomContext: shared match revision and nullable scrim-scope validation; kept the explicit selection and owner/device/account fences. Context requests reject unknown session kinds before sending; no new endpoint.
+- RoomPresence: independent room and map whitelist validators, explicit polling/backoff constants, removed a write-only participant snapshot. Consent, approved-room checks, uncertain delivery and state coalescing remain.
+- ReceiptTracking: separated saved archive acknowledgment, match credit/progress and scrim review validation; named read-only polling and retry intervals; no new upload or competitive authority.
+- Pairing: named renewal, TTL and retry constants; clarified credential read/write and revocation paths without storing or logging new data.
+- Checked against the repository's session-discovery, recorder-context-http, recorder-room-presence, owned-receipt-status, recorder-pairing and capability-sessions handlers. No new native API calls were introduced. These changes have not been compiled in Openplanet.
+
 ## File-by-file ledger
 
-Every file below is inventoried, not signed off. Mark source review, exact installed API evidence, native compile and scenario acceptance separately. The first refactor pass covered CaptureJournal, CheckpointSpeed, GameplayCapture, RecordingDelivery, and the prior InstanceValidation / folder / HTTP audit changes. The remaining compact delivery, session, presence, receipt, local management, and pairing routines need continued manual readability/contract review before overall sign-off. Verify persisted settings, evidence keys and authorization fences across all changes.
+Every file below is inventoried, not signed off. Mark source review, exact installed API evidence, native compile and scenario acceptance separately. The first refactor pass covered CaptureJournal, CheckpointSpeed, GameplayCapture, RecordingDelivery, and the prior InstanceValidation / folder / HTTP audit changes. The second pass separated discovery and context validation, whitelist validation, receipt identity and progress checks, and pairing retry/storage logic. Remaining compact delivery and local-management routines, and final cross-file manual review, are not signed off. Verify persisted settings, evidence keys and authorization fences across all changes.
 
 ### CaptureJournal.as
 

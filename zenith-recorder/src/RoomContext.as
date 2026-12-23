@@ -23,12 +23,26 @@ namespace RoomContext {
     }
     void Clear() {
         ClearSnapshot();
-        discovered = false; selectedKind = ""; selectedId = ""; selectedSeason = ""; selectedScope = "";
+        discovered = false;
+        selectedKind = "";
+        selectedId = "";
+        selectedSeason = "";
+        selectedScope = "";
+        selectedGeneration = 0;
+        selectedDevice = "";
+        selectedOwner = "";
+        selectedAccount = "";
     }
     void SelectDiscovered(const string &in kind, const string &in id, const string &in season, const string &in scope) {
-        discovered = true; selectedKind = kind; selectedId = id; selectedSeason = season; selectedScope = scope;
-        selectedGeneration = RecorderPairing::generation; selectedDevice = RecorderPairing::deviceId;
-        selectedOwner = RecorderPairing::playerTmid; selectedAccount = RecorderPairing::accountId;
+        discovered = true;
+        selectedKind = kind;
+        selectedId = id;
+        selectedSeason = season;
+        selectedScope = scope;
+        selectedGeneration = RecorderPairing::generation;
+        selectedDevice = RecorderPairing::deviceId;
+        selectedOwner = RecorderPairing::playerTmid;
+        selectedAccount = RecorderPairing::accountId;
     }
     bool SelectionCurrent() {
         return discovered && RecorderPairing::IsLinked() && selectedGeneration == RecorderPairing::generation &&
@@ -38,7 +52,9 @@ namespace RoomContext {
     // FFA is a scrim format, not a separate backend route or native team.
     string FormatLabel() {
         try {
-            if (SessionDiscovery::Text(snapshot["sessionType"]) != "scrims") return "Match";
+            string kind = SessionDiscovery::Text(snapshot["sessionType"]);
+            if (kind == "matches") return "Match";
+            if (kind != "scrims") return "Session format unknown";
             if (SessionDiscovery::Text(snapshot["sidePolicyVersion"]) == "ffa-slot-order-v1")
                 return "Free-for-all scrim";
             return "Scrim";
@@ -53,7 +69,7 @@ namespace RoomContext {
             if (SessionDiscovery::Text(snapshot["sidePolicyVersion"]) != "ffa-slot-order-v1") return "";
             string slot = SessionDiscovery::Text(snapshot["side"]);
             if (slot == "A" || slot == "B" || slot == "C" || slot == "D") return slot;
-        } catch {}
+        } catch { return ""; }
         return "";
     }
 
@@ -67,7 +83,7 @@ namespace RoomContext {
         } catch { return "unknown"; }
     }
     bool Fresh(const string &in kind, const string &in id) {
-        return !busy && fetchedAt > 0 && Time::Now - fetchedAt <= 60000 &&
+        return !busy && fetchedAt > 0 && Time::Now - fetchedAt <= SessionDiscovery::FreshLifetimeMs &&
             mode == kind && target == id && RecorderPairing::IsLinked() &&
             owner == RecorderPairing::playerTmid && ownerGeneration == RecorderPairing::generation &&
             ownerDevice == RecorderPairing::deviceId && ownerAccount == RecorderPairing::accountId && (!discovered || SelectionCurrent());
@@ -106,15 +122,33 @@ namespace RoomContext {
         fetchedAt = Time::Now;
         status = FormatLabel() + " selected from reported room context (evidence only)";
     }
+    void ValidateContext(Json::Value@ response, const string &in kind, const string &in id) {
+        if (SessionDiscovery::Text(response["sessionId"]) != id ||
+            SessionDiscovery::Text(response["sessionType"]) != kind ||
+            !SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(response["seasonId"])))
+            throw("invalid session identity");
+
+        if (Json::Write(response["joinAuthorized"]) != "false" ||
+            Json::Write(response["automaticBindingAllowed"]) != "false")
+            throw("unexpected context permissions");
+
+        if (!SessionDiscovery::ValidScope(response, kind)) throw("invalid context scope");
+    }
+
     void Fetch() {
         if (busy || GameplayCapture::armed || !RecorderPairing::IsLinked() ||
             !RecordingDelivery::Key(GameplayCapture::sessionLabel)) return;
-        if (discovered && !SelectionCurrent()) { ClearSnapshot(); status = "Selected account/session changed; refresh or use manual capture"; return; }
+        if (discovered && !SelectionCurrent()) {
+            ClearSnapshot();
+            status = "Selected account/session changed; refresh or use manual capture";
+            return;
+        }
+        string kind = GameplayCapture::sessionMode;
+        if (kind != "matches" && kind != "scrims") return;
         ClearSnapshot();
         busy = true;
         status = "Checking backend assignment...";
         string id = GameplayCapture::sessionLabel;
-        string kind = GameplayCapture::sessionMode;
         string actor = RecorderPairing::playerTmid;
         uint attempt = RecorderPairing::generation;
         string device = RecorderPairing::deviceId, account = RecorderPairing::accountId;
@@ -128,23 +162,27 @@ namespace RoomContext {
             string body = req.String();
             if (body.Length > SessionDiscovery::MaxResponse) throw("context too large");
             auto value = Json::Parse(body);
-            if (string(value["sessionId"]) != id || string(value["sessionType"]) != kind ||
-                GameplayCapture::sessionLabel != id || GameplayCapture::sessionMode != kind ||
-                actor != RecorderPairing::playerTmid || device != RecorderPairing::deviceId || account != RecorderPairing::accountId ||
-                attempt != RecorderPairing::generation || !RecorderPairing::IsLinked() || GameplayCapture::armed || CaptureJournal::sessionId.Length > 0 ||
-                !SessionDiscovery::SeasonAllowed(SessionDiscovery::Text(value["seasonId"])) || Json::Write(value["joinAuthorized"]) != "false" || Json::Write(value["automaticBindingAllowed"]) != "false")
+            if (GameplayCapture::sessionLabel != id || GameplayCapture::sessionMode != kind ||
+                actor != RecorderPairing::playerTmid || device != RecorderPairing::deviceId ||
+                account != RecorderPairing::accountId || attempt != RecorderPairing::generation ||
+                !RecorderPairing::IsLinked() || GameplayCapture::armed ||
+                CaptureJournal::sessionId.Length > 0)
                 throw("context changed during request");
+
+            ValidateContext(value, kind, id);
             string scope = SessionDiscovery::Text(value["scopeToken"]);
-            if ((kind == "matches" && (scope.Length == 0 || scope != tostring(uint64(value["scheduleVersion"])))) ||
-                (kind == "scrims" && Json::Write(value["scopeToken"]) != "null" && !RecorderPairing::Hex(scope, 64))) throw("invalid context scope");
             if (discovered && (!SelectionCurrent() || selectedSeason != SessionDiscovery::Text(value["seasonId"]) || selectedScope != scope)) {
                 status = "Session revision changed; refresh and select again, or choose manual capture";
-                busy = false; return;
+                busy = false;
+                return;
             }
             @snapshot = value;
             mode = kind;
             target = id;
-            owner = actor; ownerGeneration = attempt; ownerDevice = device; ownerAccount = account;
+            owner = actor;
+            ownerGeneration = attempt;
+            ownerDevice = device;
+            ownerAccount = account;
             fetchedAt = Time::Now;
             status = "Session context loaded; room state: " + RoomState() + " (evidence only)";
         } catch {

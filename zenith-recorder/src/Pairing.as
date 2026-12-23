@@ -17,7 +17,11 @@ namespace RecorderPairing {
     const uint PairPollSeconds = 5;
     const uint64 PairLifetimeMs = 300000;
     const uint MaxResponseBytes = 131072;
-    uint retryDelay = 5;
+    const uint RetryStartSeconds = 5;
+    const uint RetryMaxSeconds = 300;
+    const uint RenewLeadSeconds = 120;
+    const uint SessionSlidingTtlSeconds = 3600;
+    uint retryDelay = RetryStartSeconds;
     bool storageBlocked = false;
     bool revokePending = false;
     bool initialized = false;
@@ -58,7 +62,7 @@ namespace RecorderPairing {
         if (!Json::Write(scopes).StartsWith("[") || scopes.Length != 1) return false;
         if (SessionDiscovery::Text(scopes[0]) != "submission.upload") return false;
         if (uint64(session["expiresAt"]) <= Time::Stamp) return false;
-        if (uint64(session["slidingTtlSeconds"]) != 3600) return false;
+        if (uint64(session["slidingTtlSeconds"]) != SessionSlidingTtlSeconds) return false;
         if (!InstanceValidation::ValidIdentifier(SessionDiscovery::Text(actor["tmid"]))) return false;
         return InstanceValidation::ValidIdentifier(SessionDiscovery::Text(actor["tmAccountId"]));
     }
@@ -206,7 +210,10 @@ namespace RecorderPairing {
 
     bool SaveDevice() {
         try {
-            { IO::File file(DevicePath(), IO::FileMode::Write); file.Write(DeviceContents()); }
+            {
+                IO::File file(DevicePath(), IO::FileMode::Write);
+                file.Write(DeviceContents());
+            }
             IO::File check(DevicePath(), IO::FileMode::Read);
             return check.ReadToEnd() == DeviceContents();
         } catch { return false; }
@@ -216,11 +223,18 @@ namespace RecorderPairing {
         // Overwrite with a non-secret tombstone, then verify. Never claim secure erasure.
         bool ok=false;
         try {
-            { IO::File file(DevicePath(), IO::FileMode::Write); file.Write("revoked\n"); }
+            {
+                IO::File file(DevicePath(), IO::FileMode::Write);
+                file.Write("revoked\n");
+            }
             IO::File check(DevicePath(), IO::FileMode::Read);
             ok=check.ReadToEnd()=="revoked\n";
-        } catch {}
-        deviceId=""; deviceCredential=""; revokePending=false;
+        } catch {
+            ok = false;
+        }
+        deviceId = "";
+        deviceCredential = "";
+        revokePending = false;
         ClearSession();
         storageBlocked=!ok;
         status=ok ? "Not linked" : "Device revoked; local credential cleanup failed";
@@ -231,7 +245,8 @@ namespace RecorderPairing {
         if (initialized) return;
         initialized=true;
         if (RecorderBuild::ApiBaseUrl.Length==0 || !RecorderBuild::ApiBaseUrl.StartsWith("https://")) {
-            status="Recorder API is not commissioned"; return;
+            status = "Recorder API is not commissioned";
+            return;
         }
         try {
             if (!IO::FileExists(DevicePath())) return;
@@ -240,18 +255,23 @@ namespace RecorderPairing {
             if (contents=="revoked\n") return;
             auto fields=contents.Split("\n");
             if (fields.Length<4 || fields[0]!=RecorderBuild::ApiBaseUrl || !Hex(fields[1],32) || !Hex(fields[2],64) || (fields[3]!="active" && fields[3]!="revoke")) {
-                storageBlocked=true; status="Invalid credential file or different environment"; return;
+                storageBlocked = true;
+                status = "Invalid credential file or different environment";
+                return;
             }
-            deviceId=fields[1]; deviceCredential=fields[2]; revokePending=fields[3]=="revoke";
+            deviceId = fields[1];
+            deviceCredential = fields[2];
+            revokePending = fields[3] == "revoke";
             status=revokePending ? "Revocation pending" : "Restoring authorization...";
         } catch {
-            storageBlocked=true; status="Could not read saved authorization";
+            storageBlocked = true;
+            status = "Could not read saved authorization";
         }
     }
 
     void ScheduleRetry() {
         retryAt=Time::Stamp+retryDelay;
-        retryDelay=Math::Min(retryDelay*2, uint(300));
+        retryDelay=Math::Min(retryDelay*2, RetryMaxSeconds);
         status=revokePending ? "Revocation pending - retrying" : "Connection unavailable - authorization retained";
     }
 
@@ -263,30 +283,37 @@ namespace RecorderPairing {
             auto req=CreatePost("/v1/recorder/devices/"+deviceId+"/renew",deviceCredential);
             if (!SendAndWait(req, attempt, "POST /v1/recorder/devices/{deviceId}/renew")) throw("timeout");
             if (req.ResponseCode()==401) {
-                ForgetDevice(); if (!storageBlocked) status="Authorization expired or revoked - link again"; return;
+                ForgetDevice();
+                if (!storageBlocked) status = "Authorization expired or revoked - link again";
+                return;
             }
             if (req.ResponseCode()!=200) throw("renewal failed");
             auto result = ReadResponse(req);
             if (!ValidSession(result, deviceId)) throw("invalid session");
             AcceptSession(result);
-            retryDelay = 5;
+            retryDelay = RetryStartSeconds;
             retryAt = 0;
             status = "Linked";
-        } catch { if(attempt==generation) ScheduleRetry(); }
+        } catch {
+            if (attempt == generation) ScheduleRetry();
+        }
         if(attempt==generation) busy=false;
     }
 
     void Revoke() {
         if (busy || deviceCredential.Length==0) return;
         revokePending=true;
-        capability=""; expiresAt=0;
+        capability = "";
+        expiresAt = 0;
         bool saved=SaveDevice(); // Preserve the intent across restart before contacting backend.
-        busy=true; uint attempt=generation;
+        busy = true;
+        uint attempt = generation;
         try {
             auto req=CreatePost("/v1/recorder/devices/"+deviceId+"/revoke",deviceCredential);
             if (!SendAndWait(req, attempt, "POST /v1/recorder/devices/{deviceId}/revoke")) throw("timeout");
             if (req.ResponseCode()!=200 && req.ResponseCode()!=401) throw("revocation failed");
-            ForgetDevice(); return;
+            ForgetDevice();
+            return;
         } catch {
             if(attempt==generation) {
                 ScheduleRetry();
@@ -299,8 +326,11 @@ namespace RecorderPairing {
     void Tick() {
         if(!initialized) LoadDevice();
         if(busy || storageBlocked || deviceCredential.Length==0 || Time::Stamp<retryAt) return;
-        if(revokePending) { startnew(Revoke); return; }
-        if(capability.Length==0 || expiresAt<=Time::Stamp+120) startnew(Renew);
+        if (revokePending) {
+            startnew(Revoke);
+            return;
+        }
+        if(capability.Length==0 || expiresAt<=Time::Stamp + RenewLeadSeconds) startnew(Renew);
     }
 
     void Draw() {
