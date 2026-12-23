@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import re
+import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,14 +15,33 @@ REQUIRED = {
 }
 SANDBOX_URL = "https://zenith-api-test.zenithtrackmania.workers.dev"
 
+# This is Zenith's intentionally small manifest contract, not a complete
+# Openplanet manifest schema. Review new fields against authoritative sources
+# before extending it.
+def read_manifest(path: Path) -> str:
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+    if set(config) != {"meta", "script"}:
+        raise ValueError("unexpected manifest sections")
+    meta = config["meta"]
+    script = config["script"]
+    if not isinstance(meta, dict) or not isinstance(script, dict):
+        raise ValueError("manifest sections must be tables")
+    if set(meta) != {"name", "author", "category", "version"}:
+        raise ValueError("unexpected Zenith metadata fields; verify the manifest contract")
+    for field in ("name", "author", "category"):
+        if not isinstance(meta[field], str) or not meta[field].strip():
+            raise ValueError("invalid metadata field: " + field)
+    version = meta["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("missing or invalid recorder version")
+    if script != {"dependencies": ["MLHook", "MLFeedRaceData"]}:
+        raise ValueError("unexpected dependency contract")
+    return version
+
+
 def package(output: Path) -> Path:
     manifest = PLUGIN / "info.toml"
-    config = manifest.read_text(encoding="utf-8")
-    version_match = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$', config, re.M)
-    if not version_match:
-        raise ValueError("missing recorder version")
-    if not re.search(r'^dependencies\s*=\s*\["MLHook", "MLFeedRaceData"\]\s*$', config, re.M):
-        raise ValueError("unexpected dependency contract")
+    version = read_manifest(manifest)
     paths = sorted((PLUGIN / "src").rglob("*.as"))
     if not REQUIRED.issubset({p.name for p in paths}):
         raise ValueError("missing recorder source")
@@ -31,7 +51,7 @@ def package(output: Path) -> Path:
     if not re.search(r'const string baseUrl\s*=\s*"' + re.escape(SANDBOX_URL) + r'"\s*;', pairing):
         raise ValueError("recorder is not pinned to the sandbox endpoint")
     output.mkdir(parents=True, exist_ok=True)
-    target = output / ("ZenithRecorder-testing-" + version_match.group(1) + ".op")
+    target = output / ("ZenithRecorder-testing-" + version + ".op")
     entries = [manifest] + paths
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for source in entries:

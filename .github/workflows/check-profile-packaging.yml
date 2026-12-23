@@ -12,6 +12,7 @@ on:
       - "tools/openplanet/**"
       - "zenith-recorder/**"
       - "scripts/package-zenith-recorder.py"
+      - "scripts/test-recorder-manifest.py"
       - "scripts/package-profile.mjs"
       - "scripts/resolve-module-profile.mjs"
       - "scripts/sync-league-config*.mjs"
@@ -91,6 +92,7 @@ jobs:
 
       - name: Package sandbox-only Zenith Recorder
         run: |
+          python3 scripts/test-recorder-manifest.py
           python3 scripts/package-zenith-recorder.py --out dist/ci/recorder-testing
           (cd dist/ci/recorder-testing && sha256sum -c *.op.sha256)
       - name: Attach recorder source package for in-game testing
