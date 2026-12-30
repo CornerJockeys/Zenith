@@ -1,3 +1,5 @@
+import {readTransactionWindow,recordTransactionWindow,readPlayerTransactions,recordPlayerTransaction} from "./season-transactions.js";
+import {getPlayerIdentityByDiscord} from "./player-identity.js";
 import {handlePracticeAvailability} from "./scheduling/practice-availability.js";
 import {handlePersonalStatisticsExport} from './personal-statistics-export.js';
 import {handlePlayerSeasonProfile} from './player-season-profile.js';
@@ -760,6 +762,39 @@ export async function handleActivityApi(request, url, env, leagueId) {
     if(!auth.ok)return auth.response;
     if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError('league_server_required',403);
     return handlePlayerSeasonProfile(requireDb(env),url,leagueId,auth.principal.userId);
+  }
+  const transactionWindowRoute=url.pathname.match(/^\/api\/activity\/admin\/seasons\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})\/transaction-window$/);
+  if(transactionWindowRoute){
+    if(!["GET","POST"].includes(request.method))return methodNotAllowed();
+    if(request.method==="POST"){const fresh=await authenticateActivityRequest(request,env,{requireFresh:true});if(!fresh.ok)return fresh.response;}
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    try{
+      const db=requireDb(env),seasonId=transactionWindowRoute[1];
+      if(request.method==="GET")return jsonNoStore(await readTransactionWindow(db,leagueId,seasonId));
+      const input=await readPanelJson(request,4096).catch(()=>null);
+      return jsonNoStore(await recordTransactionWindow(db,{leagueId,seasonId,actorTmidNumber:auth.tmidNumber,input}));
+    }catch(e){const code=String(e?.message??"");if(code==="transaction_season_not_found")return jsonError(code,404);
+      if(/^(invalid_transaction_window|invalid_salary_cutoff)$/.test(code))return jsonError(code,400);
+      if(code.includes("transaction_window_conflict"))return jsonError("transaction_window_conflict",409);
+      return jsonError("transaction_window_unavailable",503);}
+  }
+  if(url.pathname==="/api/activity/transactions"){
+    if(!["GET","POST"].includes(request.method))return methodNotAllowed();
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:request.method==="POST"});if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    const seasonId=url.searchParams.get("seasonId"),franchiseKey=url.searchParams.get("franchiseKey");
+    try{
+      const db=requireDb(env),identity=await getPlayerIdentityByDiscord(db,leagueId,auth.principal.userId);
+      if(identity?.membershipStatus!=="active"||!Number.isSafeInteger(identity.tmidNumber))return jsonError("transaction_authority_required",403);
+      const scope={leagueId,seasonId,franchiseKey,actorTmidNumber:identity.tmidNumber};
+      if(request.method==="GET")return jsonNoStore(await readPlayerTransactions(db,scope,{search:url.searchParams.get("search")??""}));
+      const input=await readPanelJson(request,4096).catch(()=>null);
+      return jsonNoStore(await recordPlayerTransaction(db,scope,input));
+    }catch(e){const code=String(e?.message??"");
+      if(code.includes("roster_activity_authority_required"))return jsonError("transaction_authority_required",403);
+      if(code==="invalid_transaction")return jsonError(code,400);
+      const known=code.match(/\b(transaction_[a-z_]+|salary_cap_[a-z_]+)\b/);
+      return known?jsonError(known[1],409):jsonError("transaction_unavailable",503);}
   }
   if(url.pathname==='/api/activity/roster-activity'){
     if(String(env.ZENITH_ROSTER_ACTIVITY_ENABLED)!=='true')return jsonError('roster_activity_disabled',404);
