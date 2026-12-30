@@ -152,3 +152,16 @@ test('roster panel confirms an immutable request, retries lost response and refr
   assert.ok(find(host,n=>n.tag==='button'&&n.textContent==='Reactivate'));
  }finally{globalThis.document=prior;}
 });
+
+test('GM practice availability remains visible without fixture availability or an active season',()=>{
+ const dashboard=source('gm-dashboard.ts');
+ assert.match(dashboard,/actions\.splice\(2,0,\['availability','Availability'\]\)/);
+ assert.doesNotMatch(dashboard,/if\(context\.availabilityEnabled\)actions\.splice/);
+ const practice=dashboard.indexOf("if(tab==='availability'){");
+ const seasonGate=dashboard.indexOf("if(!league.activeSeason||");
+ assert.ok(practice>=0&&seasonGate>practice);
+ assert.match(dashboard,/mountTeamPracticeAvailability\(practice,api,\[team\.franchiseKey\]\)/);
+ const panel=source('practice-availability.ts').split('export function mountTeamPracticeAvailability')[1];
+ assert.match(panel,/\/api\/activity\/practice-availability\/team/);
+ assert.doesNotMatch(panel,/seasonId|weekKey|\/api\/activity\/availability\/team/);
+});
