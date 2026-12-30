@@ -1,6 +1,6 @@
 import {getSeasonCompetitionPolicy} from "./season-competition-policy.js";
 import {validateManualRegularFixture} from "./scheduling/calendar-service.js";
-import { syncFranchiseAssignmentRoles } from "./discord-role-sync.js";
+import { syncFranchiseAssignmentRoles, syncRegisteredRole } from "./discord-role-sync.js";
 import {
   reconcileFranchiseDiscord,
   removeFranchiseDiscordRoleFromMembers,
@@ -565,11 +565,15 @@ export async function assignRosterMember(
     tmidNumber,
   );
 
+  let registeredRoleSync;
+  try { registeredRoleSync=await syncRegisteredRole(env,db,leagueId,tmidNumber); }
+  catch { registeredRoleSync={failed:true,error:"registered_role_sync_unavailable"}; }
   return jsonNoStore(
     {
       status: "ok",
       membership: publicRosterMembership(row),
       discordSync,
+      registeredRoleSync,
     },
     201,
   );
@@ -640,10 +644,14 @@ export async function endRosterMembership(
     Number(existing.tmid_number),
   );
 
+  let registeredRoleSync;
+  try { registeredRoleSync=await syncRegisteredRole(env,db,leagueId,Number(existing.tmid_number)); }
+  catch { registeredRoleSync={failed:true,error:"registered_role_sync_unavailable"}; }
   return jsonNoStore({
     status: "ok",
     membershipId,
     discordSync,
+    registeredRoleSync,
   });
 }
 
