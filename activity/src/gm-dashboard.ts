@@ -1,6 +1,7 @@
 import {mountTransactionsPanel} from './transactions-panel';
 import {mountRosterActivity} from './roster-activity-panel';
 import {mountTeamAvailability} from './availability';
+import {mountTeamPracticeAvailability} from './practice-availability';
 import type {ActivityApi} from './admin';
 import {mountEligibilityPanel} from './eligibility-panel';
 import {mountMatchesPanel} from './matches';
@@ -83,8 +84,7 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
    const actions:[Tab,string][]=[['overview','Overview'],['eligibility','Eligibility'],['schedule','Schedule']];
    actions.splice(1,0,['transactions','Transactions']);
    if(context.rosterActivityEnabled)actions.splice(1,0,['roster','Roster']);
-   if(context.availabilityEnabled)actions.splice(2,0,['availability','Availability']);
-   if(tab==='availability'&&!context.availabilityEnabled)tab='overview';
+   actions.splice(2,0,['availability','Availability']);
    const paint=()=>{
     const team=franchises.find(f=>f.franchiseKey===selected);if(!team)return;
     const roles=(context.franchiseStaff??[]).filter(a=>a.franchiseKey===selected).map(a=>(config.labels['franchise.position.'+a.position]??a.position.toUpperCase())+(a.position==='captain'?(a.captainDivision&&a.captainSeasonId?' · '+a.captainDivision+' ('+a.captainSeasonId+')':' · Unscoped'):'')+(a.temporary?' · Temp':''));
@@ -96,6 +96,15 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
     if(tab==='transactions'&&!transactionsAllowed)tab='overview';
     for(const btn of navigation.querySelectorAll<HTMLButtonElement>('button')){const active=btn.dataset.tab===tab;if(btn.dataset.tab==='roster')btn.hidden=!rosterAllowed;if(btn.dataset.tab==='transactions')btn.hidden=!transactionsAllowed;btn.classList.toggle('resolve',active);btn.setAttribute('aria-pressed',String(active));}
     if(tab==='overview'){overview(body,team,league,config.labels);return;}
+    if(tab==='availability'){
+     const practice=el('section');practice.className='subsection';body.append(practice);
+     mountTeamPracticeAvailability(practice,api,[team.franchiseKey]);
+     if(context.availabilityEnabled&&league.activeSeason&&league.activeSeason.seasonId===context.activeSeason?.seasonId){
+      const weekly=el('section');weekly.className='subsection';body.append(weekly);
+      mountTeamAvailability(weekly,api,league.activeSeason.seasonId,team.franchiseKey);
+     }
+     return;
+    }
     if(!league.activeSeason||league.activeSeason.seasonId!==context.activeSeason?.seasonId){body.append(el('p','Active season is unavailable or has changed. Refresh before managing fixtures.'));return;}
     // Give the existing async panels a disposable host; late responses cannot
     // replace the currently selected franchise or dashboard tab.
@@ -103,7 +112,6 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
     if(tab==='transactions')mountTransactionsPanel(child,api,league.activeSeason.seasonId,team.franchiseKey);
     else if(tab==='roster')mountRosterActivity(child,api,league.activeSeason.seasonId,team.franchiseKey);
     else if(tab==='eligibility')mountEligibilityPanel(child,api,league.activeSeason.seasonId,'team',team.franchiseKey);
-    else if(tab==='availability')mountTeamAvailability(child,api,league.activeSeason.seasonId,team.franchiseKey);
     else mountMatchesPanel(child,api,league.activeSeason.seasonId,onChanged,team.franchiseKey,!!context.availabilityEnabled,(context.franchiseStaff??[]).some(a=>a.franchiseKey===team.franchiseKey&&a.position==='agm'));
    };
    for(const [key,label] of actions){const btn=el('button',label);btn.type='button';btn.className='mini-action';btn.dataset.tab=key;btn.onclick=()=>{tab=key;paint();};navigation.append(btn);}

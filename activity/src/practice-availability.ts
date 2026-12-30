@@ -47,11 +47,15 @@ export function mountPracticeAvailability(host:HTMLElement,api:ActivityApi,teams
  void api<Report>('/api/activity/practice-availability/mine').then(data=>{
   revision=data.revision;slots=new Map(data.slots.map(s=>[s.slot,s.state]));loaded=true;status.textContent='Select a time to cycle unavailable, available and preferred.';
  }).catch(()=>{status.textContent='Practice availability could not be loaded.';}).finally(()=>{busy=false;paint();});
- if(teams.length){
-  const section=el('section'),team=el('select'),result=el('div'),teamDay=el('select'),refresh=button('Refresh team availability');
+ if(teams.length){const teamHost=el('section');host.append(teamHost);mountTeamPracticeAvailability(teamHost,api,teams);}
+}
+export function mountTeamPracticeAvailability(host:HTMLElement,api:ActivityApi,teams:string[]){
+ if(!teams.length){host.replaceChildren(el('p','No authorized teams.'));return;}
+
+  const team=el('select'),result=el('div'),teamDay=el('select'),refresh=button('Refresh team availability');
   for(const key of teams){const o=el('option',key);o.value=key;team.append(o);}
   days.forEach((name,i)=>{const o=el('option',name);o.value=String(i);teamDay.append(o);});
-  section.append(el('h3','Team practice availability'),label('Team',team),label('UTC day',teamDay),refresh,result);host.append(section);
+  host.replaceChildren(el('h3','Team practice availability'),el('p','Recurring player availability. No match week is required. Times shown in '+zone+'.'),label('Team',team),label('UTC day',teamDay),refresh,result);
   let seq=0;
   const load=async()=>{
    const id=++seq;result.replaceChildren(el('p','Loading team availability…'));
@@ -67,5 +71,5 @@ export function mountPracticeAvailability(host:HTMLElement,api:ActivityApi,teams
    }catch{if(id===seq)result.replaceChildren(el('p','Team availability is unavailable.'));}
   };
   team.onchange=teamDay.onchange=refresh.onclick=()=>void load();void load();
- }
+
 }

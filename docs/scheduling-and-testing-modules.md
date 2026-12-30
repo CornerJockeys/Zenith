@@ -115,3 +115,7 @@ My Zenith exposes recurring practice availability for active league members with
 Authorized GM/AGM assignments can view aggregate team practice availability for active roster memberships in planned, registration and active seasons. Scoped captains see only their assigned season/division roster. No individual report details are returned in the team view. Unassigned or unconfirmed roster members cannot be included in a team heatmap.
 
 Practice reports are stored separately from calendar-revision-specific competition reports. They do not confirm team availability, propose times, send notifications, or alter match scheduling. Existing fixture scheduling and its activation flags remain unchanged. Apply migration 0139 before deploying the Activity and API. Live Discord authentication and role-scoped team visibility require acceptance testing.
+
+## GM practice availability navigation
+
+The GM Dashboard Availability tab opens the recurring team practice heatmap independently of the fixture availability flag and active season. If the separately commissioned match-week availability feature is enabled, its weekly heatmap also appears for the active season. Individual player reports remain private. The existing team practice endpoint enforces franchise authority.
