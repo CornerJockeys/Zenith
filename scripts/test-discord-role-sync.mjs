@@ -400,6 +400,7 @@ try {
 
   // Registered is a derived free-agent role, not the externally managed Member role.
   const registeredRole='1552991795913433248';
+  const seasonRole='1587689170766266559';
   const memberRole='1551850500184612102';
   const productionEnv={...env,ZENITH_COMPETITION_ENVIRONMENT:'production'};
   sqlite.prepare("INSERT INTO seasons(league_id,season_id,name,status,created_by_tmid_number,created_at,updated_at) VALUES('Zenith','registration-test','Registration test','active',7,?,?)").run(now,now);
@@ -408,23 +409,27 @@ try {
   const startRegistered=calls.length;
   const added=await syncRegisteredRole(productionEnv,db,'Zenith',7);
   assert(added.changed&&franchiseMemberRoles.has(registeredRole),'registered free agent did not receive Registered');
+  assert(franchiseMemberRoles.has(seasonRole),'season registrant role missing');
   const matched=await syncRegisteredRole(productionEnv,db,'Zenith',7);
   assert(matched.matched&&!matched.changed,'matching Registered role not recognized');
   assert(calls.slice(startRegistered).filter(c=>c.method==='PUT'&&c.url.endsWith('/roles/'+registeredRole)).length===1,'matching role was written again');
   sqlite.prepare("UPDATE season_registrations SET status='withdrawn',withdrawn_at=?,updated_at=? WHERE league_id='Zenith' AND season_id='registration-test' AND tmid_number=7").run(now,now);
   const removed=await syncRegisteredRole(productionEnv,db,'Zenith',7);
   assert(removed.changed&&!franchiseMemberRoles.has(registeredRole),'withdrawn player retained Registered');
+  assert(!franchiseMemberRoles.has(seasonRole),'withdrawn player retained season role');
   assert(franchiseMemberRoles.has(memberRole),'Registered reconciliation removed Member');
   sqlite.prepare("UPDATE season_registrations SET status='active',withdrawn_at=NULL WHERE league_id='Zenith' AND season_id='registration-test' AND tmid_number=7").run();
   await syncRegisteredRole(productionEnv,db,'Zenith',7);
   assert(franchiseMemberRoles.has(registeredRole),'re-registration did not restore Registered');
   sqlite.prepare("INSERT INTO season_roster_memberships(membership_id,league_id,season_id,franchise_key,tmid_number,status,joined_at,assigned_by_tmid_number,created_at,updated_at) VALUES('registered-test-roster','Zenith','registration-test','summit',7,'active',?,7,?,?)").run(now,now,now);
+  franchiseMemberRoles.delete(seasonRole);
   const beforeSigned=calls.length;
   const signed=await syncRegisteredRole(productionEnv,db,'Zenith',7);
-  assert(signed.transactionDeferred&&calls.length===beforeSigned,'signed player role transition was not deferred');
+  assert(signed.transactionDeferred&&franchiseMemberRoles.has(seasonRole),'signed registrant did not receive season role');
+  assert(calls.slice(beforeSigned).filter(c=>['PUT','DELETE'].includes(c.method)).every(c=>c.url.endsWith('/roles/'+seasonRole)),'signed player free-agent role changed');
   const beforeSandbox=calls.length;
   assert((await syncRegisteredRole({...productionEnv,ZENITH_COMPETITION_ENVIRONMENT:'testing'},db,'Zenith',7)).skipped&&calls.length===beforeSandbox,'testing role reconciliation reached Discord');
-  assert(calls.slice(startRegistered).filter(c=>['PUT','DELETE'].includes(c.method)).every(c=>c.url.endsWith('/roles/'+registeredRole)),'registration touched a role other than Registered');
+  assert(calls.slice(startRegistered).filter(c=>['PUT','DELETE'].includes(c.method)).every(c=>c.url.endsWith('/roles/'+registeredRole)||c.url.endsWith('/roles/'+seasonRole)),'registration touched a role other than Registered');
   console.log('- Registered add, no redundant writes, withdrawal, restore and signed deferral: verified');
 
   console.log('Discord role synchronization contract checks passed.');
