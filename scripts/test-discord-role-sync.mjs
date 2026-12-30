@@ -424,22 +424,22 @@ try {
   sqlite.prepare("UPDATE franchises SET discord_role_id=? WHERE league_id='Zenith' AND franchise_key='summit'").run(teamRoleId);
   franchiseMemberRoles.add(teamRoleId);
   await syncRegisteredRole(productionEnv,db,'Zenith',7);
-  assert(!franchiseMemberRoles.has(seasonRole),'team role holder retained tryout role');
+  assert(!franchiseMemberRoles.has(seasonRole)&&!franchiseMemberRoles.has(registeredRole),'team role holder retained free-agent or tryout role');
   franchiseMemberRoles.delete(teamRoleId);
   await syncRegisteredRole(productionEnv,db,'Zenith',7);
-  assert(franchiseMemberRoles.has(seasonRole),'unaffiliated registrant did not regain tryout role');
+  assert(franchiseMemberRoles.has(seasonRole)&&franchiseMemberRoles.has(registeredRole),'unaffiliated registrant did not regain both roles');
   sqlite.prepare("INSERT INTO season_roster_memberships(membership_id,league_id,season_id,franchise_key,tmid_number,status,joined_at,assigned_by_tmid_number,created_at,updated_at) VALUES('registered-test-roster','Zenith','registration-test','summit',7,'active',?,7,?,?)").run(now,now,now);
   const beforeSigned=calls.length;
   const signed=await syncRegisteredRole(productionEnv,db,'Zenith',7);
-  assert(signed.transactionDeferred&&!franchiseMemberRoles.has(seasonRole),'signed registrant retained tryout role');
-  assert(calls.slice(beforeSigned).filter(c=>['PUT','DELETE'].includes(c.method)).every(c=>c.url.endsWith('/roles/'+seasonRole)),'signed player free-agent role changed');
+  assert(signed.matched&&!franchiseMemberRoles.has(seasonRole)&&!franchiseMemberRoles.has(registeredRole),'signed registrant retained free-agent or tryout role');
+  assert(calls.slice(beforeSigned).filter(c=>['PUT','DELETE'].includes(c.method)).length===2,'signing should remove both roles');
   sqlite.prepare("UPDATE season_roster_memberships SET status='ended',left_at=?,updated_at=? WHERE membership_id='registered-test-roster'").run(now,now);
   await syncRegisteredRole(productionEnv,db,'Zenith',7);
-  assert(franchiseMemberRoles.has(seasonRole),'released active registrant did not regain tryout role');
+  assert(franchiseMemberRoles.has(seasonRole)&&franchiseMemberRoles.has(registeredRole),'released active registrant did not regain both roles');
   const beforeSandbox=calls.length;
   assert((await syncRegisteredRole({...productionEnv,ZENITH_COMPETITION_ENVIRONMENT:'testing'},db,'Zenith',7)).skipped&&calls.length===beforeSandbox,'testing role reconciliation reached Discord');
   assert(calls.slice(startRegistered).filter(c=>['PUT','DELETE'].includes(c.method)).every(c=>c.url.endsWith('/roles/'+registeredRole)||c.url.endsWith('/roles/'+seasonRole)),'registration touched a role other than Registered');
-  console.log('- Registered add, no redundant writes, withdrawal, restore and signed deferral: verified');
+  console.log('- Registered add, no redundant writes, withdrawal, restore and signed role removal: verified');
 
   console.log('Discord role synchronization contract checks passed.');
   console.log('- League Member add/remove: verified');
