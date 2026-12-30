@@ -1,0 +1,24 @@
+name: Season transactions
+on:
+  pull_request:
+    paths:
+      - 'backend/api/src/season-transactions.js'
+      - 'backend/api/src/activity-http.js'
+      - 'backend/api/src/scheduling/windows.js'
+      - 'backend/api/migrations/0140_season_transactions.sql'
+      - 'activity/src/**'
+      - 'scripts/test-season-transactions.mjs'
+      - '.github/workflows/season-transactions.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: node --test scripts/test-season-transactions.mjs
+      - run: npm install --no-audit --no-fund
+        working-directory: activity
+      - run: npm run check
+        working-directory: activity
