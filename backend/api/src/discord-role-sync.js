@@ -312,8 +312,7 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
   }
 }
 
-// Registration owns the season registrant role and the free-agent Registered role.
-// Franchise role changes remain owned by the transaction workflow.
+// Registration and roster state determine both free-agent and tryout roles.
 export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
   if (env?.ZENITH_COMPETITION_ENVIRONMENT !== "production") return { skipped: true };
   const identity=await getPlayerIdentityByTmid(db,leagueId,tmidNumber);
@@ -350,24 +349,18 @@ export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
       .bind(leagueId).all()).results??[];
     const hasTeamRole=teamRoles.some(team=>membership.roles.includes(String(team.discord_role_id).trim()));
     const seasonDesired=membership.member&&row.membership_status==="active"&&Boolean(row.registered)&&!Boolean(row.signed)&&!hasTeamRole;
-    if(membership.roles.includes(seasonRoleId)!==Boolean(seasonDesired)){
-      const change=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId:seasonRoleId,
-        add:Boolean(seasonDesired),entityType:"season_registration",entityId:`TM${tmidNumber}`});
+    desired=Number(Boolean(seasonDesired));
+    observed=Number(membership.roles.includes(roleId));
+    let changedAny=false;
+    for(const [id,present] of [[seasonRoleId,membership.roles.includes(seasonRoleId)],[roleId,Boolean(observed)]]){
+      if(present===Boolean(desired))continue;
+      const change=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId:id,
+        add:Boolean(desired),entityType:"season_registration",entityId:`TM${tmidNumber}`});
       if(!change.changed)throw Error("registered_role_sync_failed");
+      changedAny=true;
     }
-    if(row.signed)result={skipped:true,transactionDeferred:true};
-    else {
-      observed=Number(membership.roles.includes(roleId));
-      desired=Number(membership.member&&row.membership_status==="active"&&Boolean(row.registered));
-      if(desired===observed)result={changed:false,matched:true};
-      else {
-        const changed=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId,add:Boolean(desired),
-          entityType:"season_registration",entityId:`TM${tmidNumber}`});
-        if(!changed.changed)throw Error("registered_role_sync_failed");
-        observed=desired;
-        result={changed:true,matched:true};
-      }
-    }
+    observed=desired;
+    result={changed:changedAny,matched:true};
   }catch(error){
     const known=["registered_role_mapping_invalid","registered_identity_changed","membership_verification_unavailable","registered_role_sync_failed"];
     const code=known.includes(error?.message)?error.message:"registered_role_sync_unavailable";
