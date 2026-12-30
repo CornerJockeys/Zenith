@@ -530,3 +530,5 @@ assert(JSON.stringify(rehearsal.prepare("SELECT * FROM schedule_notification_out
 assert(rehearsal.prepare("PRAGMA foreign_key_check").all().length===0,"outbox migration created FK violations");
 rehearsal.close();
 console.log("- outbox migration preserves pre-existing leases and retry history: verified");
+
+await import('./test-practice-availability.mjs');
