@@ -377,3 +377,9 @@ See [Recorder reviewability](recorder-reviewability.md) for the fixed testing/pr
 ## 2026-12-30 — Season scheduling and transactions
 
 Source now includes calendar-based bye warnings, a GM/AGM player transactions center and an admin-controlled season opening window. Signings require confirmed salary evidence and server-enforced cap checks. Staff assignments remain league-admin managed. The transactions Discord channel is deferred. Commission the season policy, calendar, salary snapshots and opening dates during release preparation. See [S1 release readiness](s1-release-readiness.md) for safeguards and acceptance requirements.
+
+## 2026-12-30 — Calendar and transactions production deployment
+
+[Release run 52763853659](https://github.com/CornerJockeys/Zenith/actions/runs/52763853659) deployed main `f6a91b31765e1939311c99abc601e2dd16b41d98` to production Worker `zenith-api` version `67437a1c-2c73-4930-a6e2-3a265a43e286`, including Activity assets. D1 migrations 0139 and 0140 applied successfully; the post-deployment ledger reported no pending migrations and production health passed. The scoped release preserved existing secrets and held export/archive and scrim command gates off. A pre-migration recovery bookmark was captured in the private workflow artifact. No Discord command registration or transaction opening window was changed.
+
+Transactions default to locked until a league admin schedules an opening window. Confirm the intended season, cap policy and current salary snapshot before signings. Signed-in GM/AGM interaction and bye-week UI acceptance remain to be checked in the live Activity. Deployment verifies health and build, not those authenticated workflows.
