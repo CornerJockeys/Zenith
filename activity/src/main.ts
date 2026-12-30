@@ -1,3 +1,4 @@
+import {mountPracticeAvailability} from './practice-availability';
 import {mountPersonalStatisticsExport} from './personal-statistics-export';
 import {mountPlayerSeasonProfile} from './player-season-profile';
 import {mountMyAvailability} from './availability';
@@ -645,9 +646,11 @@ function renderView(viewId: string): void {
       const scrims=document.createElement('section');scrims.className='subsection';panel.append(scrims);
       mountScrimHistory(scrims,api,context.player.tmid);
     }
-    if (context?.availabilityEnabled && context.player?.membershipStatus==='active' && context.activeSeason) {
+    if (context?.serverScope==='league' && context.player?.membershipStatus==='active') {
       const availability=document.createElement('section');availability.className='subsection';panel.append(availability);
-      mountMyAvailability(availability,api,context.activeSeason.seasonId);
+      const now=Math.floor(Date.now()/1000);
+      const teams=[...new Set((context.franchiseStaff??[]).filter(a=>['gm','agm','captain'].includes(a.position)&&(a.endsAt===null||a.endsAt>now)).map(a=>a.franchiseKey))];
+      mountPracticeAvailability(availability,api,teams);
     }
     if (context?.player?.tmid && context.activeSeason) {
       const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);

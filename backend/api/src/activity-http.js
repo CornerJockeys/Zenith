@@ -1,3 +1,4 @@
+import {handlePracticeAvailability} from "./scheduling/practice-availability.js";
 import {handlePersonalStatisticsExport} from './personal-statistics-export.js';
 import {handlePlayerSeasonProfile} from './player-season-profile.js';
 import {handleRosterActivityRequest} from './activity-roster-activity.js';
@@ -823,6 +824,12 @@ export async function handleActivityApi(request, url, env, leagueId) {
     }
   }
 
+  if (["/api/activity/practice-availability/mine","/api/activity/practice-availability/team"].includes(url.pathname)) {
+    const auth=await authenticateActivityRequest(request,env,{requireFresh:true});
+    if(!auth.ok)return auth.response;
+    if(auth.principal.guildId!==LEAGUE_GUILD_ID)return jsonError("league_server_required",403);
+    return handlePracticeAvailability(request,url,requireDb(env),leagueId,auth.principal.userId);
+  }
   const fixtureAvailability=url.pathname.match(/^\/api\/activity\/availability\/fixtures\/([^/]+)$/);
   if (fixtureAvailability||["/api/activity/availability/mine","/api/activity/availability/team"].includes(url.pathname)) {
     if (String(env.ZENITH_AVAILABILITY_ENABLED)!=="true") return jsonError("availability_disabled",404);
