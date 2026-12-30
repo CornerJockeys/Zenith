@@ -1,3 +1,4 @@
+import {mountTransactionWindowAdmin} from './transaction-window-admin';
 import {mountDiscordDestinationDrafts} from './discord-destinations';
 import {mountCorrectionAdmin} from './correction-admin';
 import {mountCompetitionControls} from './competition-controls';
@@ -554,6 +555,12 @@ export function mountLeagueAdminPanel(
         const heading = section.querySelector('h3')?.textContent?.trim() ?? '';
         section.dataset.adminArea = areaFor(heading);
       }
+      const transactionWindow=document.createElement('section');
+      transactionWindow.className='admin-section';
+      transactionWindow.dataset.adminArea='league';
+      const firstLeague=sections.find(section=>section.dataset.adminArea==='league');
+      if(firstLeague)firstLeague.before(transactionWindow);else panel.append(transactionWindow);
+      mountTransactionWindowAdmin(transactionWindow,api,config.seasons);
       const navigation = document.createElement('nav');
       navigation.className = 'admin-tab-nav';
       navigation.setAttribute('aria-label', 'Admin sections');

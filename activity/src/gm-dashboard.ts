@@ -1,3 +1,4 @@
+import {mountTransactionsPanel} from './transactions-panel';
 import {mountRosterActivity} from './roster-activity-panel';
 import {mountTeamAvailability} from './availability';
 import type {ActivityApi} from './admin';
@@ -10,7 +11,7 @@ type Person={tmid:string;tmName:string};
 type Franchise={franchiseKey:string;displayName:string;shortName:string;roster:(Person&{roleKey:string})[];staff:(Person&{position:string;temporary:boolean})[]};
 type Fixture={matchId:string;roundKey:string;division:string|null;homeTeamKey:string;awayTeamKey:string;homeName:string;awayName:string;status:string;scheduledStartAt:number|null};
 type League={activeSeason:{seasonId:string;name:string}|null;franchises:Franchise[];matches:Fixture[]};
-type Tab='overview'|'eligibility'|'schedule'|'availability'|'roster';
+type Tab='overview'|'eligibility'|'schedule'|'availability'|'roster'|'transactions';
 
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string):HTMLElementTagNameMap[K]=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const date=(n:number|null)=>n===null?'Not scheduled':new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(n*1000));
@@ -80,6 +81,7 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
    const navigation=el('nav');navigation.className='admin-tab-nav';navigation.setAttribute('aria-label','GM dashboard sections');
    const body=el('section');body.className='subsection';
    const actions:[Tab,string][]=[['overview','Overview'],['eligibility','Eligibility'],['schedule','Schedule']];
+   actions.splice(1,0,['transactions','Transactions']);
    if(context.rosterActivityEnabled)actions.splice(1,0,['roster','Roster']);
    if(context.availabilityEnabled)actions.splice(2,0,['availability','Availability']);
    if(tab==='availability'&&!context.availabilityEnabled)tab='overview';
@@ -90,13 +92,16 @@ export function mountGmDashboard(panel:HTMLElement,api:ActivityApi,onChanged:()=
     body.replaceChildren();
     const rosterAllowed=dashboardCanManageRoster(context,team.franchiseKey);
     if(tab==='roster'&&!rosterAllowed)tab='overview';
-    for(const btn of navigation.querySelectorAll<HTMLButtonElement>('button')){const active=btn.dataset.tab===tab;if(btn.dataset.tab==='roster')btn.hidden=!rosterAllowed;btn.classList.toggle('resolve',active);btn.setAttribute('aria-pressed',String(active));}
+    const transactionsAllowed=(context.franchiseStaff??[]).some(a=>a.franchiseKey===team.franchiseKey&&['gm','agm'].includes(a.position)&&(a.endsAt===null||a.endsAt>Math.floor(Date.now()/1000)));
+    if(tab==='transactions'&&!transactionsAllowed)tab='overview';
+    for(const btn of navigation.querySelectorAll<HTMLButtonElement>('button')){const active=btn.dataset.tab===tab;if(btn.dataset.tab==='roster')btn.hidden=!rosterAllowed;if(btn.dataset.tab==='transactions')btn.hidden=!transactionsAllowed;btn.classList.toggle('resolve',active);btn.setAttribute('aria-pressed',String(active));}
     if(tab==='overview'){overview(body,team,league,config.labels);return;}
     if(!league.activeSeason||league.activeSeason.seasonId!==context.activeSeason?.seasonId){body.append(el('p','Active season is unavailable or has changed. Refresh before managing fixtures.'));return;}
     // Give the existing async panels a disposable host; late responses cannot
     // replace the currently selected franchise or dashboard tab.
     const child=el('div');body.append(child);
-    if(tab==='roster')mountRosterActivity(child,api,league.activeSeason.seasonId,team.franchiseKey);
+    if(tab==='transactions')mountTransactionsPanel(child,api,league.activeSeason.seasonId,team.franchiseKey);
+    else if(tab==='roster')mountRosterActivity(child,api,league.activeSeason.seasonId,team.franchiseKey);
     else if(tab==='eligibility')mountEligibilityPanel(child,api,league.activeSeason.seasonId,'team',team.franchiseKey);
     else if(tab==='availability')mountTeamAvailability(child,api,league.activeSeason.seasonId,team.franchiseKey);
     else mountMatchesPanel(child,api,league.activeSeason.seasonId,onChanged,team.franchiseKey,!!context.availabilityEnabled,(context.franchiseStaff??[]).some(a=>a.franchiseKey===team.franchiseKey&&a.position==='agm'));

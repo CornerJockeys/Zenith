@@ -53,7 +53,7 @@ type MatchRecord = {
   scheduledStartAt: number | null;
   scheduledByTmidNumber: number | null;
   scheduleVersion: number;
-  schedulingWindow?: {originalCompetitiveWeek:string;original:{startsAt:number;endsAt:number;deadlineAt:number}|null;effective:{startsAt:number;endsAt:number;deadlineAt:number}|null;postponed:boolean;state:string};
+  schedulingWindow?: {originalCompetitiveWeek:string;original:{startsAt:number;endsAt:number;deadlineAt:number}|null;effective:{startsAt:number;endsAt:number;deadlineAt:number}|null;postponed:boolean;state:string;byeNotice?:{currentWeek:string;upcomingWeek:string;teamByes:string[];leagueBye:boolean}|null};
   proposals: ScheduleProposal[];
   access: {
     canPropose: boolean;
@@ -165,6 +165,7 @@ function matchMarkup(match: MatchRecord,franchiseKey?:string,availabilityMode=fa
       </div>
 
       ${match.schedulingWindow?.effective ? `<p class="hint">Competitive week: ${escapeHtml(match.roundKey)} · ${escapeHtml(match.schedulingWindow.state.replaceAll("_"," "))}${match.schedulingWindow.postponed?" · Postponed":""} · Scheduling deadline: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.deadlineAt))} · Play window: ${escapeHtml(formatDateTime(match.schedulingWindow.effective.startsAt))} – ${escapeHtml(formatDateTime(match.schedulingWindow.effective.endsAt))} (exclusive end)</p>` : ""}
+      ${match.schedulingWindow?.byeNotice ? `<p class="hint" role="note"><strong>Bye week warning.</strong> ${match.schedulingWindow.byeNotice.leagueBye?"The league is on bye":"A team has a bye"} in ${escapeHtml(match.schedulingWindow.byeNotice.currentWeek)}. Any time proposed here is for the upcoming match week ${escapeHtml(match.schedulingWindow.byeNotice.upcomingWeek)}. Choose a time within its play window.</p>` : ""}
       ${availabilityTeams.map(t=>`<details data-fixture-availability data-team-key="${escapeHtml(t)}"><summary>Team availability — ${escapeHtml(t)}</summary><div data-team-availability-body></div></details>`).join('')}
       ${match.access.canPropose&&(!availabilityMode||(!franchiseKey&&!match.access.actingFranchises.length)) ? `
         <form class="schedule-form" data-propose-time>
