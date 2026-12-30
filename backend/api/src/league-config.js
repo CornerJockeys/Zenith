@@ -48,6 +48,12 @@ export const KNOWN_RUNTIME_SETTINGS = Object.freeze({
     type: "discord_role_id",
     defaultValue: "1551675104575098940",
   },
+  "discord.role.season_registrant": {
+    serverScope: "league",
+    label: "Season registrant role ID",
+    type: "discord_role_id",
+    defaultValue: "1587689170766266559",
+  },
   "discord.role.registered": {
     serverScope: "league",
     label: "Registered / Free Agent role ID",
