@@ -312,7 +312,8 @@ export async function checkCommunityMembership(env, db, leagueId, discordUserId,
   }
 }
 
-// Registration owns Registered only. Transaction-driven team role changes are deferred.
+// Registration owns the season registrant role and the free-agent Registered role.
+// Franchise role changes remain owned by the transaction workflow.
 export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
   if (env?.ZENITH_COMPETITION_ENVIRONMENT !== "production") return { skipped: true };
   const identity=await getPlayerIdentityByTmid(db,leagueId,tmidNumber);
@@ -339,11 +340,20 @@ export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
       FROM player_records p WHERE p.league_id=? AND p.tmid_number=? AND p.discord_user_id=?`)
       .bind(now,leagueId,tmidNumber,identity.discordUserId).first();
     if(!row)throw Error("registered_identity_changed");
+    const membership=await checkCommunityMembership(env,db,leagueId,identity.discordUserId);
+    if(!membership.ok)throw Error("membership_verification_unavailable");
+    verified=Math.floor(Date.now()/1000);
+    const seasonRoleId=await mappedRoleId(db,leagueId,"discord.role.season_registrant");
+    if(!seasonRoleId||seasonRoleId!=="1587689170766266559"||seasonRoleId===roleId||seasonRoleId===memberRoleId)
+      throw Error("registered_role_mapping_invalid");
+    const seasonDesired=membership.member&&row.membership_status==="active"&&Boolean(row.registered);
+    if(membership.roles.includes(seasonRoleId)!==Boolean(seasonDesired)){
+      const change=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId:seasonRoleId,
+        add:Boolean(seasonDesired),entityType:"season_registration",entityId:`TM${tmidNumber}`});
+      if(!change.changed)throw Error("registered_role_sync_failed");
+    }
     if(row.signed)result={skipped:true,transactionDeferred:true};
     else {
-      const membership=await checkCommunityMembership(env,db,leagueId,identity.discordUserId);
-      if(!membership.ok)throw Error("membership_verification_unavailable");
-      verified=Math.floor(Date.now()/1000);
       observed=Number(membership.roles.includes(roleId));
       desired=Number(membership.member&&row.membership_status==="active"&&Boolean(row.registered));
       if(desired===observed)result={changed:false,matched:true};
