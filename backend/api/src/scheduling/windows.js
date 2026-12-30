@@ -4,13 +4,23 @@ function windowOf(w){
  if(!w)return null;
  return {startsAt:Number(w.startsAt),endsAt:Number(w.endsAt),deadlineAt:Number(w.deadlineAt)};
 }
+export function schedulingByeNotice(match,calendar,effective,now){
+ if(match.stage!=="regular"||!effective||now>=effective.startsAt)return null;
+ const current=calendar?.weeks?.find(w=>w.startsAt<=now&&now<w.endsAt);
+ if(!current)return null;
+ const division=calendar.divisions?.find(d=>d.key===match.division);
+ const quota=division?.weeklyQuotas?.[current.key];
+ const teams=[match.home_team_key,match.away_team_key].filter(t=>t&&quota&&(Object.hasOwn(quota.overrides??{},t)?quota.overrides[t]:quota.default)===0);
+ if(current.kind!=="bye"&&!teams.length)return null;
+ return {currentWeek:current.key,upcomingWeek:match.round_key,teamByes:teams,leagueBye:current.kind==="bye"};
+}
 export function schedulingWindow(match,calendar,postponement,now=Math.floor(Date.now()/1000)){
  const original=match.stage==="regular"?windowOf(calendar?.weeks?.find(w=>w.key===match.round_key&&w.kind==="regular")):null;
  const effective=postponement?{startsAt:Number(postponement.window_starts_at),endsAt:Number(postponement.window_ends_at),deadlineAt:Number(postponement.deadline_at)}:original;
  const start=match.scheduled_start_at==null?null:Number(match.scheduled_start_at);
  const terminal=["played","cancelled"].includes(match.status)||!!match.outcome_type;
  const state=terminal?"resolved":start!==null?(effective&&(start<effective.startsAt||start>=effective.endsAt)?"scheduled_outside_window":"scheduled"):!effective?"not_configured":now>=effective.deadlineAt?"overdue":"awaiting_schedule";
- return {originalCompetitiveWeek:match.round_key,calendarRevision:calendar?.revision??0,original,effective,postponed:!!postponement,postponedAt:postponement?Number(postponement.created_at):null,state};
+ return {originalCompetitiveWeek:match.round_key,calendarRevision:calendar?.revision??0,original,effective,postponed:!!postponement,postponedAt:postponement?Number(postponement.created_at):null,state,byeNotice:schedulingByeNotice(match,calendar,effective,now)};
 }
 export async function loadSchedulingWindows(db,leagueId,seasonId=null){
  const filter=seasonId?" AND c.season_id=?":"";
