@@ -346,7 +346,7 @@ export async function syncRegisteredRole(env, db, leagueId, tmidNumber) {
     const seasonRoleId=await mappedRoleId(db,leagueId,"discord.role.season_registrant");
     if(!seasonRoleId||seasonRoleId!=="1587689170766266559"||seasonRoleId===roleId||seasonRoleId===memberRoleId)
       throw Error("registered_role_mapping_invalid");
-    const seasonDesired=membership.member&&row.membership_status==="active"&&Boolean(row.registered);
+    const seasonDesired=membership.member&&row.membership_status==="active"&&Boolean(row.registered)&&!Boolean(row.signed);
     if(membership.roles.includes(seasonRoleId)!==Boolean(seasonDesired)){
       const change=await syncRole({env,db,leagueId,guildId:LEAGUE_GUILD_ID,tmidNumber,roleId:seasonRoleId,
         add:Boolean(seasonDesired),entityType:"season_registration",entityId:`TM${tmidNumber}`});
