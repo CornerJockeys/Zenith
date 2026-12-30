@@ -373,3 +373,7 @@ See [Recorder reviewability and verified API design](recorder-reviewability.md) 
 ## 2026-12-22 — Recorder S1 integration source checkpoint
 
 See [Recorder reviewability](recorder-reviewability.md) for the fixed testing/production package profiles, isolated local storage, actual season/FFA context contracts, pairing response checks, local account observation and readability changes. Ten local package/manifest tests pass; native compilation, room/observer/FFA evidence, parser agreement, recovery and full acceptance remain open. Testing only in CI, no release version bump or production authorization; PR #64 remains draft. Retention deletion remains disabled pending acceptance.
+
+## 2026-12-30 — Season scheduling and transactions
+
+Source now includes calendar-based bye warnings, a GM/AGM player transactions center and an admin-controlled season opening window. Signings require confirmed salary evidence and server-enforced cap checks. Staff assignments remain league-admin managed. The transactions Discord channel is deferred. Commission the season policy, calendar, salary snapshots and opening dates during release preparation. See [S1 release readiness](s1-release-readiness.md) for safeguards and acceptance requirements.
