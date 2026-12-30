@@ -421,6 +421,13 @@ try {
   sqlite.prepare("UPDATE season_registrations SET status='active',withdrawn_at=NULL WHERE league_id='Zenith' AND season_id='registration-test' AND tmid_number=7").run();
   await syncRegisteredRole(productionEnv,db,'Zenith',7);
   assert(franchiseMemberRoles.has(registeredRole),'re-registration did not restore Registered');
+  sqlite.prepare("UPDATE franchises SET discord_role_id=? WHERE league_id='Zenith' AND franchise_key='summit'").run(teamRoleId);
+  franchiseMemberRoles.add(teamRoleId);
+  await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(!franchiseMemberRoles.has(seasonRole),'team role holder retained tryout role');
+  franchiseMemberRoles.delete(teamRoleId);
+  await syncRegisteredRole(productionEnv,db,'Zenith',7);
+  assert(franchiseMemberRoles.has(seasonRole),'unaffiliated registrant did not regain tryout role');
   sqlite.prepare("INSERT INTO season_roster_memberships(membership_id,league_id,season_id,franchise_key,tmid_number,status,joined_at,assigned_by_tmid_number,created_at,updated_at) VALUES('registered-test-roster','Zenith','registration-test','summit',7,'active',?,7,?,?)").run(now,now,now);
   const beforeSigned=calls.length;
   const signed=await syncRegisteredRole(productionEnv,db,'Zenith',7);
