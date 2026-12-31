@@ -32,21 +32,6 @@ const commands = [
     options: [
       {
         type: 1,
-        name: "register",
-        description: "Register your Trackmania account with Zenith.",
-        options: [
-          {
-            type: 3,
-            name: "tmio",
-            description: "Your Trackmania.io player profile link.",
-            required: true,
-            min_length: 20,
-            max_length: 300,
-          },
-        ],
-      },
-      {
-        type: 1,
         name: "show",
         description: "Show a Zenith player identity.",
         options: [
