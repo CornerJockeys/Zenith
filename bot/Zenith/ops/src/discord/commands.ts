@@ -6,22 +6,6 @@ export const commandDefinitions = [
     .setDescription('Zenith player tools')
     .addSubcommandGroup((group) =>
       group
-        .setName('register')
-        .setDescription('Register a Trackmania player')
-        .addSubcommand((subcommand) =>
-          subcommand
-            .setName('self')
-            .setDescription('Register yourself')
-            .addStringOption((option) =>
-              option
-                .setName('tmio')
-                .setDescription('Your Trackmania.io player profile link')
-                .setRequired(true),
-            ),
-        ),
-    )
-    .addSubcommandGroup((group) =>
-      group
         .setName('nickname')
         .setDescription('Sync Discord nicknames to Trackmania names')
         .addSubcommand((subcommand) =>

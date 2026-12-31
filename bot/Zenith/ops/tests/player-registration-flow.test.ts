@@ -47,6 +47,7 @@ function interaction(options: {
         getUser: () => null,
         getInteger: () => null,
       },
+      reply: vi.fn(async () => undefined),
       deferReply: vi.fn(async () => undefined),
       editReply: vi.fn(async (message: string) => {
         reply = message;
@@ -98,39 +99,31 @@ describe('public player slash command surface', () => {
   it('registers only public player actions with Discord', () => {
     const playerCommand = commandDefinitions[0] as any;
     const names = playerCommand.options.map((option: any) => option.name);
-    expect(names).toEqual(['register', 'nickname', 'show']);
+    expect(names).toEqual(['nickname', 'show']);
 
     const register = playerCommand.options.find((option: any) => option.name === 'register');
     const nickname = playerCommand.options.find((option: any) => option.name === 'nickname');
-    expect(register.options.map((option: any) => option.name)).toEqual(['self']);
+    expect(register).toBeUndefined();
     expect(nickname.options.map((option: any) => option.name)).toEqual(['self']);
     expect(playerCommand.options.some((option: any) => option.name === 'unregister')).toBe(false);
     expect(playerCommand.options.some((option: any) => option.name === 'tmid')).toBe(false);
   });
 
-  it('keeps self registration public and posts the normal registration event', async () => {
+  it('redirects stale registration commands without writing a player', async () => {
     const api = registry();
     const audit = events();
     const handler = new PlayerInteractionHandler(api, {
       isManager: vi.fn(async () => false),
       registrationEvents: audit,
     });
-    const test = interaction({
-      group: 'register',
-      subcommand: 'self',
-      tmio: playerRecord.tmioLink,
-    });
-
+    const test = interaction({ group: 'register', subcommand: 'self', tmio: playerRecord.tmioLink });
     await handler.handle(test.mock as never);
-
-    expect(api.register).toHaveBeenCalledWith({
-      actorDiscordId: invoker.id,
-      discordId: invoker.id,
-      discordName: invoker.globalName,
-      tmioLink: playerRecord.tmioLink,
+    expect(test.mock.reply).toHaveBeenCalledWith({
+      content: 'Open the Zenith Activity and use Season Registration to apply.',
+      ephemeral: true,
     });
-    expect(audit.onRegistered).toHaveBeenCalledWith(playerRecord, invoker.id, true);
-    expect(test.reply()).toContain('Player registered');
+    expect(api.register).not.toHaveBeenCalled();
+    expect(audit.onRegistered).not.toHaveBeenCalled();
   });
 
   it('keeps self nickname refresh public', async () => {

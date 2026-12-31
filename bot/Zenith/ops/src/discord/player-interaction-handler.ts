@@ -77,106 +77,14 @@ export class PlayerInteractionHandler {
     const group = interaction.options.getSubcommandGroup(false);
     const subcommand = interaction.options.getSubcommand();
 
-    if (group === 'register') return this.handleRegister(interaction, subcommand === 'self');
+    if (group === 'register') {
+      await interaction.reply({ content: 'Open the Zenith Activity and use Season Registration to apply.', ephemeral: true });
+      return;
+    }
     if (group === 'unregister') return this.handleUnregister(interaction, subcommand === 'self');
     if (group === 'nickname') return this.handleNickname(interaction, subcommand === 'self');
     if (group === 'tmid' && subcommand === 'set-next') return this.handleSetNextTmid(interaction);
     if (!group && subcommand === 'show') return this.handleShow(interaction);
-  }
-
-  private async handleRegister(
-    interaction: ChatInputCommandInteraction,
-    self: boolean,
-  ): Promise<void> {
-    await interaction.deferReply({ ephemeral: true });
-    const tmioLink = interaction.options.getString('tmio', true);
-
-    if (self) {
-      return this.registerPlayer(interaction, {
-        discordId: interaction.user.id,
-        discordName: discordDisplayName(interaction.user),
-        tmioLink,
-      });
-    }
-
-    if (!(await this.isManager(interaction))) {
-      await interaction.editReply('Registering another player requires the Admin or Dev Team role in the Zenith staff server.');
-      return;
-    }
-
-    const assignment = interaction.options.getString('tmid_assignment', true);
-    const specificTmidNumber = interaction.options.getInteger('tmid_number');
-    if (assignment === 'next' && specificTmidNumber != null) {
-      await interaction.editReply('Remove `tmid_number` when **Next TMID** is selected.');
-      return;
-    }
-    if (assignment === 'specific' && specificTmidNumber == null) {
-      await interaction.editReply('Enter `tmid_number` when **Specific TMID** is selected.');
-      return;
-    }
-    if (assignment !== 'next' && assignment !== 'specific') {
-      await interaction.editReply('Choose either **Next TMID** or **Specific TMID**.');
-      return;
-    }
-
-    const selectedUser = interaction.options.getUser('user');
-    const manualDiscordId = interaction.options.getString('discord_id')?.trim() ?? '';
-    const manualDiscordName = interaction.options.getString('discord_name')?.trim() ?? '';
-
-    if (selectedUser && (manualDiscordId || manualDiscordName)) {
-      await interaction.editReply('Use either `user` or the manual `discord_id` + `discord_name` fields, not both.');
-      return;
-    }
-    if ((manualDiscordId && !manualDiscordName) || (!manualDiscordId && manualDiscordName)) {
-      await interaction.editReply('Manual registration requires both `discord_id` and `discord_name`.');
-      return;
-    }
-    if (!selectedUser && !manualDiscordId) {
-      await interaction.editReply('Select their Discord `user`, or provide both `discord_id` and `discord_name`.');
-      return;
-    }
-    if (manualDiscordId && !/^\d{5,32}$/.test(manualDiscordId)) {
-      await interaction.editReply('The supplied Discord ID is not valid.');
-      return;
-    }
-
-    await this.registerPlayer(interaction, {
-      discordId: selectedUser?.id ?? manualDiscordId,
-      discordName: selectedUser ? discordDisplayName(selectedUser) : manualDiscordName,
-      tmioLink,
-      ...(assignment === 'specific' && specificTmidNumber != null ? { tmidNumber: specificTmidNumber } : {}),
-    });
-  }
-
-  private async registerPlayer(
-    interaction: ChatInputCommandInteraction,
-    target: { discordId: string; discordName: string; tmioLink: string; tmidNumber?: number },
-  ): Promise<void> {
-    try {
-      const result = await this.playerRegistry.register({ actorDiscordId: interaction.user.id, ...target });
-      let discordNote = '';
-
-      if (this.registrationEvents) {
-        try {
-          const audit = await this.registrationEvents.onRegistered(result.player, interaction.user.id, result.created);
-          if (result.created && audit.posted) discordNote = '\n\nA public registration record was posted.';
-          if (audit.nicknameUpdated) discordNote += `\nDiscord nickname synced to **${result.player.tmName}**.`;
-          if (audit.warning) discordNote += `\n${audit.warning}`;
-        } catch (error) {
-          console.error('Player registration Discord audit failed', error);
-          discordNote = '\n\nThe player record was saved, but the public registration message, Discord role, or nickname update failed.';
-        }
-      }
-
-      await interaction.editReply(`${result.created ? 'Player registered.' : 'Player was already registered; names were refreshed.'}\n\n${formatPlayer(result.player)}${discordNote}`);
-    } catch (error) {
-      if (error instanceof PlayerRegistryApiError) {
-        await interaction.editReply(friendlyApiError(error));
-        return;
-      }
-      console.error('Unexpected player registration error', error);
-      await interaction.editReply('Player registration failed unexpectedly.');
-    }
   }
 
   private async handleNickname(

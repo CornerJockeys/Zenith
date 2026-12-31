@@ -54,7 +54,7 @@ test("private deferred nickname reply and scope rejection",async()=>{
 });
 test("offline Worker manifest keeps registration/show and adds self nickname",()=>{
  const manifest=JSON.parse(execFileSync(process.execPath,["scripts/register-beta-commands.mjs","--dry-run"],{encoding:"utf8"}));
- for(const guild of manifest.guilds){const rec=guild.commands.find(x=>x.name==="recorder");assert.deepEqual(rec.options.map(x=>x.name),["pair","validate"]);assert.deepEqual(rec.options[0].options.map(x=>x.name),["code"]);assert.equal(rec.options[0].options[0].max_length,19);const player=guild.commands.find(x=>x.name==="player");assert.deepEqual(player.options.map(x=>x.name),["register","show","nickname"]);assert.deepEqual(player.options[1].options.map(x=>x.name),["user","tmid"]);assert.equal(player.options[1].options[1].autocomplete,true);assert.equal(player.options[2].options,undefined);}
+ for(const guild of manifest.guilds){const rec=guild.commands.find(x=>x.name==="recorder");assert.deepEqual(rec.options.map(x=>x.name),["pair","validate"]);assert.deepEqual(rec.options[0].options.map(x=>x.name),["code"]);assert.equal(rec.options[0].options[0].max_length,19);const player=guild.commands.find(x=>x.name==="player");assert.deepEqual(player.options.map(x=>x.name),["show","nickname"]);assert.deepEqual(player.options[0].options.map(x=>x.name),["user","tmid"]);assert.equal(player.options[0].options[1].autocomplete,true);assert.equal(player.options[1].options,undefined);}
 });
 
 test("profile search uses active league names and returns stable public TMIDs",async()=>{
@@ -246,4 +246,19 @@ test("signed stats export ingress rejects forged, expired, disabled and out-of-s
  for(const [e,overrides,pattern] of [[enabled,{age:301},/expired/],[env,{},/not enabled/],[enabled,{guild_id:STAFF_GUILD_ID},/league server/],[enabled,{application_id:"wrong"},/league server/],[{...enabled,ZENITH_COMPETITION_ENVIRONMENT:"testing"},{},/not enabled/]]){
   const r=await (await call(e,overrides)).json();assert.equal(r.type,4);assert.equal(r.data.flags,64);assert.match(r.data.content,pattern);
  }
+});
+
+test("stale player registration command redirects to Activity without writing",async()=>{
+ const {handleDiscordInteraction}=await import("../backend/api/src/discord-interactions.js");
+ const keys=await crypto.subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+ const hex=bytes=>Buffer.from(bytes).toString("hex");
+ const publicKey=hex(await crypto.subtle.exportKey("raw",keys.publicKey));
+ const body=JSON.stringify({type:2,guild_id:LEAGUE_GUILD_ID,member:{user:{id:actor}},data:{name:"player",options:[{type:1,name:"register",options:[{type:3,name:"tmio",value:"https://trackmania.io/"}]}]}});
+ const timestamp=String(Math.floor(Date.now()/1000));
+ const signature=hex(await crypto.subtle.sign("Ed25519",keys.privateKey,new TextEncoder().encode(timestamp+body)));
+ const request=new Request("https://example.test/interactions",{method:"POST",headers:{"x-signature-ed25519":signature,"x-signature-timestamp":timestamp},body});
+ const response=await handleDiscordInteraction(request,{DISCORD_PUBLIC_KEY:publicKey},"Zenith");
+ const reply=await response.json();
+ assert.match(reply.data.content,/Activity.*Season Registration/);
+ assert.equal(reply.data.flags,64);
 });
