@@ -18,7 +18,6 @@ import {
   ticketComponentKind,
   ticketOpenResponse,
 } from "./ticket-interactions.js";
-import { registerPlayer } from "./player-records.js";
 import {readDiscordRecorderValidation,formatDiscordRecorderValidation} from "./discord-recorder-validation.js";
 import {approveRecorderPairing,normalizeRecorderPairingCode} from "./recorder-pairing.js";
 import {getPlayerIdentityByDiscord} from "./player-identity.js";
@@ -119,35 +118,6 @@ function requireDb(env) {
   return db;
 }
 
-function friendlyRegistrationError(code) {
-  switch (code) {
-    case "invalid_tmio_link":
-      return "That is not a valid Trackmania.io player profile link.";
-    case "tmio_player_not_found":
-      return "Trackmania.io could not find that player.";
-    case "tmio_unavailable":
-    case "tmio_invalid_response":
-      return "Trackmania.io could not verify that account right now.";
-    case "discord_already_registered":
-      return "That Discord account is already registered with Zenith.";
-    case "tm_account_already_registered":
-      return "That Trackmania account is already linked to another Zenith identity.";
-    case "player_registration_conflict":
-      return "Zenith could not complete that registration because the identity is already in use.";
-    case "season_registration_review_required":
-    case "admission_required":
-      return "Open the Zenith Activity and submit Season Registration for staff approval.";
-    case "registration_membership_banned":
-      return "This player is not eligible for registration. Contact league staff.";
-    case "admission_account_mismatch":
-      return "This Trackmania account differs from the linked Zenith identity. Contact staff if the account needs correction.";
-    case "admission_identity_conflict":
-      return "Your approved identity needs staff review before registration can continue.";
-    default:
-      return `Player registration failed (${code}).`;
-  }
-}
-
 async function handlePlayerCommand(interaction, env, leagueId, ctx) {
   const actor = actorUser(interaction);
   if (!actor?.id) return interactionMessage("Discord could not identify your account.");
@@ -171,47 +141,9 @@ async function handlePlayerCommand(interaction, env, leagueId, ctx) {
     return deferDiscordNickname(interaction,env,leagueId,actor,displayName(actor),ctx);
   }
 
+  // Older Discord command definitions may persist until the guild inventory is updated.
   if (command.name === "register") {
-    const tmioLink = String(optionValue(command, "tmio") ?? "").trim();
-    if (!tmioLink) return interactionMessage("A Trackmania.io player profile link is required.");
-
-    const internalRequest = new Request("https://zenith.internal/v1/players", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        discordId: String(actor.id),
-        discordName: displayName(actor),
-        tmioLink,
-      }),
-    });
-
-    const response = await registerPlayer(
-      internalRequest,
-      env,
-      leagueId,
-      String(actor.id),
-      fetch,
-      { activateMembership: true },
-    );
-    const body = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      return interactionMessage(
-        friendlyRegistrationError(String(body?.error ?? `http_${response.status}`)),
-      );
-    }
-
-    const player = body?.player;
-    return interactionMessage(
-      [
-        body?.created
-          ? "Zenith registration complete. League membership is now active."
-          : "Your approved Zenith registration is active; your Trackmania name was refreshed.",
-        "",
-        `**${String(player?.tmid ?? "")}**`,
-        `Trackmania: **${String(player?.tmName ?? "")}**`,
-      ].join("\n"),
-    );
+    return interactionMessage("Open the Zenith Activity and use Season Registration to apply.");
   }
 
   return interactionMessage("That player action is not supported yet.");
@@ -669,7 +601,6 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
         return interactionMessage(
           [
             "**Zenith Commands**",
-            "• `/player register tmio:<link>` — link your Trackmania identity.",
             "• `/player show [user or tmid]` — search by Trackmania name or TMID and view a player profile.",
             "• `/player nickname` — refresh your Trackmania name and league nickname.",
             "• `/recorder pair code:<code>` — privately approve pairing with your own recorder.",
