@@ -1,0 +1,43 @@
+name: Scoped Discord registration removal
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      apply:
+        description: Apply the scoped removal after live preflight
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: zenith-discord-registration-removal
+  cancel-in-progress: false
+jobs:
+  remove:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify approved source and test plan
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          node --test scripts/test-remove-discord-player-registration.mjs
+      - name: Inspect or apply scoped Discord change
+        env:
+          ZENITH_DISCORD_INSPECT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          if [ "$APPLY" = true ]; then
+            node scripts/remove-discord-player-registration.mjs --apply
+          else
+            node scripts/remove-discord-player-registration.mjs
+          fi
