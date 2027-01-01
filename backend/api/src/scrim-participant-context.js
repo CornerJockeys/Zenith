@@ -1,6 +1,6 @@
 import {readScrimRoomMapSnapshot} from "./scrim-room-pool.js";
 import {isFfaPlan} from "./scrim-format.js";
-import {readFrozenScrimPlan} from "./scrim-frozen-plan.js";
+import {readFrozenScrimPlan,isRoomRotationPlan} from "./scrim-frozen-plan.js";
 import {readScrimActivation} from "./scrim-plan-activation.js";
 import {readReportedRoom} from "./room-assignment-history.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
@@ -27,7 +27,7 @@ export async function readScrimParticipantContext(db,a){
   const activation=await readScrimActivation(db,scope);
   const activationState=!f?"plan_unconfirmed":!activation?"activation_unconfirmed":activation.planSha256!==f.sha256?"activation_conflict":"activation_confirmed";
   const expectedRoom=await readReportedRoom(db,{leagueId:a.leagueId,sessionKind:"scrim",sessionId:a.scrimId});
-  const roomMaps=await readScrimRoomMapSnapshot(db,scope);
+  const roomMaps=isRoomRotationPlan(f?.plan)?await readScrimRoomMapSnapshot(db,scope):null;
   return {sessionType:"scrims",sessionId:a.scrimId,seasonId:row.season_id,status:row.status,scopeToken:f?.sha256??null,queueKey:row.queue_key,policy:row.policy,
    activationState,side:own?.side??null,...(isFfaPlan(f?.plan)?{sidePolicyVersion:'ffa-slot-order-v1'}:{}),maps:f?.plan.maps??[],roomMaps,expectedRoom,
    roomContextState:!expectedRoom?"manual_room_unreported":expectedRoom.stale||expectedRoom.scopeToken!==f?.sha256?"reported_room_stale":"reported_room_only",
