@@ -2,7 +2,7 @@ import type { PlannedScrimMap } from '../core/match-plan.js';
 
 export const DEVELOPMENT_QUEUE_KEY='development';
 export interface DevelopmentQueueConfig {
- readonly queueKey: typeof DEVELOPMENT_QUEUE_KEY;
+ readonly queueKey: typeof DEVELOPMENT_QUEUE_KEY | 'pilot';
  readonly queueSize: 4;
  readonly ffa?: true;
  readonly maps: readonly Readonly<PlannedScrimMap>[];

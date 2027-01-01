@@ -59,17 +59,31 @@ export interface BotEnvironment {
   recordingCoordinator?: {token:string;seasonId:string};
   developmentQueue?: DevelopmentQueueConfig;
   roomAssignmentSyncEnabled: boolean;
-  statusBridge?: {token:string;port:number;hostedBetaIngress?:boolean;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
+  statusBridge?: {token:string;port:number;hostedBetaIngress?:boolean;hostedPilotIngress?:boolean;development?:{token:string;queueKey:string;mutationsEnabled?:boolean}};
 }
 
 export function loadBotEnvironment(): BotEnvironment {
   const token=process.env.SCRIM_COORDINATOR_TOKEN?.trim();
   const seasonId=process.env.SCRIM_RECORDING_SEASON_ID?.trim();
   if(Boolean(token)!==Boolean(seasonId))throw new Error('SCRIM_COORDINATOR_TOKEN and SCRIM_RECORDING_SEASON_ID must be configured together');
+  const pilot=process.env.SCRIM_PRODUCTION_PILOT_ENABLED?.trim()||'false';
+  if(!['true','false'].includes(pilot))throw Error('Invalid production pilot switch');
+  const pilotEnabled=pilot==='true';
   const developmentMaps=process.env.SCRIM_DEVELOPMENT_MAPS_JSON?.trim();
   const ffa=process.env.SCRIM_DEVELOPMENT_FFA_ENABLED?.trim()||'false';
   if(!['true','false'].includes(ffa)||ffa==='true'&&developmentMaps)throw Error('FFA uses dashboard configuration; remove legacy development map JSON');
   let developmentQueue:DevelopmentQueueConfig|undefined;
+  if(pilotEnabled){
+    if(process.env.ZENITH_COMPETITION_ENVIRONMENT!=='production'||!token||!seasonId||seasonId==='sandbox-weekend'||developmentMaps||ffa==='true')
+      throw Error('Production pilot requires an explicit production season and coordinator');
+    const endpoint=new URL(required('TM_LEAGUE_API_BASE_URL'));
+    if(endpoint.origin!=='https://zenith-api.zenithtrackmania.workers.dev'||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||endpoint.username||endpoint.password)
+      throw Error('Production pilot must use the canonical production Worker');
+    const maps=required('SCRIM_PILOT_MAPS_JSON');
+    if(maps.length>12000)throw Error('Pilot map configuration too large');
+    let parsed:unknown;try{parsed=JSON.parse(maps);}catch{throw Error('Invalid pilot map JSON');}
+    developmentQueue=Object.freeze({...parseDevelopmentQueueConfig(parsed),queueKey:'pilot'});
+  }
   if(developmentMaps||ffa==='true'){
     if(process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing'||seasonId!=='sandbox-weekend'||!token)throw Error('Development scrim queue requires isolated testing and sandbox-weekend coordinator');
     const endpoint=new URL(required('TM_LEAGUE_API_BASE_URL'));
@@ -91,19 +105,23 @@ export function loadBotEnvironment(): BotEnvironment {
   if(!['true','false'].includes(bridge))throw Error('Invalid status bridge switch');
   const port=positiveInteger('SCRIM_STATUS_BRIDGE_PORT',8788);
   if(bridge==='true'&&(!token||!seasonId||!/^[a-f0-9]{64}$/.test(bridgeToken)||bridgeToken===token||bridgeToken===process.env.DISCORD_TOKEN?.trim()||port>65535))throw Error('Invalid status bridge configuration');
-  const developmentBridgeToken=process.env.SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN?.trim();
+  const developmentBridgeToken=pilotEnabled?process.env.SCRIM_PILOT_COMMAND_TOKEN?.trim():process.env.SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN?.trim();
+  if(pilotEnabled&&(bridge!=='true'||!developmentBridgeToken||process.env.SCRIM_DEVELOPMENT_COMMAND_BRIDGE_TOKEN||process.env.SCRIM_DEVELOPMENT_COMMAND_MUTATIONS_ENABLED))
+    throw Error('Production pilot requires a dedicated command bridge');
   if(developmentBridgeToken&&(!developmentQueue||bridge!=='true'||!/^[a-f0-9]{64}$/.test(developmentBridgeToken)||developmentBridgeToken===bridgeToken||developmentBridgeToken===token||developmentBridgeToken===process.env.DISCORD_TOKEN?.trim()))throw Error('Invalid isolated development command bridge configuration');
-  const mutations=process.env.SCRIM_DEVELOPMENT_COMMAND_MUTATIONS_ENABLED?.trim()||'false';
+  const mutations=pilotEnabled?'true':process.env.SCRIM_DEVELOPMENT_COMMAND_MUTATIONS_ENABLED?.trim()||'false';
   if(!['true','false'].includes(mutations))throw Error('Invalid development command mutation switch');
   if(mutations==='true'&&(!developmentBridgeToken||!developmentQueue||bridge!=='true'))throw Error('Development mutations require isolated command bridge configuration');
-  const gatewayEnabled=process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing';
+  const gatewayEnabled=process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing'&&!pilotEnabled;
   if(!gatewayEnabled&&bridge==='true'&&!developmentBridgeToken)throw Error('Isolated listener requires its development endpoint');
   const hostedIngress=process.env.SCRIM_HOSTED_BETA_INGRESS_ENABLED?.trim()||'false';
   if(!['true','false'].includes(hostedIngress))throw Error('Invalid hosted beta ingress switch');
   if(hostedIngress==='true'&&(gatewayEnabled||!developmentQueue||bridge!=='true'||!developmentBridgeToken||sync==='true'))throw Error('Hosted ingress requires the isolated headless beta command listener and no room sync');
+  if(pilotEnabled&&(hostedIngress==='true'||sync==='true'||!/^[-a-zA-Z0-9_]{1,63}$/.test(required('SCRIM_PILOT_DATABASE_NAME'))))
+    throw Error('Invalid production pilot hosting configuration');
   return {
     gatewayEnabled,
-    statusBridge:bridge==='true'?{token:bridgeToken,port,hostedBetaIngress:hostedIngress==='true',...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
+    statusBridge:bridge==='true'?{token:bridgeToken,port,hostedBetaIngress:hostedIngress==='true',hostedPilotIngress:pilotEnabled,...(developmentBridgeToken?{development:{token:developmentBridgeToken,queueKey:developmentQueue!.queueKey,mutationsEnabled:mutations==='true'}}:{})}:undefined,
     roomAssignmentSyncEnabled:sync==='true',
     recordingCoordinator:token&&seasonId?{token,seasonId}:undefined,
     developmentQueue,

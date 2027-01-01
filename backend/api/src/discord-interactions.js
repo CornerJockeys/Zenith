@@ -3,6 +3,7 @@ import {readPlayerSeasonProfile,formatDiscordSeasonProfile} from './player-seaso
 import {handleDiscordArchiveCommand} from './discord-archive-command.js';
 import {handleDiscordStatsCommand,personalStatsCommandEnabled} from './discord-stats-command.js';
 import {isSchedulingComponent,handleSchedulingComponent} from "./discord-scheduling-controls.js";
+import {handleDiscordScrimPilot} from "./discord-scrim-pilot.js";
 import {handleDiscordTestingPanel} from "./discord-testing-panel.js";
 import {readDiscordPickBan,submitDiscordPickBan,readDiscordMatchRoom,formatDiscordPickBan,formatDiscordMatchRoom,discordMatchControlError,submitDiscordNcpWithdrawalVote,formatDiscordNcpWithdrawal} from "./discord-match-controls.js";
 import {readDiscordRelevantMatches,formatDiscordRelevantMatches,formatDiscordMatchStatus} from "./discord-match-views.js";
@@ -626,6 +627,10 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
           ].join("\n"),
         );
       case "scrim": {
+        if(env.SCRIM_PRODUCTION_PILOT_ENABLED==="true"){
+          if(!/^\d{10}$/.test(request.headers.get("x-signature-timestamp")??"")||Math.abs(Math.floor(Date.now()/1000)-Number(request.headers.get("x-signature-timestamp")))>300)return interactionMessage("Scrim interaction expired.");
+          return handleDiscordScrimPilot(interaction,env,leagueId,fetch,ctx);
+        }
         // This is a staged alias for the isolated lifecycle only, not a
         // production queue or a bypass of Test Team authorization.
         if(env.SCRIM_PLAYER_COMMANDS_ENABLED!=="true")return Response.json({type:4,data:{content:"Scrim commands are not available yet.",flags:64,allowed_mentions:{parse:[]}}});
