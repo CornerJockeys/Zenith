@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {parseDevelopmentQueueConfig,type DevelopmentQueueConfig} from './development-queue.js';
+import {type DevelopmentQueueConfig} from './development-queue.js';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -79,10 +79,8 @@ export function loadBotEnvironment(): BotEnvironment {
     const endpoint=new URL(required('TM_LEAGUE_API_BASE_URL'));
     if(endpoint.origin!=='https://zenith-api.zenithtrackmania.workers.dev'||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||endpoint.username||endpoint.password)
       throw Error('Production pilot must use the canonical production Worker');
-    const maps=required('SCRIM_PILOT_MAPS_JSON');
-    if(maps.length>12000)throw Error('Pilot map configuration too large');
-    let parsed:unknown;try{parsed=JSON.parse(maps);}catch{throw Error('Invalid pilot map JSON');}
-    developmentQueue=Object.freeze({...parseDevelopmentQueueConfig(parsed),queueKey:'pilot'});
+    if(process.env.SCRIM_PILOT_MAPS_JSON?.trim())throw Error('Room-based pilot does not accept approved maps');
+    developmentQueue=Object.freeze({queueKey:'pilot',queueSize:4,ffa:true,maps:Object.freeze([])});
   }
   if(developmentMaps||ffa==='true'){
     if(process.env.ZENITH_COMPETITION_ENVIRONMENT!=='testing'||seasonId!=='sandbox-weekend'||!token)throw Error('Development scrim queue requires isolated testing and sandbox-weekend coordinator');
