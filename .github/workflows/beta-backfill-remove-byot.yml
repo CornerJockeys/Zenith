@@ -1,0 +1,44 @@
+name: Backfill Beta and remove closed BYOT
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main SHA to inspect or apply
+        required: true
+        type: string
+      apply:
+        description: Apply the approved one-time Beta backfill, then permanently remove closed BYOT
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: beta-backfill-byot-removal
+  cancel-in-progress: false
+jobs:
+  maintain:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+      APPLY: ${{ inputs.apply }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source and run guarded maintenance
+        working-directory: backend/api
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          python3 ../../scripts/backfill-beta-then-remove-byot.py
+      - name: Save recovery bookmarks
+        if: always() && inputs.apply
+        uses: actions/upload-artifact@v4
+        with:
+          name: zenith-d1-recovery-bookmarks
+          path: ${{ runner.temp }}/zenith-d1-*.txt
+          if-no-files-found: warn
+          retention-days: 7
