@@ -1,3 +1,4 @@
+import {launchCommandResponse} from "./discord-launch-command.js";
 import {readPlayerSeasonProfile,formatDiscordSeasonProfile} from './player-season-profile.js';
 import {handleDiscordArchiveCommand} from './discord-archive-command.js';
 import {handleDiscordStatsCommand,personalStatsCommandEnabled} from './discord-stats-command.js';
@@ -597,6 +598,8 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
     }
 
     switch (interaction?.data?.name) {
+      case "launch":
+        return launchCommandResponse(interaction, playerInteractionScope(interaction));
       case "help":
         return interactionMessage(
           [
@@ -617,6 +620,7 @@ export async function handleDiscordInteraction(request, env, leagueId, ctx) {
             "• `/quarantine verify account_id:<id>` — privately submit a recovery check.",
             "",
             "**Zenith Activity**",
+            "• `/launch` — open the Zenith Activity.",
             "Use the Zenith Activity (Apps → Zenith, or the `/launch` entry) for applications, season registration, scheduling proposals, staff inbox and authorized administration.",
             "Only use the official Zenith application for identity or recovery actions.",
           ].join("\n"),
