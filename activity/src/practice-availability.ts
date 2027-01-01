@@ -52,7 +52,7 @@ export function mountTeamPracticeAvailability(host:HTMLElement,api:ActivityApi,t
  const team=el('select'),result=el('div'),status=el('p'),refresh=button('Refresh team availability');
  for(const key of teams){const o=el('option',key);o.value=key;team.append(o);}
  const label=el('label','Team ');label.append(team);status.setAttribute('role','status');
- host.replaceChildren(el('h3','Team practice availability'),el('p','Each cell shows the number of players available. Brighter cells have more available players.'),label,refresh,status,result);
+ host.replaceChildren(el('h3','Team practice availability'),el('p','Times shown in your local time zone ('+Intl.DateTimeFormat().resolvedOptions().timeZone+'). Each cell shows the number of players available. Brighter cells have more available players.'),label,refresh,status,result);
  const cells=practiceCells(referenceWeek()),grid=mountAvailabilityGrid(result,{columns:days});
  let seq=0;
  const load=async()=>{
