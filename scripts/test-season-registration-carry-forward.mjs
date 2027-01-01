@@ -43,7 +43,7 @@ test("does not copy into closed seasons or from a more recent season",()=>{
   const f=fixture();
   f.sql.exec("UPDATE seasons SET status='closed' WHERE league_id='L' AND season_id='next'");
   assert.equal(f.carry().changes,0);
-  f.sql.exec("UPDATE seasons SET status='active' WHERE league_id='L' AND season_id='next'; UPDATE seasons SET created_at=20 WHERE league_id='L' AND season_id='prior'");
+  f.sql.exec("UPDATE seasons SET status='active' WHERE league_id='L' AND season_id='next'; UPDATE seasons SET created_at=20 WHERE league_id='L' AND season_id='prior'; UPDATE seasons SET created_at=30 WHERE league_id='L' AND season_id='older'");
   assert.equal(f.carry().changes,0);
   f.sql.close();
 });
