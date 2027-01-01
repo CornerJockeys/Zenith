@@ -1,0 +1,55 @@
+name: Inspect player season registration
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main SHA to inspect
+        required: true
+        type: string
+      tmid:
+        description: Numeric TMID
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+      TMID: ${{ inputs.tmid }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source and input
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          [[ "$TMID" =~ ^[1-9][0-9]{0,8}$ ]]
+      - name: Read registration status without personal details
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          SELECT p.tmid_number,p.membership_status,s.season_id,s.name AS season_name,
+            s.status AS season_status,r.status AS registration_status,
+            (SELECT group_concat(a.status) FROM applications a
+             WHERE a.league_id=p.league_id AND a.season_id=s.season_id
+               AND a.discord_user_id=p.discord_user_id) AS application_statuses,
+            (SELECT count(*) FROM applications a
+             WHERE a.league_id=p.league_id AND a.season_id=s.season_id
+               AND a.discord_user_id=p.discord_user_id AND a.status='accepted'
+               AND a.accepted_tmid_number=p.tmid_number) AS linked_approvals
+          FROM player_records p JOIN seasons s ON s.league_id=p.league_id
+          LEFT JOIN season_registrations r ON r.league_id=p.league_id
+            AND r.season_id=s.season_id AND r.tmid_number=p.tmid_number
+          WHERE p.league_id='Zenith' AND p.tmid_number=$TMID
+          ORDER BY s.created_at,s.season_id
+          " > "$RUNNER_TEMP/player-status.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const rows=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/player-status.json','utf8'));
+          console.log(JSON.stringify(rows.flatMap(x=>x.results??[])));
+          NODE
