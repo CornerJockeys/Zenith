@@ -28,6 +28,8 @@ on:
       - "scripts/test-season-closing-archive.mjs"
       - "scripts/test-season-rating-carry-forward.mjs"
       - "scripts/test-discord-player-identity.mjs"
+      - "scripts/test-discord-launch-command.mjs"
+      - "backend/api/src/discord-launch-command.js"
       - "scripts/test-replay-r2-archive.mjs"
       - "scripts/test-replay-derived-storage.mjs"
       - "scripts/test-match-submission-processing.mjs"
@@ -73,7 +75,7 @@ jobs:
           node scripts/register-beta-commands.mjs --dry-run > /tmp/zenith-command-inventory.json
           if node scripts/register-beta-commands.mjs; then echo "Registration must remain blocked"; exit 1; fi
       - name: Test Discord read-only ownership inventory
-        run: node --test scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs scripts/test-s1-discord-inventory.mjs
+        run: node --test scripts/test-discord-launch-command.mjs scripts/test-discord-ownership.mjs scripts/test-discord-player-identity.mjs scripts/test-s1-discord-inventory.mjs
       - name: Test initial placement, offline calibration and season opening
         run: node --disable-warning=ExperimentalWarning --test scripts/test-initial-placement.mjs scripts/test-s1-placement-calibration.mjs scripts/test-season-rating-opening.mjs
       - name: Test independent seasonal match rating preview and locked ledger
