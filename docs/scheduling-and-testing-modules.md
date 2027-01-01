@@ -125,3 +125,6 @@ The GM Dashboard Availability tab opens the recurring team practice heatmap inde
 My Zenith shows only the signed-in player's recurring practice availability. The GM Dashboard → Availability section contains the authorized team heatmap and the separately gated match-week view. The recurring player and team grids use the viewer's local timezone for the current reference week; stored half-hour UTC slots are unchanged across daylight saving transitions. Mouse users can paint ranges, and touch or keyboard users can select individual cells. Available, Preferred and Erase modes share the same save and revision checks. Team cells show available/roster and preferred counts without exposing individual reports. Match scheduling still requires its existing explicit team confirmation.
 
 The availability grid and registration-log presentation were deployed with Worker version `882ec72e-ff43-4d5b-8830-9ea0c9f7f2e1` in [run 53087103290](https://github.com/CornerJockeys/Zenith/actions/runs/53087103290). Activity typecheck and build passed. Live Discord Activity layout and touch behavior still need operator observation.
+
+
+Team practice availability displays the viewer's browser time zone above the heatmap. Recurring slots remain fixed in UTC and may shift in local time across daylight saving changes.
