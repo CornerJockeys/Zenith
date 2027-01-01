@@ -215,3 +215,9 @@ Registration and the existing roster assignment/release endpoints reconcile the 
 ## 2026-12-31 — Registration entry point
 
 Season Registration in the Zenith Activity is the player application path. The Discord `/player register` option is removed from the Worker and legacy OPS command inventories. Stale invocations direct players to the Activity without changing identity or membership. Keep `/player show` and `/player nickname` available. The isolated `/testing register` command remains separate. Updating the live Discord command definition requires the established ownership and inventory review; a Worker deployment alone does not update Discord's command list.
+
+## 2026-12-31 — Live role access diagnostic
+
+On a role request returning 403, the production Worker now performs rate-limited, read-only Discord checks using its own credential. Search live Worker logs for `Discord role access diagnostic`. The entry records bot identity comparison, guild/role visibility, managed status, and bot permissions and hierarchy. It never logs the token. The original role operation still fails normally. A diagnostic is limited to once per 15 minutes per Worker isolate and is temporary pending resolution.
+
+Deployed Worker version `09b0aa4c-10e2-4bce-a55b-f009fd769f28` via [deployment run](https://github.com/CornerJockeys/Zenith/actions/runs/53081102947). No migrations or secret updates were performed. The cause of the 403 and live role reconciliation remain unverified until a fresh diagnostic is observed.
