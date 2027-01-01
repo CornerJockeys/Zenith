@@ -119,3 +119,7 @@ Practice reports are stored separately from calendar-revision-specific competiti
 ## GM practice availability navigation
 
 The GM Dashboard Availability tab opens the recurring team practice heatmap independently of the fixture availability flag and active season. If the separately commissioned match-week availability feature is enabled, its weekly heatmap also appears for the active season. Individual player reports remain private. The existing team practice endpoint enforces franchise authority.
+
+## Availability grid presentation
+
+My Zenith shows only the signed-in player's recurring practice availability. The GM Dashboard → Availability section contains the authorized team heatmap and the separately gated match-week view. The recurring player and team grids use the viewer's local timezone for the current reference week; stored half-hour UTC slots are unchanged across daylight saving transitions. Mouse users can paint ranges, and touch or keyboard users can select individual cells. Available, Preferred and Erase modes share the same save and revision checks. Team cells show available/roster and preferred counts without exposing individual reports. Match scheduling still requires its existing explicit team confirmation.
