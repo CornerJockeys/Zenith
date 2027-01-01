@@ -105,6 +105,10 @@ export function mountApplicationReview(
           `).join('')}
         </section>
 
+        ${['accepted', 'declined', 'withdrawn'].includes(application.status) ? `
+          <section class="review-actions"><p>Close the completed inbox entry without changing the application.</p>
+            <button type="button" class="action secondary" id="close-completed-review">Close completed review</button></section>` : ''}
+
         ${['submitted', 'changes_requested'].includes(application.status) ? `
           <section class="review-actions">
             <label class="form-field">
@@ -124,6 +128,17 @@ export function mountApplicationReview(
         'click',
         () => { void back(); },
       );
+
+      panel.querySelector<HTMLButtonElement>('#close-completed-review')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget as HTMLButtonElement;
+        if (!requireSecondClick(button, 'Confirm close review')) return;
+        await runButtonAction(button, 'Closing…', async () => {
+          await api('/api/activity/staff/inbox/' + encodeURIComponent('application:' + applicationId) + '/resolve', {
+            method: 'POST', body: JSON.stringify({ note: 'Closed completed review (' + application.status + ').' }),
+          });
+          await back();
+        }, { scope: button });
+      });
 
       panel.querySelectorAll<HTMLButtonElement>('[data-review-action]').forEach((button) => {
         button.addEventListener('click', async () => {

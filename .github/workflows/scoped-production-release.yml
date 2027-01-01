@@ -87,6 +87,7 @@ jobs:
         working-directory: backend/api
         run: |
           npx --yes wrangler@4.125.0 deploy --dry-run --keep-vars \
+            --var SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED:true \
             --var TEST_SCRIM_COMMAND_BRIDGE_ENABLED:false \
             --var TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:false \
             --var SCRIM_PLAYER_COMMANDS_ENABLED:false \
@@ -106,6 +107,7 @@ jobs:
         working-directory: backend/api
         run: |
           npx --yes wrangler@4.125.0 deploy --keep-vars \
+            --var SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED:true \
             --var TEST_SCRIM_COMMAND_BRIDGE_ENABLED:false \
             --var TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:false \
             --var SCRIM_PLAYER_COMMANDS_ENABLED:false \

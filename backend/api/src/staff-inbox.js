@@ -325,6 +325,12 @@ export async function updateStaffInboxItem(
       .bind(note || null, now, leagueId, itemId,authorization.row.owner_department)
       .run();
   } else if (action === "resolve") {
+    if (authorization.row.category === "applications" && authorization.row.entity_type === "application") {
+      const application = await db.prepare("SELECT status FROM applications WHERE league_id=? AND application_id=?")
+        .bind(leagueId, authorization.row.entity_id).first();
+      if (!application || !["accepted", "declined", "withdrawn"].includes(application.status))
+        return jsonError("application_review_not_complete", 409);
+    }
     const resolutionNote = textField(body.note, { required: true, max: 500 });
     if (!resolutionNote) return jsonError("resolution_note_required", 400);
 
