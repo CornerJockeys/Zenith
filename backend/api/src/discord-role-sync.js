@@ -38,12 +38,14 @@ async function discordRoleRequest(
 
   if (!response.ok) {
     const body = await response.text();
-    if (response.status === 403) {
-      await diagnoseRoleAccess({ token, guildId: targetGuildId, roleId, expectedBotId: DISCORD_APPLICATION_ID });
-    }
-    throw new Error(
+    const roleAccessDiagnostic = response.status === 403
+      ? await diagnoseRoleAccess({ token, guildId: targetGuildId, roleId, expectedBotId: DISCORD_APPLICATION_ID })
+      : null;
+    const error = new Error(
       `Discord role ${method} failed (${response.status}): ${body.slice(0, 300)}`,
     );
+    if (roleAccessDiagnostic) error.roleAccessDiagnostic = roleAccessDiagnostic;
+    throw error;
   }
 }
 
@@ -220,6 +222,7 @@ async function syncRole({
       entityType,
       entityId,
       message: error instanceof Error ? error.message : String(error),
+      ...(error?.roleAccessDiagnostic ? { roleAccessDiagnostic: error.roleAccessDiagnostic } : {}),
     });
 
     await recordRoleSyncFailure(db, leagueId, {
