@@ -90,3 +90,28 @@ jobs:
           const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/staff-counts.json','utf8'));
           console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
           NODE
+      - name: Check supplied display names by exact match
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          WITH names(label) AS (VALUES ('kat'),('water'),('nova'),('zyta')),
+          staff AS (SELECT DISTINCT tmid_number FROM franchise_staff_assignments
+            WHERE league_id='Zenith' AND status='active' AND starts_at<=unixepoch()
+              AND (ends_at IS NULL OR ends_at>unixepoch()))
+          SELECT n.label, COUNT(p.tmid_number) AS matches,
+            SUM(CASE WHEN p.membership_status='active' THEN 1 ELSE 0 END) AS active_membership,
+            SUM(CASE WHEN staff.tmid_number IS NOT NULL THEN 1 ELSE 0 END) AS current_staff,
+            SUM(CASE WHEN EXISTS(SELECT 1 FROM season_registrations r JOIN seasons s
+              ON s.league_id=r.league_id AND s.season_id=r.season_id
+              WHERE r.league_id=p.league_id AND r.tmid_number=p.tmid_number
+                AND r.status='active' AND s.status='active') THEN 1 ELSE 0 END) AS active_season_registered
+          FROM names n LEFT JOIN player_records p ON p.league_id='Zenith'
+            AND (lower(trim(p.tm_name))=n.label OR lower(trim(p.discord_name))=n.label)
+          LEFT JOIN staff ON staff.tmid_number=p.tmid_number
+          GROUP BY n.label ORDER BY n.label
+          " > "$RUNNER_TEMP/name-counts.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/name-counts.json','utf8'));
+          console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
+          NODE
