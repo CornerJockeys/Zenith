@@ -23,6 +23,7 @@ export class ScrimCoordinatorClient {
     if(!response.ok)throw Error('Scrim context could not be confirmed.');
     const v=await response.json() as ScrimParticipantContext;
     if(v.sessionType!=='scrims'||v.sessionId!==scrimId||!['collecting','closed','cancelled'].includes(v.status)||!['plan_unconfirmed','activation_unconfirmed','activation_conflict','activation_confirmed'].includes(v.activationState)||!['manual_room_unreported','reported_room_stale','reported_room_only'].includes(v.roomContextState)||!(v.sidePolicyVersion==='ffa-slot-order-v1'?v.seasonId==='sandbox-weekend'&&['A','B','C','D'].includes(v.side??''):v.sidePolicyVersion===undefined&&(v.side===null||v.side==='A'||v.side==='B'))||!Array.isArray(v.maps)||v.maps.length>32||v.maps.some((m,i)=>m.order!==i+1||typeof m.key!=='string'||typeof m.uid!=='string')||v.joinAuthorized!==false||v.automaticBindingAllowed!==false||v.competitiveCreditConfirmed!==false)throw Error('Scrim context could not be confirmed.');
+    if(v.participants!==undefined&&(!Array.isArray(v.participants)||v.participants.length>64||v.participants.some(p=>!Number.isSafeInteger(p.tmidNumber)||p.tmidNumber<1||typeof p.name!=='string'||p.name.length>120||!['A','B','C','D'].includes(p.side))))throw Error('Scrim roster could not be confirmed.');
     return v;
   }
   async submitRecording(scrimId:string,playerId:string,discordUserId:string,interactionId:string,attachment:ScrimAttachment):Promise<ScrimArchiveAck>{
@@ -139,7 +140,7 @@ export class ScrimCoordinatorClient {
 export interface ScrimParticipantContext {
   sessionType:'scrims';sessionId:string;seasonId:string;status:string;scopeToken:string|null;
   activationState:string;side:'A'|'B'|'C'|'D'|null;sidePolicyVersion?:'ffa-slot-order-v1';maps:{order:number;key:string;uid:string}[];
-  roomContextState:string;expectedRoom:{roomName?:string;status?:string;stale?:boolean}|null;
+  roomContextState:string;participants?:{tmidNumber:number;name:string;side:string}[];expectedRoom:{roomName?:string;serverLogin?:string;status?:string;stale?:boolean}|null;
   joinAuthorized:false;automaticBindingAllowed:false;competitiveCreditConfirmed:false;
 }
 
@@ -153,3 +154,4 @@ export interface ScrimCardMapPlayer extends ScrimCardPlayer {bestTimeMs:number|n
 export interface ScrimPerformanceCard {schema:string;sessionId:string;state:string;recorderProgress?:{state:string;competitiveCreditConfirmed:false};evidenceRevision:number;reviewRevision:number|null;scoringVerified:false;competitiveCreditConfirmed:false;performance:null|{sidePoints:{A:number;B:number};outcome?:string;players:(ScrimCardPlayer&{displayName:string})[];maps:{mapIndex:number;uid:string;mapLabel:string;sidePoints:{A:number;B:number};roundCount:number;players:ScrimCardMapPlayer[]}[]}}
 
 export interface PlayerEconomySummary {schema:string;seasonId:string;division:string|null;tmidNumber:number;asOf:number;divisions:string[];status:string;official:null|{eligible:boolean|null;competitiveClearance:boolean|null;eligibleThrough:string|null;daysRemaining:number|null;warning:boolean};candidate:null|{status:string;activePoints:number|null;requiredPoints:number|null;pointsNeeded:number|null;qualifyingScrims:number|null;pendingScrims:number|null;eligibleThrough:string|null;daysRemaining:number|null;warning:boolean;nextExpiration:null|{expiresDate:string;points:number}};salary:number|null;automaticDecisionAllowed:false;scrimSourceCommissioned:false;eloVisibility:'private';liveRatingApplicationAvailable:false}
+
