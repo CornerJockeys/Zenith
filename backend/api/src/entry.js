@@ -1,3 +1,4 @@
+import {processStaffMailboxNotices} from "./staff-mailbox-notices.js";
 import {processSeasonArchiveRequests} from './season-archive-operations.js';
 import {processWeeklyArchiveCapture} from './season-weekly-archive.js';
 import {processWeeklyArchivePublication} from './season-weekly-publication.js';
