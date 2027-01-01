@@ -1,0 +1,39 @@
+name: Inspect Zenith registration delivery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACCOUNT_ID: 248dcba7c000a1097b9f0fa8943ce025
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Read selected Worker flags
+        run: |
+          node --input-type=module <<'NODE'
+          const url='https://api.cloudflare.com/client/v4/accounts/'+process.env.ACCOUNT_ID+'/workers/scripts/zenith-api/settings';
+          const r=await fetch(url,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
+          if(!r.ok){console.log('Worker settings read unavailable, HTTP',r.status);process.exit(0);}
+          const data=await r.json();
+          const bindings=data.result?.bindings??[];
+          for(const name of ['SEASON_REGISTRATION_NOTICES_ENABLED','SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED']){
+            const b=bindings.find(x=>x.name===name);
+            console.log(name, b?.type==='plain_text'?b.text:'not configured as plain text');
+          }
+          NODE
+      - name: Read notice queue aggregates
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "SELECT kind,state,COALESCE(last_error,'none') AS last_error,COUNT(*) AS count,MAX(queued_at) AS latest FROM season_registration_notices WHERE league_id='Zenith' GROUP BY kind,state,last_error ORDER BY latest DESC" > "$RUNNER_TEMP/notices.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const results=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/notices.json','utf8'));
+          console.log(JSON.stringify(results.flatMap(x=>x.results??[])));
+          NODE
