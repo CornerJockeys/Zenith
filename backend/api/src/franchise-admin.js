@@ -490,6 +490,16 @@ export async function assignRosterMember(
   if((await getSeasonCompetitionPolicy(db,leagueId,seasonId,Math.floor(Date.now()/1000)))?.policy?.rosterManagement?.transactions)return jsonError("managed_roster_transaction_required",409);
   if (!player) return jsonError("player_not_found", 404);
   if (String(player.membership_status) !== "active") {
+    // A seasonal approval should activate both records. Surface inconsistencies
+    // for staff review without reactivating a removed or banned member.
+    const registration = await db.prepare(
+      `SELECT status FROM season_registrations
+       WHERE league_id=? AND season_id=? AND tmid_number=?`,
+    ).bind(leagueId, seasonId, tmidNumber).first();
+    if (String(player.membership_status) === "inactive") {
+      return jsonError(registration?.status === "active"
+        ? "membership_reconciliation_required" : "season_registration_required", 409);
+    }
     return jsonError("active_membership_required", 409);
   }
 
