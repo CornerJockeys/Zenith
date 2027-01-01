@@ -227,3 +227,5 @@ The diagnostic is now included as `roleAccessDiagnostic` in the existing `Discor
 ## Registration log presentation
 
 The approved-registration notice in the league registration-log channel uses the Player Registered format with the player mention, TMID, Trackmania name, TMIO link, account ID and submitting player. The Worker checks the registered role before reporting it assigned. An unavailable role lookup defers the notice. Pending applicant notices remain a separate private staff workflow and are independently gated. Existing notice deduplication and channel validation remain in place.
+
+The notice transport now uses manual redirect handling and rejects non-success responses. This is compatible with the Worker's 2026-08-25 compatibility date. Cloudflare's `redirect: "error"` mode requires a later compatibility date or explicit flag. Corrected release [53087103290](https://github.com/CornerJockeys/Zenith/actions/runs/53087103290) deployed Worker version `882ec72e-ff43-4d5b-8830-9ea0c9f7f2e1`. Live delivery is being checked through the existing notice queue.
