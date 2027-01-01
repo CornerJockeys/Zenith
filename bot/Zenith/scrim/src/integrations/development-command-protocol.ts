@@ -16,7 +16,7 @@ export interface DevelopmentCommand {
 export interface DevelopmentCommandScope {
   leagueId:string;
   queueKey:string;
-  environment:'testing';
+  environment:'testing'|'production-pilot';
 }
 export type DevelopmentCommandValidation=
   | {ok:true;command:DevelopmentCommand}
@@ -27,7 +27,7 @@ const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{
 const key=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v)&&v!=='.'&&v!=='..';
 
 export function validateDevelopmentCommand(input:unknown,scope:DevelopmentCommandScope):DevelopmentCommandValidation {
-  if(scope.environment!=='testing'||!key(scope.leagueId)||!key(scope.queueKey))return {ok:false,error:'unavailable'};
+  if(!(scope.environment==='testing'||scope.environment==='production-pilot'&&scope.queueKey==='pilot')||!key(scope.leagueId)||!key(scope.queueKey))return {ok:false,error:'unavailable'};
   if(!input||typeof input!=='object'||Array.isArray(input))return {ok:false,error:'invalid_command'};
   const v=input as Record<string,unknown>;
   if(Object.keys(v).sort().join(',')!=='action,discordUserId,leagueId,queueKey,requestId,schema'||

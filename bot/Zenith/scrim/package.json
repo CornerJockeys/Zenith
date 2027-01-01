@@ -14,7 +14,10 @@
     "discord:register": "tsx scripts/deploy-commands.ts",
     "room:interruption": "tsx scripts/room-interruption.ts",
     "scrim:complete": "tsx scripts/complete-development-scrim.ts",
-    "scrim:room": "tsx scripts/associate-manual-room.ts"
+    "scrim:room": "tsx scripts/associate-manual-room.ts",
+    "pilot:start": "node scripts/start-pilot-host.mjs",
+    "pilot:inspect": "node scripts/start-pilot-host.mjs --inspect",
+    "pilot:complete": "node dist/scripts/complete-pilot-scrim.js"
   },
   "dependencies": {
     "@tm-league/room-provisioning": "file:../../../shared/room-provisioning",

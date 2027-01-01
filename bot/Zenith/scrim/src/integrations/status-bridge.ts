@@ -5,16 +5,22 @@ import {validateDevelopmentCommand,resolveDevelopmentActor,requiresDurableDedupl
 import type {PlayerSessionStatus} from '../persistence/player-session-status.js';
 const key=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(v);
 const pos=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
-interface Options{developmentOnly?:boolean;hostedBetaIngress?:boolean;token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
+interface Options{developmentOnly?:boolean;hostedBetaIngress?:boolean;hostedPilotIngress?:boolean;token:string;port:number;leagueId:string;queuesEnabled:boolean;operationalState?:()=>Promise<'enabled'|'paused'|'disabled'>;development?:{token:string;queueKey:string;execute?:(command:DevelopmentCommand)=>Promise<{status:number;body:Record<string,unknown>}>};resolve:(discordId:string)=>Promise<ResolvedPlayerIdentity|null>;read:(leagueId:string,playerId:string,discordId:string)=>Promise<PlayerSessionStatus>}
 const reply=(res:ServerResponse,status:number,value:unknown)=>{if(res.destroyed||res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(value));};
 export function createStatusBridge(o:Options){
  if(!/^[a-f0-9]{64}$/.test(o.token)||!Number.isInteger(o.port)||o.port<0||o.port>65535||!key(o.leagueId))throw Error('Invalid status bridge configuration');
- if(o.hostedBetaIngress&&(!o.developmentOnly||!o.development))throw Error('Hosted ingress requires an isolated development-only listener');
+ if((o.hostedBetaIngress||o.hostedPilotIngress)&&(!o.developmentOnly||!o.development)||o.hostedBetaIngress&&o.hostedPilotIngress)throw Error('Hosted ingress requires an isolated development-only listener');
  if(o.developmentOnly&&!o.development)throw Error('Isolated listener requires its development endpoint');
  if(o.development&&(!/^[a-f0-9]{64}$/.test(o.development.token)||o.development.token===o.token||!key(o.development.queueKey)))throw Error('Invalid development bridge credentials');
  const secret=Buffer.from('Bearer '+o.token),developmentSecret=o.development?Buffer.from('Bearer '+o.development.token):null;let active=0;
  const available=async()=>{if(!o.queuesEnabled)return false;if(!o.operationalState)return true;try{return await o.operationalState()==='enabled';}catch{return false;}};
  const handle=async(req:IncomingMessage,res:ServerResponse)=>{
+  if(o.hostedPilotIngress&&req.url==='/internal/v1/pilot-health'&&req.method==='GET'){
+   const supplied=Buffer.from(req.headers.authorization??'');
+   if(!developmentSecret||supplied.length!==developmentSecret.length||!timingSafeEqual(supplied,developmentSecret)){reply(res,401,{error:'unauthorized'});return;}
+   let state='disabled';try{state=await o.operationalState?.()??'disabled';}catch{}
+   reply(res,200,{schema:'zenith.scrim-pilot-health.v1',queueKey:o.development?.queueKey,operationalState:state,competitiveCreditAllowed:false});return;
+  }
   const development=req.url==='/internal/v1/development-command';
   if(o.developmentOnly&&!development){reply(res,404,{error:'not_found'});return;}
   const expected=development?developmentSecret:secret;
@@ -30,7 +36,7 @@ export function createStatusBridge(o:Options){
    for await(const chunk of req){const bytes=Buffer.from(chunk);size+=bytes.length;if(size>1024){reply(res,413,{error:'invalid_body'});return;}chunks.push(bytes);}
    let b;try{b=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{reply(res,400,{error:'invalid_scope'});return;}
    if(development){
-    const validation=validateDevelopmentCommand(b,{leagueId:o.leagueId,queueKey:o.development!.queueKey,environment:'testing'});
+    const validation=validateDevelopmentCommand(b,{leagueId:o.leagueId,queueKey:o.development!.queueKey,environment:o.hostedPilotIngress?'production-pilot':'testing'});
     if(!validation.ok){reply(res,400,{error:validation.error});return;}
     const command=validation.command;
     if(requiresDurableDeduplication(command.action)){
@@ -59,5 +65,5 @@ export function createStatusBridge(o:Options){
  };
  const server=createServer({requestTimeout:5000,headersTimeout:4000,maxHeaderSize:4096},(req,res)=>{res.setTimeout(12000,()=>res.destroy());void handle(req,res);});
  server.maxConnections=16;server.maxRequestsPerSocket=1;
- return {start:()=>new Promise<number>((resolve,reject)=>{server.once('error',reject);server.listen(o.port,o.hostedBetaIngress?'0.0.0.0':'127.0.0.1',()=>{server.removeListener('error',reject);const address=server.address();if(!address||typeof address==='string'){reject(Error('Invalid listener address'));return;}resolve(address.port);});}),stop:()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();})};
+ return {start:()=>new Promise<number>((resolve,reject)=>{server.once('error',reject);server.listen(o.port,(o.hostedBetaIngress||o.hostedPilotIngress)?'0.0.0.0':'127.0.0.1',()=>{server.removeListener('error',reject);const address=server.address();if(!address||typeof address==='string'){reject(Error('Invalid listener address'));return;}resolve(address.port);});}),stop:()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();})};
 }

@@ -1,0 +1,138 @@
+name: Zenith scrim production pilot
+on:
+  pull_request:
+    paths:
+      - 'bot/Zenith/scrim/**'
+      - 'backend/api/src/**'
+      - 'scripts/*scrim*'
+      - '.github/workflows/scrim-production-pilot.yml'
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main commit to validate or release
+        required: true
+        type: string
+      deploy:
+        description: Deploy and register the player pilot
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: scrim-production-pilot-${{ github.event_name == 'workflow_dispatch' && 'release' || github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check release identity
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+      - name: Build shared package and scrim service
+        run: |
+          npm install --prefix shared/room-provisioning --no-audit --no-fund
+          npm run --prefix shared/room-provisioning build
+          npm install --prefix bot/Zenith/scrim --no-audit --no-fund
+          npm run --prefix bot/Zenith/scrim build
+          npm test --prefix bot/Zenith/scrim
+      - name: Test pilot and replay boundaries
+        run: |
+          node --test scripts/test-scrim-pilot.mjs scripts/test-scrim-fragment-assembly.mjs scripts/test-recorder-scrim-storage.mjs
+          node --check scripts/deploy-scrim-pilot-northflank.mjs
+          node --check scripts/register-scrim-pilot-command.mjs
+          node --check bot/Zenith/scrim/scripts/start-pilot-host.mjs
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy == true && github.ref == 'refs/heads/main'
+    needs: verify
+    environment: zenith-scrim-pilot
+    runs-on: ubuntu-latest
+    env:
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+      PILOT_DEPLOY_APPROVED: 'true'
+      NF_PROJECT_ID: ${{ vars.NF_PROJECT_ID }}
+      NF_PILOT_SERVICE_ID: zenith-scrim-pilot-prod
+      NF_BUILD_SERVICE_ID: ${{ vars.NF_BUILD_SERVICE_ID }}
+      SCRIM_PILOT_BRIDGE_ORIGIN: ${{ vars.SCRIM_PILOT_BRIDGE_ORIGIN }}
+      NORTHFLANK_API_TOKEN: ${{ secrets.NORTHFLANK_API_TOKEN }}
+      SCRIM_PILOT_COMMAND_TOKEN: ${{ secrets.SCRIM_PILOT_COMMAND_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check production prerequisites
+        working-directory: backend/api
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const c=JSON.parse(readFileSync('wrangler.jsonc','utf8'));
+          if(c.name!=='zenith-api'||c.vars?.ZENITH_COMPETITION_ENVIRONMENT!=='production'||
+             c.d1_databases?.length!==1||c.d1_databases[0].database_name!=='zenith-prod'||
+             c.d1_databases[0].database_id!=='0e35ab80-1de9-4535-8130-e6ba344a7632'||
+             c.r2_buckets?.some(b=>b.bucket_name!=='zenith-recordings')||
+             !process.env.CLOUDFLARE_API_TOKEN||!process.env.DISCORD_BOT_TOKEN||
+             !process.env.NORTHFLANK_API_TOKEN||!process.env.NF_PROJECT_ID||!process.env.NF_BUILD_SERVICE_ID||
+             !/^[a-f0-9]{64}$/.test(process.env.SCRIM_PILOT_COMMAND_TOKEN??''))throw Error('Production configuration incomplete');
+          const u=new URL(process.env.SCRIM_PILOT_BRIDGE_ORIGIN);
+          if(u.protocol!=='https:'||u.username||u.password||u.port||u.pathname!=='/'||u.search||u.hash||u.hostname==='localhost'||!u.hostname.includes('.'))throw Error('Invalid pilot origin');
+          NODE
+          npx --yes wrangler@4.125.0 secret list > "$RUNNER_TEMP/worker-secret-names.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const names=new Set(JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/worker-secret-names.json','utf8')).map(x=>x.name));
+          if(!['SCRIM_PILOT_COMMAND_TOKEN','SCRIM_COORDINATOR_TOKEN'].every(n=>names.has(n)))throw Error('Required Worker secrets missing');
+          NODE
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --command "SELECT name FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/d1-ledger.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync,readdirSync} from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/d1-ledger.json','utf8'));
+          const applied=new Set(data.flatMap(x=>x.results??[]).map(x=>x.name));
+          if(!applied.size||readdirSync('migrations').some(x=>x.endsWith('.sql')&&!applied.has(x)))throw Error('Apply reviewed D1 migrations separately');
+          NODE
+      - name: Build Activity and dry-run Worker
+        env:
+          VITE_DISCORD_CLIENT_ID: '1551850500184612884'
+        run: |
+          npm install --prefix activity --no-audit --no-fund
+          npm run --prefix activity check
+          npm run --prefix activity build
+          cd backend/api
+          npx --yes wrangler@4.125.0 deploy --dry-run --keep-vars \
+            --var SCRIM_PRODUCTION_PILOT_ENABLED:true \
+            --var SCRIM_PILOT_BRIDGE_ENABLED:true --var SCRIM_PILOT_MUTATIONS_ENABLED:true \
+            --var SCRIM_PILOT_QUEUE_KEY:pilot --var "SCRIM_PILOT_BRIDGE_ORIGIN:$SCRIM_PILOT_BRIDGE_ORIGIN" \
+            --var TEST_SCRIM_COMMAND_BRIDGE_ENABLED:false --var TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:false \
+            --var SCRIM_PLAYER_COMMANDS_ENABLED:false
+      - name: Promote and verify dedicated Northflank service
+        run: node scripts/deploy-scrim-pilot-northflank.mjs
+      - name: Deploy Worker
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 deploy --keep-vars \
+            --var SCRIM_PRODUCTION_PILOT_ENABLED:true \
+            --var SCRIM_PILOT_BRIDGE_ENABLED:true --var SCRIM_PILOT_MUTATIONS_ENABLED:true \
+            --var SCRIM_PILOT_QUEUE_KEY:pilot --var "SCRIM_PILOT_BRIDGE_ORIGIN:$SCRIM_PILOT_BRIDGE_ORIGIN" \
+            --var TEST_SCRIM_COMMAND_BRIDGE_ENABLED:false --var TEST_SCRIM_COMMAND_MUTATIONS_ENABLED:false \
+            --var SCRIM_PLAYER_COMMANDS_ENABLED:false
+      - name: Register league guild scrim command
+        env:
+          SCRIM_PILOT_REGISTER_APPROVED: 'true'
+        run: node scripts/register-scrim-pilot-command.mjs
+      - name: Verify Worker health
+        run: |
+          node --input-type=module <<'NODE'
+          const r=await fetch('https://zenith-api.zenithtrackmania.workers.dev/v1/health',{signal:AbortSignal.timeout(10000)});
+          const b=await r.json();
+          if(!r.ok||b.status!=='ok'||b.service!=='tm-league-api')throw Error('Production health unconfirmed');
+          NODE
