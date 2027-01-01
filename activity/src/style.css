@@ -911,3 +911,16 @@ button[aria-busy="true"] {
 .scrim-task-review:not([hidden]) { display:grid;gap:12px; }
 .scrim-task-review textarea { display:block;width:100%; }
 .scrim-task-review[hidden],.scrim-task-detail[hidden],.scrim-task-select[hidden] { display:none!important; }
+
+/* Availability grids */
+.when-grid-scroll{overflow:auto;max-height:480px;margin:12px 0;border:1px solid #383e48;border-radius:8px}
+.when-grid{display:grid;grid-template-columns:5.5rem repeat(var(--when-columns),minmax(4.5rem,1fr));min-width:calc(5.5rem + var(--when-columns) * 4.5rem);gap:1px;background:#303641;user-select:none}
+.when-grid>div,.when-grid>button{background:#171b22;min-width:0}
+.when-grid>div:first-child,.when-grid-heading{position:sticky;top:0;z-index:2;padding:8px 3px;text-align:center;font-size:12px;font-weight:650;background:#252a33!important}
+.when-grid-time{position:sticky;left:0;z-index:1;display:grid;place-items:center;padding:3px;font-size:11px;color:#c0c6d0;background:#252a33!important;white-space:nowrap}
+.when-grid-cell{min-height:25px;border:0;border-radius:0;padding:2px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
+.when-grid button[data-state="1"]{background:#28664b;color:#fff}
+.when-grid button[data-state="2"]{background:#397aa9;color:#fff}
+.when-grid button[data-state="0"]{background:#171b22;color:#aeb6c2}
+.when-grid button:hover,.when-grid button:focus-visible{outline:2px solid #c4d4e5;outline-offset:-2px}
+.when-grid-heat{display:grid;place-items:center;background:hsl(calc(210 - var(--heat) * 85) 50% calc(13% + var(--heat) * 22%))!important;color:#fff}
