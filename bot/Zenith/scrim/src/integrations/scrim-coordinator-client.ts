@@ -137,7 +137,7 @@ export class ScrimCoordinatorClient {
 }
 
 export interface ScrimParticipantContext {
-  sessionType:'scrims';sessionId:string;seasonId:string;status:string;scopeToken:string|null;
+  sessionType:'scrims';sessionId:string;seasonId:string;queueKey:string;policy:string;status:string;scopeToken:string|null;
   activationState:string;side:'A'|'B'|'C'|'D'|null;sidePolicyVersion?:'ffa-slot-order-v1';maps:{order:number;key:string;uid:string}[];
   roomContextState:string;expectedRoom:{roomName?:string;status?:string;stale?:boolean}|null;
   joinAuthorized:false;automaticBindingAllowed:false;competitiveCreditConfirmed:false;
