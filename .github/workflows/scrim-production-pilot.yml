@@ -4,6 +4,8 @@ on:
     paths:
       - 'bot/Zenith/scrim/**'
       - 'backend/api/src/**'
+      - 'backend/api/migrations/**'
+      - 'activity/**'
       - 'scripts/*scrim*'
       - '.github/workflows/scrim-production-pilot.yml'
   workflow_dispatch:
@@ -44,6 +46,11 @@ jobs:
           npm install --prefix bot/Zenith/scrim --no-audit --no-fund
           npm run --prefix bot/Zenith/scrim build
           npm test --prefix bot/Zenith/scrim -- tests/scrim-pilot-config.test.ts tests/development-command-protocol.test.ts tests/development-command-bridge.test.ts tests/development-command-executor.test.ts tests/status-bridge.test.ts
+      - name: Check Activity room administration
+        run: |
+          npm install --prefix activity --no-audit --no-fund
+          npm run --prefix activity check
+          npm run --prefix activity build
       - name: Test pilot and replay boundaries
         run: |
           node --test scripts/test-scrim-room-rotation.mjs scripts/test-scrim-pilot.mjs scripts/test-scrim-fragment-assembly.mjs scripts/test-recorder-scrim-storage.mjs

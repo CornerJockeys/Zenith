@@ -17,21 +17,9 @@ export async function handleDiscordScrimPilot(i,env,leagueId,fetcher=fetch,ctx){
  const opts=i.data.options??[], action=opts[0]?.name;
  if(action==='submit')return submitPilotRecording(i,env,leagueId,fetcher,ctx);
  if(action==='info'){
-  const args=opts[0]?.options??[],session=args.find(x=>x.name==='session'&&x.type===3)?.value;
-  if(opts.length!==1||opts[0]?.type!==1||args.length!==1||typeof session!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(session)||session==='.'||session==='..')return reply('Provide a scrim ID.');
-  try{
-   const p=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,actor);
-   if(!p||p.discordUserId!==actor||p.membershipStatus!=='active')throw Error();
-   const c=await readScrimParticipantContext(env.OPS_CONTROL_DB,{leagueId,scrimId:session,tmidNumber:p.tmidNumber,discordUserId:actor,environment:'production'});
-   if(c.queueKey!=='pilot'||c.policy!=='development')throw Error();
-   const room=c.expectedRoom;
-   return reply(room&&!room.stale&&c.status==='collecting'?'Scrim `'+session+'` — room **'+room.roomName+'** (server login `'+room.serverLogin+'`). Play 3 maps.':'Scrim `'+session+'` — '+c.status+'. Room '+(room?'unavailable for play.':'assignment pending.'));
-  }catch{return reply('Scrim information is unavailable for this account.');}
- }
- if(action==='info'){
   const args=opts[0]?.options??[],session=args[0]?.value;
   if(opts.length!==1||opts[0]?.type!==1||!Array.isArray(args)||args.length!==1||args[0]?.name!=='session'||
-     args[0]?.type!==3||typeof session!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(session))return reply('Provide a valid scrim ID.');
+     args[0]?.type!==3||typeof session!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(session)||session==='.'||session==='..')return reply('Provide a valid scrim ID.');
   try{
    const p=await getPlayerIdentityByDiscord(env.OPS_CONTROL_DB,leagueId,actor);
    if(!p||p.discordUserId!==actor||p.membershipStatus!=='active')throw Error();
@@ -39,9 +27,15 @@ export async function handleDiscordScrimPilot(i,env,leagueId,fetcher=fetch,ctx){
    if(c.queueKey!=='pilot'||c.policy!=='development')throw Error();
    const frozen=await readFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:session});
    if(!frozen||frozen.sha256!==c.scopeToken)throw Error();
-   const side=s=>frozen.plan.participants.filter(x=>x.side===s).map(x=>'TM'+x.tmidNumber).join(', ');
-   return reply(('**Zenith scrim pilot**\n'+session+' · '+c.status+'\nSide A: '+side('A')+'\nSide B: '+side('B')+
-    '\nMaps: '+c.maps.map(m=>m.key).join(', ')+'\nArrange a manual room with staff. No competitive credit.').slice(0,1900));
+   const room=c.expectedRoom;
+   const lines=['**Zenith scrim pilot**',session+' · '+c.status,
+    'Racers: '+frozen.plan.participants.map(x=>'TM'+x.tmidNumber).join(', ')];
+   if(room&&!room.stale&&c.status==='collecting'){
+    lines.push('Room: '+room.roomName+' (server login '+room.serverLogin+')');
+    lines.push(c.roomMaps?'Room maps: '+c.roomMaps.map(m=>m.name).join(' → '):'Room maps: not recorded.');
+   }else lines.push('Room assignment unavailable.');
+   lines.push('No competitive credit.');
+   return reply(lines.join('\n').slice(0,1900));
   }catch{return reply('Scrim information is unavailable for this account.');}
  }
  if(!Array.isArray(opts)||opts.length!==1||opts[0]?.type!==1||

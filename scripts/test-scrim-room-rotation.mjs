@@ -109,3 +109,36 @@ test("three unapproved maps can be submitted in parts and reconciled without cre
   assert.ok(!report.findings.some(x=>x.code==="scrim_plan_map_order_mismatch"));
  }finally{f.sql.close();}
 });
+
+test("room map lists are optional, audited and snapshotted on assignment",async()=>{
+ const {readScrimRoomMapSnapshot,readScrimRoomPool}=await import("../backend/api/src/scrim-room-pool.js");
+ const f=fixture();try{
+  const maps=[1,2,3].map(i=>({uid:"uid-"+i,name:"Map "+i}));
+  const edit=async body=>handleScrimRoomPoolAdmin(new Request("https://example.test",{
+   method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)
+  }),f.db,leagueId,9);
+  const base={serverLogin:"a",roomName:"Room a",enabled:true};
+  assert.equal((await edit({...base,maps:maps.slice(0,2)})).status,400);
+  assert.equal((await edit({...base,maps:[maps[0],maps[0],maps[2]]})).status,400);
+  assert.equal((await edit({...base,maps})).status,200);
+  assert.equal((await edit({...base,roomName:"Room renamed"})).status,200);
+  assert.deepEqual((await readScrimRoomPool(f.db,leagueId))[0].maps,maps);
+  await session(f.db,"one",[1,2,3,4],now);
+  await allocateScrimRoom(f.db,{leagueId,scrimId:"one"},now+3);
+  assert.deepEqual(await readScrimRoomMapSnapshot(f.db,{leagueId,scrimId:"one"}),maps);
+  const {readScrimParticipantContext}=await import("../backend/api/src/scrim-participant-context.js");
+  const context=await readScrimParticipantContext(f.db,{leagueId,scrimId:"one",tmidNumber:1,discordUserId:discord(1),environment:"production"});
+  assert.deepEqual(context.roomMaps,maps);
+  const next=maps.map(m=>({...m,uid:m.uid+"-next"}));
+  assert.equal((await edit({...base,maps:next})).status,200);
+  assert.deepEqual(await readScrimRoomMapSnapshot(f.db,{leagueId,scrimId:"one"}),maps);
+  await close(f.db,"one");
+  await session(f.db,"two",[1,2,3,4],now+10);
+  await allocateScrimRoom(f.db,{leagueId,scrimId:"two"},now+13);
+  assert.deepEqual(await readScrimRoomMapSnapshot(f.db,{leagueId,scrimId:"two"}),next);
+  assert.equal((await edit({...base,maps:null})).status,200);
+  assert.equal((await readScrimRoomPool(f.db,leagueId))[0].maps,null);
+  assert.throws(()=>f.sql.prepare("UPDATE scrim_room_map_snapshots SET maps_json='[]'").run(),/immutable/);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM ops_audit_events WHERE event_type='admin.scrim_room_pool.changed'").get().n,4);
+ }finally{f.sql.close();}
+});

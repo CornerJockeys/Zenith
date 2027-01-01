@@ -3,6 +3,14 @@ import {readManualScrimRoom} from "./scrim-manual-room-context.js";
 const key=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,120}$/.test(x);
 const login=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(x);
 const name=x=>typeof x==="string"&&x.length>0&&x.length<=120&&x.trim()===x&&!/[\u0000-\u001f\u007f]/.test(x);
+const validMaps=v=>Array.isArray(v)&&v.length===3&&v.every(m=>m&&typeof m==='object'&&!Array.isArray(m)&&
+ Object.keys(m).sort().join(',')==='name,uid'&&typeof m.uid==='string'&&m.uid.length>0&&m.uid.length<=120&&m.uid.trim()===m.uid&&
+ !/[\u0000-\u0020\u007f]/.test(m.uid)&&typeof m.name==='string'&&m.name.length>0&&m.name.length<=160&&
+ m.name.trim()===m.name&&!/[\u0000-\u001f\u007f]/.test(m.name))&&new Set(v.map(m=>m.uid)).size===3;
+export async function readScrimRoomMapSnapshot(db,{leagueId,scrimId}){
+ const row=await db.prepare("SELECT maps_json FROM scrim_room_map_snapshots WHERE league_id=? AND scrim_id=?").bind(leagueId,scrimId).first();
+ return row?JSON.parse(row.maps_json):null;
+}
 const reply=(v,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store"}});
 
 // Rank available rooms by the number of players who used them in their last
@@ -48,12 +56,12 @@ export async function allocateScrimRoom(db,{leagueId,scrimId},now=Math.floor(Dat
  const room=await lookup();return room?{state:"assigned",room}:{state:"waiting",room:null};
 }
 export async function readScrimRoomPool(db,leagueId){
- const rows=(await db.prepare(`SELECT p.server_login,p.room_name,p.enabled,p.updated_at,
+ const rows=(await db.prepare(`SELECT p.server_login,p.room_name,p.enabled,p.updated_at,p.maps_json,
   (SELECT m.scrim_id FROM scrim_manual_room_contexts m JOIN scrim_intake_sessions s
    ON s.league_id=m.league_id AND s.scrim_id=m.scrim_id
    WHERE m.league_id=p.league_id AND m.server_login=p.server_login AND s.status='collecting' LIMIT 1) AS scrim_id
   FROM scrim_room_pool p WHERE p.league_id=? ORDER BY p.server_login`).bind(leagueId).all()).results??[];
- return rows.map(r=>({serverLogin:r.server_login,roomName:r.room_name,enabled:!!r.enabled,updatedAt:r.updated_at,scrimId:r.scrim_id??null}));
+ return rows.map(r=>({serverLogin:r.server_login,roomName:r.room_name,enabled:!!r.enabled,updatedAt:r.updated_at,scrimId:r.scrim_id??null,maps:r.maps_json?JSON.parse(r.maps_json):null}));
 }
 // Caller must authenticate a fresh league admin before invoking this handler.
 export async function handleScrimRoomPoolAdmin(request,db,leagueId,actorTmidNumber){
@@ -63,15 +71,19 @@ export async function handleScrimRoomPoolAdmin(request,db,leagueId,actorTmidNumb
   if(!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))return reply({error:"invalid_room_pool_edit"},400);
   const reader=request.body?.getReader();if(!reader)return reply({error:"invalid_room_pool_edit"},400);
   let size=0;const chunks=[];
-  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>2048){await reader.cancel();return reply({error:"invalid_room_pool_edit"},400);}chunks.push(value);}}finally{reader.releaseLock();}
+  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>8192){await reader.cancel();return reply({error:"invalid_room_pool_edit"},400);}chunks.push(value);}}finally{reader.releaseLock();}
   const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
   let v;try{v=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{return reply({error:"invalid_room_pool_edit"},400);}
-  if(!v||Object.keys(v).sort().join(",")!=="enabled,roomName,serverLogin"||!login(v.serverLogin)||!name(v.roomName)||typeof v.enabled!=="boolean")return reply({error:"invalid_room_pool_edit"},400);
+  if(!v||typeof v!=="object"||Array.isArray(v)||
+   !["enabled,roomName,serverLogin","enabled,maps,roomName,serverLogin"].includes(Object.keys(v).sort().join(','))||
+   !login(v.serverLogin)||!name(v.roomName)||typeof v.enabled!=="boolean"||
+   Object.hasOwn(v,"maps")&&v.maps!==null&&!validMaps(v.maps))return reply({error:"invalid_room_pool_edit"},400);
   const now=Math.floor(Date.now()/1000);
   await db.batch([
-   db.prepare(`INSERT INTO scrim_room_pool(league_id,server_login,room_name,enabled,updated_at) VALUES(?,?,?,?,?)
-    ON CONFLICT(league_id,server_login) DO UPDATE SET room_name=excluded.room_name,enabled=excluded.enabled,updated_at=excluded.updated_at`)
-    .bind(leagueId,v.serverLogin,v.roomName,Number(v.enabled),now),
+   db.prepare(`INSERT INTO scrim_room_pool(league_id,server_login,room_name,enabled,updated_at,maps_json) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(league_id,server_login) DO UPDATE SET room_name=excluded.room_name,enabled=excluded.enabled,updated_at=excluded.updated_at,
+    maps_json=CASE WHEN ?=1 THEN excluded.maps_json ELSE scrim_room_pool.maps_json END`)
+    .bind(leagueId,v.serverLogin,v.roomName,Number(v.enabled),now,v.maps==null?null:JSON.stringify(v.maps),Number(Object.hasOwn(v,"maps"))),
    db.prepare("INSERT INTO ops_audit_events(event_id,league_id,event_type,event_at,actor_tmid_number,source,request_json,result_json,created_at) VALUES(?,?,?,?,?,'activity',?,?,?)")
     .bind(crypto.randomUUID(),leagueId,"admin.scrim_room_pool.changed",now,actorTmidNumber,JSON.stringify(v),JSON.stringify({status:"ok"}),now)
   ]);
