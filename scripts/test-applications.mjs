@@ -520,6 +520,8 @@ try {
       ]
     });
     if(endpoint==='/guilds/'+LEAGUE_GUILD_ID+'/members/'+botId)return Response.json({user:{id:botId},roles:[]});
+    if(endpoint.startsWith('/guilds/'+LEAGUE_GUILD_ID+'/members/')&&init.method!=='POST')
+      return Response.json({roles:[PLAYER_REGISTRATION_CONFIG.registeredRoleId]});
     if(endpoint==='/guilds/'+LEAGUE_GUILD_ID+'/roles')return Response.json([{id:LEAGUE_GUILD_ID,permissions:'1024'}]);
     if(endpoint==='/channels/'+approvalChannel+'/messages'&&init.method==='POST'){
       approvalPosts.push(JSON.parse(init.body));
@@ -535,9 +537,13 @@ try {
   assert(approvalPosts.length===0&&approvalRows(first)[0].state==='retry','wrong guild approval log did not fail closed');
   approvalWrongGuild=false;clock+=901;await runApproval();await runApproval();
   assert(approvalPosts.length===3&&approvalRows(first)[0].state==='sent','approval logs not delivered once');
-  assert(approvalPosts.every(body=>body.embeds.length===1&&body.embeds[0].title==='Season Registration Approved'&&
-    body.embeds[0].fields.map(f=>f.name).join(',')==='Zenith ID,Trackmania'&&body.allowed_mentions.parse.length===0&&body.enforce_nonce===true),
-    'approval log leaked private applicant information or enabled mentions');
+  assert(approvalPosts.every(body=>body.content.startsWith('**Player Registered**\nPlayer: <@')&&
+    body.content.includes('TMID: **TM')&&body.content.includes('Trackmania: **ApplicantTM**')&&
+    body.content.includes('TMIO: https://trackmania.io/#/player/'+applicantAccountId)&&
+    body.content.includes('TM Account ID: \`'+applicantAccountId+'\`')&&
+    body.content.includes('Registered by: <@')&&body.content.endsWith('Registration role assigned.')&&
+    body.allowed_mentions.parse.length===0&&body.allowed_mentions.users.length===1&&body.enforce_nonce===true),
+    'approval log format or mention scope was incorrect');
   console.log('- separate league approval notice queue, exact guild, minimal public payload and independent flag: verified');
 
 
