@@ -1,0 +1,39 @@
+name: Inspect Beta registration inventory
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main SHA to inspect
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source
+        run: test "$APPROVED_SHA" = "$GITHUB_SHA"
+      - name: Read Beta registration counts
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          SELECT p.membership_status,COALESCE(r.status,'missing') AS beta_registration,
+            COUNT(*) AS people,MIN(p.tmid_number) AS min_tmid,MAX(p.tmid_number) AS max_tmid
+          FROM player_records p LEFT JOIN season_registrations r ON r.league_id=p.league_id
+            AND r.tmid_number=p.tmid_number AND r.season_id='beta'
+          WHERE p.league_id='Zenith' GROUP BY 1,2 ORDER BY 1,2
+          " > "$RUNNER_TEMP/beta-counts.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/beta-counts.json','utf8'));
+          console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
+          NODE
