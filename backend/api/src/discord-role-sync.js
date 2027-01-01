@@ -1,5 +1,7 @@
+import { diagnoseRoleAccess } from "./discord-role-access-diagnostic.js";
 import { recordVerifiedCommunityMembership } from "./community-membership.js";
 import {
+  DISCORD_APPLICATION_ID,
   LEAGUE_GUILD_ID,
   STAFF_GUILD_ID,
 } from "./discord-platform.js";
@@ -36,6 +38,9 @@ async function discordRoleRequest(
 
   if (!response.ok) {
     const body = await response.text();
+    if (response.status === 403) {
+      await diagnoseRoleAccess({ token, guildId: targetGuildId, roleId, expectedBotId: DISCORD_APPLICATION_ID });
+    }
     throw new Error(
       `Discord role ${method} failed (${response.status}): ${body.slice(0, 300)}`,
     );
