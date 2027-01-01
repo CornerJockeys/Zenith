@@ -41,7 +41,14 @@ jobs:
             (SELECT count(*) FROM applications a
              WHERE a.league_id=p.league_id AND a.season_id=s.season_id
                AND a.discord_user_id=p.discord_user_id AND a.status='accepted'
-               AND a.accepted_tmid_number=p.tmid_number) AS linked_approvals
+               AND a.accepted_tmid_number=p.tmid_number) AS linked_approvals,
+            (SELECT group_concat(a.status) FROM applications a
+             WHERE a.league_id=p.league_id AND a.season_id IS NULL
+               AND (a.discord_user_id=p.discord_user_id OR a.accepted_tmid_number=p.tmid_number)) AS legacy_application_statuses,
+            (SELECT count(*) FROM applications a WHERE a.league_id=p.league_id
+               AND a.season_id=s.season_id AND a.status='accepted'
+               AND a.accepted_tmid_number=p.tmid_number
+               AND a.discord_user_id<>p.discord_user_id) AS other_identity_approvals
           FROM player_records p JOIN seasons s ON s.league_id=p.league_id
           LEFT JOIN season_registrations r ON r.league_id=p.league_id
             AND r.season_id=s.season_id AND r.tmid_number=p.tmid_number
