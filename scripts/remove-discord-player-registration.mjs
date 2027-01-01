@@ -11,8 +11,8 @@ export function planPlayerRegistrationRemoval(commands, applicationId) {
   if(root.application_id!==applicationId||!/^\d{17,20}$/.test(root.id)||!Array.isArray(root.options))
     throw Error("Unexpected player command ownership or shape");
   const names=root.options.map(o=>o.name);
-  if(new Set(names).size!==names.length||!names.includes("show")||!names.includes("nickname"))
-    throw Error("Expected player show and nickname options");
+  if(new Set(names).size!==names.length||!names.includes("show"))
+    throw Error("Expected player show option");
   const removed=root.options.filter(o=>o.name==="register");
   if(removed.length>1||removed.some(o=>![1,2].includes(o.type))) throw Error("Unexpected register option");
   return {id:root.id, before:root.options, after:root.options.filter(o=>o.name!=="register"), changed:removed.length===1};
