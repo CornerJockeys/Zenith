@@ -223,3 +223,7 @@ On a role request returning 403, the production Worker now performs rate-limited
 Deployed Worker version `09b0aa4c-10e2-4bce-a55b-f009fd769f28` via [deployment run](https://github.com/CornerJockeys/Zenith/actions/runs/53081102947). No migrations or secret updates were performed. The cause of the 403 and live role reconciliation remain unverified until a fresh diagnostic is observed.
 
 The diagnostic is now included as `roleAccessDiagnostic` in the existing `Discord role sync failed` error event. This avoids requiring a separate warning search in Observability. A matching cached diagnostic may be reused during the 15-minute per-isolate cooldown; a different role may have no diagnostic until the cooldown expires. Worker version `7951c044-a802-467e-97e0-54c96b405f35` deployed successfully in [run 53082555134](https://github.com/CornerJockeys/Zenith/actions/runs/53082555134). No migrations or secrets changed.
+
+## Registration log presentation
+
+The approved-registration notice in the league registration-log channel uses the Player Registered format with the player mention, TMID, Trackmania name, TMIO link, account ID and submitting player. The Worker checks the registered role before reporting it assigned. An unavailable role lookup defers the notice. Pending applicant notices remain a separate private staff workflow and are independently gated. Existing notice deduplication and channel validation remain in place.
