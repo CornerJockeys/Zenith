@@ -65,9 +65,10 @@ export class RecordingIntakeSync {
             await this.send(row.scrim_id,'close',{roomFence:{planId:room.room_plan_id,revision:room.room_report_revision,requestId:room.room_request_id}});
             await this.pool.query('UPDATE scrim_recording_sync SET closed_at=COALESCE(closed_at,now()),attempts=0,last_error=NULL WHERE scrim_id=$1',[row.scrim_id]);
           }
-        } catch {
-          const delay=Math.min(3600,30*2**Math.min(row.attempts,7));
-          await this.pool.query("UPDATE scrim_recording_sync SET attempts=attempts+1,next_attempt_at=now()+($2*interval '1 second'),last_error='delivery_deferred' WHERE scrim_id=$1",[row.scrim_id,delay]);
+        } catch (error) {
+          const waiting=error instanceof Error&&error.message==='scrim_room_pool_waiting';
+          const delay=waiting?30:Math.min(3600,30*2**Math.min(row.attempts,7));
+          await this.pool.query("UPDATE scrim_recording_sync SET attempts=attempts+$4,next_attempt_at=now()+($2*interval '1 second'),last_error=$3 WHERE scrim_id=$1",[row.scrim_id,delay,waiting?'room_pool_waiting':'delivery_deferred',waiting?0:1]);
         }
       }
     } finally { this.running=false; }
@@ -76,7 +77,13 @@ export class RecordingIntakeSync {
     const url=new URL('/v1/internal/scrim-intake/'+encodeURIComponent(id)+'/'+action,this.base);
     const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
       headers:{Authorization:'Bearer '+this.options.token,'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    if (!response.ok) throw new Error('coordinator_delivery_failed');
+    if (!response.ok) {
+      if(action==='activate'&&response.status===409){
+        const detail=await response.json().catch(()=>null) as {error?:string}|null;
+        if(detail?.error==='scrim_room_pool_waiting')throw Error('scrim_room_pool_waiting');
+      }
+      throw new Error('coordinator_delivery_failed');
+    }
     const result=await response.json() as {scrimId?:string;status?:string;planSha256?:string;startedAt?:number;roomFence?:{planId:string|null;revision:number;requestId:string|null}};
     if(action==='activate'){
       const expected=payload as {planSha256:string;startedAt:number};
@@ -91,3 +98,4 @@ export class RecordingIntakeSync {
       (action==='close'&&result.status!=='closed'))throw new Error('coordinator_ack_invalid');
   }
 }
+
