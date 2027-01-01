@@ -1,6 +1,8 @@
 import {readFfaConfig} from "./testing/scrim-ffa-config.js";
 import {getLeagueSetting} from "./league-config.js";
 import {readRecorderRoomAvailability} from "./recorder-room-presence.js";
+import {allocateScrimRoom} from "./scrim-room-pool.js";
+import {readFrozenScrimPlan,isRoomRotationPlan} from "./scrim-frozen-plan.js";
 import {recordManualScrimRoom} from "./scrim-manual-room-context.js";
 import {readPlayerEconomySummary} from "./scrim-player-economy.js";
 import {readPlayerScrimCard} from "./scrim-player-card.js";
@@ -79,13 +81,25 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
   if(Object.keys(body).sort().join(",")!=="discordUserId,tmidNumber")return reply({error:"invalid_scrim_context_scope"},400);
   return reply(await readScrimParticipantContext(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],tmidNumber:body.tmidNumber,discordUserId:body.discordUserId,environment:env.ZENITH_COMPETITION_ENVIRONMENT??"production"}));
  }
+ if(route[2]==="manual-room"&&isRoomRotationPlan((await readFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]}))?.plan))return reply({error:"manual_room_context_conflict"},409);
  if(route[2]==="manual-room")return reply(await recordManualScrimRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],input:body}));
  if(route[2]==="room-interruption-authorization")return reply(await readRoomInterruptionAuthorization(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],requestId:body.requestId,coordinatorAuthenticated:true}));
  if(route[2]==="room-read"||route[2]==="room-report"||route[2]==="room-sync"){
   const args={leagueId,sessionKind:"scrim",sessionId:route[1],coordinatorAuthenticated:true};
   return reply(route[2]==="room-read"?await readRoomAssignmentHistory(env.OPS_CONTROL_DB,args):route[2]==="room-sync"?await deliverCoordinatorRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}):await recordRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}));
  }
- const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null},{requireFfaConfig:true,allowFfa:env.ZENITH_COMPETITION_ENVIRONMENT==="testing"&&env.TEST_SCRIM_FFA_ENABLED==="true"}):body.roomFence!==undefined?await closeScrimSessionWithRoomFence(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],roomFence:body.roomFence}):await closeLegacyScrimWithoutRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
+ if(route[2]==="activate"){
+  const scope={leagueId,scrimId:route[1]};
+  const activation=await confirmScrimActivation(env.OPS_CONTROL_DB,{...scope,planSha256:body.planSha256,startedAt:body.startedAt});
+  const frozen=await readFrozenScrimPlan(env.OPS_CONTROL_DB,scope);
+  if(isRoomRotationPlan(frozen?.plan)){
+   if(env.ZENITH_COMPETITION_ENVIRONMENT!=="production"||env.SCRIM_PRODUCTION_PILOT_ENABLED!=="true")return reply({error:"scrim_ffa_not_enabled"},409);
+   const allocation=await allocateScrimRoom(env.OPS_CONTROL_DB,scope);
+   if(allocation.state!=="assigned")return reply({error:"scrim_room_unavailable"},409);
+  }
+  return reply({status:"ok",...activation});
+ }
+ const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null},{requireFfaConfig:true,allowRoomPilot:env.ZENITH_COMPETITION_ENVIRONMENT==="production"&&env.SCRIM_PRODUCTION_PILOT_ENABLED==="true",allowFfa:env.ZENITH_COMPETITION_ENVIRONMENT==="testing"&&env.TEST_SCRIM_FFA_ENABLED==="true"}):body.roomFence!==undefined?await closeScrimSessionWithRoomFence(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],roomFence:body.roomFence}):await closeLegacyScrimWithoutRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
  return reply({status:"ok",...result});
  }catch(e){
  if(["invalid_player_economy_scope","invalid_eligibility_panel_scope"].includes(e.message))return reply({error:"invalid_player_economy_scope"},400);
@@ -109,7 +123,7 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
  if(typeof e.message==="string"&&/^room_assignment_[a-z_]+$/.test(e.message))return reply({error:e.message},409);
  if(e.message==="scrim_ffa_not_enabled")return reply({error:e.message},409);
  if(["invalid_scrim_identity","invalid_scrim_policy","invalid_scrim_participants","invalid_scrim_plan","invalid_scrim_plan_cancellation","invalid_scrim_activation"].includes(e.message))return reply({error:e.message},400);
- if(["scrim_registration_conflict","scrim_not_closable","scrim_room_close_context_changed","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed","scrim_plan_cancellation_conflict","scrim_plan_cancelled","scrim_activation_context_changed","scrim_activation_conflict","scrim_validity_policy_required","scrim_validity_binding_conflict","scrim_ffa_config_changed"].includes(e.message))return reply({error:e.message},409);
+ if(["scrim_registration_conflict","scrim_not_closable","scrim_room_close_context_changed","scrim_participant_suspended","scrim_season_unavailable","scrim_plan_admission_denied","scrim_plan_identity_changed","scrim_plan_context_changed","scrim_plan_cancellation_conflict","scrim_plan_cancelled","scrim_activation_context_changed","scrim_activation_conflict","scrim_validity_policy_required","scrim_validity_binding_conflict","scrim_ffa_config_changed","scrim_ffa_not_enabled"].includes(e.message))return reply({error:e.message},409);
  return reply({error:"coordinator_operation_failed"},503);
  }
 }

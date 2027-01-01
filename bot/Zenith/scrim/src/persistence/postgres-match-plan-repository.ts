@@ -31,7 +31,7 @@ export class PostgresMatchPlanRepository implements MatchPlanRepository {
         const r=reservation.rows[0]!;
         if(ffa){
           const field=await client.query<{player_id:string;queue_key:string;checked_in_at:Date|null}>("SELECT p.player_id,s.queue_key,p.checked_in_at FROM scrim_participants p JOIN scrim_sessions s ON s.id=p.scrim_id WHERE p.scrim_id=$1 ORDER BY p.slot FOR UPDATE OF p",[scrimId]);
-          if(r.season_id!=='sandbox-weekend'||r.policy!=='development'||field.rows.length!==4||field.rows.some((p,i)=>p.queue_key!=='development'||!p.checked_in_at||!assignments.some(a=>a.playerId===p.player_id&&a.side==='ABCD'[i])))throw Error('FFA field changed');
+          if(r.policy!=='development'||field.rows.length!==4||field.rows.some((p,i)=>!(r.season_id==='sandbox-weekend'&&p.queue_key==='development'||r.season_id!=='sandbox-weekend'&&p.queue_key==='pilot')||!p.checked_in_at||!assignments.some(a=>a.playerId===p.player_id&&a.side==='ABCD'[i])))throw Error('FFA field changed');
         }
         const sync=await client.query(`INSERT INTO scrim_recording_sync(scrim_id,season_id,policy,registered_at)
           VALUES($1,$2,$3,$4) ON CONFLICT(scrim_id) DO UPDATE SET registered_at=COALESCE(scrim_recording_sync.registered_at,EXCLUDED.registered_at)

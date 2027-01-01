@@ -5,7 +5,7 @@ import {calculateScrimScoringCandidate} from "./scrim-scoring-candidate.js";
 import {buildRawScrimRoundEvidence,summarizeRawScrimRoundEvidence} from "./scrim-round-evidence.js";
 import {readBoundScrimValidity,inspectScrimValidity} from "./scrim-validity-policy.js";
 import {readScrimActivation} from "./scrim-plan-activation.js";
-import {readFrozenScrimPlan,inspectScrimPlanEvidence} from "./scrim-frozen-plan.js";
+import {readFrozenScrimPlan,inspectScrimPlanEvidence,isRoomRotationPlan} from "./scrim-frozen-plan.js";
 import {rawReplayKey,MAX_REPLAY_BYTES} from "./replay-r2-archive.js";
 import {parseMatchEvidence} from "./match-export-parser.js";
 import {isObservationOnly} from "./recorder-journal-parser.js";
@@ -93,7 +93,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
  let fragmentAssembly=null;
  const processStructured=({raw,parsed,receipt,row})=>{
   const id=receipt.receiptId,tmidNumber=receipt.tmidNumber;
-  if(scoringSelection!==null&&validity?.scoring&&plan&&parsed.format==="zenith.match-export.v2"){
+  if(scoringSelection!==null&&!isRoomRotationPlan(plan)&&validity?.scoring&&plan&&parsed.format==="zenith.match-export.v2"){
    try{const candidate=calculateScrimScoringCandidate(buildRawScrimRoundEvidence(raw,plan),validity,scoringSelection,plan);scoringCandidates.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256,candidate});}
    catch(error){if(!["invalid_scrim_round_selection","scrim_round_selection_unavailable"].includes(error?.message))throw error;scoringCandidates.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256,error:error.message});}
   }
@@ -104,14 +104,14 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
   // not a claim of authenticated racer identities, current-run finish times,
   // authoritative teams or a trusted final score.
   receipt.comparison="structured_candidate";
-  if(plan){const checks=inspectScrimPlanEvidence(parsed,plan);receipt.planComparison=checks.length?"unconfirmed":"matches_static_plan";for(const finding of checks)findings.push({...finding,receiptId:id});}
-  if(validity&&plan)receipt.rawScoringEvidence=summarizeRawScrimRoundEvidence(buildRawScrimRoundEvidence(raw,plan));
+  if(plan){const checks=inspectScrimPlanEvidence(parsed,plan);receipt.planComparison=checks.length?"unconfirmed":isRoomRotationPlan(plan)?"matches_room_requirements":"matches_static_plan";for(const finding of checks)findings.push({...finding,receiptId:id});}
+  if(validity&&plan&&!isRoomRotationPlan(plan))receipt.rawScoringEvidence=summarizeRawScrimRoundEvidence(buildRawScrimRoundEvidence(raw,plan));
   if(validity){const checks=inspectScrimValidity(parsed,validity);receipt.validityComparison=checks.length?"unconfirmed":"structural_match";for(const finding of checks)findings.push({...finding,receiptId:id});}
   const fingerprint=scoringEvidenceFingerprint(parsed),g=groups.get(fingerprint)??[];
   g.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256});groups.set(fingerprint,g);
   const seen=actors.get(tmidNumber)??new Set();seen.add(row.raw_sha256);actors.set(tmidNumber,seen);
  };
- const needsAssembly=!!plan&&structured.some(({raw,parsed})=>parsed.format==="zenith.match-export.v2"&&
+ const needsAssembly=isRoomRotationPlan(plan)||!!plan&&structured.some(({raw,parsed})=>parsed.format==="zenith.match-export.v2"&&
   (raw.maps.length!==plan.maps.length||parsed.maps.some(m=>m.podiumCount!==1)));
  if(!needsAssembly){for(const item of structured)processStructured(item);}
  else{
@@ -123,7 +123,14 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
   }
   fragmentAssembly=[];
   for(const [tmidNumber,items] of byActor){
-   const result=assembleScrimFragments(plan,items.map(({raw})=>({raw})));
+   let assemblyPlan=plan;
+   if(isRoomRotationPlan(plan)){
+    const uids=[...new Set(items.flatMap(({raw})=>Array.isArray(raw.maps)?raw.maps.map(m=>m?.uid).filter(u=>typeof u==="string"&&u.length>0&&u.length<=120):[]))].sort();
+    if(uids.length!==3){fragmentAssembly.push({tmidNumber,receiptIds:items.map(x=>x.receipt.receiptId),status:"review",code:"fragment_map_count_unconfirmed",maps:[]});add("fragment_map_count_unconfirmed","review",{tmidNumber});continue;}
+    // UID order is for deterministic comparison only. Room map order is unknown.
+    assemblyPlan={...plan,maps:uids.map(uid=>({uid}))};
+   }
+   const result=assembleScrimFragments(assemblyPlan,items.map(({raw})=>({raw})));
    const receiptIds=items.map(x=>x.receipt.receiptId);
    fragmentAssembly.push({tmidNumber,receiptIds,status:result.status,code:result.code,
     maps:result.export?.maps.map(m=>({uid:m.uid,roundCount:m.rounds.length}))??[]});
@@ -132,7 +139,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
    // deterministic group identity and never represents an uploaded file hash.
    const hashes=[...new Set(items.map(x=>x.row.raw_sha256))].sort();
    const groupHash=await hash(new TextEncoder().encode(JSON.stringify(hashes)));
-   const raw=result.export,parsed={...parseMatchEvidence(raw),session_type:"SCRIM",session_id:scrimId};
+   const raw=result.export,parsed={...parseMatchEvidence(raw,isRoomRotationPlan(plan)?{expectedParticipants:4}:{}),session_type:"SCRIM",session_id:scrimId};
    const receipt={receiptId:receiptIds[0],tmidNumber,rawSha256:groupHash,status:"assembled"};
    processStructured({raw,parsed,receipt,row:{raw_sha256:groupHash}});
   }
@@ -162,6 +169,7 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
   }):null;
  const scoringBlockers=[];
  if(scoringSelection!==null){
+  if(isRoomRotationPlan(plan))scoringBlockers.push("scrim_room_scoring_uncommissioned");
   if(!validity?.scoring)scoringBlockers.push("scrim_scoring_policy_required");
   if(!activationConfirmed||session.status!=="closed"||session.closed_at<activation.startedAt||rows.some(r=>r.received_at<activation.startedAt))scoringBlockers.push("scrim_scoring_activation_unconfirmed");
   if(findings.some(f=>f.code==="scrim_receipt_limit_exceeded")||rows.length>MAX_RECEIPTS||findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"||f.code==="scrim_frozen_plan_scope_mismatch"||f.code==="scrim_validity_binding_mismatch"||expectedRoom&&f.severity==="block"&&(/room|server_login/.test(f.code))))scoringBlockers.push("scrim_scoring_coverage_unconfirmed");
@@ -173,5 +181,5 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
  }
  const scoringPreview=scoringSelection===null?null:{status:scoringBlockers.length?"blocked":"candidate_agreement",blockers:scoringBlockers,candidates:scoringCandidates.map(x=>({receiptId:x.receiptId,tmidNumber:x.tmidNumber,status:x.candidate?.status??"unavailable",findings:x.candidate?.findings??[],error:x.error??null})),result:scoringBlockers.length?null:scoringCandidates[0]?.candidate??null,competitiveCreditAllowed:false};
  const status=findings.some(f=>f.severity==="block")?"blocked":findings.some(f=>f.severity==="review")?"review":"candidate_agreement";
- return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,evidenceRevision:session.evidence_revision,status,...(fragmentAssembly?{fragmentAssembly}:{}),acceptanceReady:false,acceptanceBlockers:[...(!validity&&session.policy!=="development"?["scrim_validity_policy_required"]:[]),...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),...(validity&&session.policy!=="development"?["scrim_round_classification_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],validityPolicy:validity,expectedRoom,scoringPreview,...(recorderComparison?{recorderComparison}:{}),competitiveCreditAllowed:false,activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&!findings.some(f=>f.code==="scrim_receipt_limit_exceeded")&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
+ return {schema:"zenith.scrim-reconciliation.v1",leagueId,scrimId,seasonId:session.season_id,queueKey:session.queue_key,policy:session.policy,sessionStatus:session.status,evidenceRevision:session.evidence_revision,status,...(fragmentAssembly?{fragmentAssembly}:{}),acceptanceReady:false,acceptanceBlockers:[...(!validity&&session.policy!=="development"?["scrim_validity_policy_required"]:[]),...(!plan?["scrim_frozen_plan_required"]:[]),...(!activationConfirmed?["scrim_activation_confirmation_required"]:[]),...(activationConfirmed&&rows.some(r=>r.received_at<activation.startedAt)?["scrim_evidence_received_before_activation"]:[]),...(validity&&session.policy!=="development"?["scrim_round_classification_required"]:[]),"scrim_scoring_policy_required","scrim_authoritative_verification_required"],validityPolicy:validity,expectedRoom,scoringPreview,...(recorderComparison?{recorderComparison}:{}),competitiveCreditAllowed:false,activation:activationConfirmed?activation:null,frozenPlan:plan?{sha256:frozen.sha256,frozenAt:plan.frozenAt,sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,side})=>({tmidNumber,side})),maps:plan.maps,...(isRoomRotationPlan(plan)?{roomPolicy:plan.roomPolicy}:{})}:null,participants,coverageComplete:rows.length<=MAX_RECEIPTS&&!findings.some(f=>f.code==="scrim_receipt_limit_exceeded")&&participants.length<=64&&!findings.some(f=>f.code==="scrim_reconciliation_inputs_changed"),receipts,findings,comparableGroups:comparable.map(g=>g.map(x=>x.receiptId)),distinctComparableSubmitters:[...actors.keys()].sort((a,b)=>a-b)};
 }

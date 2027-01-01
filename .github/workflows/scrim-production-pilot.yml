@@ -46,7 +46,7 @@ jobs:
           npm test --prefix bot/Zenith/scrim -- tests/scrim-pilot-config.test.ts tests/development-command-protocol.test.ts tests/development-command-bridge.test.ts tests/development-command-executor.test.ts tests/status-bridge.test.ts
       - name: Test pilot and replay boundaries
         run: |
-          node --test scripts/test-scrim-pilot.mjs scripts/test-scrim-fragment-assembly.mjs scripts/test-recorder-scrim-storage.mjs
+          node --test scripts/test-scrim-room-rotation.mjs scripts/test-scrim-pilot.mjs scripts/test-scrim-fragment-assembly.mjs scripts/test-recorder-scrim-storage.mjs
           node --check scripts/deploy-scrim-pilot-northflank.mjs
           node --check scripts/register-scrim-pilot-command.mjs
           node --check bot/Zenith/scrim/scripts/start-pilot-host.mjs

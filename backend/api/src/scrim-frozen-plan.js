@@ -6,10 +6,13 @@ const uid=x=>typeof x==="string"&&x.length>0&&x.length<=120&&x===x.trim()&&!/[\u
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const fail=x=>{throw Error(x)};
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,"0")).join("");
+export const ROOM_ROTATION_POLICY=Object.freeze({kind:"room-rotation-v1",mapCount:3});
+export const isRoomRotationPlan=plan=>plan?.roomPolicy?.kind==="room-rotation-v1"&&plan.roomPolicy.mapCount===3;
 export function normalizeScrimPlanRequest(plan,ids){
  if(!plan||typeof plan!=="object"||Array.isArray(plan)||![TEAM_PLAN_VERSION,FFA_PLAN_VERSION].includes(plan.sidePolicyVersion)||
  !Array.isArray(plan.participants)||plan.participants.length!==ids.length||ids.length%2!==0||
- !Array.isArray(plan.maps)||plan.maps.length<1||plan.maps.length>32)fail("invalid_scrim_plan");
+ !Array.isArray(plan.maps)||plan.maps.length>32||
+ (Object.hasOwn(plan,"roomPolicy")?(!isRoomRotationPlan(plan)||Object.keys(plan.roomPolicy).sort().join(",")!=="kind,mapCount"||!isFfaPlan(plan)||plan.maps.length!==0||Object.hasOwn(plan,"configRevision")):plan.maps.length<1))fail("invalid_scrim_plan");
  if(Object.hasOwn(plan,'configRevision')&&(!isFfaPlan(plan)||!positive(plan.configRevision)))fail('invalid_scrim_plan');
  const participants=plan.participants.map(p=>{
   if(!p||!positive(p.tmidNumber)||typeof p.discordUserId!=="string"||!/^\d{5,32}$/.test(p.discordUserId)||!(isFfaPlan(plan)?FFA_SLOTS:["A","B"]).includes(p.side))fail("invalid_scrim_plan");
@@ -23,7 +26,7 @@ export function normalizeScrimPlanRequest(plan,ids){
   return {order:m.order,key:m.key,uid:m.uid};
  });
  // Repeated map UIDs are legal in a plan; order is authoritative.
- return {sidePolicyVersion:plan.sidePolicyVersion,participants,maps,...(plan.configRevision!==undefined?{configRevision:plan.configRevision}:{})};
+ return {sidePolicyVersion:plan.sidePolicyVersion,participants,maps,...(plan.configRevision!==undefined?{configRevision:plan.configRevision}:{}),...(isRoomRotationPlan(plan)?{roomPolicy:ROOM_ROTATION_POLICY}:{})};
 }
 export async function prepareFrozenScrimPlan(db,{leagueId,scrimId,seasonId,queueKey,policy,request,now}){
  const admission=await checkScrimAdmission(db,{leagueId,seasonId,queueKey,participants:request.participants},{now});
@@ -37,7 +40,7 @@ export async function prepareFrozenScrimPlan(db,{leagueId,scrimId,seasonId,queue
   return {...p,accountId:r.tm_account_id,name:r.tm_name};
  });
  if(new Set(participants.map(p=>p.accountId)).size!==participants.length)fail("scrim_plan_identity_changed");
- const plan={schema:"zenith.scrim-plan.v1",leagueId,scrimId,seasonId,queueKey,policy,frozenAt:now,sidePolicyVersion:request.sidePolicyVersion,participants,maps:request.maps,scoringPolicy:null,...(request.configRevision!==undefined?{configRevision:request.configRevision}:{})};
+ const plan={schema:"zenith.scrim-plan.v1",leagueId,scrimId,seasonId,queueKey,policy,frozenAt:now,sidePolicyVersion:request.sidePolicyVersion,participants,maps:request.maps,scoringPolicy:null,...(request.configRevision!==undefined?{configRevision:request.configRevision}:{}),...(isRoomRotationPlan(request)?{roomPolicy:ROOM_ROTATION_POLICY}:{})};
  const json=JSON.stringify(plan),sha256=await digest(json);
  return {plan,sha256,statement:db.prepare("INSERT INTO scrim_frozen_plans(league_id,scrim_id,plan_json,plan_sha256,frozen_at) VALUES(?,?,?,?,?)").bind(leagueId,scrimId,json,sha256,now)};
 }
@@ -50,13 +53,15 @@ export async function readFrozenScrimPlan(db,{leagueId,scrimId}){
  return {plan,sha256:row.plan_sha256};
 }
 export function frozenPlanMatchesRequest(plan,request){
- return JSON.stringify({sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,discordUserId,side})=>({tmidNumber,discordUserId,side})),maps:plan.maps,...(plan.configRevision!==undefined?{configRevision:plan.configRevision}:{})})===JSON.stringify(request);
+ return JSON.stringify({sidePolicyVersion:plan.sidePolicyVersion,participants:plan.participants.map(({tmidNumber,discordUserId,side})=>({tmidNumber,discordUserId,side})),maps:plan.maps,...(plan.configRevision!==undefined?{configRevision:plan.configRevision}:{}),...(isRoomRotationPlan(plan)?{roomPolicy:ROOM_ROTATION_POLICY}:{})})===JSON.stringify(request);
 }
 // Diagnostic static-side validation. Native Red/Blue mapping is deliberately
 // not inferred; compare the two groups as an unordered partition.
 export function inspectScrimPlanEvidence(parsed,plan){
  const findings=[],add=(code,severity,details={})=>findings.push({code,severity,...details});
- if(parsed.maps.length!==plan.maps.length)add("scrim_plan_map_count_mismatch","block");
+ const roomPilot=isRoomRotationPlan(plan);
+ if(parsed.maps.length!==(roomPilot?3:plan.maps.length))add("scrim_plan_map_count_mismatch","block");
+ if(roomPilot&&new Set(parsed.maps.map(m=>m.uid).filter(Boolean)).size!==parsed.maps.length)add("scrim_room_map_identity_unconfirmed","block");
  const resolve=buildParticipantResolver(plan.participants,{strict:true});
  const expected=plan.participants.map(p=>p.tmidNumber).sort((a,b)=>a-b);
  const partition=groups=>JSON.stringify(groups.map(g=>[...g].sort((a,b)=>a-b)).sort((a,b)=>a[0]-b[0]));
@@ -80,7 +85,7 @@ export function inspectScrimPlanEvidence(parsed,plan){
   if(teams.size!==2||partition([...teams.values()])!==expectedPartition)add("scrim_plan_side_partition_mismatch","block",location);
  };
  for(const [mapIndex,m] of parsed.maps.entries()){
-  if(m.uid!==plan.maps[mapIndex]?.uid)add("scrim_plan_map_order_mismatch","block",{mapIndex});
+  if(!roomPilot&&m.uid!==plan.maps[mapIndex]?.uid)add("scrim_plan_map_order_mismatch","block",{mapIndex});
   if(m.expectedParticipants!==expected.length)add("scrim_plan_expected_field_mismatch","review",{mapIndex});
   for(const r of m.rounds??[])if(r.kind==="scoring")check(r.players,m.finalPodium??[],{mapIndex,roundIndex:r.roundIndex});
   check(m.finalPodium,[],{mapIndex,podium:true});

@@ -19,6 +19,7 @@ if(matches.length>1)throw Error('Ambiguous scrim command');
 const definition={name:'scrim',description:'Manage your Zenith scrim pilot.',type:1,
  options:[...['join','leave','status','checkin','retry'].map(name=>({type:1,name,description:'Scrim '+name+'.'})),
   {type:1,name:'info',description:'View your scrim sides and maps.',options:[{type:3,name:'session',description:'Scrim ID',required:true,max_length:120}]},
+  {type:1,name:'info',description:'Show your assigned scrim room.',options:[{type:3,name:'session',description:'Scrim ID from /scrim status',required:true,max_length:120}]},
   {type:1,name:'submit',description:'Submit an original scrim JSON recording.',options:[
    {type:3,name:'session',description:'Scrim ID from /scrim status',required:true,max_length:120},
    {type:11,name:'file',description:'Original JSON export, up to 5 MiB',required:true}]}]};

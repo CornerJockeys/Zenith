@@ -13,6 +13,7 @@ import {transferDepartmentTicket} from "./ticket-department-transfer.js";
 import {handleFixtureAvailability} from "./scheduling/team-availability.js";
 import {handleAvailability} from "./scheduling/availability-http.js";
 import {readPanelJson} from "./testing/panel-http.js";
+import {handleScrimRoomPoolAdmin} from "./scrim-room-pool.js";
 import {BETA_SCRIM_SETTING,sandboxScrimAdmin,sandboxFfaConfigAdmin} from "./testing/scrim-admin.js";
 import {handleRecorderWhitelistAdmin,readRecorderRoomAvailability} from "./recorder-room-presence.js";
 import { reconcileCommunityMembershipPage, reconcileKnownCommunityMembersPage } from "./community-membership.js";
@@ -1001,6 +1002,13 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
+  if(url.pathname==="/api/activity/admin/scrims/room-pool"){
+    if(url.search)return jsonError("invalid_room_pool_edit",400);
+    if(!["GET","POST"].includes(request.method))return methodNotAllowed();
+    if(request.method==="POST"){const fresh=await authenticateActivityRequest(request,env,{requireFresh:true});if(!fresh.ok)return fresh.response;}
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    return handleScrimRoomPoolAdmin(request,requireDb(env),leagueId,auth.tmidNumber);
+  }
   if(url.pathname==="/api/activity/admin/scrims/ffa-configuration"){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
     if(url.search)return jsonError("invalid_scrim_ffa_config",400);
