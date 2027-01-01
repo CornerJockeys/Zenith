@@ -27,8 +27,12 @@ Disable `SCRIM_PRODUCTION_PILOT_ENABLED` and `SCRIM_PILOT_MUTATIONS_ENABLED` in 
 
 ## Room pool and rotation
 
-After applying D1 migration 0142, a league admin can use the authenticated Activity API `GET /api/activity/admin/scrims/room-pool` to inspect the pool and `POST` to add or update a room. Send JSON with exactly `serverLogin`, `roomName` and `enabled` (boolean). Writes require a fresh admin session and are audited. Disable a room to prevent new assignments. Existing assignments remain immutable.
+After applying D1 migrations 0142 and 0143, a league admin can use the authenticated Activity API `GET /api/activity/admin/scrims/room-pool` to inspect the pool and `POST` to add or update a room. Send JSON with serverLogin, roomName and enabled (boolean). Optional maps is an ordered array of three objects with uid and name. Omit it to preserve the list, or send null to clear it. Writes require a fresh admin session and are audited. Disable a room to prevent new assignments. Existing assignments remain immutable.
 
 The allocator considers each racer's last three assigned scrim rooms. It minimizes the number of racers with a repeat, then prefers fewer most-recent and second-most-recent repeats. Remaining ties use server login order. A room already reserved by an open scrim or provider session is excluded. If all available rooms are repeats, the best available room is used. If none is free, assignment waits for the coordinator retry. History records assignments, including scrims later abandoned, and is retained for audit. Close completed scrims promptly to release rooms.
 
 The pilot checks observed map count and player identities during reconciliation. Room map contents and the order of observed map UIDs are not independently verified. Room assignments are reported context and do not grant Trackmania access or competitive credit.
+
+## Room map tracking
+
+Use Scrims in Activity administration to maintain each room's optional three-map list. Enter Trackmania map UIDs and names in room order. This list is staff-maintained metadata. It does not approve maps, modify Trackmania rooms, or restrict queue assignment. The backend snapshots the list at assignment time and shows it in /scrim info when available. Later edits apply to future assignments. Older assignments and rooms without a list show no recorded maps. Staff should update the list when changing the actual room rotation.
