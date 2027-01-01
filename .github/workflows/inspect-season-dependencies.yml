@@ -38,10 +38,11 @@ jobs:
           def query(sql):
               p = subprocess.run(['npx','--yes','wrangler@4.125.0','d1','execute','zenith-prod','--remote','--json','--command',sql],capture_output=True,text=True,timeout=180)
               if p.returncode:
+                  print('Wrangler query failed:', p.stderr.replace(os.environ.get('CLOUDFLARE_API_TOKEN','__absent__'),'[redacted]')[:1800])
                   raise RuntimeError('Read-only inventory query failed')
               return [r for result in json.loads(p.stdout) for r in result.get('results',[])]
           import sqlite3
-          schema = query("SELECT name,sql FROM sqlite_schema WHERE type='table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'")
+          schema = query("SELECT name,sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'")
           tables = {}
           for row in schema:
               db = sqlite3.connect(':memory:')
