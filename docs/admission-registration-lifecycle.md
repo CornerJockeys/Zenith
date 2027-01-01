@@ -233,6 +233,6 @@ The notice transport now uses manual redirect handling and rejects non-success r
 Live inspection [53087764420](https://github.com/CornerJockeys/Zenith/actions/runs/53087764420) after the compatibility fix reported four approval notices sent, ten in retry and one skipped. Sent requires a Discord message ID and matching channel response. Private applicant notices remain disabled; 18 were pending at inspection. No manual replay was performed.
 
 
-## Registration carry-forward
+## Beta registration exception
 
-Creating or activating a season copies active registrations from the most recently created preceding active, closed or archived season for players with active league membership. Existing target registrations, including withdrawals, are preserved. Withdrawn source registrations and inactive, departed or banned players are excluded. The season audit records the number copied. This does not create applications or grant roster positions. Legacy applications and league membership alone do not qualify.
+Seasonal registration remains required for each season. The proposed BYOT-to-beta carry-forward is a one-time exception only. Production inspection found one withdrawn BYOT registration and no active BYOT registrations to copy. No automatic rollover is enabled. Legacy applications and league membership alone do not establish a season registration.

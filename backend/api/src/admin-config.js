@@ -1,4 +1,3 @@
-import {carrySeasonRegistrations} from "./season-registration-carry-forward.js";
 function jsonNoStore(body, status = 200) {
   return Response.json(body, {
     status,
@@ -175,15 +174,22 @@ export async function createSeason(
     });
   }
 
-  const creation = await db.batch([
-    db.prepare(
+  await db
+    .prepare(
       `INSERT INTO seasons (
         league_id, season_id, name, status,
         created_by_tmid_number, created_at, updated_at
       ) VALUES (?, ?, ?, 'planned', ?, ?, ?)`,
-    ).bind(leagueId, seasonId, name, actorTmidNumber, now, now),
-    carrySeasonRegistrations(db, leagueId, seasonId, now),
-  ]);
+    )
+    .bind(
+      leagueId,
+      seasonId,
+      name,
+      actorTmidNumber,
+      now,
+      now,
+    )
+    .run();
 
   const season = await getSeason(db, leagueId, seasonId);
 
@@ -192,7 +198,7 @@ export async function createSeason(
     eventType: "admin.season.created",
     actorTmidNumber,
     request: { seasonId, name },
-    result: { ...publicSeason(season), carriedRegistrations: Number(creation[1]?.meta?.changes ?? 0) },
+    result: publicSeason(season),
   });
 
   return jsonNoStore({ status: "ok", season: publicSeason(season) }, 201);
@@ -208,8 +214,7 @@ export async function activateSeason(
   if (!target) return jsonError("season_not_found", 404);
 
   const now = Math.floor(Date.now() / 1000);
-  const activation = await db.batch([
-    carrySeasonRegistrations(db, leagueId, seasonId, now),
+  await db.batch([
     db
       .prepare(
         `UPDATE seasons
@@ -236,7 +241,7 @@ export async function activateSeason(
       seasonId,
       previousStatus: String(target.status),
     },
-    result: { ...publicSeason(season), carriedRegistrations: Number(activation[0]?.meta?.changes ?? 0) },
+    result: publicSeason(season),
   });
 
   return jsonNoStore({ status: "ok", season: publicSeason(season) });

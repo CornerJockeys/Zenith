@@ -551,17 +551,31 @@ export function wireFranchiseAdmin(
           submitter,
           'Adding…',
           async () => {
-            await api(
-              `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/roster`,
-              {
-                method: 'POST',
-                body: JSON.stringify({
-                  seasonId: String(values.get('seasonId') ?? ''),
-                  tmidNumber,
-                  roleKey: String(values.get('roleKey') ?? 'player').trim() || 'player',
-                }),
-              },
-            );
+            try {
+              await api(
+                `/api/activity/admin/franchises/${encodeURIComponent(franchiseKey)}/roster`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    seasonId: String(values.get('seasonId') ?? ''),
+                    tmidNumber,
+                    roleKey: String(values.get('roleKey') ?? 'player').trim() || 'player',
+                  }),
+                },
+              );
+            } catch (error) {
+              const code = error instanceof Error ? error.message : '';
+              if (code === 'season_registration_required') {
+                throw new Error('This player has no active registration for the selected season. Have them register and approve it in the Staff Inbox.');
+              }
+              if (code === 'membership_reconciliation_required') {
+                throw new Error('The season registration is active, but league membership is inactive. A league administrator needs to review the membership record.');
+              }
+              if (code === 'active_membership_required') {
+                throw new Error('This player’s league membership is restricted or inactive. Review their membership before adding them.');
+              }
+              throw error;
+            }
             await reload();
           },
           { scope: form },
