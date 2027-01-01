@@ -1,3 +1,4 @@
+import {mountAvailabilityGrid,type AvailabilityCell} from './availability-grid';
 import type {ActivityApi} from './admin';
 type Week={weekKey:string;startsAt:number;endsAt:number;kind:string};
 type Calendar={calendarRevision:number;weeks:Week[];divisions?:string[]};
@@ -73,34 +74,37 @@ export function mountMyAvailability(host:HTMLElement,api:ActivityApi,seasonId:st
  }catch(e){status.textContent='Availability unavailable: '+errorText(e);}})();
 }
 export function mountTeamAvailability(host:HTMLElement,api:ActivityApi,seasonId:string,franchiseKey:string){
- const week=el('select'),division=el('select'),day=el('select'),status=el('p'),grid=el('div'),refresh=button('Refresh');
- grid.className='availability-grid';status.setAttribute('role','status');host.replaceChildren(el('h3','Team availability'),el('p','Local time: '+zone+'. Player reports are advisory; they do not schedule matches.'),label('Week',week),label('Division',division),label('Day',day),refresh,status,grid);
- let seq=0,days=new Map<string,number[]>(),cells=new Map<number,Cell>();
- const paint=()=>{
-  grid.replaceChildren();
-  for(const start of days.get(day.value)??[]){
-   const c=cells.get(start);if(!c)continue;
-   const tile=el('div',timeLabel.format(date(start))+' · '+c.available+'/'+c.roster+(c.preferred?' ('+c.preferred+' preferred)':''));
-   tile.className='availability-cell';tile.style.backgroundColor='rgba(44, 171, 117, '+(c.roster?c.available/c.roster*.55:0)+')';grid.append(tile);
-  }
- };
+ const week=el('select'),division=el('select'),status=el('p'),gridHost=el('div'),refresh=button('Refresh');
+ status.setAttribute('role','status');
+ host.replaceChildren(el('h3','Team availability'),el('p','Local time: '+zone+'. Brighter cells show more available players. Reports are advisory.'),label('Week',week),label('Division',division),refresh,status,gridHost);
+ let seq=0;
  const load=async()=>{
-  const id=++seq;grid.replaceChildren();status.textContent='Loading team availability…';
+  const id=++seq;gridHost.replaceChildren();status.textContent='Loading team availability…';
   try{
    const data=await api<Team>(endpoint('team',{seasonId,franchiseKey,weekKey:week.value,division:division.value}));
    if(id!==seq||!host.isConnected)return;
-   days=localDays(data.window);cells=new Map(data.cells.map(c=>[c.startAt,c]));choices(day,[...days.keys()].map(key=>({value:key,label:key})),day.value);
+   const dates=new Map<string,number>();
+   for(const c of data.cells){const key=dayLabel.format(date(c.startAt));if(!dates.has(key))dates.set(key,dates.size);}
+   const grid=mountAvailabilityGrid(gridHost,{columns:[...dates.keys()]});
+   const values:AvailabilityCell[]=data.cells.map(c=>{
+    const d=date(c.startAt),day=dayLabel.format(d);
+    return {key:c.startAt,column:dates.get(day)!,minute:d.getHours()*60+d.getMinutes(),
+     label:day+' '+timeLabel.format(d),count:c.available+'/'+c.roster,detail:c.preferred+' preferred',
+     intensity:c.roster?c.available/c.roster:0};
+   });
+   grid.render(values);
    const missing=data.roster.filter(p=>data.missingTmids.includes(p.tmidNumber)).map(p=>p.name);
-   status.textContent=(data.roster.length-missing.length)+' of '+data.roster.length+' players submitted.'+(missing.length?' Missing: '+missing.join(', '):'');paint();
+   status.textContent=(data.roster.length-missing.length)+' of '+data.roster.length+' players submitted.'+(missing.length?' Missing: '+missing.join(', '):'');
   }catch(e){if(id===seq)status.textContent='Team availability unavailable: '+errorText(e);}
  };
- week.onchange=division.onchange=refresh.onclick=()=>void load();day.onchange=paint;
+ week.onchange=division.onchange=refresh.onclick=()=>void load();
  void(async()=>{try{
   const calendar=await api<Calendar>(endpoint('team',{seasonId,franchiseKey}));if(!host.isConnected)return;
   choices(week,weekOptions(calendar));choices(division,(calendar.divisions??[]).map(d=>({value:d,label:d})));
   if(!week.value||!division.value){status.textContent='No authorized divisions or configured upcoming weeks.';return;}await load();
  }catch(e){status.textContent='Team availability unavailable: '+errorText(e);}})();
 }
+
 
 
 type FixtureAvailability={
