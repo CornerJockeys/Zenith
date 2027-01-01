@@ -121,7 +121,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
         }
         const lookup=async path=>{
           const response=await fetchImpl("https://discord.com/api/v10"+path,{
-            headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"error",signal:AbortSignal.timeout(7000)
+            headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"manual",signal:AbortSignal.timeout(7000)
           });
           if(!response.ok)throw Error("destination_validation_unavailable");
           return response.json();
@@ -143,7 +143,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
         if(!snow(subject?.discord_user_id)){await defer(db,row,now,"registration_identity_unavailable");counts.retry++;continue;}
         try{
           const member=await fetchImpl("https://discord.com/api/v10/guilds/"+route.guildId+"/members/"+subject.discord_user_id,{
-            headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"error",signal:AbortSignal.timeout(7000)
+            headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"manual",signal:AbortSignal.timeout(7000)
           });
           if(member.ok){
             const data=await member.json();
@@ -173,7 +173,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
         const nonce=(await digest(JSON.stringify([leagueId,row.application_id,row.notice_id,purpose]))).slice(0,24);
         const response=await fetchImpl("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{
           method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"Content-Type":"application/json"},
-          redirect:"error",signal:AbortSignal.timeout(10000),
+          redirect:"manual",signal:AbortSignal.timeout(10000),
           body:JSON.stringify(row.kind==="approval"?{
             content:formatPlayerRegistered(applicant,registrationRoleAssigned),
             allowed_mentions:{parse:[],users:[applicant.discord_user_id]},nonce,enforce_nonce:true
