@@ -12,6 +12,7 @@ const guildIds = Array.isArray(platform?.discord?.guildIds)
   : [];
 
 const commands = [
+  {name:"launch",description:"Open the Zenith league Activity.",type:1},
   {
     name: "replay",description: "Submit Trackmania match export evidence.",type:1,
     options:[{type:1,name:"submit",description:"Submit your team's replay JSON for a match.",options:[
