@@ -1,0 +1,43 @@
+name: Scoped Discord launch command
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      apply:
+        description: Create only the missing /launch command in configured guilds
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: zenith-discord-launch-registration
+  cancel-in-progress: false
+jobs:
+  launch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source and test plan
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          node --test scripts/test-register-discord-launch.mjs
+      - name: Inspect or create scoped command
+        env:
+          ZENITH_DISCORD_INSPECT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          if [ "$APPLY" = true ]; then
+            node scripts/register-discord-launch.mjs --apply
+          else
+            node scripts/register-discord-launch.mjs
+          fi
