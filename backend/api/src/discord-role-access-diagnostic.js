@@ -6,8 +6,14 @@ export function createRoleAccessDiagnostic({
   now = Date.now,
 } = {}) {
   let nextCheckAt = 0;
+  let lastKey = null;
+  let lastSummary = null;
   return async function diagnoseRoleAccess({ token, guildId, roleId, expectedBotId }) {
-    if (!token || !guildId || !roleId || now() < nextCheckAt) return;
+    if (!token || !guildId || !roleId) return null;
+    const key = JSON.stringify([guildId, roleId, expectedBotId]);
+    if (now() < nextCheckAt) return key === lastKey ? lastSummary : null;
+    lastKey = key;
+    lastSummary = null;
     // Bound diagnostic traffic across all role failures in this Worker isolate.
     nextCheckAt = now() + 15 * 60 * 1000;
     const summary = { guildId, roleId, expectedBotId };
@@ -47,9 +53,12 @@ export function createRoleAccessDiagnostic({
         summary.botHighestRolePosition = own.length ? Math.max(...own.map((r) => r.position)) : null;
       }
       summary.targetRolePosition = target?.position ?? null;
+      lastSummary = summary;
       log(summary);
+      return summary;
     } catch {
       // Diagnostics must never change the original role-sync outcome.
+      return null;
     }
   };
 }
