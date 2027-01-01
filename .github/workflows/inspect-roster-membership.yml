@@ -51,3 +51,42 @@ jobs:
           const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/roster-consistency.json','utf8'));
           console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
           NODE
+      - name: Read league-wide seasonal registration counts
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          WITH staff AS (
+            SELECT DISTINCT tmid_number FROM franchise_staff_assignments
+            WHERE league_id='Zenith' AND status='active'
+              AND starts_at <= unixepoch() AND (ends_at IS NULL OR ends_at > unixepoch())
+          )
+          SELECT s.season_id,s.status AS season_status,r.status AS registration_status,
+            COALESCE(p.membership_status,'missing') AS membership_status,
+            CASE WHEN staff.tmid_number IS NULL THEN 'non_staff' ELSE 'staff' END AS staff_scope,
+            COUNT(DISTINCT r.tmid_number) AS people
+          FROM seasons s JOIN season_registrations r ON r.league_id=s.league_id AND r.season_id=s.season_id
+          LEFT JOIN player_records p ON p.league_id=r.league_id AND p.tmid_number=r.tmid_number
+          LEFT JOIN staff ON staff.tmid_number=r.tmid_number
+          WHERE s.league_id='Zenith' AND s.status IN ('planned','registration','active')
+          GROUP BY 1,2,3,4,5 ORDER BY 1,3,4,5
+          " > "$RUNNER_TEMP/season-counts.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/season-counts.json','utf8'));
+          console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
+          NODE
+      - name: Read franchise assignment coverage
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          SELECT status, CASE WHEN starts_at>unixepoch() THEN 'future'
+            WHEN ends_at IS NOT NULL AND ends_at<=unixepoch() THEN 'ended'
+            ELSE 'current' END AS timing, COUNT(DISTINCT tmid_number) AS people
+          FROM franchise_staff_assignments WHERE league_id='Zenith'
+          GROUP BY 1,2 ORDER BY 1,2
+          " > "$RUNNER_TEMP/staff-counts.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/staff-counts.json','utf8'));
+          console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
+          NODE
