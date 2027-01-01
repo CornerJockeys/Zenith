@@ -594,3 +594,8 @@ User delegated the command-by-command choice and approved a **hybrid** design to
 ### 2026-12-31 — Player registration command removed from source inventory
 
 Season registration is submitted in the Activity and reviewed through the Staff Inbox. The Worker and legacy OPS player command definitions no longer include registration. Stale invocations direct players to the Activity without writing records. Preserve player show/nickname and the isolated testing registration. Live Discord command definitions still require a separately reviewed, scoped update under the existing ownership controls.
+
+
+### Activity slash launcher
+
+The Worker offline guild manifest includes a separate `/launch` chat-input command. Its signed interaction returns Discord’s `LAUNCH_ACTIVITY` callback for the configured application and guilds. The global primary entry point remains unchanged. Registration and live commissioning remain subject to IG-CLIENT-01a ownership reconciliation. No command registration or deployment is performed by the offline inventory.
