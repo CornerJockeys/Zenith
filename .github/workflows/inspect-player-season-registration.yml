@@ -48,7 +48,10 @@ jobs:
             (SELECT count(*) FROM applications a WHERE a.league_id=p.league_id
                AND a.season_id=s.season_id AND a.status='accepted'
                AND a.accepted_tmid_number=p.tmid_number
-               AND a.discord_user_id<>p.discord_user_id) AS other_identity_approvals
+               AND a.discord_user_id<>p.discord_user_id) AS other_identity_approvals,
+            (SELECT group_concat(COALESCE(a.season_id,'legacy')||':'||a.status) FROM applications a
+             WHERE a.league_id=p.league_id AND p.tm_account_id IS NOT NULL
+               AND lower(a.tm_account_id)=lower(p.tm_account_id)) AS trackmania_account_application_statuses
           FROM player_records p JOIN seasons s ON s.league_id=p.league_id
           LEFT JOIN season_registrations r ON r.league_id=p.league_id
             AND r.season_id=s.season_id AND r.tmid_number=p.tmid_number
