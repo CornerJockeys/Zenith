@@ -48,6 +48,20 @@ async function readRoute(env,db,leagueId,kind) {
     scope:JSON.stringify([guildId,channelId,applicationId,roles])};
 }
 
+export function formatPlayerRegistered(player,roleAssigned){
+ const id=String(player.discord_user_id??"");
+ const account=String(player.tm_account_id??"");
+ const validAccount=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(account);
+ const mention=snow(id)?"<@"+id+">":noticeName(player.discord_name);
+ return ["**Player Registered**","Player: "+mention,"TMID: **TM"+Number(player.accepted_tmid_number)+"**",
+  "Trackmania: **"+noticeName(player.tm_name)+"**",
+  "TMIO: "+(validAccount?"https://trackmania.io/#/player/"+account:"Unavailable"),
+  "TM Account ID: "+(validAccount?"`"+account+"`":"Unavailable"),
+  "Registered by: "+mention,
+  roleAssigned?"Registration role assigned.":"Registration role not assigned."
+ ].join("\n");
+}
+
 // Only an unresolved, current submission with an existing Staff Inbox item
 // is eligible. Newer submission transitions supersede older unsent alerts.
 const current = "EXISTS (SELECT 1 FROM applications a WHERE a.league_id=n.league_id "+
@@ -121,6 +135,26 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
         await defer(db,row,now,"destination_privacy_or_permissions_unconfirmed");
         counts.retry++;continue;
       }
+      let registrationRoleAssigned=false;
+      if(row.kind==="approval"){
+        // A failed read can be retried safely before any message is sent.
+        const subject=await db.prepare("SELECT discord_user_id FROM applications WHERE league_id=? AND application_id=?")
+          .bind(leagueId,row.application_id).first();
+        if(!snow(subject?.discord_user_id)){await defer(db,row,now,"registration_identity_unavailable");counts.retry++;continue;}
+        try{
+          const member=await fetchImpl("https://discord.com/api/v10/guilds/"+route.guildId+"/members/"+subject.discord_user_id,{
+            headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},redirect:"error",signal:AbortSignal.timeout(7000)
+          });
+          if(member.ok){
+            const data=await member.json();
+            if(!Array.isArray(data.roles))throw Error("member_unavailable");
+            registrationRoleAssigned=data.roles.map(String).includes(PLAYER_REGISTRATION_CONFIG.registeredRoleId);
+          }else{
+            const detail=await member.json().catch(()=>null);
+            if(member.status!==404||detail?.code!==10007)throw Error("member_unavailable");
+          }
+        }catch{await defer(db,row,now,"registration_role_unconfirmed");counts.retry++;continue;}
+      }
       const attempt=crypto.randomUUID();
       // Compare-and-set claim and recheck the authoritative submission/inbox.
       const claim=await db.prepare("UPDATE season_registration_notices AS n SET state='sending',attempt_token=?,"+
@@ -130,7 +164,7 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
       if(Number(claim.meta?.changes??0)!==1)continue;
       let state="uncertain",error="delivery_unconfirmed",messageId=null,retryAt=now;
       try {
-        const applicant=await db.prepare("SELECT a.discord_name,a.tm_name,a.accepted_tmid_number FROM season_registration_notices n "+
+        const applicant=await db.prepare("SELECT a.discord_name,a.discord_user_id,a.tm_name,a.tm_account_id,a.accepted_tmid_number FROM season_registration_notices n "+
           "JOIN applications a ON a.league_id=n.league_id AND a.application_id=n.application_id "+
           "WHERE n.league_id=? AND n.notice_id=? AND n.state='sending' AND n.attempt_token=? AND "+current+" AND "+inbox)
           .bind(leagueId,row.notice_id,attempt).first();
@@ -140,17 +174,18 @@ export async function processSeasonRegistrationNotices(env,db,leagueId,{
         const response=await fetchImpl("https://discord.com/api/v10/channels/"+route.channelId+"/messages",{
           method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN,"Content-Type":"application/json"},
           redirect:"error",signal:AbortSignal.timeout(10000),
-          body:JSON.stringify({embeds:[row.kind==="approval"?{
-            title:"Season Registration Approved",
-            fields:[{name:"Zenith ID",value:"TM"+applicant.accepted_tmid_number},
-              {name:"Trackmania",value:noticeName(applicant.tm_name)}]
-          }:{title:"New Season Registration",
-            description:"A new seasonal registration is awaiting staff review.",
-            fields:[{name:"Discord",value:noticeName(applicant.discord_name)},
-              {name:"Trackmania",value:noticeName(applicant.tm_name)},
-              {name:"Status",value:"Pending review"}],
-            footer:{text:"Open the Zenith Activity Staff Inbox."}}],
-            allowed_mentions:{parse:[]},nonce,enforce_nonce:true})
+          body:JSON.stringify(row.kind==="approval"?{
+            content:formatPlayerRegistered(applicant,registrationRoleAssigned),
+            allowed_mentions:{parse:[],users:[applicant.discord_user_id]},nonce,enforce_nonce:true
+          }:{
+            embeds:[{title:"New Season Registration",
+              description:"A new seasonal registration is awaiting staff review.",
+              fields:[{name:"Discord",value:noticeName(applicant.discord_name)},
+                {name:"Trackmania",value:noticeName(applicant.tm_name)},
+                {name:"Status",value:"Pending review"}],
+              footer:{text:"Open the Zenith Activity Staff Inbox."}}],
+            allowed_mentions:{parse:[]},nonce,enforce_nonce:true
+          })
         });
         if(response.ok) {
           const body=await response.json();

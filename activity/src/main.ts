@@ -648,9 +648,7 @@ function renderView(viewId: string): void {
     }
     if (context?.serverScope==='league' && context.player?.membershipStatus==='active') {
       const availability=document.createElement('section');availability.className='subsection';panel.append(availability);
-      const now=Math.floor(Date.now()/1000);
-      const teams=[...new Set((context.franchiseStaff??[]).filter(a=>['gm','agm','captain'].includes(a.position)&&(a.endsAt===null||a.endsAt>now)).map(a=>a.franchiseKey))];
-      mountPracticeAvailability(availability,api,teams);
+      mountPracticeAvailability(availability,api);
     }
     if (context?.player?.tmid && context.activeSeason) {
       const eligibility = document.createElement('section'); eligibility.className='subsection'; panel.append(eligibility);
