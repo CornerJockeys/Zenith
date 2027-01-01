@@ -1,3 +1,4 @@
+import {allocateScrimRoom} from "./scrim-room-pool.js";
 import {readFfaConfig} from "./testing/scrim-ffa-config.js";
 import {getLeagueSetting} from "./league-config.js";
 import {readRecorderRoomAvailability} from "./recorder-room-presence.js";
@@ -86,6 +87,10 @@ export async function handleScrimCoordinator(request,url,env,leagueId){
   return reply(route[2]==="room-read"?await readRoomAssignmentHistory(env.OPS_CONTROL_DB,args):route[2]==="room-sync"?await deliverCoordinatorRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}):await recordRoomAssignment(env.OPS_CONTROL_DB,{...args,input:body}));
  }
  const result=route[2]==="activate"?await confirmScrimActivation(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],planSha256:body.planSha256,startedAt:body.startedAt}):route[2]==="cancel"?await cancelFrozenScrimPlan(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy}):route[2]==="register"?await registerScrimSession(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],seasonId:body.seasonId,queueKey:body.queueKey,policy:body.policy,participantTmids:body.participantTmids,plan:body.plan??null},{requireFfaConfig:true,allowFfa:env.ZENITH_COMPETITION_ENVIRONMENT==="testing"&&env.TEST_SCRIM_FFA_ENABLED==="true"}):body.roomFence!==undefined?await closeScrimSessionWithRoomFence(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1],roomFence:body.roomFence}):await closeLegacyScrimWithoutRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
+ if(route[2]==="activate"&&env.SCRIM_ROOM_POOL_ENABLED==="true"){
+  const allocation=await allocateScrimRoom(env.OPS_CONTROL_DB,{leagueId,scrimId:route[1]});
+  if(allocation.state==="waiting")return reply({error:"scrim_room_pool_waiting"},409);
+ }
  return reply({status:"ok",...result});
  }catch(e){
  if(["invalid_player_economy_scope","invalid_eligibility_panel_scope"].includes(e.message))return reply({error:"invalid_player_economy_scope"},400);
@@ -122,3 +127,4 @@ async function closeLegacyScrimWithoutRoom(db,{leagueId,scrimId}){
  if(r?.status!=="closed")throw Error("scrim_room_close_context_changed");
  return {scrimId,status:r.status,closedAt:r.closed_at};
 }
+

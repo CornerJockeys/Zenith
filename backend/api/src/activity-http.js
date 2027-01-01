@@ -1,3 +1,4 @@
+import {handleScrimRoomPoolAdmin} from "./scrim-room-pool.js";
 import {readTransactionWindow,recordTransactionWindow,readPlayerTransactions,recordPlayerTransaction} from "./season-transactions.js";
 import {getPlayerIdentityByDiscord} from "./player-identity.js";
 import {handlePracticeAvailability} from "./scheduling/practice-availability.js";
@@ -2273,6 +2274,11 @@ export async function handleActivityApi(request, url, env, leagueId) {
     );
   }
 
+  if(url.pathname==="/api/activity/admin/scrim-room-pool"){
+    const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
+    return handleScrimRoomPoolAdmin(request,requireDb(env),leagueId,auth.tmidNumber);
+  }
+
   if(url.pathname==="/api/activity/admin/recorder-whitelist"||url.pathname==="/api/activity/admin/recorder-rooms"){
     const auth=await requireLeagueAdmin(request,env,leagueId);if(!auth.ok)return auth.response;
     if(url.pathname.endsWith("/recorder-whitelist"))return handleRecorderWhitelistAdmin(request,requireDb(env),leagueId,auth.tmidNumber);
@@ -2542,3 +2548,4 @@ export async function handleActivityApi(request, url, env, leagueId) {
 
   return jsonError("activity_route_not_found", 404);
 }
+

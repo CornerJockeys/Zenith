@@ -208,6 +208,9 @@ jobs:
       - name: Test isolated manual scrim coordinator route
         run: node scripts/test-testing-scrim-coordinator.mjs
 
+      - name: Test scrim room pool
+        run: node --disable-warning=ExperimentalWarning scripts/test-scrim-room-pool.mjs
+
       - name: Test Recorder scrim storage and reconciliation
         run: node --disable-warning=ExperimentalWarning scripts/test-recorder-scrim-storage.mjs
 
@@ -236,3 +239,4 @@ jobs:
       - name: Check backend readiness signals
         timeout-minutes: 2
         run: node scripts/check-backend-readiness-signals.mjs
+
