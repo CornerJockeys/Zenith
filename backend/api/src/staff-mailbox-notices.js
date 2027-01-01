@@ -3,7 +3,7 @@ import {DISCORD_APPLICATION_ID,STAFF_GUILD_ID} from "./discord-platform.js";
 export const STAFF_MAILBOX_CHANNEL_ID="1588437908422004837";
 export const STAFF_MAILBOX_GUILD_ID="1545701594312474645";
 const message="New mail is available in the Zenith Staff Inbox. Open the Zenith Activity to review it.";
-const snow=value=>typeof value==="string"&&/^[1-9]\\d{9,24}$/.test(value);
+const snow=value=>typeof value==="string"&&/^[1-9][0-9]{9,24}$/.test(value);
 
 // One durable notice per new/reopened inbox item. No mail content or identities
 // are sent to Discord. Ambiguous POSTs are held for review rather than replayed.
