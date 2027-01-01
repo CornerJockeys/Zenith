@@ -1,0 +1,60 @@
+name: Inspect season deletion dependencies
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main SHA to inspect
+        required: true
+        type: string
+      season_id:
+        description: Season ID to inspect
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+      SEASON_ID: ${{ inputs.season_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source and season
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          [[ "$SEASON_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]]
+      - name: Inventory season-scoped rows read only
+        working-directory: backend/api
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          season = os.environ['SEASON_ID']
+          def query(sql):
+              p = subprocess.run(['npx','--yes','wrangler@4.125.0','d1','execute','zenith-prod','--remote','--json','--command',sql],capture_output=True,text=True,timeout=180)
+              if p.returncode:
+                  raise RuntimeError('Read-only inventory query failed')
+              return [r for result in json.loads(p.stdout) for r in result.get('results',[])]
+          cols = query("SELECT m.name AS table_name,p.name AS column_name FROM sqlite_schema m JOIN pragma_table_info(m.name) p WHERE m.type='table' AND p.name IN ('season_id','league_id') AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%'")
+          tables = {}
+          for row in cols:
+              tables.setdefault(row['table_name'],set()).add(row['column_name'])
+          scoped = [(name, 'league_id' in cols) for name,cols in tables.items() if 'season_id' in cols]
+          if not scoped:
+              raise RuntimeError('No season-scoped tables found')
+          results = []
+          for start in range(0,len(scoped),20):
+              parts=[]
+              for name, has_league in scoped[start:start+20]:
+                  quoted='"'+name.replace('"','""')+'"'
+                  label="'"+name.replace("'","''")+"'"
+                  where="season_id='"+season+"'"+(" AND league_id='Zenith'" if has_league else "")
+                  parts.append("SELECT "+label+" AS table_name,COUNT(*) AS row_count FROM "+quoted+" WHERE "+where+" HAVING COUNT(*)>0")
+              results.extend(query(" UNION ALL ".join(parts)))
+          print(json.dumps({'season_id':season,'tables_checked':len(scoped),'nonempty_tables':results},sort_keys=True))
+          PY
