@@ -19,7 +19,8 @@ const diagnostic = createRoleAccessDiagnostic({
   },
 });
 const input = { token: "test-secret", guildId: "guild", roleId: "role", expectedBotId: "bot" };
-await diagnostic(input);
+const first = await diagnostic(input);
+assert.equal(first.botMatchesExpected, true);
 assert.equal(calls.length, 3);
 assert.equal(logs[0].botMatchesExpected, true);
 assert.equal(logs[0].targetRoleManaged, true);
@@ -27,7 +28,8 @@ assert.equal(logs[0].botAdministrator, true);
 assert.equal(logs[0].botManageRoles, true);
 assert.equal(logs[0].botHighestRolePosition, 5);
 assert.ok(!JSON.stringify(logs).includes(input.token));
-await diagnostic(input);
+assert.deepEqual(await diagnostic(input), first);
+assert.equal(await diagnostic({ ...input, roleId: "other" }), null);
 assert.equal(calls.length, 3);
 clock += 15 * 60 * 1000;
 await diagnostic(input);
