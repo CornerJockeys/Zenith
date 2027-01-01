@@ -231,3 +231,8 @@ The approved-registration notice in the league registration-log channel uses the
 The notice transport now uses manual redirect handling and rejects non-success responses. This is compatible with the Worker's 2026-08-25 compatibility date. Cloudflare's `redirect: "error"` mode requires a later compatibility date or explicit flag. Corrected release [53087103290](https://github.com/CornerJockeys/Zenith/actions/runs/53087103290) deployed Worker version `882ec72e-ff43-4d5b-8830-9ea0c9f7f2e1`. Live delivery is being checked through the existing notice queue.
 
 Live inspection [53087764420](https://github.com/CornerJockeys/Zenith/actions/runs/53087764420) after the compatibility fix reported four approval notices sent, ten in retry and one skipped. Sent requires a Discord message ID and matching channel response. Private applicant notices remain disabled; 18 were pending at inspection. No manual replay was performed.
+
+
+## Registration carry-forward
+
+Creating or activating a season copies active registrations from the most recently created preceding active, closed or archived season for players with active league membership. Existing target registrations, including withdrawals, are preserved. Withdrawn source registrations and inactive, departed or banned players are excluded. The season audit records the number copied. This does not create applications or grant roster positions. Legacy applications and league membership alone do not qualify.
