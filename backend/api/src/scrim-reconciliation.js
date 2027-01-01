@@ -111,13 +111,8 @@ export async function readScrimReconciliation(db,bucket,{leagueId,scrimId,scorin
   g.push({receiptId:id,tmidNumber,rawSha256:row.raw_sha256});groups.set(fingerprint,g);
   const seen=actors.get(tmidNumber)??new Set();seen.add(row.raw_sha256);actors.set(tmidNumber,seen);
  };
- const seenMaps=new Set();
- const overlapping=structured.some(({raw,parsed,receipt})=>{
-  if(parsed.format!=="zenith.match-export.v2")return false;
-  return raw.maps.some(m=>{const k=JSON.stringify([receipt.tmidNumber,m.uid]);if(seenMaps.has(k))return true;seenMaps.add(k);return false;});
- });
- const needsAssembly=!!plan&&(overlapping||structured.some(({raw,parsed})=>parsed.format==="zenith.match-export.v2"&&
-  (raw.maps.length!==plan.maps.length||parsed.maps.some(m=>m.podiumCount!==1))));
+ const needsAssembly=!!plan&&structured.some(({raw,parsed})=>parsed.format==="zenith.match-export.v2"&&
+  (raw.maps.length!==plan.maps.length||parsed.maps.some(m=>m.podiumCount!==1)));
  if(!needsAssembly){for(const item of structured)processStructured(item);}
  else{
   const byActor=new Map();
