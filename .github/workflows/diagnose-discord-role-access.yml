@@ -1,0 +1,33 @@
+name: Diagnose Discord role access
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read Discord guild role access
+        env:
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          if (!process.env.BOT_TOKEN) throw Error("Missing bot token");
+          const get=async path=>{
+            const r=await fetch("https://discord.com/api/v10"+path,{headers:{Authorization:"Bot "+process.env.BOT_TOKEN},redirect:"error"});
+            return {status:r.status,body:await r.json().catch(()=>null)};
+          };
+          const app=await get("/oauth2/applications/@me");
+          const bot=await get("/users/@me");
+          console.log(JSON.stringify({applicationStatus:app.status,applicationMatches:app.body?.id==="1551850500184612884",botStatus:bot.status,botVerified:bot.body?.bot===true}));
+          if(app.body?.id!=="1551850500184612884"||bot.body?.bot!==true)throw Error("Unexpected bot identity");
+          for(const guild of ["1551670368463495249","1545701594312474645"]){
+            const roles=await get("/guilds/"+guild+"/roles");
+            const member=await get("/guilds/"+guild+"/members/"+bot.body.id);
+            const list=Array.isArray(roles.body)?roles.body:[];
+            const target=list.find(r=>r.id==="1587689170766266559");
+            const own=list.filter(r=>r.id===guild||(member.body?.roles??[]).includes(r.id));
+            const highest=Math.max(-1,...own.map(r=>r.position));
+            console.log(JSON.stringify({guild,rolesStatus:roles.status,botMemberStatus:member.status,targetRolePresent:!!target,targetPosition:target?.position??null,botHighestPosition:highest,botAdministrator:own.some(r=>(BigInt(r.permissions)&8n)!==0n),botManageRoles:own.some(r=>(BigInt(r.permissions)&(1n<<28n))!==0n)}));
+          }
+          NODE
