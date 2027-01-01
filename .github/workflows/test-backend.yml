@@ -22,6 +22,7 @@ on:
       - "scripts/test-registration-sheet-export.mjs"
       - "scripts/test-match-scheduling.mjs"
       - "scripts/test-recorder-scrim-storage.mjs"
+      - "scripts/test-scrim-fragment-assembly.mjs"
       - "scripts/test-testing-scrim-coordinator.mjs"
       - "scripts/test-zenith-recorder-real-capture.mjs"
       - "scripts/test-development-queue-command-client.mjs"
@@ -209,7 +210,7 @@ jobs:
         run: node scripts/test-testing-scrim-coordinator.mjs
 
       - name: Test Recorder scrim storage and reconciliation
-        run: node --disable-warning=ExperimentalWarning scripts/test-recorder-scrim-storage.mjs
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-recorder-scrim-storage.mjs scripts/test-scrim-fragment-assembly.mjs
 
       - name: Test Scrims admin section
         run: node --test scripts/test-scrim-admin-section.mjs

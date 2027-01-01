@@ -184,3 +184,25 @@ test('FFA unknown/eliminated outcomes are not invented as DNF, and single record
   await assertNoCredit(f);
  }finally{f.sql.close()}
 });
+
+test("multiple JSON fragments per map remain separate receipts and reconcile per submitter",async()=>{
+ const f=await fixture();
+ try{
+  const players=[1,2,3,4].map(id=>({name:"Driver "+id,login:account(id),team:id<=2?1:2,finished:true,dnf:false,roundPoints:5-id,points:5-id,bestTime:1000+id}));
+  const scoring={endTime:100,isOnPodium:false,players};
+  const podium={endTime:101,isOnPodium:true,players,teamScores:[0,7,3]};
+  for(const id of [1,3]){
+   for(const [part,rounds] of [[0,[scoring]],[1,[podium]]]){
+    const raw={name:"fragment "+id+" "+part,sessionId:scrimId,maps:[{uid:"map-one",name:"Map",rounds}]};
+    await archiveScrimRecording(f.db,f.bucket,{...scope,actorTmid:id,uploadUuid:uuid(id*10+part),bytes:encode(raw).buffer,source:"manual",discordUserId:discord(id)});
+   }
+  }
+  close(f);
+  assert.equal((await parsePendingScrimRecordings(f.db,f.bucket,leagueId)).parsed,4);
+  const report=await readScrimReconciliation(f.db,f.bucket,{...scope,scoringSelection:[{mapIndex:0,rounds:[{roundIndex:0,kind:"scoring"}]}]});
+  assert.equal(report.receipts.length,4);
+  assert.deepEqual(report.fragmentAssembly.map(x=>[x.status,x.receiptIds.length]),[["assembled",2],["assembled",2]]);
+  assert.equal(report.scoringPreview.status,"candidate_agreement",JSON.stringify(report.scoringPreview));
+  assert.equal(report.competitiveCreditAllowed,false);
+ }finally{f.sql.close();}
+});
