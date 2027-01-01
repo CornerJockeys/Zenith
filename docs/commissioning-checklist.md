@@ -670,3 +670,7 @@ See [Recorder reviewability and verified API design](recorder-reviewability.md) 
 ## 2026-12-22 — Recorder S1 integration source checkpoint
 
 See [Recorder reviewability](recorder-reviewability.md) for the fixed testing/production package profiles, isolated local storage, actual season/FFA context contracts, pairing response checks, local account observation and readability changes. Ten local package/manifest tests pass; native compilation, room/observer/FFA evidence, parser agreement, recovery and full acceptance remain open. Testing only in CI, no release version bump or production authorization; PR #64 remains draft. Retention deletion remains disabled pending acceptance.
+
+## 2026-12-31 — Discord role access investigation
+
+The live role diagnostic was deployed to `zenith-api` in [run 53081102947](https://github.com/CornerJockeys/Zenith/actions/runs/53081102947). Check the next `Discord role access diagnostic` live log alongside the 403. Verify the bot ID, role managed flag, guild access and hierarchy. Resolve the underlying access issue and verify a successful role operation before removing the temporary diagnostic. No database migration or secret changes were made for this deployment.
