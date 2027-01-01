@@ -35,7 +35,9 @@ if os.environ.get('APPLY') != 'true':
 bookmark=run(['d1','time-travel','info','zenith-prod'])
 if 'bookmark' not in bookmark.lower():
     raise RuntimeError('No D1 recovery bookmark')
-print(bookmark)
+with open(os.path.join(os.environ['RUNNER_TEMP'],'zenith-d1-recovery.txt'),'w') as out:
+    out.write(bookmark)
+print('D1 recovery bookmark saved for restricted operator recovery')
 trigger='one_time_beta_registration_backfill_202701'
 if query("SELECT name FROM sqlite_master WHERE type='trigger' AND name='"+trigger+"'"):
     raise RuntimeError('Backfill trigger already exists')
