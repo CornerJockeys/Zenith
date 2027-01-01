@@ -40,10 +40,19 @@ jobs:
               if p.returncode:
                   raise RuntimeError('Read-only inventory query failed')
               return [r for result in json.loads(p.stdout) for r in result.get('results',[])]
-          cols = query("SELECT m.name AS table_name,p.name AS column_name FROM sqlite_schema m JOIN pragma_table_info(m.name) p WHERE m.type='table' AND p.name IN ('season_id','league_id') AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE '_cf_%'")
+          import sqlite3
+          schema = query("SELECT name,sql FROM sqlite_schema WHERE type='table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'")
           tables = {}
-          for row in cols:
-              tables.setdefault(row['table_name'],set()).add(row['column_name'])
+          for row in schema:
+              db = sqlite3.connect(':memory:')
+              try:
+                  db.execute(row['sql'])
+                  quoted = '"'+row['name'].replace('"','""')+'"'
+                  tables[row['name']] = {col[1] for col in db.execute('PRAGMA table_info('+quoted+')')}
+              except sqlite3.Error:
+                  raise RuntimeError('Cannot classify table '+row['name'])
+              finally:
+                  db.close()
           scoped = [(name, 'league_id' in cols) for name,cols in tables.items() if 'season_id' in cols]
           if not scoped:
               raise RuntimeError('No season-scoped tables found')
