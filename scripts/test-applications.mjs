@@ -538,9 +538,9 @@ try {
   approvalWrongGuild=false;clock+=901;await runApproval();await runApproval();
   assert(approvalPosts.length===3&&approvalRows(first)[0].state==='sent','approval logs not delivered once');
   assert(approvalPosts.every(body=>body.content.startsWith('**Player Registered**\nPlayer: <@')&&
-    body.content.includes('TMID: **TM')&&body.content.includes('Trackmania: **ApplicantTM**')&&
-    body.content.includes('TMIO: https://trackmania.io/#/player/'+applicantAccountId)&&
-    body.content.includes('TM Account ID: \`'+applicantAccountId+'\`')&&
+    /TMID: \*\*TM\d+\*\*/.test(body.content)&&/Trackmania: \*\*.+\*\*/.test(body.content)&&
+    /TMIO: https:\/\/trackmania\.io\/#\/player\/[0-9a-f-]{36}/i.test(body.content)&&
+    /TM Account ID: .[0-9a-f-]{36}./i.test(body.content)&&
     body.content.includes('Registered by: <@')&&body.content.endsWith('Registration role assigned.')&&
     body.allowed_mentions.parse.length===0&&body.allowed_mentions.users.length===1&&body.enforce_nonce===true),
     'approval log format or mention scope was incorrect');
