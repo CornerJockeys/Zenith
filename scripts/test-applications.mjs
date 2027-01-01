@@ -441,6 +441,7 @@ try {
   const botId='100000000000000019';
   let privateChannel=false,extraGrant=false,wrongGuild=false,botCanSend=true,rankCanView=true,postStatus=200,loseResponse=false,posts=0,lastBody=null;
   const noticeFetch=async (url,init={})=>{
+    assert(init.redirect==='manual','Discord notice requests must reject redirects without following');
     const endpoint=new URL(url).pathname.replace('/api/v10','');
     if(endpoint==='/oauth2/applications/@me')return Response.json({id:DISCORD_APPLICATION_ID});
     if(endpoint==='/users/@me')return Response.json({id:botId,bot:true});
@@ -513,6 +514,7 @@ try {
   const approvalEnv={...noticeEnv,SEASON_REGISTRATION_NOTICES_ENABLED:'false',SEASON_REGISTRATION_APPROVAL_NOTICES_ENABLED:'true'};
   let approvalPosts=[],approvalWrongGuild=true;
   const approvalFetch=async(url,init={})=>{
+    assert(init.redirect==='manual','Discord approval requests must reject redirects without following');
     const endpoint=new URL(url).pathname.replace('/api/v10','');
     if(endpoint==='/channels/'+approvalChannel&&init.method!=='POST')return Response.json({
       id:approvalChannel,guild_id:approvalWrongGuild?STAFF_GUILD_ID:LEAGUE_GUILD_ID,type:0,name:'registration-log',permission_overwrites:[
