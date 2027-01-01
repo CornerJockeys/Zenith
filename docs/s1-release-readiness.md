@@ -110,3 +110,7 @@ Transactions default to locked until a league admin schedules an opening window.
 [Production release 53058346855](https://github.com/CornerJockeys/Zenith/actions/runs/53058346855) deployed source `db67df3ee54301f23739441d35a2cc7d7497954a` to Worker version `652e2cd0-039e-4250-9c92-10bcc492dfa8` with Activity assets. Production health passed and no D1 migrations were pending. The Worker redirects stale `/player register` invocations to Activity Season Registration without writing identity or membership.
 
 [Scoped command inventory run 53058630760](https://github.com/CornerJockeys/Zenith/actions/runs/53058630760) failed read-only with Discord HTTP 401. No live command definitions were changed. The guarded removal workflow added in PR #77 defaults to read-only and requires a valid `DISCORD_BOT_TOKEN` Actions secret for the configured Zenith application. Verify that credential securely, rerun preflight, and apply the scoped removal only after ownership checks pass. Keep `/player show`, `/player nickname` and isolated `/testing register` intact.
+
+## 2026-12-31 — Live Discord registration removal
+
+[Scoped removal run 53059321071](https://github.com/CornerJockeys/Zenith/actions/runs/53059321071) verified the Zenith application and removed the register option from the player command in both staff and league guilds. Both live inventories read back with show as the remaining option. The Activity remains the season registration entry point. The isolated testing registration was untouched.
