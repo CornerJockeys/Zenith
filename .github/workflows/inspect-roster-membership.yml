@@ -1,0 +1,53 @@
+name: Inspect roster membership consistency
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main SHA to inspect
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source
+        run: test "$APPROVED_SHA" = "$GITHUB_SHA"
+      - name: Read aggregate staff membership consistency
+        working-directory: backend/api
+        run: |
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          WITH staff AS (
+            SELECT DISTINCT tmid_number FROM franchise_staff_assignments
+            WHERE league_id='Zenith' AND status='active'
+              AND starts_at <= unixepoch() AND (ends_at IS NULL OR ends_at > unixepoch())
+          )
+          SELECT p.membership_status,
+            EXISTS(SELECT 1 FROM season_registrations r JOIN seasons s
+              ON s.league_id=r.league_id AND s.season_id=r.season_id
+              WHERE r.league_id=p.league_id AND r.tmid_number=p.tmid_number
+                AND r.status='active' AND s.status IN ('planned','registration','active')) AS active_season_registration,
+            EXISTS(SELECT 1 FROM applications a WHERE a.league_id=p.league_id
+              AND a.discord_user_id=p.discord_user_id AND a.status='accepted'
+              AND a.season_id IS NOT NULL) AS accepted_season_application,
+            EXISTS(SELECT 1 FROM applications a WHERE a.league_id=p.league_id
+              AND a.discord_user_id=p.discord_user_id AND a.status='accepted'
+              AND a.season_id IS NULL) AS accepted_legacy_application,
+            COUNT(*) AS people
+          FROM staff JOIN player_records p ON p.league_id='Zenith' AND p.tmid_number=staff.tmid_number
+          GROUP BY 1,2,3,4 ORDER BY 1,2,3,4
+          " > "$RUNNER_TEMP/roster-consistency.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const data=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/roster-consistency.json','utf8'));
+          console.log(JSON.stringify(data.flatMap(x=>x.results??[])));
+          NODE
