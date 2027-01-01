@@ -37,3 +37,23 @@ jobs:
           const results=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/notices.json','utf8'));
           console.log(JSON.stringify(results.flatMap(x=>x.results??[])));
           NODE
+      - name: Validate approval destination without sending
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {validateServiceChannel} from './backend/api/src/discord-service-channel-validation.js';
+          import {DISCORD_APPLICATION_ID,PLAYER_REGISTRATION_CONFIG} from './backend/api/src/discord-platform.js';
+          const token=process.env.DISCORD_BOT_TOKEN;
+          if(!token){console.log('Discord diagnostic credential unavailable');process.exit(0);}
+          const lookup=async path=>{
+            const r=await fetch('https://discord.com/api/v10'+path,{headers:{Authorization:'Bot '+token},redirect:'error',signal:AbortSignal.timeout(10000)});
+            if(!r.ok){console.log('Discord read failed',path.replace(/\d+/g,'ID'),r.status);throw Error('destination_validation_unavailable');}
+            return r.json();
+          };
+          try{
+            const {logGuildId:guildId,logChannelId:channelId}=PLAYER_REGISTRATION_CONFIG;
+            const proof=await validateServiceChannel({key:'season_registration_approval',guildId,channelId,legacyChannelId:channelId,applicationId:DISCORD_APPLICATION_ID},lookup);
+            console.log('Approval destination validated',JSON.stringify(proof));
+          }catch(e){console.log('Approval destination validation failed',String(e.message).slice(0,100));}
+          NODE
