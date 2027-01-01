@@ -1,0 +1,53 @@
+name: Verify seasonal approval integrity
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact main SHA to inspect
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify source and production approval integrity
+        working-directory: backend/api
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          SELECT
+            (SELECT COUNT(*) FROM d1_migrations WHERE name='0107_season_registration_approval.sql') AS migration_applied,
+            (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='season_registration_approval'
+              AND lower(sql) LIKE '%insert into season_registrations%') AS registration_trigger_present
+          " > "$RUNNER_TEMP/approval-trigger.json"
+          npx --yes wrangler@4.125.0 d1 execute zenith-prod --remote --json --command "
+          SELECT a.season_id,COUNT(*) AS accepted,
+            SUM(CASE WHEN p.tmid_number IS NULL THEN 1 ELSE 0 END) AS identity_missing,
+            SUM(CASE WHEN r.status IS NULL THEN 1 ELSE 0 END) AS missing_registration,
+            SUM(CASE WHEN r.status='withdrawn' THEN 1 ELSE 0 END) AS withdrawn_registration
+          FROM applications a
+          LEFT JOIN player_records p ON p.league_id=a.league_id AND p.tmid_number=a.accepted_tmid_number
+            AND p.discord_user_id=a.discord_user_id
+          LEFT JOIN season_registrations r ON r.league_id=a.league_id AND r.season_id=a.season_id
+            AND r.tmid_number=p.tmid_number
+          WHERE a.league_id='Zenith' AND a.season_id IS NOT NULL AND a.status='accepted'
+          GROUP BY a.season_id ORDER BY a.season_id
+          " > "$RUNNER_TEMP/approval-counts.json"
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const read=name=>JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/'+name,'utf8')).flatMap(x=>x.results??[]);
+          const trigger=read('approval-trigger.json'), counts=read('approval-counts.json');
+          console.log(JSON.stringify({trigger,counts}));
+          if(trigger[0]?.migration_applied!==1||trigger[0]?.registration_trigger_present!==1||
+            counts.some(r=>r.identity_missing||r.missing_registration)) throw Error('Approval integrity requires review');
+          NODE
