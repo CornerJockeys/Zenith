@@ -69,7 +69,7 @@ jobs:
           const applied=new Set(data.flatMap(x=>x.results??[]).map(x=>x.name));
           if(!applied.size)throw Error('Missing migration ledger');
           const pending=readdirSync('migrations').filter(x=>x.endsWith('.sql')&&!applied.has(x)).sort();
-          const allowed=new Set(['0139_player_practice_availability.sql','0140_season_transactions.sql']);
+          const allowed=new Set(['0139_player_practice_availability.sql','0140_season_transactions.sql','0141_staff_mailbox_notices.sql']);
           console.log('Pending migrations:',pending);
           if(pending.some(x=>!allowed.has(x)))throw Error('Unexpected pending migrations');
           NODE
