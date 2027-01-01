@@ -64,7 +64,8 @@ jobs:
                   quoted='"'+name.replace('"','""')+'"'
                   label="'"+name.replace("'","''")+"'"
                   where="season_id='"+season+"'"+(" AND league_id='Zenith'" if has_league else "")
-                  parts.append("SELECT "+label+" AS table_name,COUNT(*) AS row_count FROM "+quoted+" WHERE "+where+" HAVING COUNT(*)>0")
-              results.extend(query(" UNION ALL ".join(parts)))
+                  parts.append("(SELECT COUNT(*) FROM "+quoted+" WHERE "+where+") AS "+quoted)
+              counts = query("SELECT "+",".join(parts))[0]
+              results.extend({'table_name':name,'row_count':count} for name,count in counts.items() if count)
           print(json.dumps({'season_id':season,'tables_checked':len(scoped),'nonempty_tables':results},sort_keys=True))
           PY
